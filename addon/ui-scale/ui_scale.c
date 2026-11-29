@@ -800,8 +800,9 @@ static int redirect(uintptr_t base, const char *name, uintptr_t to, uintptr_t *o
       const IMAGE_IMPORT_BY_NAME *by = (const IMAGE_IMPORT_BY_NAME *)(base + (uintptr_t)names[i].u1.AddressOfData);
       if (strcmp((const char *)by->Name, name)) continue;
       uintptr_t held = slots[i].u1.Function;
+      const char *in = NULL;
       if (old) {
-        const char *in = sys_name(held);
+        in = sys_name(held);
         if (!in) {
           ui_log("imports: %s at +%llx points to %p, outside kernel32 and ntdll; leaving it", name,
                  (unsigned long long)((uintptr_t)&slots[i] - base), (void *)held);
@@ -813,8 +814,6 @@ static int redirect(uintptr_t base, const char *name, uintptr_t to, uintptr_t *o
           continue;
         }
         *old = held;
-        ui_log("imports: %s at +%llx, %s+%llx, now the addon's", name, (unsigned long long)((uintptr_t)&slots[i] - base),
-               in, (unsigned long long)(held - (held >= sys_lo[0] && held < sys_hi[0] ? sys_lo[0] : sys_lo[1])));
       }
       DWORD prot, tmp;
       if (!VirtualProtect(&slots[i], sizeof slots[i], PAGE_READWRITE, &prot)) {
@@ -824,6 +823,9 @@ static int redirect(uintptr_t base, const char *name, uintptr_t to, uintptr_t *o
       }
       slots[i].u1.Function = to;
       VirtualProtect(&slots[i], sizeof slots[i], prot, &tmp);
+      if (in)
+        ui_log("imports: %s at +%llx, %s+%llx, now the addon's", name, (unsigned long long)((uintptr_t)&slots[i] - base),
+               in, (unsigned long long)(held - (held >= sys_lo[0] && held < sys_hi[0] ? sys_lo[0] : sys_lo[1])));
       n++;
     }
   }

@@ -19,10 +19,10 @@
  * last error cleared. A thread that hasn't finished after <seconds> (600) is a hang. Prints
  * "imports stress: passed" and exits 0, or names what failed and exits 1; a hang exits 2.
  *
- * With a third argument, freed=bodies, kernel32's pop stays off the freed list. 0.1.x's x86_64
- * Wine (wine-11.0 of CrossOver 26.3) ends the program when its own RtlInterlockedPopEntrySList
- * catches the fault Wine guards it for: it comes back with the list pointer (r9) holding the
- * exception code and faults on that, with or without the addon (on the rented M1, 2026-11-30).
+ * With a third argument, freed=bodies, kernel32's pop stays off the freed list. On my rented M1
+ * (2026-11-30), 0.1.x's x86_64 Wine (wine-11.0 of CrossOver 26.3) under Rosetta ended the program
+ * when its own RtlInterlockedPopEntrySList caught the fault Wine guards it for: it came back with
+ * the list pointer (r9) holding the exception code and faulted on that, with or without the addon.
  *
  *   x86_64-w64-mingw32-gcc -O2 -I addon/ui-scale -o stress.exe addon/ui-scale/test/stress.c addon/ui-scale/imports.S
  *   wine stress.exe [<rounds> [<seconds> [freed=bodies]]]

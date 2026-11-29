@@ -63,4 +63,7 @@ program, and the account is mine, so this is my call.
   the SList functions), `dlls/kernelbase/thread.c` (`TlsGetValue`), at the engine's `501796b0ed1`
   and the same at my fork's tip.
 - The stress test, `addon/ui-scale/test/stress.c`, on my rented M1 on 2026-11-30: 10 million
-  rounds under Mach9 0.4.0 with my FEX (4 s), and under 0.1.x's x86_64 Wine through Rosetta.
+  rounds under Mach9 0.4.0 with my FEX (4 s). Under 0.1.x's x86_64 Wine through Rosetta it passed
+  with `freed=bodies`, kernel32's pop kept off the list whose entries get unmapped, since there
+  Wine's own pop ended the program on the fault it guards against, with or without the addon.
+  That Wine had no TLS index under 64 free, so only the index above was read there.
