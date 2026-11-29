@@ -604,8 +604,8 @@ jobs:
   # request this is the one job that compiles addon/ui-scale and runs its native test
   # (addon/ui-scale/test/test.c), with Homebrew's mingw-w64, the toolchain the shipped addon is
   # built with, and the stress test of its import bodies (addon/ui-scale/test/stress.c) on the
-  # arm64 engine. It runs when the pull request touches addon/, scripts/build-addon.sh or this file
-  # (the changes job). A dev build's components job has run the same script on the same commit, but
+  # arm64 engine. It runs when the pull request touches addon/, scripts/build-addon.sh or this file,
+  # or the engine or FEX pin the stress test runs on (the changes job). A dev build's components job has run the same script on the same commit, but
   # not the stress test.
   addon:
     needs: changes

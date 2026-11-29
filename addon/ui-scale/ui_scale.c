@@ -793,6 +793,7 @@ static int redirect(uintptr_t base, const char *name, uintptr_t to, uintptr_t *o
   if (!imp->VirtualAddress || !imp->Size) return 0;
   int n = 0;
   uintptr_t first = 0;
+  int seen = 0;
   for (const IMAGE_IMPORT_DESCRIPTOR *d = (const IMAGE_IMPORT_DESCRIPTOR *)(base + imp->VirtualAddress); d->Name; d++) {
     if (!d->OriginalFirstThunk) continue;  /* no names to match */
     const IMAGE_THUNK_DATA64 *names = (const IMAGE_THUNK_DATA64 *)(base + d->OriginalFirstThunk);
@@ -804,7 +805,7 @@ static int redirect(uintptr_t base, const char *name, uintptr_t to, uintptr_t *o
       uintptr_t held = slots[i].u1.Function;
       const char *in = NULL;
       if (old) {
-        if (!first) first = held;
+        if (!seen) { seen = 1; first = held; }
         if (held != first) {
           ui_log("imports: %s at +%llx points to %p, not where its first import does (%p); leaving it", name,
                  (unsigned long long)((uintptr_t)&slots[i] - base), (void *)held, (void *)first);
@@ -862,7 +863,7 @@ static void cs_install(uintptr_t base)
  * bodies, with imports=count at entries that count each call first, logged every 5 s. Only the
  * exe's slots change: Wine's own code and every other DLL call kernel32 as before, and the bodies
  * work on the same memory as Wine's functions. Patched from DllMain like csspin=, before the
- * game's code runs. imports=0, the default, leaves the import table as it is. */
+ * game's code runs. imports=0, the default, leaves the eight slots as they are. */
 enum { IMP_N = 8, IMP_POP = 5, IMP_SLIST = 5 };  /* imp_names' order is imports.S's; 5 to 7 are the SLists */
 static const char *const imp_names[IMP_N] = { "GetCurrentThreadId", "TlsGetValue", "TryEnterCriticalSection",
                                               "EnterCriticalSection", "LeaveCriticalSection", "InterlockedPopEntrySList",

@@ -16,8 +16,8 @@
  *                         HeaderType, Init and Reserved bits 0-3, the first entry bits 4-63
  * Where Wine's function would wait, wake or report, the body jumps to the import's old pointer
  * (imp_old) or to ntdll's RtlpUnWaitCriticalSection, with nothing changed that Wine's function
- * wouldn't have changed by then. Every body is a leaf that never moves rsp: the SList bodies keep
- * rbx in the caller's home space, so a restart after a fault needs no stack work. Their unwind
+ * wouldn't have changed by then. No body moves rsp or calls anything: the SList bodies keep rbx in
+ * the caller's home space, so a restart after a fault needs no stack work. Those two have unwind
  * records (.seh_savereg) say where rbx is, so a stack walk or an unwind that passes through one of
  * them gives the caller its rbx back. */
   .intel_syntax noprefix

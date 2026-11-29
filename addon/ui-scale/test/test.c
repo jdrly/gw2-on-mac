@@ -440,6 +440,13 @@ static void test_imports(void)
   imp_install((uintptr_t)xi);
   CHECK(xslot(0x308) == 0x2222 && xslot(0x380) == xi_want[1] && !imp_old[1] && xslot(0x300) == imp_bodies[0],
         "a later slot of a name changed though the first of it points outside kernel32 and ntdll");
+  build_exe();
+  xput(0x308, 0);
+  xput(0x380, xi_want[1]);
+  memset(imp_old, 0, sizeof imp_old);
+  printf("--- imports=1, the first TlsGetValue slot null, the second inside kernel32\n");
+  imp_install((uintptr_t)xi);
+  CHECK(xslot(0x308) == 0 && xslot(0x380) == xi_want[1] && !imp_old[1], "a later slot changed though the first of its name is null");
 
   unwait_ok = 0;
   CHECK(!imp_run("imports=1, ntdll without RtlpUnWaitCriticalSection", NULL, "1", NULL) && imp_slots(imp_bodies, 0xef),
