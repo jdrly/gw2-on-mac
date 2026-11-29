@@ -87,8 +87,10 @@ jobs:
   # (docs/adr/0013-checks-skip-renders-and-addon-by-change.md).
   # renders: skipped when every file of the pull request is one the pictures and the Swift model
   #   can't depend on (the list below). scripts/ui-render.swift starts no gw2om.sh.
-  # addon: run only when the pull request touches addon/, scripts/build-addon.sh or this file. In a
-  #   dev build the components job has run build-addon.sh on the same commit.
+  # addon: run only when the pull request touches addon/, scripts/build-addon.sh or this file, or
+  #   changes what its stress test runs on: prebuilt.lock (my FEX) or a line of src/gw2om.sh that
+  #   pins the engine (ENGINE_URL, ENGINE_SHA256). In a dev build the components job has run
+  #   build-addon.sh on the same commit.
   # Anything else (a push, a list that can't be read) runs both.
   # A caller's renders false skips renders whatever changed (a pull request's dry run, ADR 0022).
   # The token has only contents: read. devbuild.yml calls this file with no more, and a called
@@ -115,11 +117,12 @@ jobs:
             addon=0 read="a dev build"
           elif [[ $GITHUB_EVENT_NAME == pull_request && -n $PR ]]; then
             # (a rename counts with both names)
-            if files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | .filename, (.previous_filename // empty)') && [[ -n $files ]]; then
+            if files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | .filename, (.previous_filename // empty)') && [[ -n $files ]] &&
+              engine=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | select(.filename == "src/gw2om.sh") | (.patch // "PATCH MISSING")'); then
               renders=0 addon=0 read="$(wc -l <<<"$files") file names"
               while IFS= read -r f; do
                 case "$f" in
-                  addon/*|scripts/build-addon.sh|.github/workflows/checks.yml) addon=1 ;;
+                  addon/*|scripts/build-addon.sh|.github/workflows/checks.yml|prebuilt.lock) addon=1 ;;
                 esac
                 case "$f" in
                   src/gw2om.sh|src/collect-logs.sh|scripts/test-sandbox.sh|scripts/session-report.sh) ;;
@@ -127,6 +130,8 @@ jobs:
                   *) renders=1 ;;
                 esac
               done <<<"$files"
+              # (GitHub leaves out the patch of a very large diff: then the addon runs)
+              if grep -qE '^[-+]ENGINE_(URL|SHA256)=|^PATCH MISSING$' <<<"$engine"; then addon=1; fi
             else
               echo "::warning::Couldn't read pull request #$PR's files, so renders and addon run"
             fi
@@ -650,13 +655,13 @@ jobs:
           cp "$w/fex/aarch64-unix/libarm64ecfex.so" "$e/lib/wine/aarch64-unix/libarm64ecfex.so"
           export WINEPREFIX="$w/prefix" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
           "$e/bin/wine" wineboot -i >/dev/null 2>&1 || echo "wineboot exited $?"
-          "$e/bin/wine" reg add 'HKCU\Software\Wine\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null 2>&1 || echo "reg add exited $?"
+          "$e/bin/wine" reg add 'HKCU\Software\Wine\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null
           "$e/bin/wineserver" -w
           cp "$RUNNER_TEMP/addon/imports-stress.exe" "$w/"
           cd "$w"
           rc=0
           "$e/bin/wine" imports-stress.exe 10000000 480 >stress.txt 2>&1 || rc=$?
-          grep -v '^compatdb' stress.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          { grep -v '^compatdb' stress.txt || true; } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "--- gw2-ui-scale.log"
           cat gw2-ui-scale.log || true
           "$e/bin/wineserver" -k || true

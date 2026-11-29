@@ -4,6 +4,7 @@
  * It installs the bodies into its own import table with the addon's code (imports=count, the
  * mode with the most code in the way), and fails unless all eight of its slots then hold the
  * counting entries. Then:
+ *   - an unwind from inside the SList pop has to give the caller its rbx back;
  *   - the fault guard on its own: a pop from a list whose first entry is on a page with no memory
  *     behind it faults on the entry's Next until another thread flushes the list through
  *     kernel32, and then returns NULL. The guard has to have sent it back at least once;
@@ -11,7 +12,7 @@
  *     through kernel32's exports (GetProcAddress), on four critical sections (one with a spin
  *     count) and two SLists, with contention and recursion, for <rounds> rounds in all (10 million
  *     by default). A ninth thread pops entries from the second list, frees and unmaps their pages
- *     and pushes new ones, while the others pop and push it.
+ *     and pushes new ones, while the others pop and push it, and has to unmap at least one.
  * Every counter has to balance: each section's count against what the threads counted inside it,
  * no two threads inside one section, a waiter seen inside the sections through both ways, each
  * section free at the end; each list's depth, entries and pops against its pushes; the thread id
@@ -167,13 +168,35 @@ static DWORD WINAPI reaper(LPVOID arg)
   return 0;
 }
 
-/* flushes the guard list through kernel32 after 50 ms */
+/* flushes the guard list through kernel32 once the pop has restarted at least once, or after 10 s */
 static DWORD WINAPI flusher(LPVOID arg)
 {
   (void)arg;
-  Sleep(50);
+  for (int i = 0; i < 10000 && !imp_restarts; i++) Sleep(1);
   InterlockedFlushSList(&guard_list);
   return 0;
+}
+
+/* An unwind from inside the pop's body, at its load, with the caller's rbx in the home space and
+ * another rbx in the register: the unwind record has to give the caller its own back */
+static void check_unwind(void)
+{
+  uint64_t stack[4] = { 0x140001234, 0x5eed0bb, 0, 0 };  /* the return address, then the home slot */
+  CONTEXT c;
+  memset(&c, 0, sizeof c);
+  c.Rip = (uintptr_t)imp_slist_pop_load;
+  c.Rsp = (uintptr_t)stack;
+  c.Rbx = 0xbad;
+  DWORD64 base = 0;
+  PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &base, NULL);
+  if (!f) { fail("the SList pop has no unwind record"); return; }
+  void *data = NULL;
+  DWORD64 frame = 0;
+  RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, f, &c, &data, &frame, NULL);
+  printf("unwind from the pop's load: rip %p, rbx %#llx\n", (void *)c.Rip, (unsigned long long)c.Rbx);
+  if (c.Rip != 0x140001234 || c.Rbx != 0x5eed0bb || c.Rsp != (uintptr_t)&stack[1])
+    fail("the unwind from the pop gave rip %p rsp %p rbx %#llx", (void *)c.Rip, (void *)c.Rsp, (unsigned long long)c.Rbx);
+  if (!RtlLookupFunctionEntry(imp_bodies[IMP_POP + 1], &base, NULL)) fail("the SList push has no unwind record");
 }
 
 /* After imp_guard: an access violation in the pop's body that it didn't take ends the program,
@@ -224,6 +247,8 @@ int main(int argc, char **argv)
   bodies = (way_t){ GetCurrentThreadId, TlsGetValue, TryEnterCriticalSection, EnterCriticalSection, LeaveCriticalSection,
                     InterlockedPopEntrySList, InterlockedPushEntrySList, QueryDepthSList };
   AddVectoredExceptionHandler(0, unhandled);
+
+  check_unwind();
 
   /* the guard on its own */
   freed_t *g = VirtualAlloc(NULL, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -287,6 +312,7 @@ int main(int argc, char **argv)
   printf("sections: a waiter seen at %lld entries through the bodies, %lld through kernel32\n", (long long)waits[0], (long long)waits[1]);
   if (!waits[0] || !waits[1]) fail("no contention through one of the two ways: the wake isn't tested");
   for (int i = 0; i < NPOOL; i++) uses += pool[i].uses;
+  if (!reaped) fail("the ninth thread unmapped no entry while the others popped");
   if (pops != pushes || uses != pops) fail("pool: %lld pops, %lld pushes, %lld uses", (long long)pops, (long long)pushes, (long long)uses);
   int n = 0;
   for (PSLIST_ENTRY e = k32.pop(&pool_list); e; e = k32.pop(&pool_list)) n++;

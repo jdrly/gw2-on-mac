@@ -403,8 +403,9 @@ static void test_imports(void)
   unwait_ok = veh_ok = protect_ok = 1;
   const char *off[][4] = { { "imports not set", NULL, NULL, NULL }, { "imports=0", NULL, "0", NULL },
                            { "enabled=0, imports=1", "0", "1", NULL }, { "imports=yes", NULL, "yes", NULL },
-                           { "GW2_UI_SCALE_IMPORTS=0 over imports=1", NULL, "1", "0" } };
-  for (int i = 0; i < 5; i++)
+                           { "GW2_UI_SCALE_IMPORTS=0 over imports=1", NULL, "1", "0" },
+                           { "a GW2_UI_SCALE_IMPORTS too long to read, over imports=1", NULL, "1", "1111111111111111111" } };
+  for (int i = 0; i < 6; i++)
     CHECK(imp_run(off[i][0], off[i][1], off[i][2], off[i][3]) && !protects && !vehs, "%s: the import table changed", off[i][0]);
 
   CHECK(!imp_run("imports=1", NULL, "1", NULL), "nothing redirected");
@@ -427,6 +428,18 @@ static void test_imports(void)
   imp_install((uintptr_t)xi);
   xi_want[3] = 0x1111;
   CHECK(imp_slots(imp_bodies, 0xf7) && !imp_old[3], "a slot outside kernel32 and ntdll changed, or the rest didn't");
+
+  /* the first TlsGetValue slot (KERNEL32.dll's) points outside kernel32 and ntdll, the API set's
+   * into kernel32: the first is the reference, so neither changes */
+  build_exe();
+  xput(0x308, 0x2222);
+  xput(0x380, xi_want[1]);
+  memset(imp_old, 0, sizeof imp_old);
+  printf("--- imports=1, the first TlsGetValue slot outside kernel32, the second inside\n");
+  read_config();
+  imp_install((uintptr_t)xi);
+  CHECK(xslot(0x308) == 0x2222 && xslot(0x380) == xi_want[1] && !imp_old[1] && xslot(0x300) == imp_bodies[0],
+        "a later slot of a name changed though the first of it points outside kernel32 and ntdll");
 
   unwait_ok = 0;
   CHECK(!imp_run("imports=1, ntdll without RtlpUnWaitCriticalSection", NULL, "1", NULL) && imp_slots(imp_bodies, 0xef),

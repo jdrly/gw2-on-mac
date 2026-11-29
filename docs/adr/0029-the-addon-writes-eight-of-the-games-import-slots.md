@@ -19,7 +19,8 @@ program, and the account is mine, so this is my call.
 
 - `imports=0|1|count` in `gw2-ui-scale.ini`, and `GW2_UI_SCALE_IMPORTS` in the game's
   environment, which wins over the ini. Off by default, as my forks merge new behaviour.
-  `imports=0` leaves the import table as it is, and the log says so. `count` also counts each
+  `imports=0` leaves the eight slots as they are, and the log says so. `csspin=`, a setting of
+  its own and off by default too, still writes `InitializeCriticalSection`'s slot when set. `count` also counts each
   function's calls, for all threads and for the thread that loaded the addon (the game thread),
   and logs them every 5 s.
 - A development build turns it on with `GW2_UI_SCALE_IMPORTS=1` in `dev-switches.conf` (version
@@ -29,8 +30,8 @@ program, and the account is mine, so this is my call.
 - `imports=` is read but isn't a line of the shipped ini yet. `build.sh` refuses an ini key that
   the components archive's `version.dll` doesn't name, and that archive predates this. The line
   comes with the next archive.
-- The slots are found by the import's name, never by address. A slot changes only while it points
-  into kernel32 or ntdll, and only to where the first slot of that name pointed. Each slot gets a
+- The slots are found by the import's name, never by address. A slot changes only while it holds
+  what the first slot of that name holds, and that points into kernel32 or ntdll. Each slot gets a
   log line. The pointer it held is the body's way back.
 - Each body does to the same memory what Wine's function does, since Wine's own code works on the
   same sections and lists at the same time. What would wait, wake or report goes to Wine:
@@ -41,6 +42,10 @@ program, and the account is mine, so this is my call.
   If the handler can't be added, the three SList slots stay as they are.
 - Only the game's import table changes. Wine's code, Steam and every other DLL call kernel32 as
   before.
+- The two SList bodies keep the caller's `rbx` in its home space and have unwind records that say
+  so, so a stack walk through them gives the caller its `rbx` back.
+- Checks' `addon` job runs the stress test, also when a pull request changes the engine or FEX
+  pin it runs on (ADR 0013, amended).
 - The frame rate of a session with it on depends on a DLL in the game folder. In my normal play,
   on and off: if it gives back less than 1% of the game thread, the switch stays off, and the same
   thing done inside FEX is dropped with it.

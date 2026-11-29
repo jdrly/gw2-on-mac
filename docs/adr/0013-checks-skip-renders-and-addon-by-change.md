@@ -36,6 +36,11 @@ a contents-only token reads its pull requests' files. Giving `devbuild.yml`'s `c
   dev build dry run shows `addon` skipped.
 - `main`'s `checks.yml` is another file and keeps running both. I port this to it after a week
   on `arm64` without a wrong skip.
+- Amended 2026-11-30 (#404): `addon` also runs the import bodies' stress test under the engine
+  `src/gw2om.sh` pins with my FEX from `prebuilt.lock`, so it runs too when a pull request changes
+  `prebuilt.lock`, or a line of `src/gw2om.sh` that starts with `ENGINE_URL=` or `ENGINE_SHA256=`
+  (read from the file's patch; a patch GitHub leaves out runs it). A dev build still skips it, and
+  its `components` job doesn't run the stress test.
 
 Source: `advisor-plans/2026-11-17-ci/005-app-renders-addon-only-when-reached.md` in my
 workspace, for #236.

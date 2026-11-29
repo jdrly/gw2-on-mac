@@ -267,14 +267,15 @@ static void read_config(void)
   /* imports: the ini's, unless GW2_UI_SCALE_IMPORTS is set (a development build's dev-switches.conf) */
   char env[16];
   DWORD en = GetEnvironmentVariableA("GW2_UI_SCALE_IMPORTS", env, sizeof env);
-  if (en && en < sizeof env) snprintf(v, sizeof v, "%s", env);
+  if (en >= sizeof env) snprintf(v, sizeof v, "(%lu characters)", (unsigned long)en);  /* too long: not 0, 1 or count */
+  else if (en) snprintf(v, sizeof v, "%s", env);
   else GetPrivateProfileStringA("ui-scale", "imports", "0", v, sizeof v, path);
   cfg.imports = !strcmp(v, "1") ? IMPORTS_ON : !lstrcmpiA(v, "count") ? IMPORTS_COUNT : IMPORTS_OFF;
   if (cfg.imports == IMPORTS_OFF && strcmp(v, "0")) ui_log("config: imports=%s is not 0, 1 or count; using 0 (off)", v);
   ui_log("config %s: enabled=%d scale=%.3f sans=%s keep=%s cinema=%d csspin=%g imports=%s%s", path, cfg.enabled,
          cfg.scale, cfg.sans_keep ? "keep" : "cronos", keep, cfg.cinema, cfg.csspin,
          cfg.imports == IMPORTS_COUNT ? "count" : cfg.imports ? "1" : "0",
-         en && en < sizeof env ? " (from GW2_UI_SCALE_IMPORTS)" : "");
+         en ? " (from GW2_UI_SCALE_IMPORTS)" : "");
 }
 
 /* The Latin font table this remap knows (family 0, from the AFNT file 154945 and its glyph
@@ -782,8 +783,8 @@ static const char *sys_name(uintptr_t p)
 
 /* Points every import of `name` by the module at `base` to `to`, found by the name in its import
  * table, never by address. Returns how many it changed. With `old`, a slot changes only while it
- * points into kernel32 or ntdll, and at the pointer the first one held, which *old keeps (set
- * before the slot changes: the body's way back); each slot gets a log line. */
+ * holds the pointer the first slot of that name held and that pointer is inside kernel32 or ntdll;
+ * *old keeps it (set before the slot changes: the body's way back); each slot gets a log line. */
 static int redirect(uintptr_t base, const char *name, uintptr_t to, uintptr_t *old)
 {
   const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
@@ -791,6 +792,7 @@ static int redirect(uintptr_t base, const char *name, uintptr_t to, uintptr_t *o
   const IMAGE_DATA_DIRECTORY *imp = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
   if (!imp->VirtualAddress || !imp->Size) return 0;
   int n = 0;
+  uintptr_t first = 0;
   for (const IMAGE_IMPORT_DESCRIPTOR *d = (const IMAGE_IMPORT_DESCRIPTOR *)(base + imp->VirtualAddress); d->Name; d++) {
     if (!d->OriginalFirstThunk) continue;  /* no names to match */
     const IMAGE_THUNK_DATA64 *names = (const IMAGE_THUNK_DATA64 *)(base + d->OriginalFirstThunk);
@@ -802,15 +804,16 @@ static int redirect(uintptr_t base, const char *name, uintptr_t to, uintptr_t *o
       uintptr_t held = slots[i].u1.Function;
       const char *in = NULL;
       if (old) {
+        if (!first) first = held;
+        if (held != first) {
+          ui_log("imports: %s at +%llx points to %p, not where its first import does (%p); leaving it", name,
+                 (unsigned long long)((uintptr_t)&slots[i] - base), (void *)held, (void *)first);
+          continue;
+        }
         in = sys_name(held);
         if (!in) {
           ui_log("imports: %s at +%llx points to %p, outside kernel32 and ntdll; leaving it", name,
                  (unsigned long long)((uintptr_t)&slots[i] - base), (void *)held);
-          continue;
-        }
-        if (*old && *old != held) {
-          ui_log("imports: %s at +%llx points to %p, not where its first import does (%p); leaving it", name,
-                 (unsigned long long)((uintptr_t)&slots[i] - base), (void *)held, (void *)*old);
           continue;
         }
         *old = held;
@@ -918,7 +921,7 @@ static void image_range(const char *dll, int i)
 static void imp_install(uintptr_t base)
 {
   if (!cfg.imports || !cfg.enabled) {
-    ui_log("imports: left as they are (%s)", cfg.enabled ? "imports=0" : "enabled=0");
+    ui_log("imports: the eight left as they are (%s)", cfg.enabled ? "imports=0" : "enabled=0");
     return;
   }
   image_range("kernel32.dll", 0);

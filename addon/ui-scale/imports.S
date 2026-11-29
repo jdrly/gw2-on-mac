@@ -17,7 +17,9 @@
  * Where Wine's function would wait, wake or report, the body jumps to the import's old pointer
  * (imp_old) or to ntdll's RtlpUnWaitCriticalSection, with nothing changed that Wine's function
  * wouldn't have changed by then. Every body is a leaf that never moves rsp: the SList bodies keep
- * rbx in the caller's home space, so a restart after a fault needs no stack work. */
+ * rbx in the caller's home space, so a restart after a fault needs no stack work. Their unwind
+ * records (.seh_savereg) say where rbx is, so a stack walk or an unwind that passes through one of
+ * them gives the caller its rbx back. */
   .intel_syntax noprefix
   .text
 
@@ -108,8 +110,11 @@ imp_LeaveCriticalSection:
  * and freed it meanwhile. Wine's function catches that and goes round again; here ui_scale.c's
  * vectored handler sends a fault at imp_slist_pop_load, and only there, to imp_slist_pop_retry,
  * which reads the header again. rsp and r8 are as they were at the fault. */
+  .seh_proc imp_InterlockedPopEntrySList
 imp_InterlockedPopEntrySList:
   mov qword ptr [rsp + 8], rbx
+  .seh_savereg %rbx, 8
+  .seh_endprologue
   mov r8, rcx
 imp_slist_pop_retry:
   mov rax, qword ptr [r8]
@@ -132,11 +137,15 @@ imp_slist_pop_load:
 2:mov rax, r9
   mov rbx, qword ptr [rsp + 8]
   ret
+  .seh_endproc
 
 /* InterlockedPushEntrySList(list, entry): entry's Next the old first, entry the new first, Depth
  * + 1, Sequence + 1, in one cmpxchg16b. Returns the old first entry. */
+  .seh_proc imp_InterlockedPushEntrySList
 imp_InterlockedPushEntrySList:
   mov qword ptr [rsp + 8], rbx
+  .seh_savereg %rbx, 8
+  .seh_endprologue
   mov r8, rcx
   mov r9, rdx
   and r9, -16
@@ -157,6 +166,7 @@ imp_InterlockedPushEntrySList:
   mov rax, r10
   mov rbx, qword ptr [rsp + 8]
   ret
+  .seh_endproc
 
 /* QueryDepthSList(list): Depth */
 imp_QueryDepthSList:
