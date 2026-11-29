@@ -8,6 +8,9 @@
 #                             gw2-ui-scale.ini     its settings, as shipped
 #                             ui-scale-probe.exe   reads GW2's interface scale state while the
 #                                                  game runs (read-only; a development tool)
+#                             imports-stress.exe   the stress test of imports.S's bodies
+#                                                  (addon/ui-scale/test/stress.c), for Wine:
+#                                                  Checks' addon job runs it on the arm64 engine
 #
 # Env: OUT (default work/ui-scale/build), GW2_EXE (the game's Gw2-64.exe, only read: the test
 #      also checks the cinema detour's patterns against its code; without it that part is skipped)
@@ -22,10 +25,11 @@ die() { print -r -- "build-addon: $*" >&2; exit 1 }
 whence -p $CC >/dev/null || die "$CC not found (brew install mingw-w64)"
 mkdir -p "$OUT"
 
-rm -f "$OUT/ui-scale-probe.exe" "$OUT/version.dll"
+rm -f "$OUT/ui-scale-probe.exe" "$OUT/version.dll" "$OUT/imports-stress.exe"
 $CC -O2 -Wall -Wextra -static -o "$OUT/ui-scale-probe.exe" "$SRC/probe.c"
 $CC -O2 -Wall -Wextra -shared -static-libgcc -o "$OUT/version.dll" \
-  "$SRC/proxy.c" "$SRC/ui_scale.c" "$SRC/version.def"
+  "$SRC/proxy.c" "$SRC/ui_scale.c" "$SRC/imports.S" "$SRC/version.def"
+$CC -O2 -Wall -Wextra -Wno-unused-function -static -o "$OUT/imports-stress.exe" "$SRC/test/stress.c" "$SRC/imports.S"
 x86_64-w64-mingw32-strip "$OUT/version.dll"
 grep -aq 'gw2-on-mac ui-scale' "$OUT/version.dll" || die "$OUT/version.dll has no addon marker"
 # the checks and writes against a fake FontContext, natively
@@ -33,4 +37,4 @@ cc -O1 -Wall -Wno-unused-function -I "$SRC/test/win" -o "$OUT/test" "$SRC/test/t
 GW2_EXE="${GW2_EXE:-}" "$OUT/test" >"$OUT/test.log" || { cat "$OUT/test.log"; die "addon test failed" }
 print -r -- "addon test: $(tail -1 "$OUT/test.log")"
 cp "$SRC/gw2-ui-scale.ini" "$OUT/"
-print -r -- "built $OUT/version.dll and $OUT/ui-scale-probe.exe"
+print -r -- "built $OUT/version.dll, $OUT/ui-scale-probe.exe and $OUT/imports-stress.exe"

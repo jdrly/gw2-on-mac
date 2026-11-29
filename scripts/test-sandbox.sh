@@ -4550,6 +4550,8 @@ GONE18="DXMT_PSO_TABLE=1"
 V19ON="FEX_GUESTADDRESSLITERALS=1 FEX_EXITFPCRCHECK=afp FEX_FOLDBRANCHPASTMARKERS=1 FEX_SKIPRETURNSITESUSPENDCHECK=1"
 # Version 20's row of DEV_SWITCHES: my FEX's FEX_ABIFLAGS (#390)
 V20ON="FEX_ABIFLAGS=both"
+# Version 21's row of DEV_SWITCHES: the interface addon's GW2_UI_SCALE_IMPORTS (#404)
+V21ON="GW2_UI_SCALE_IMPORTS=1"
 # (since version 15 no row is my Mac driver's or my win32u.so's)
 table_pieces() { local p; [ "$DEVVER" -ge 1 ] || return 1; for p in wine fex fexany dxmt; do printf '%s\n' "$DEVTABLE" | grep -q "^$p " || return 1; done; ! printf '%s\n' "$DEVTABLE" | grep -q -e "^macdrv " -e "^win32u "; }
 check "the table has switches of each piece but my Mac driver and my win32u.so, which have none" table_pieces
@@ -4579,6 +4581,8 @@ dev_expect() {
       wine) mine || continue ;;
       fex) continue ;;
       dxmt) printf '%s\n' "$DXNAMES" | grep -qx "$n" || continue ;;
+      # (the development build's bottle has no game, so no addon in a game folder)
+      addon) continue ;;
     esac
     echo "$e"
   done
@@ -4828,6 +4832,34 @@ else
   skipfex "version 19's four FEX lines in and out of the rule"
   skipfex "version 20's FEX_ABIFLAGS in and out of the rule"
 fi
+# Version 21's GW2_UI_SCALE_IMPORTS (#404), which the interface addon reads in the game's process:
+# out while no addon is in a game folder, in once the game folder's version.dll is the addon and
+# names it, out again with an addon that doesn't (one from before #404), and out with the larger
+# interface off. For that, a game in the development build's bottle, taken away after.
+addon_line() { # in|<why>: GW2_UI_SCALE_IMPORTS=1 in the game's rule and status and unset for CefHost.exe, or in neither rule nor status, status saying <why>
+  local e=$V21ON
+  if [ "$1" = in ]; then rule_has "$e" && in_status "$e" && ! out_status "${e%%=*}" && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -qE ";env=${e%%=*}=(;|\$)"
+  else ! grep -q "env=${e%%=*}=" "$SANDBOX/dev-rules.txt" && ! in_status "${e%%=*}" && out_status "$e ($1)"; fi
+}
+dev_files
+check "version 21's GW2_UI_SCALE_IMPORTS without a game: its line out, saying so" addon_line "the interface addon isn't in the game folder"
+DSTEAM="$DAD/bottle/drive_c/Program Files (x86)/Steam"
+DGD="$DSTEAM/steamapps/common/Guild Wars 2"
+mkdir -p "$DGD"
+printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"4"\n}\n' >"$DSTEAM/steamapps/appmanifest_1284210.acf"
+echo "stand-in game" >"$DGD/Gw2-64.exe"
+dg set uiscale on >/dev/null 2>&1
+printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0' >"$DGD/version.dll"
+dev_files
+check "  the game's addon names it: in the game's rule and status, unset for CefHost.exe" addon_line in
+printf 'x\0gw2-on-mac ui-scale\0' >"$DGD/version.dll"
+dev_files
+check "  an addon from before #404: out, saying so" addon_line "the interface addon doesn't have it"
+dg set uiscale off >/dev/null 2>&1
+dev_files
+check "  the larger interface off, which takes the addon out: out, saying so" addon_line "the interface addon isn't in the game folder"
+rm -rf "$DGD" "$DSTEAM/steamapps/appmanifest_1284210.acf"
+rm -f "$DLOGS"/gw2-ui-scale-*.log
 sed -i '' 's/^FEX_DYNAMICL1CACHE=/#FEX_DYNAMICL1CACHE=/' "$DEVF"
 echo "MY_OWN_SWITCH=1" >>"$DEVF"
 check "a line commented out is gone from the rule and status; a line I added is in, after the others" \
@@ -4988,7 +5020,7 @@ drop_rows "$DEVF" FEX_HOSTFEATURES DXMT_RENAME_TRIM | sed 's/^version=.*/version
 cp "$SANDBOX/devf.v5old" "$DEVF"
 GW2_ON_MAC_DRY_RUN=1 dg play >"$SANDBOX/v5play.txt" 2>&1
 check "a file at version 5: Play would add the two lines of version 6 (dry run)" \
-  eval '[ "$DEVVER" = 20 ] && [ "$(grep -c -e "^FEX_HOSTFEATURES=" -e "^DXMT_RENAME_TRIM=" "$DEVF")" = 0 ] && grep -qxF "dev-switches.conf: version $DEVVER, switched on: $V5ON; out of the list: $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18" "$SANDBOX/v5play.txt"'
+  eval '[ "$DEVVER" = 21 ] && [ "$(grep -c -e "^FEX_HOSTFEATURES=" -e "^DXMT_RENAME_TRIM=" "$DEVF")" = 0 ] && grep -qxF "dev-switches.conf: version $DEVVER, switched on: $V5ON; out of the list: $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18" "$SANDBOX/v5play.txt"'
 dg repair >/dev/null 2>&1
 n=$(wc -l <"$DEVF" | tr -d ' ')
 awk -v n="$n" 'NR > 1 && NR <= n - 6' "$DEVF" >"$SANDBOX/devf.v5new"
@@ -5095,6 +5127,31 @@ for hand in FEX_ABIFLAGS=ret '#FEX_ABIFLAGS=both'; do
     eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing" "$SANDBOX/v19play.txt" && [ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && same "$SANDBOX/devf.v19hand" "$SANDBOX/devf.v19new" && [ "$(grep -c FEX_ABIFLAGS "$DEVF")" = 1 ]'
 done
 cp "$SANDBOX/devf.full" "$DEVF"
+# A file at version 20, before version 21's row (#404): GW2_UI_SCALE_IMPORTS added at the end, on,
+# under its comment, nothing else changes, and nothing left the list. With a line of mine for it,
+# changed to count or commented out: it stays as it is and nothing comes
+drop_rows "$SANDBOX/devf.full" GW2_UI_SCALE_IMPORTS | sed 's/^version=.*/version=20/' >"$SANDBOX/devf.v20old"
+cp "$SANDBOX/devf.v20old" "$DEVF"
+GW2_ON_MAC_DRY_RUN=1 dg play >"$SANDBOX/v20play.txt" 2>&1
+check "a file at version 20: Play would add version 21's GW2_UI_SCALE_IMPORTS, and say nothing left the list (dry run)" \
+  eval '[ "$(grep -c "^GW2_UI_SCALE_IMPORTS=" "$DEVF")" = 0 ] && grep -qxF "dev-switches.conf: version $DEVVER, switched on: $V21ON" "$SANDBOX/v20play.txt"'
+dg repair >/dev/null 2>&1
+n=$(wc -l <"$DEVF" | tr -d ' ')
+awk -v n="$n" 'NR > 1 && NR <= n - 3' "$DEVF" >"$SANDBOX/devf.v20new"
+sed 1d "$SANDBOX/devf.v20old" >"$SANDBOX/devf.v20rest"
+tail -3 "$DEVF" >"$SANDBOX/devf.added"
+check "  updated: the table's version, the line at the end under a comment naming the interface addon, its issue and unplayed, the rest as it was" \
+  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && same "$SANDBOX/devf.v20rest" "$SANDBOX/devf.v20new" && added_ok "$SANDBOX/devf.added" "the interface addon|#404|GW2_UI_SCALE_IMPORTS=1"'
+for hand in GW2_UI_SCALE_IMPORTS=count '#GW2_UI_SCALE_IMPORTS=1'; do
+  { cat "$SANDBOX/devf.v20old"; echo "$hand"; } >"$DEVF"
+  sed 1d "$DEVF" >"$SANDBOX/devf.v20hand"
+  GW2_ON_MAC_DRY_RUN=1 dg play >"$SANDBOX/v20play.txt" 2>&1
+  dg repair >/dev/null 2>&1
+  sed 1d "$DEVF" >"$SANDBOX/devf.v20new"
+  check "  a version-20 file with $hand: nothing added, the line as it was" \
+    eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing" "$SANDBOX/v20play.txt" && [ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && same "$SANDBOX/devf.v20hand" "$SANDBOX/devf.v20new" && [ "$(grep -c GW2_UI_SCALE_IMPORTS "$DEVF")" = 1 ]'
+done
+cp "$SANDBOX/devf.full" "$DEVF"
 # A file at version 12 or 13, which has WINE_HEAT_SPIN's line as that build wrote it, under its
 # comment (here at the end, #368, #370): as written, the line and its comment go and version 14's
 # value comes at the end under its own comment. Version 12's line goes from a file at version 12
@@ -5147,7 +5204,7 @@ for old in 2 1; do
   sed 1d "$DEVF" >"$SANDBOX/devf.v$old"
   out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
   check "a file at version $old: Play would switch nothing on and say what left the list (dry run)" \
-    eval '[ "$DEVVER" = 20 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: DXMT_MTL4_PRESENT=mtl3 $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18"'
+    eval '[ "$DEVVER" = 21 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: DXMT_MTL4_PRESENT=mtl3 $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18"'
   dg repair >/dev/null 2>&1
   sed 1d "$DEVF" >"$SANDBOX/devf.v${old}new"
   check "  updated: the table's version, the rest as it was" \

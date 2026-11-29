@@ -1380,6 +1380,9 @@ fex_entries() {
 #           variable's name in the DLLs of the fork's tree in the engine (dxmt_names), where each
 #           switch it reads is a string. That tree can be an earlier build of mine while Steam
 #           still runs with it, so it's the one read, not this app's.
+#   addon   the interface addon (addon/ui-scale), which reads the variable in the game's process:
+#           while its version.dll is in the game folder (uiscale_state on) and names the variable
+#           as a string, as for my DXMT fork
 # A line that isn't in the table (one I added) goes in as it is. What stays out is said once in the
 # log at each start (launch), and status and the session report list what went in.
 #
@@ -1430,6 +1433,7 @@ DEV_SWITCHES="
 19 fex #395 unplayed FEX_FOLDBRANCHPASTMARKERS=1 a compare with zero and the jz or jnz after it fold into one cbz or cbnz across the guest-opcode marker and TEST's flag invalidation, when the flags are dead after the jump
 19 fex #389 unplayed FEX_SKIPRETURNSITESUSPENDCHECK=1 a block that a call earlier in the same unit returns to doesn't poll the suspend doorbell, since the callee's entry polled it. Every other entry point keeps its poll, and the checks on backward jumps stay as they are. An accepted risk (jdrly/FEX's ADR 0016): if the game hangs in SuspendThread, take this line out first.
 20 fex #390 unplayed FEX_ABIFLAGS=both a call or a return in Gw2-64.exe's own .text leaves the six arithmetic flags dead, as the Windows x64 ABI allows, so FEX drops the flag work only that exit would have read: 27,350 of 1,088,837 host instructions in the game's busy code, three in every epilogue of the form add rsp, N; pop; ret. DLLs, Wine's x86 code and code the game generates keep every flag. ret or call does only one of the two. An accepted risk (jdrly/FEX's ADR 0017): a routine that hands a flag across a call or a return would branch wrong. The scan of the game build of 2026-11-24 found none, and has to run again on each new one: if the game misbehaves after an update, take this line out first.
+21 addon #404 unplayed GW2_UI_SCALE_IMPORTS=1 the game's calls of eight small kernel32 functions (its thread id, a TLS slot, the critical sections, the SLists), 33,000 a frame at the busy spot, run in the addon's x86 code instead of leaving FEX for each one (docs/adr/0029). =count also counts each function's calls and logs them every 5 s in gw2-ui-scale.log. Only with the larger interface on, which puts the addon in the game folder.
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and
@@ -1496,6 +1500,7 @@ dev_piece_label() {
     fex) echo "my FEX" ;;
     fexany) echo "FEX's own option" ;;
     dxmt) echo "my DXMT fork" ;;
+    addon) echo "the interface addon" ;;
   esac
 }
 # dev_sets <entry of a row>: in a development build, a line of dev-switches.conf sets the entry's
@@ -1704,6 +1709,11 @@ dev_lines() {
       dxmt)
         if [ "$dxmt" != fork ]; then why="$(dev_piece_label dxmt) isn't in the engine"
         elif ! printf '%s\n' "$dnames" | grep -qx "${l%%=*}"; then why="$(dev_piece_label dxmt) doesn't have it"
+        fi ;;
+      addon)
+        # (game_state in a subshell: it sets the GAME variables)
+        if [ "$(uiscale_state)" != on ]; then why="$(dev_piece_label addon) isn't in the game folder"
+        elif ! (game_state; LC_ALL=C grep -aqF "${l%%=*}" "$GAME_DIR/version.dll"); then why="$(dev_piece_label addon) doesn't have it"
         fi ;;
       none)
         if [ "${l%%=*}" = FEX_ENTRYHEADERLOOKUP ] && [ -n "$sampler" ]; then

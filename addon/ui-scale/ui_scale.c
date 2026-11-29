@@ -9,8 +9,10 @@
  * Font 0's donor sets the new layout scale. The small UI sans has no file above Larger's; it
  * borrows the Cronos face (sans=cronos) or keeps its own (sans=keep). One code detour (cinema=1,
  * 2026-11-04) makes the story cinematics' own text use its font's pixel size. One import patch
- * (csspin=, off by default, 2026-11-11) gives the game's critical sections a spin count. Nothing
- * else is written: no other code, no file of the game, no pref.
+ * (csspin=, off by default, 2026-11-11) gives the game's critical sections a spin count. Eight
+ * more (imports=, off by default, 2026-11-29, docs/adr/0029) point the game's calls of eight small
+ * kernel32 functions at x86 bodies in imports.S. Nothing else is written: no other code, no file
+ * of the game, no pref.
  *
  * Every check passes before anything is written, or nothing is written. The table is watched
  * for reloads (a language change) and patched again. gw2-ui-scale.ini next to the DLL sets the
@@ -223,7 +225,8 @@ static uint64_t table_sig(const table_t *t)
 
 /* ---- the change ---- */
 
-static struct { int enabled, sans_keep, cinema; uint32_t keep; double scale, csspin; } cfg;  /* keep: bit per font index */
+enum { IMPORTS_OFF, IMPORTS_ON, IMPORTS_COUNT };
+static struct { int enabled, sans_keep, cinema, imports; uint32_t keep; double scale, csspin; } cfg;  /* keep: bit per font index */
 
 static void read_config(void)
 {
@@ -261,8 +264,17 @@ static void read_config(void)
     ui_log("config: csspin=%s is not a number of microseconds; using 0 (off)", v);
     cfg.csspin = 0;
   }
-  ui_log("config %s: enabled=%d scale=%.3f sans=%s keep=%s cinema=%d csspin=%g", path, cfg.enabled, cfg.scale,
-         cfg.sans_keep ? "keep" : "cronos", keep, cfg.cinema, cfg.csspin);
+  /* imports: the ini's, unless GW2_UI_SCALE_IMPORTS is set (a development build's dev-switches.conf) */
+  char env[16];
+  DWORD en = GetEnvironmentVariableA("GW2_UI_SCALE_IMPORTS", env, sizeof env);
+  if (en && en < sizeof env) snprintf(v, sizeof v, "%s", env);
+  else GetPrivateProfileStringA("ui-scale", "imports", "0", v, sizeof v, path);
+  cfg.imports = !strcmp(v, "1") ? IMPORTS_ON : !lstrcmpiA(v, "count") ? IMPORTS_COUNT : IMPORTS_OFF;
+  if (cfg.imports == IMPORTS_OFF && strcmp(v, "0")) ui_log("config: imports=%s is not 0, 1 or count; using 0 (off)", v);
+  ui_log("config %s: enabled=%d scale=%.3f sans=%s keep=%s cinema=%d csspin=%g imports=%s%s", path, cfg.enabled,
+         cfg.scale, cfg.sans_keep ? "keep" : "cronos", keep, cfg.cinema, cfg.csspin,
+         cfg.imports == IMPORTS_COUNT ? "count" : cfg.imports ? "1" : "0",
+         en && en < sizeof env ? " (from GW2_UI_SCALE_IMPORTS)" : "");
 }
 
 /* The Latin font table this remap knows (family 0, from the AFNT file 154945 and its glyph
@@ -757,8 +769,22 @@ static void WINAPI cs_init(CRITICAL_SECTION *cs)
   InitializeCriticalSectionAndSpinCount(cs, cs_count);
 }
 
-/* Points every import of `name` by the module at `base` to `to`. Returns how many it changed. */
-static int cs_redirect(uintptr_t base, const char *name, uintptr_t to)
+/* The images of kernel32 and ntdll, where an import of imports= has to point before it's changed */
+static uintptr_t sys_lo[2], sys_hi[2];
+
+static const char *sys_name(uintptr_t p)
+{
+  static const char *const names[2] = { "kernel32.dll", "ntdll.dll" };
+  for (int i = 0; i < 2; i++)
+    if (p >= sys_lo[i] && p < sys_hi[i]) return names[i];
+  return NULL;
+}
+
+/* Points every import of `name` by the module at `base` to `to`, found by the name in its import
+ * table, never by address. Returns how many it changed. With `old`, a slot changes only while it
+ * points into kernel32 or ntdll, and at the pointer the first one held, which *old keeps (set
+ * before the slot changes: the body's way back); each slot gets a log line. */
+static int redirect(uintptr_t base, const char *name, uintptr_t to, uintptr_t *old)
 {
   const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
   const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(base + dos->e_lfanew);
@@ -773,14 +799,31 @@ static int cs_redirect(uintptr_t base, const char *name, uintptr_t to)
       if (IMAGE_SNAP_BY_ORDINAL64(names[i].u1.Ordinal)) continue;
       const IMAGE_IMPORT_BY_NAME *by = (const IMAGE_IMPORT_BY_NAME *)(base + (uintptr_t)names[i].u1.AddressOfData);
       if (strcmp((const char *)by->Name, name)) continue;
-      DWORD old, tmp;
-      if (!VirtualProtect(&slots[i], sizeof slots[i], PAGE_READWRITE, &old)) {
-        ui_log("critical sections: cannot unprotect the import at %p (%lu); leaving it", (void *)&slots[i],
+      uintptr_t held = slots[i].u1.Function;
+      if (old) {
+        const char *in = sys_name(held);
+        if (!in) {
+          ui_log("imports: %s at +%llx points to %p, outside kernel32 and ntdll; leaving it", name,
+                 (unsigned long long)((uintptr_t)&slots[i] - base), (void *)held);
+          continue;
+        }
+        if (*old && *old != held) {
+          ui_log("imports: %s at +%llx points to %p, not where its first import does (%p); leaving it", name,
+                 (unsigned long long)((uintptr_t)&slots[i] - base), (void *)held, (void *)*old);
+          continue;
+        }
+        *old = held;
+        ui_log("imports: %s at +%llx, %s+%llx, now the addon's", name, (unsigned long long)((uintptr_t)&slots[i] - base),
+               in, (unsigned long long)(held - (held >= sys_lo[0] && held < sys_hi[0] ? sys_lo[0] : sys_lo[1])));
+      }
+      DWORD prot, tmp;
+      if (!VirtualProtect(&slots[i], sizeof slots[i], PAGE_READWRITE, &prot)) {
+        ui_log("cannot unprotect the import of %s at %p (%lu); leaving it", name, (void *)&slots[i],
                (unsigned long)GetLastError());
         continue;
       }
       slots[i].u1.Function = to;
-      VirtualProtect(&slots[i], sizeof slots[i], old, &tmp);
+      VirtualProtect(&slots[i], sizeof slots[i], prot, &tmp);
       n++;
     }
   }
@@ -801,9 +844,101 @@ static void cs_install(uintptr_t base)
   ui_log("critical sections: Wine's spin loop runs %.0f turns a microsecond here (fastest of 5 runs of %lu); "
          "csspin=%g us gives a spin count of %lu%s", rate, (unsigned long)turns, cfg.csspin, (unsigned long)cs_count,
          c >= CS_SPIN_MAX ? ", the most a spin count holds" : "");
-  int n = cs_redirect(base, "InitializeCriticalSection", (uintptr_t)cs_init);
+  int n = redirect(base, "InitializeCriticalSection", (uintptr_t)cs_init, NULL);
   ui_log("critical sections: redirected %d import%s of InitializeCriticalSection to "
          "InitializeCriticalSectionAndSpinCount(cs, %lu)", n, n == 1 ? "" : "s", (unsigned long)cs_count);
+}
+
+/* ---- eight imports in x86 code (imports=, 2026-11-29, #404, docs/adr/0029) ----
+ * On the arm64 engine a call from the game into a Windows DLL leaves FEX's translated code and
+ * comes back, about 16 ns, and at the busy spot the game thread makes 33,000 such calls a frame to
+ * these eight, each a few native instructions. imports.S has an x86 body for each, which FEX runs
+ * like the game's own code. With imports=1 the exe's import slots of the eight point at the
+ * bodies, with imports=count at entries that count each call first, logged every 5 s. Only the
+ * exe's slots change: Wine's own code and every other DLL call kernel32 as before, and the bodies
+ * work on the same memory as Wine's functions. Patched from DllMain like csspin=, before the
+ * game's code runs. imports=0, the default, leaves the import table as it is. */
+enum { IMP_N = 8, IMP_POP = 5, IMP_SLIST = 5 };  /* imp_names' order is imports.S's; 5 to 7 are the SLists */
+static const char *const imp_names[IMP_N] = { "GetCurrentThreadId", "TlsGetValue", "TryEnterCriticalSection",
+                                              "EnterCriticalSection", "LeaveCriticalSection", "InterlockedPopEntrySList",
+                                              "InterlockedPushEntrySList", "QueryDepthSList" };
+extern const uintptr_t imp_bodies[IMP_N], imp_counted[IMP_N];  /* imports.S */
+extern char imp_slist_pop_load[], imp_slist_pop_retry[];
+/* read by imports.S: the pointer each slot held (a body's way back), ntdll's
+ * RtlpUnWaitCriticalSection, the counts and the loading thread's id */
+uintptr_t imp_old[IMP_N], imp_unwait;
+volatile LONG64 imp_calls[IMP_N];
+LONG64 imp_main_calls[IMP_N];
+DWORD imp_main_tid;
+static volatile LONG imp_restarts;
+
+/* The SList pop's fault guard: a fault on the one load of the first entry's Next goes back to the
+ * header, as Wine's __TRY around the same load does. Any other exception is someone else's. */
+static LONG CALLBACK imp_guard(EXCEPTION_POINTERS *e)
+{
+  if (e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION ||
+      e->ContextRecord->Rip != (uintptr_t)imp_slist_pop_load)
+    return EXCEPTION_CONTINUE_SEARCH;
+  e->ContextRecord->Rip = (uintptr_t)imp_slist_pop_retry;
+  InterlockedIncrement(&imp_restarts);
+  return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static DWORD WINAPI imp_count_log(LPVOID arg)
+{
+  (void)arg;
+  LONG64 last[IMP_N] = { 0 }, last_main[IMP_N] = { 0 };
+  for (;;) {
+    Sleep(5000);
+    char line[768];
+    int n = snprintf(line, sizeof line, "imports, calls in 5 s, all threads / thread %04lx:", (unsigned long)imp_main_tid);
+    for (int i = 0; i < IMP_N && n < (int)sizeof line; i++) {
+      LONG64 c = imp_calls[i], m = imp_main_calls[i];
+      n += snprintf(line + n, sizeof line - n, " %s %lld/%lld", imp_names[i], (long long)(c - last[i]),
+                    (long long)(m - last_main[i]));
+      last[i] = c;
+      last_main[i] = m;
+    }
+    ui_log("%s; SList pops restarted after a fault: %ld in all", line, (long)imp_restarts);
+  }
+  return 0;
+}
+
+static void image_range(const char *dll, int i)
+{
+  uintptr_t b = (uintptr_t)GetModuleHandleA(dll);
+  if (!b) return;
+  const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(b + ((const IMAGE_DOS_HEADER *)b)->e_lfanew);
+  sys_lo[i] = b;
+  sys_hi[i] = b + nt->OptionalHeader.SizeOfImage;
+}
+
+static void imp_install(uintptr_t base)
+{
+  if (!cfg.imports || !cfg.enabled) {
+    ui_log("imports: left as they are (%s)", cfg.enabled ? "imports=0" : "enabled=0");
+    return;
+  }
+  image_range("kernel32.dll", 0);
+  image_range("ntdll.dll", 1);
+  imp_unwait = (uintptr_t)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlpUnWaitCriticalSection");
+  int guard = AddVectoredExceptionHandler(1, imp_guard) != NULL;
+  imp_main_tid = GetCurrentThreadId();
+  const uintptr_t *to = cfg.imports == IMPORTS_COUNT ? imp_counted : imp_bodies;
+  int total = 0;
+  for (int i = 0; i < IMP_N; i++) {
+    if (i == 4 && !imp_unwait) { ui_log("imports: ntdll has no RtlpUnWaitCriticalSection; leaving %s", imp_names[i]); continue; }
+    if (i >= IMP_SLIST && !guard) { ui_log("imports: no fault guard for the SList pop; leaving %s", imp_names[i]); continue; }
+    int n = redirect(base, imp_names[i], to[i], &imp_old[i]);
+    if (!n) ui_log("imports: no import of %s changed", imp_names[i]);
+    total += n;
+  }
+  ui_log("imports: %d of the game's imports now run in the addon's x86 code%s", total,
+         cfg.imports == IMPORTS_COUNT ? ", each call counted" : "");
+  if (cfg.imports == IMPORTS_COUNT && total) {
+    HANDLE h = CreateThread(NULL, 0, imp_count_log, NULL, 0, NULL);
+    if (h) CloseHandle(h);
+  }
 }
 
 static DWORD WINAPI worker(LPVOID arg)
@@ -905,6 +1040,7 @@ void ui_scale_start(HINSTANCE self)
   if (!cfg.enabled) ui_log("disabled in the ini: observing only, nothing is written");
   /* now, from DllMain: before the game's own code makes its first critical section */
   cs_install((uintptr_t)GetModuleHandleW(NULL));
+  imp_install((uintptr_t)GetModuleHandleW(NULL));
   HANDLE h = CreateThread(NULL, 0, worker, NULL, 0, NULL);
   if (h) CloseHandle(h);
 }

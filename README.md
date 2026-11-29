@@ -411,6 +411,19 @@ game folder's `gw2-ui-scale.ini` makes them spin for 5 microseconds first. It's 
 default and works only while *Larger interface* is on. Change it with the game closed. Repair, or a
 change to the interface settings, writes the file again with `csspin=0`.
 
+It can also take eight small kernel32 functions off FEX's way out (#404, [ADR
+0029](docs/adr/0029-the-addon-writes-eight-of-the-games-import-slots.md)). On 0.2 every call from the
+game into a Windows DLL leaves FEX's translated code and comes back, about 16 ns a call, and at the
+busy spot the game thread makes 33,000 calls a frame to the thread id, a TLS slot, the critical
+sections and the SLists, each a few native instructions. `imports=1` points the game's imports of
+those eight at x86 bodies in the addon (`imports.S`), which do to the same memory what Wine's
+functions do and hand Wine the waits and wakes. `imports=count` also counts each function's calls,
+for all threads and for the game thread, and logs them every 5 s in `gw2-ui-scale.log`. It's off
+by default, and a development build turns it on with `GW2_UI_SCALE_IMPORTS=1` in
+`dev-switches.conf`, which wins over the ini. Only the game's own import table changes, and only
+slots that point into kernel32 or ntdll. The SList pop has the fault guard Wine's has: a vectored
+handler that knows the one load that can fault and starts the pop again.
+
 ### arcdps
 
 Settings › Interface has an *arcdps* switch, off by default. arcdps is deltaconnected's
@@ -1165,6 +1178,11 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   routine that hands a flag across a call or a return would branch wrong. The scan of the game
   build of 2026-11-24 found none and has to run again on each new one, so after a game update it's
   the first line to take out.
+  Version 21 adds `GW2_UI_SCALE_IMPORTS=1` (#404), the interface addon's, going in only while the
+  addon's `version.dll` is in the game folder (*Larger interface* on) and names it: the game's
+  calls of eight small kernel32 functions run in the addon's x86 code instead of leaving FEX for
+  each one ([ADR 0029](docs/adr/0029-the-addon-writes-eight-of-the-games-import-slots.md)).
+  `GW2_UI_SCALE_IMPORTS=count` also counts the calls and logs them every 5 s.
   A row whose variable a line of the file sets, *Faster locks* with the file's
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,
@@ -1624,7 +1642,10 @@ into `work/ui-scale/build` and runs its native test. Staging takes the workspace
 same source, which differs only in link timestamps, or this repository's with
 `UISCALE_BUILD="$PWD/work/ui-scale/build"`. `build.sh` refuses an addon older than its source:
 each setting in `addon/ui-scale/gw2-ui-scale.ini` has to be a `key=` line in the bundled ini and a
-string in the bundled `version.dll`.
+string in the bundled `version.dll`. `imports` is read but not yet a line of the shipped ini, since
+the components archive's `version.dll` predates it. The script also builds `imports-stress.exe`,
+the stress test of the import bodies (`addon/ui-scale/test/stress.c`), which Checks runs under the
+arm64 engine.
 
 **What build.sh does.** It checks `prebuilt/` again, compiles `src/native/*.swift` for arm64 and the
 `procpaths` and `sessionlock` helpers, and bundles my DXMT fork, my `ntdll.so` and `winemac.so` if
@@ -1677,7 +1698,11 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
 - `renders`: `ui-render.sh`, with the PNGs as the run's `renders` artifact. A runner has no design
   exports, so there are no `compare-*.png`.
 - `addon`: `scripts/build-addon.sh` with Homebrew's mingw-w64, so the addon compiles and its native
-  test runs. The app's build takes `version.dll` from the components archive instead.
+  test runs, then the import bodies' stress test under Mach9's release with my FEX from
+  `prebuilt.lock`: eight threads on four critical sections and two SLists for 10 million rounds,
+  half through the bodies and half through kernel32, with a ninth thread unmapping entries of one
+  list while the others pop. The app's build takes `version.dll` from the components archive
+  instead.
 
 The Dev build workflow calls the same jobs with my real DXMT fork and the addon built on the
 runner instead of the archive and the stand-in ([Releasing](#releasing)).
@@ -1812,7 +1837,9 @@ Without one, those checks are skipped. It covers:
   (out with the engine's own FEX), a file at version 18 updated (the four added, and with a
   changed and a commented-out one of them, both kept so and the other two added), version 20's
   `FEX_ABIFLAGS` in and out (out with the engine's own FEX), a file at version 19 updated (the
-  line added, and a changed or a commented-out one kept so), both in a release's rule and the FEX
+  line added, and a changed or a commented-out one kept so), version 21's `GW2_UI_SCALE_IMPORTS`
+  in and out (out without a game, with an addon that doesn't name it and with the larger interface
+  off), a file at version 20 updated the same way, both in a release's rule and the FEX
   lines of versions 12, 19 and 20 not, a line
   commented out or added, the engine's own DXMT, a second start
   that changes nothing, an update that adds a newer switch and keeps the rest, a row turned off
