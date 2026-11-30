@@ -4,21 +4,22 @@
 // game already runs, the button brings it to the front instead. While the game starts and runs,
 // the panel follows its session (Session.swift).
 //
-// Every Wine process of this engine runs as its loader (bundle id app.mach9.loader), Steam's too,
-// and so does a player's own Mach9.app: the game is found by its pid, which gw2om.sh status and
-// session-status print (game_pid).
+// Every Wine process of this engine runs as its loader, Steam's too: the engine's own (bundle id
+// app.mach9.loader, as a player's own Mach9.app has it) or mine (cz.jandrly.gw2onmac.game,
+// gw2om.sh's loader_switch, docs/adr/0033). The game is found by its pid, which gw2om.sh status
+// and session-status print (game_pid).
 
 import AppKit
 
 extension Installer {
-  nonisolated static let loaderBundleID = "app.mach9.loader"
+  nonisolated static let loaderBundleIDs: Set<String> = ["app.mach9.loader", "cz.jandrly.gw2onmac.game"]
 
   // The game's process, if it runs: the pid of the last session-status, else of the last status,
   // still the engine's loader (a pid the game no longer has is no app or another app)
   var gameApp: NSRunningApplication? {
     for value in [session?.values["game_pid"], status["game_pid"]] {
       guard let pid = value.flatMap({ pid_t($0) }), let app = NSRunningApplication(processIdentifier: pid),
-            !app.isTerminated, app.bundleIdentifier == Installer.loaderBundleID else { continue }
+            !app.isTerminated, Installer.loaderBundleIDs.contains(app.bundleIdentifier ?? "") else { continue }
       return app
     }
     return nil

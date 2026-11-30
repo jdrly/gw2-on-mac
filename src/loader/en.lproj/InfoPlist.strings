@@ -1,0 +1,3 @@
+/* My loader's name in Finder and the Dock (docs/adr/0033): its folder stays wine.app, the path Wine starts every process through */
+CFBundleDisplayName = "Guild Wars 2";
+CFBundleName = "Guild Wars 2";

@@ -10,7 +10,10 @@
 # my FEX (components/fex), goes in too when the app carries it, the engine's own kept next to it
 # (`set fex engine` switches back; docs/adr/0025). A fifth, my KosmicKrisp (components/kosmickrisp,
 # the engine's Vulkan driver built from my Mesa fork, #339), goes in whenever the app carries it, with no setting: the
-# engine's own crashes the game on macOS 26. Nothing goes inside wine.app.
+# engine's own crashes the game on macOS 26. A sixth, my loader (components/loader/wine.app: the
+# engine's loader binary in a bundle of mine, docs/adr/0033), replaces wine.app whenever the app
+# carries it, the engine's own kept next to it, and Metal's shader cache moves with it. Nothing
+# goes inside wine.app.
 #
 #   gw2om.sh status            KEY=VALUE lines describing this Mac (what the window shows)
 #   gw2om.sh install steam     phases 1-4: engine, bottle, Steam from Valve, then Steam starts
@@ -215,7 +218,8 @@ ENGINE_WINE=501796b0ed1   # athei/wine, wine-11.21-54
 ENGINE_FEX=597e7ccbedd
 ENGINE_DXMT=10e27aed3f5   # athei/dxmt
 # Checked after unpacking (engine_matches): the loader, a signed app bundle that every Wine process
-# runs as (nothing may change inside it: a copied or re-signed loader exits), and ntdll.so,
+# runs as (nothing may change inside it: a changed or re-signed loader exits; mine, loader_switch,
+# replaces the whole bundle), and ntdll.so,
 # winemac.so and win32u.so, which also tell the engine's own from mine (unix_lib). The DXMT tree's
 # d3d11.dll and winemetal.so tell the engine's own DXMT from mine (dxmt_tree).
 ENGINE_LOADER_APP=lib/wine/aarch64-unix/wine.app
@@ -686,6 +690,7 @@ wine_do() {
   u=$(bottle_user)
   if [ -n "$DRY" ]; then echo "[dry-run] wine (USER=$u) $*"; return; fi
   wine_allowed
+  loader_settled
   log "+ wine (USER=$u) $*"
   env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" \
     USER="$u" WINEPREFIX="$BOTTLE" WINEDEBUG=-all WINEMSYNC=1 WINEDLLOVERRIDES=winemenubuilder.exe=d \
@@ -1978,9 +1983,14 @@ engine_refusal() {
 # engine's own ntdll.so, winemac.so and win32u.so (in place, or next to mine as <file>.engine: every
 # file of unix_lib's rows), FEX's three files and KosmicKrisp (the same, FEX_FILES and KK_FILE), and
 # wine.app's signature (codesign reads it and starts nothing): valid, by Mach9's team, with the
-# loader's identifier
+# loader's identifier. With my loader in place (loader_switch), that is the engine's own next to it
+# as wine.app.engine, and mine has a valid signature by my team with my identifier.
 engine_matches() {
-  local app="$1/$ENGINE_LOADER_APP" info k f u="$1/lib/wine/aarch64-unix"
+  local app="$1/$ENGINE_LOADER_APP" k f u="$1/lib/wine/aarch64-unix"
+  if [ "$(loader_id "$app")" = "$LOADER_ID" ]; then
+    loader_signed "$app" "$LOADER_ID" "$LOADER_TEAM" || return 1
+    app="$app.engine"
+  fi
   [ "$(sha256 "$app/Contents/MacOS/wine" 2>/dev/null)" = "$ENGINE_LOADER_SHA256" ] || return 1
   for k in $UNIX_LIBS; do
     unix_lib "$k"
@@ -1992,10 +2002,16 @@ engine_matches() {
     [ "$(sha256 "$1/lib/wine/$k" 2>/dev/null)" = "$(fex_pin "$k")" ] || [ "$(sha256 "$1/lib/wine/$k.engine" 2>/dev/null)" = "$(fex_pin "$k")" ] || return 1
   done
   [ "$(sha256 "$1/$KK_FILE" 2>/dev/null)" = "$ENGINE_KK_SHA256" ] || [ "$(sha256 "$1/$KK_FILE.engine" 2>/dev/null)" = "$ENGINE_KK_SHA256" ] || return 1
-  codesign --verify --strict "$app" >>"$LOGFILE" 2>&1 || return 1
-  info=$(codesign -dv "$app" 2>&1) || return 1
-  printf '%s\n' "$info" | grep -qx "Identifier=$ENGINE_LOADER_ID" &&
-    printf '%s\n' "$info" | grep -qx "TeamIdentifier=$ENGINE_TEAM"
+  loader_signed "$app" "$ENGINE_LOADER_ID" "$ENGINE_TEAM"
+}
+# loader_signed <wine.app> <identifier> <team>: its signature is valid, with that identifier, by
+# that team (codesign reads it and starts nothing)
+loader_signed() {
+  local info
+  codesign --verify --strict "$1" >>"$LOGFILE" 2>&1 || return 1
+  info=$(codesign -dv "$1" 2>&1) || return 1
+  printf '%s\n' "$info" | grep -qx "Identifier=$2" &&
+    printf '%s\n' "$info" | grep -qx "TeamIdentifier=$3"
 }
 
 # --- DXMT: my fork (components/dxmt, jdrly/dxmt built for this engine) or the engine's own
@@ -2500,9 +2516,195 @@ kk_switch() {
   say "KosmicKrisp: $(kk_label mine) is in the engine, the engine's own kept next to it as ${KK_FILE##*/}.engine"
 }
 
+# --- The loader: mine (components/loader/wine.app) or the engine's own
+#
+# Every process Wine starts in the bottle runs as the loader, wine.app, Steam's web helper and the
+# game too, so macOS names them by its bundle (Mission Control, Activity Monitor), and Metal keeps
+# their shader cache under its bundle id. The engine's own is Mach9's: "Mach9", app.mach9.loader.
+# Mine is the same binary, athei's, in a bundle of mine: "Guild Wars 2", LOADER_ID, my profile for
+# the cross-architecture entitlement embedded, signed with my Developer ID by scripts/release.sh
+# (docs/adr/0033). The ad hoc dev builds from GitHub's runners can't carry it. It has no setting:
+# mine goes in whenever this app carries it, the engine's own moved aside once as wine.app.engine,
+# and an app without it leaves the loader in place as it is, mine from an earlier release too.
+#
+# Metal's cache is $(getconf DARWIN_USER_CACHE_DIR)<bundle id>/: com.apple.metal (the compiled
+# shaders) and com.apple.metalfe (its front end's modules), keyed by hashes of what it compiles and
+# not by the bundle id, so a renamed folder is still hit. Once my loader is in place, the cache
+# follows it (metal_follow): those two renamed from app.mach9.loader/ into LOADER_ID's folder,
+# never copied. app.mach9.loader/ stays, with its com.apple.gpuarchiver, which Metal no longer
+# reads. A LOADER_ID folder there before (0.1.x's Game Mode bundle had that id) is renamed aside to
+# <it>.0.1 first, and kept; if that is there too, it stays and my loader uses it. METAL_RECORD
+# says the folder is mine ("mine") and the move is done ("moved").
+#
+# Both happen while nothing of the engine runs, leftovers included (loader_settle). Each rename
+# leaves a state the next one can tell from the disk, so one cut short is finished from there
+# (loader_mend, then metal_follow) before any Wine starts: by the next install lock (lock), status
+# and Play (through recover) and apply_engine_files. wine_do and launch refuse to start Wine on a
+# loader of mine whose cache hasn't followed, or with no loader in place (loader_settled).
+LOADER_APP="$ENG/$ENGINE_LOADER_APP"
+LOADER_COMP="$COMP/loader/wine.app"
+LOADER_ID=cz.jandrly.gw2onmac.game
+LOADER_TEAM=3JT82CY6ZK
+# kept, by Uninstall too: Metal's LOADER_ID folder is this app's ("mine"), and the cache has moved
+# into it ("moved", the last line)
+METAL_RECORD="$APPDIR/metal-cache-moved"
+METAL_PARTS="com.apple.metal com.apple.metalfe"
+# loader_bundled: this app carries my loader
+loader_bundled() { [ -f "$LOADER_COMP/Contents/MacOS/wine" ]; }
+# loader_id <wine.app>: its bundle id
+loader_id() { plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
+# loader_file <wine.app>: what it is: app (this app's loader, file for file), mine (another
+# loader of mine: an earlier release's), engine (the engine's own, by the pin), other, none
+loader_file() {
+  if [ ! -f "$1/Contents/MacOS/wine" ]; then echo none
+  elif loader_bundled && diff -rq "$LOADER_COMP" "$1" >/dev/null 2>&1; then echo app
+  elif [ "$(loader_id "$1")" = "$LOADER_ID" ]; then echo mine
+  elif [ "$(sha256 "$1/Contents/MacOS/wine")" = "$ENGINE_LOADER_SHA256" ]; then echo engine
+  else echo other
+  fi
+}
+# metal_cache <bundle id>: Metal's cache folder for it (1 without the per-user cache folder)
+metal_cache() {
+  local d
+  d=$(getconf DARWIN_USER_CACHE_DIR 2>/dev/null) || return 1
+  case "$d" in /*/) echo "$d$1" ;; *) return 1 ;; esac
+}
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+real_dir() { [ -d "$1" ] && [ ! -L "$1" ]; }
+metal_moved() { [ "$(tail -1 "$METAL_RECORD" 2>/dev/null)" = moved ]; }
+# loader_unsettled: a switch or a cache move is unfinished (what loader_settle finishes)
+loader_unsettled() {
+  [ -d "${LOADER_APP%/*}" ] || return 1
+  if there "$LOADER_APP.copy" || there "$LOADER_APP.new" || there "$LOADER_APP.old" || ! there "$LOADER_APP"; then return 0; fi
+  case "$(loader_file "$LOADER_APP")" in app|mine) ! metal_moved ;; *) return 1 ;; esac
+}
+
+# loader_switch: this app's loader into place (the caller has made sure that nothing of the engine
+# runs, and mended what a switch before left): copied next to it as wine.app.copy, renamed to
+# wine.app.new once whole, the loader in place renamed aside (wine.app.engine for the engine's
+# own, else wine.app.old, which goes), and wine.app.new into its place. 1 if it can't be done now.
+loader_switch() {
+  local cur a
+  if [ -n "$DRY" ]; then
+    ! loader_bundled || [ "$(loader_file "$LOADER_APP")" = app ] || echo "[dry-run] my loader ($LOADER_ID) into the engine"
+    return 0
+  fi
+  loader_bundled || return 0
+  cur=$(loader_file "$LOADER_APP")
+  case "$cur" in
+    app) return 0 ;;
+    engine|mine) ;;
+    *) log "The loader in the engine is neither its own nor mine ($cur); mine waits for Repair"; return 0 ;;
+  esac
+  # (Metal's cache follows right after: without the per-user cache folder the switch waits)
+  metal_cache "$LOADER_ID" >/dev/null || { log "Metal's cache: no per-user cache folder (getconf DARWIN_USER_CACHE_DIR), so the loader waits"; return 1; }
+  run ditto "$LOADER_COMP" "$LOADER_APP.copy" || { safe_rm --quiet "$LOADER_APP.copy"; return 1; }
+  # (ditto copies the quarantine attribute of an app copied out of a browser's download)
+  xattr -dr com.apple.quarantine "$LOADER_APP.copy" 2>/dev/null || true
+  rename_dir "$LOADER_APP.copy" "$LOADER_APP.new" || return 1
+  if [ "$cur" = engine ]; then
+    a=engine
+    # (a copy of it left next to it: the one in place is the same)
+    [ "$(loader_file "$LOADER_APP.engine")" != engine ] || safe_rm --quiet "$LOADER_APP.engine"
+  else
+    a=old
+  fi
+  rename_dir "$LOADER_APP" "$LOADER_APP.$a" || { log "the loader in the engine couldn't be renamed aside"; return 1; }
+  test_pause loader-between-renames
+  rename_dir "$LOADER_APP.new" "$LOADER_APP" || { log "my loader couldn't be renamed into place"; return 1; }
+  safe_rm --quiet "$LOADER_APP.old"
+  say "The loader: mine ($LOADER_ID, \"Guild Wars 2\") is in the engine$([ "$a" != engine ] || echo ", the engine's own kept next to it as wine.app.engine")"
+}
+
+# loader_mend: what a switch cut short left, told from the disk: without wine.app, wine.app.new (a
+# whole copy: only one gets that name) goes into place, else the loader it renamed aside goes back;
+# then wine.app.copy, wine.app.new and wine.app.old go. 1 if a rename fails.
+loader_mend() {
+  [ -z "$DRY" ] && [ -d "${LOADER_APP%/*}" ] || return 0
+  safe_rm --quiet "$LOADER_APP.copy"
+  if ! there "$LOADER_APP"; then
+    if [ -d "$LOADER_APP.new" ]; then rename_dir "$LOADER_APP.new" "$LOADER_APP" || return 1
+    elif [ -d "$LOADER_APP.old" ]; then rename_dir "$LOADER_APP.old" "$LOADER_APP" || return 1
+    elif [ -d "$LOADER_APP.engine" ]; then rename_dir "$LOADER_APP.engine" "$LOADER_APP" || return 1
+    fi
+    log "the loader: a switch cut short mended ($(loader_file "$LOADER_APP") in place)"
+  fi
+  safe_rm --quiet "$LOADER_APP.new" "$LOADER_APP.old"
+}
+
+# metal_follow: Metal's cache to my loader in place, unless METAL_RECORD says it has moved: the
+# LOADER_ID folder renamed aside to <it>.0.1 if it is there and not mine by the record (only while
+# nothing of 0.1.x runs, which may write it), the folder made and recorded as mine, the two parts
+# renamed in where the folder doesn't have them (a part in both places stays in both, and my
+# loader uses its own), then the record says moved. A link at either folder: nothing moves. 1 if
+# a step fails or waits.
+metal_follow() {
+  local from to p
+  [ -z "$DRY" ] || return 0
+  case "$(loader_file "$LOADER_APP")" in app|mine) ;; *) return 0 ;; esac
+  ! metal_moved || return 0
+  from=$(metal_cache "$ENGINE_LOADER_ID") && to=$(metal_cache "$LOADER_ID") ||
+    { log "Metal's cache: no per-user cache folder (getconf DARWIN_USER_CACHE_DIR)"; return 1; }
+  if { there "$from" && ! real_dir "$from"; } || { there "$to" && ! real_dir "$to"; }; then
+    log "Metal's cache: $from or $to is a link, so the cache stays where it is"
+  else
+    if there "$to" && [ "$(head -1 "$METAL_RECORD" 2>/dev/null)" != mine ]; then
+      if there "$to.0.1"; then
+        log "Metal's cache: $to and $to.0.1 are both there already, so the cache stays in $from and my loader uses $to"
+        printf 'mine\nmoved\n' | put "$METAL_RECORD" 644
+        return 0
+      fi
+      old_busy
+      [ "$OLD_BUSY" = none ] || { log "Metal's cache: $OLD_LABEL's Wine runs ($OLD_BUSY), so $to stays until it ends"; return 1; }
+      rename_dir "$to" "$to.0.1" || { log "Metal's cache: $to couldn't be renamed to $to.0.1"; return 1; }
+      say "Metal's cache: $to, from $OLD_LABEL's Game Mode, renamed aside to $to.0.1"
+    fi
+    # (the folder recorded as mine before it is made: one made and not recorded would look like
+    # 0.1.x's to a move cut short and done again)
+    [ "$(head -1 "$METAL_RECORD" 2>/dev/null)" = mine ] || printf 'mine\n' | put "$METAL_RECORD" 644
+    [ "$(head -1 "$METAL_RECORD" 2>/dev/null)" = mine ] || { log "couldn't write $METAL_RECORD"; return 1; }
+    test_pause metal-recorded
+    there "$to" || mkdir "$to" || { log "Metal's cache: couldn't make $to"; return 1; }
+    for p in $METAL_PARTS; do
+      real_dir "$from/$p" || continue
+      if there "$to/$p"; then
+        log "Metal's cache: $from/$p and $to/$p are both there; both stay, and my loader uses $to/$p"
+        continue
+      fi
+      rename_dir "$from/$p" "$to/$p" || { log "Metal's cache: $from/$p couldn't be renamed to $to/$p"; return 1; }
+      say "Metal's cache: $from/$p renamed to $to/$p"
+    done
+  fi
+  printf 'mine\nmoved\n' | put "$METAL_RECORD" 644
+  metal_moved
+}
+
+# loader_settle: what a switch or a cache move cut short left, finished (loader_mend, metal_follow)
+# under the session's lock while nothing of the engine runs; else it waits. lock runs it after
+# move_recover, and recover (status, Play) through lock.
+loader_settle() {
+  [ -z "$DRY" ] && loader_unsettled || return 0
+  registry_lock || return 0
+  if [ "$(busy_of "$(proc_list)")" = none ]; then loader_mend && metal_follow || true; fi
+  registry_unlock
+}
+# loader_settled: before Wine starts (wine_do, launch): a loader in place, and Metal's cache moved
+# if it is mine, or the start stops and says so. (Its caller may hold the session's lock already,
+# so it takes no lock itself: lock, status, Play and apply_engine_files settle it before.)
+loader_settled() {
+  [ -z "$DRY" ] || return 0
+  case "$(loader_file "$LOADER_APP")" in
+    app|mine) metal_moved && return 0 ;;
+    none) ;;
+    *) return 0 ;;
+  esac
+  die "$APP_NAME couldn't finish putting its loader into the engine, so Wine doesn't start now (details in $LOGS/install.log). Quit Steam and the game, then try again, or click Repair."
+}
+
 # apply_engine_files: dxmt_switch, lib_switch for each of UNIX_LIBS, fex_switch and kk_switch while no session
 # runs or starts (the session's lock, as apply_registry takes it), else at the next game start that
-# finds none (Play). Nothing while engine_refusal says why not: the engine's files stay as they are.
+# finds none (Play); loader_switch too, once no process of the engine runs at all. Nothing while
+# engine_refusal says why not: the engine's files stay as they are.
 apply_engine_files() {
   local k why
   if [ ! -x "$ENG/bin/wine" ]; then
@@ -2511,6 +2713,7 @@ apply_engine_files() {
       for k in $UNIX_LIBS; do echo "[dry-run] $(lib_label "$k" "$(lib_want "$k")") in the engine"; done
       echo "[dry-run] $(fex_label "$(fex_want)") in the engine"
       echo "[dry-run] $(kk_label "$(kk_want)") in the engine"
+      ! loader_bundled || echo "[dry-run] my loader ($LOADER_ID) in the engine"
     fi
     return 0
   fi
@@ -2532,6 +2735,14 @@ apply_engine_files() {
   for k in $UNIX_LIBS; do lib_switch "$k"; done
   fex_switch
   kk_switch
+  # (the loader and Metal's cache only while nothing of the engine runs, leftovers too: they run
+  # as the loader and may have Metal's cache open)
+  if [ "$(busy_of "$(proc_list)")" = none ]; then
+    loader_mend && loader_switch && metal_follow ||
+      warn "$APP_NAME couldn't finish putting its loader into the engine (details in $LOGS/install.log). It tries again at the next start."
+  elif loader_bundled || loader_unsettled; then
+    log "The loader waits for the next start with nothing of the engine running"
+  fi
   registry_unlock
 }
 
@@ -5029,7 +5240,7 @@ status() {
   # (a rename that a killed install, Rollback or Move in left open is undone under the install lock,
   # in a process of its own (the lock's owner is its pid), before anything is reported:
   # move_recover. A run that holds the lock is still at work.)
-  if [ -f "$MOVE_UNDO" ] && [ -z "$DRY" ]; then /bin/bash "$0" recover >/dev/null 2>&1 </dev/null || true; fi
+  if { [ -f "$MOVE_UNDO" ] || loader_unsettled; } && [ -z "$DRY" ]; then /bin/bash "$0" recover >/dev/null 2>&1 </dev/null || true; fi
   echo "version=$VERSION"
   echo "engine=$ENGINE_NAME"
   echo "engine_title=$ENGINE_TITLE"
@@ -5246,9 +5457,11 @@ claim() {   # <seconds>: the claim on fd 6, waiting up to that long
 }
 unclaim() { exec 6>&-; }
 # lock: the install lock taken (lock_take), then a rename a killed run left open undone (move_recover)
+# and a loader switch or cache move it left finished (loader_settle)
 lock() {
   lock_take
   move_recover
+  loader_settle
 }
 lock_take() {
   local p age
@@ -5510,6 +5723,7 @@ launch() {
     { sed -e '/^RULE=/d' -e '/^DEV_SWITCHES=/d' -e '/^DEV_SWITCHES_OUT=/d' -e '/^CALLSITES=/d' "$LOGS/session.env"; dev_session_line "$dev"; session_callsites; sed 's/^/RULE=/' "$RULES"; } >"$LOGS/session.env.new.$$"
     mv -f "$LOGS/session.env.new.$$" "$LOGS/session.env"
   fi
+  loader_settled
   echo "=== $(date '+%F %T') $*" >>"$LOGS/wine.log"
   if [ -n "${LAUNCH_WAIT:-}" ]; then
     # (the caller follows it: LAUNCH_PID is the process that becomes Wine; neither lock goes with it)
@@ -6098,6 +6312,8 @@ cmd_play() {
   local key k
   open_log
   log "---- play $VERSION root=${ROOT:-/} dry=${DRY:-0}"
+  # (a loader switch cut short finished first: until it is, bin/wine may lead nowhere)
+  if [ -z "$DRY" ] && loader_unsettled; then /bin/bash "$0" recover >/dev/null 2>&1 </dev/null || true; fi
   ! { [ -f "$MANIFEST" ] && engine_old; } ||
     die "The engine here is $(engine_label "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)"), and this version of $APP_NAME runs on $ENGINE_TITLE. Click Repair to put it in place."
   [ -f "$MANIFEST" ] && engine_ok || [ -n "$DRY" ] || die "$APP_NAME is not installed. Install it first."
@@ -6213,6 +6429,9 @@ cmd_play() {
     apply_registry
     apply_engine_files
     write_dxmt_conf
+    # (no session on a loader switch cut short: the loader and Metal's cache would not match)
+    [ -n "$DRY" ] || ! loader_unsettled ||
+      die "$APP_NAME couldn't finish putting its loader into the engine, so the game doesn't start now (details in $LOGS/install.log). Quit Steam and click Play again, or click Repair."
   fi
   dxmt_look "$DXGI/dxmt"
   if [ -z "$DRY" ]; then

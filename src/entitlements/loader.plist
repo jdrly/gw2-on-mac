@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- My loader (components/loader/wine.app, scripts/release.sh, docs/adr/0033): the entitlements
+     Mach9 signs its loader with, for my App ID and team. The cross-architecture entitlement holds
+     only with my provisioning profile embedded, which grants it for this App ID. -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.application-identifier</key>
+	<string>3JT82CY6ZK.cz.jandrly.gw2onmac.game</string>
+	<key>com.apple.developer.cross-architecture-support</key>
+	<true/>
+	<key>com.apple.developer.team-identifier</key>
+	<string>3JT82CY6ZK</string>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.disable-executable-page-protection</key>
+	<true/>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+	<key>com.apple.security.custom-x18-abi-toggle</key>
+	<true/>
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+</dict>
+</plist>

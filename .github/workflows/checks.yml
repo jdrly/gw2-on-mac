@@ -282,6 +282,10 @@ jobs:
             if grep -qE "my FEX|FEX of mine" <<<"$out" || ! grep -q "signing nested code" <<<"$out"; then
               echo "$out"; echo "::error::release.sh stopped before signing $vf"; exit 1
             fi
+            # (my loader is the first nested code it signs, and its profile stays on my Mac: docs/adr/0033)
+            if ! grep -q "^Missing my loader's provisioning profile: " <<<"$out" || ! grep -qx "release.sh: status 1" <<<"$out"; then
+              echo "$out"; echo "::error::release.sh signed $vf without my loader's profile"; exit 1
+            fi
           done
           grep -v '^fex_' prebuilt.lock >"$d/prebuilt.lock"
           refused 0.2.2 "$pinned" "prebuilt.lock pins no FEX of mine"
