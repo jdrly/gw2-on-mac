@@ -2130,7 +2130,7 @@ else
     eval '[ "$(grep -A1 "^winemac.so that ran: " "$Z/session-report.txt" | tr "\n" "|")" = "winemac.so that ran: the engine'"'"'s own, athei/wine $ENGINE_WINE|Its switches: none|" ]'
 fi
 # (Native fullscreen, docs/adr/0032: the setting from session.env, my Mac driver's NATIVEFS lines
-# from wine.log, in SWTOR on Mac's driver's format)
+# from wine.log, as jdrly/wine 31029e1's nativefs_log writes them)
 cp -p "$LOGS/session.env" "$SANDBOX/session.env.nf" && cp "$LOGS/wine.log" "$SANDBOX/wine.log.nf"
 nf_report() { "$APP/Contents/Resources/session-report.sh" 2>&1 | awk '/^Native fullscreen/ { p = 1; print; next } p && /^  / { print; next } { p = 0 }' | tr '\n' '|'; }
 check "  Native fullscreen off and no NATIVEFS line: no Native fullscreen lines" eval '[ -z "$(nf_report)" ]'
@@ -2138,18 +2138,18 @@ sed -i '' '/^SETTING_nativefs=/d' "$LOGS/session.env" && echo SETTING_nativefs=o
 check "  on, and the driver wrote no NATIVEFS: on line: a warning" \
   eval '[ "$(nf_report)" = "Native fullscreen: on, not confirmed by the Mac driver (no NATIVEFS: on line)|  warning: the setting was on, the driver never said NATIVEFS: on (the engine'"'"'s own winemac.so ran, or mine without the option?)|" ]'
 cat >>"$LOGS/wine.log" <<'NF'
-0124:warn:nativefs:macdrv_nativefs_start NATIVEFS: on (variant=A separateSpaces=1 screens=1)
-0124:warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964)
-0124:warn:nativefs:windowDidEnterFullScreen NATIVEFS: entered content=1512x982pt (3024x1964px) in 812 ms
-0124:warn:nativefs:windowWillExitFullScreen NATIVEFS: exit reason=user
-0124:warn:nativefs:windowDidExitFullScreen NATIVEFS: exited frame=(0,0)-(3024,1964) in 640 ms
-0124:warn:nativefs:windowWillEnterFullScreen NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964) (by hand)
-0124:warn:nativefs:windowDidFailToEnterFullScreen NATIVEFS: enter failed (try 1/3)
-0124:warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964)
-0124:warn:nativefs:windowDidEnterFullScreen NATIVEFS: entered content=1512x982pt (3024x1964px) in 790 ms
-0124:warn:nativefs:reconcile NATIVEFS: fight
-0124:warn:nativefs:doOrderOut NATIVEFS: exit reason=hidden
-0124:warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964)
+warn:nativefs:macdrv_nativefs_start NATIVEFS: on (variant=A separateSpaces=1 screens=1)
+warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964)
+warn:nativefs:windowDidEnterFullScreen NATIVEFS: entered content=1512x982pt (3024x1964px) in 812 ms
+warn:nativefs:windowWillExitFullScreen NATIVEFS: exit reason=user
+warn:nativefs:windowDidExitFullScreen NATIVEFS: exited frame=(0,0)-(3024,1964) in 640 ms
+warn:nativefs:windowWillEnterFullScreen NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964) (by hand)
+warn:nativefs:windowDidFailToEnterFullScreen NATIVEFS: enter failed (try 1/3)
+warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964)
+warn:nativefs:windowDidEnterFullScreen NATIVEFS: entered content=1512x982pt (3024x1964px) in 790 ms
+warn:nativefs:reconcile NATIVEFS: fight
+warn:nativefs:doOrderOut NATIVEFS: exit reason=hidden
+warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964)
 NF
 check "  with its lines: confirmed, entries, exits by reason, failures, the longest transition, and the open enter and the fight as warnings" \
   eval '[ "$(nf_report)" = "Native fullscreen: on, my Mac driver read it (NATIVEFS: on)|  entries: 2 entered, 4 started|  exits: 2 (user 1, hidden 1)|  failures: enter failed 1, fight 1|  longest transition: 812 ms (entering)|  warning: 1 enter without entered or enter failed; a fight over the window size|" ]'

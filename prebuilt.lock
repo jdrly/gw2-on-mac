@@ -12,6 +12,10 @@
 tag=components-2026-11-16
 file=gw2-on-mac-components-2026-11-16.tar.xz
 sha256=f89e06724e26ac886e6ac634e99f1aad2f5c87b50872a4d48d403b303cd9709f
+ntdll_url=https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-acfd77f359dc238586826ff250d7924a762ced5e.tar.xz
+ntdll_sha256=ac5d5c223e37eb15e59407ad02f8097de33be0014c63b7ae429e2b17cb2fcaa1
+macdrv_url=https://github.com/jdrly/wine/releases/download/arm64-builds/macdrv-arm64-31029e1584ac7b68b5fa9e3bdf68dd7660725f59.tar.xz
+macdrv_sha256=c6b5b405bbd6904646d6c1bd9326909a4222b4e627514d28ca3866159adb1be0
 kosmickrisp_url=https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-9d08aebd96a01203d1a086fbbbfdf5e5e8db6d75.tar.xz
 kosmickrisp_sha256=4bc3d7c4ea5c06ef0398da7a65410fc44257329dba3197d78fcc6cd6ac551a47
 fex_url=https://github.com/jdrly/FEX/releases/download/arm64-builds/fex-arm64-f39e65aea27531b6487709055747f5ea43a8cac1.tar.xz

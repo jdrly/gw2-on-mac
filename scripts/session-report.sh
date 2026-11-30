@@ -501,7 +501,8 @@ macdrv_report() {
 }
 
 # nativefs_report: Native fullscreen as the session started (session.env) and my Mac driver's
-# NATIVEFS: lines in wine.log, SWTOR on Mac's Native fullscreen block; nothing with the setting off
+# NATIVEFS: lines in wine.log (jdrly/wine 31029e1's nativefs_log: "warn:nativefs:<function> NATIVEFS:
+# <text>", straight to stderr), SWTOR on Mac's Native fullscreen block; nothing with the setting off
 # and no such line
 nativefs_report() {
   local on

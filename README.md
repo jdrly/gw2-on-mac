@@ -1719,7 +1719,11 @@ sha256 before it unpacks anything. My `ntdll.so` is a download of its own: with 
 `ntdll_sha256=` in `prebuilt.lock`, the script fetches jdrly/wine's asset, checks its sha256 the
 same way and stages it as from the workspace. My `winemac.so` is the same with `macdrv_url=` and
 `macdrv_sha256=`, my FEX with `fex_url=` and `fex_sha256=`, and my KosmicKrisp with
-`kosmickrisp_url=` and `kosmickrisp_sha256=`. `prebuilt.lock` pins my FEX and my KosmicKrisp today. A
+`kosmickrisp_url=` and `kosmickrisp_sha256=`. `prebuilt.lock` pins all four today. Since 0.2.2.1 it
+pins my `ntdll.so` at jdrly/wine `acfd77f`, the file 0.2.2 shipped byte for byte, and my `winemac.so`
+at `31029e1`, `acfd77f` plus Native fullscreen (#422) and nothing else. Until then my Wine builds
+came only from the workspace (`work/ntdll-arm64/install`, `work/macdrv-arm64/install`), and
+`release.sh` still checks neither commit. A
 release from 0.2.2 on carries the FEX it pins: `scripts/release.sh` refuses one without it or with
 another commit ([ADR 0025](docs/adr/0025-releases-start-on-my-fex-from-0.2.2.md)). `build.sh` then checks `prebuilt/` like any other.
 
