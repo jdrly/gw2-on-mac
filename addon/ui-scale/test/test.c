@@ -402,11 +402,28 @@ static void test_imports(void)
 {
   unwait_ok = veh_ok = protect_ok = 1;
   const char *off[][4] = { { "imports not set", NULL, NULL, NULL }, { "imports=0", NULL, "0", NULL },
-                           { "enabled=0, imports=1", "0", "1", NULL }, { "imports=yes", NULL, "yes", NULL },
+                           { "imports=yes", NULL, "yes", NULL },
                            { "GW2_UI_SCALE_IMPORTS=0 over imports=1", NULL, "1", "0" },
                            { "a GW2_UI_SCALE_IMPORTS too long to read, over imports=1", NULL, "1", "1111111111111111111" } };
-  for (int i = 0; i < 6; i++)
+  for (int i = 0; i < 5; i++)
     CHECK(imp_run(off[i][0], off[i][1], off[i][2], off[i][3]) && !protects && !vehs, "%s: the import table changed", off[i][0]);
+
+  /* enabled=0, as the app writes it with the larger interface off (#415): the eight slots and
+   * nothing else, so no spin count from csspin=5 and no font worker */
+  printf("--- enabled=0, imports=1, csspin=5: the load\n");
+  build_exe();
+  ini_scale = ini_sans = ini_keep = env_imports = NULL;
+  ini_enabled = "0"; ini_imports = "1"; ini_csspin = "5";
+  memset(imp_old, 0, sizeof imp_old);
+  imp_unwait = 0; protects = vehs = 0; cs_count = 0;
+  CHECK(!ui_scale_load((uintptr_t)xi), "the font worker would start");
+  CHECK(imp_slots(imp_bodies, 0xff) && vehs == 1 && cs_count == 0, "not the eight slots alone (spin count %lu)", (unsigned long)cs_count);
+  printf("--- enabled=1, imports=0: the load\n");
+  build_exe();
+  ini_enabled = NULL; ini_imports = "0"; ini_csspin = NULL;
+  memset(imp_old, 0, sizeof imp_old);
+  protects = vehs = 0;
+  CHECK(ui_scale_load((uintptr_t)xi) && imp_slots(imp_bodies, 0) && !protects, "the font worker wouldn't start, or a slot changed");
 
   CHECK(!imp_run("imports=1", NULL, "1", NULL), "nothing redirected");
   CHECK(imp_slots(imp_bodies, 0xff), "the eight slots not at their bodies, or another slot changed");

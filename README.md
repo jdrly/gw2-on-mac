@@ -26,9 +26,11 @@ Website: [gw2onmac.com](https://gw2onmac.com). Download: the
 >
 > **It doesn't host or change the game.** Steam comes from Valve, and the game comes from Steam or
 > ArenaNet. The app only provides the layer the game runs on, which is Wine plus DXMT for
-> Direct3D 11 on Metal. CrossOver and Proton are the same kind of software. One optional addon is the exception.
-> *Larger interface* changes the game's memory for a sharper interface at 4K. It is off by default
-> and asks before it goes in. The *arcdps* switch downloads deltaconnected's arcdps from
+> Direct3D 11 on Metal. CrossOver and Proton are the same kind of software. My interface addon is the
+> exception. It is in the game folder for every player and points eight of the game's imports of
+> kernel32 at its own code, so those calls stay in the translated code (`gw2om.sh set imports off`
+> takes it out). *Larger interface* also lets it change the game's memory for a sharper interface
+> at 4K. That part is off by default and asks before it goes on. The *arcdps* switch downloads deltaconnected's arcdps from
 > deltaconnected.com. It is also off by default and asks first, and I don't host or change arcdps.
 > The *ReShade* switch works the same way with crosire's ReShade from reshade.me.
 >
@@ -335,10 +337,12 @@ A dev build and the release share the folders, so a release that finds the `dev_
 reads those rows at their defaults, and its next write drops the line. A dev build after it turns them on
 again.
 
-Four keys have no row: `dxmt`, `wine` and `macdrv` pick my DXMT fork, my `ntdll.so` and my
+Five keys have no row. Four of them: `dxmt`, `wine` and `macdrv` pick my DXMT fork, my `ntdll.so` and my
 `winemac.so` (`fork`, `mine`, `mine`) or the engine's own (`engine`), and `fex` picks my FEX
 (`mine`, the default) or the engine's own (`engine`). They are for my comparisons from Terminal,
-with `gw2om.sh set`. The rows that need one of my files are greyed while the engine's own is
+with `gw2om.sh set`. A fifth, `imports` (on by default), is for a player with a problem:
+`gw2om.sh set imports off` takes out the interface addon's import bodies ([Larger
+interface](#larger-interface)). The rows that need one of my files are greyed while the engine's own is
 chosen, and the main window's *Engine* and *Graphics* checks name the files in place.
 
 | Pane | Setting | Key | Default | From 0.1 | What it does |
@@ -418,11 +422,26 @@ busy spot the game thread makes 33,000 calls a frame to the thread id, a TLS slo
 sections and the SLists, each a few native instructions. `imports=1` points the game's imports of
 those eight at x86 bodies in the addon (`imports.S`), which do to the same memory what Wine's
 functions do and hand Wine the waits and wakes. `imports=count` also counts each function's calls,
-for all threads and for the game thread, and logs them every 5 s in `gw2-ui-scale.log`. It's off
-by default, and a development build turns it on with `GW2_UI_SCALE_IMPORTS=1` in
-`dev-switches.conf`, which wins over the ini. Only the game's own import table changes, and only
-slots that point into kernel32 or ntdll. The SList pop has the fault guard Wine's has: a vectored
-handler that knows the one load that can fault and starts the pop again.
+for all threads and for the game thread, and logs them every 5 s in `gw2-ui-scale.log`. Only the
+game's own import table changes, and only slots that point into kernel32 or ntdll. The SList pop
+has the fault guard Wine's has: a vectored handler that knows the one load that can fault and
+starts the pop again.
+
+Since 0.2.2 the import bodies are on for every player, with or without *Larger interface* (#415,
+[ADR 0030](docs/adr/0030-0.2.2-is-the-build-i-played-on-dev.8.md)). With *Larger interface* off the
+addon is in the game folder all the same, with `enabled=0` and `imports=1` in its ini. At
+`enabled=0` the eight import slots are the only memory of the game it writes: no spin count, no
+font table, no cinema patch. It still writes `gw2-ui-scale.log`, adds the SList pop's fault guard
+with the bodies, and starts the counting thread for `imports=count`. The game's rule also has `GW2_UI_SCALE_IMPORTS=1` while the addon in the game folder
+names it. `gw2om.sh set imports off`, a key with no row in Settings, takes the bodies out: with
+*Larger interface* off the addon leaves the game folder, and with it on the ini says `imports=0`.
+The app puts the addon in with *Larger interface* off only when its `version.dll` has the import
+bodies alone at `enabled=0`, which it says with the string `gw2-on-mac ui-scale imports-only`.
+Install, Repair and the first Play after an update of the app put it in, so an update from 0.2.1
+brings it at the next Play that finds no Wine of the bottle running. With Steam open, that Play
+leaves the addon and the manifest as they are, and the first one after Steam has quit puts the
+addon in. A `version.dll` of mine that a player deletes comes back at the next
+Repair.
 
 ### arcdps
 
@@ -623,7 +642,8 @@ nothing in `/Applications` besides itself.
 | `~/Library/Logs/GW2 on Mac arm64/` | `install.log`, `wine.log`, DXMT's `Gw2-64_d3d11.log`, `session.env`, the heat logs, and `.lock-claim` for the install lock | kept |
 | `~/Library/Application Support/GW2 on Mac/`, `~/Library/Caches/GW2 on Mac/`, `~/Library/Logs/GW2 on Mac/` | GW2 on Mac 0.1.x's folders, not this app's. The move renames their Steam or game folder into this app's bottle and writes nothing else of them, and *Rollback* renames it back. They are the way back ([Going back to 0.1.x](#going-back-to-01x)) | kept |
 
-In the game folder, `version.dll` and `gw2-ui-scale.ini` exist only while *Larger interface* is on,
+In the game folder, `version.dll` and `gw2-ui-scale.ini` exist while *Larger interface* is on, or
+`imports` is on (the default) for the addon's import bodies alone,
 arcdps's `d3d11.dll`, or `addons\arcdps\chain\d3d11.dll` next to ReShade, only while *arcdps* is
 on, and ReShade's
 `d3d11.dll`, `ReShade.ini` and the `d3dcompiler_47.dll` the app put there only while *ReShade* is
@@ -899,9 +919,9 @@ FEX's options are `FEX_*` variables, and a rule's `env=` sets them for the game.
 `fork` for an option only my FEX has and `any` for one the engine's FEX has too. An entry goes into
 the game's rule while its setting isn't off and, for `fork`, while my FEX is in place and its
 `VERSION`'s `switches:` line names the variable. A setting whose FEX is missing is greyed with the
-reason, and `set` refuses it. The table is empty: each switch of mine adds its row. One option has
-no setting: with my FEX in place, the game's rule has `FEX_INITIALCODEBUFFERMB=128` whenever its
-`VERSION` names it (ADR 0028).
+reason, and `set` refuses it. The table is empty: each switch of mine adds its row. Nine options
+have no setting: with my FEX in place, the game's rule has each of `FEX_DEFAULTS` whenever its
+`VERSION` names it, `FEX_INITIALCODEBUFFERMB=128` (ADR 0028) and the eight of 0.2.2 (ADR 0030).
 
 A build of the app without my FEX has no `components/fex`. `set fex mine` is refused with "This
 build carries no FEX of mine", and the engine's files are never touched.
@@ -1001,8 +1021,9 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   in the game only. `CefHost.exe`, which the game starts for its launcher and the Trading Post,
   would inherit them, so its rule takes them away.
 - `d3d11,dxgi=n,b` is there while a `d3d11.dll` or `dxgi.dll` is in the game folder, such as
-  arcdps or Nexus. `version=n,b` is there while the larger interface is on. With no such file Wine
-  loads its own.
+  arcdps or Nexus. `version=n,b` is there while the larger interface is on, or the interface addon
+  is there for its import bodies alone. Another program's `version.dll` gets it only with the
+  larger interface on, as before. With no such file Wine loads its own.
 - `DXMT_SHADER_CACHE_PATH` keeps DXMT's shader cache for the game in the app's cache folder, never
   in the per-user one another DXMT setup may use: `dxmt/Gw2-64.exe` for the engine's own DXMT, as
   in 0.2.0-dev.1, and `fork/dxmt/Gw2-64.exe` while my fork is active. My fork doesn't read the
@@ -1075,6 +1096,18 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   128 MB instead of 16. At 16 MB GW2 throws its translations away twice in the first minutes of
   every session. At 128 MB the buffer never moved in 20 session reports, and held 57.8 MB at most.
   It has no setting, and the engine's own FEX gets nothing. `CefHost.exe`'s rule unsets it.
+  The eight switches of 0.2.2 follow it the same way (#415, [ADR
+  0030](docs/adr/0030-0.2.2-is-the-build-i-played-on-dev.8.md)), the lines of `dev-switches.conf`
+  I played on 0.2.2-dev.8: `FEX_GUESTADDRESSLITERALS=1`, `FEX_EXITFPCRCHECK=afp`,
+  `FEX_FOLDBRANCHPASTMARKERS=1`, `FEX_SKIPRETURNSITESUSPENDCHECK=1`, `FEX_ABIFLAGS=both`,
+  `FEX_LOOKUPCACHEUNMARKFIRST=1`, `FEX_EXITDOORBELLFROMFRAME=1` and `FEX_INLINECALLS=256`, each
+  described with its version of the table below. `FEX_INLINECALLS` goes in only while the app has
+  a call-site list for the installed `Gw2-64.exe`, with `FEX_INLINECALLSITES=Z:\…\callsites\<sha256>.txt`
+  right after it. If a player's game hangs in `SuspendThread`,
+  `exe=Gw2-64.exe;env=FEX_SKIPRETURNSITESUSPENDCHECK=0` in `compatdb.local` is the first thing to
+  try. After a game update it's `FEX_ABIFLAGS=off`.
+- `GW2_UI_SCALE_IMPORTS=1` comes next while `imports` is on and the addon's `version.dll` in the
+  game folder names it ([Larger interface](#larger-interface)), and `CefHost.exe`'s rule unsets it.
 - In a development build, the lines of `dev-switches.conf` in the app's folder come next, one
   `env=` field each, and `CefHost.exe`'s rule unsets each. The file has one `NAME=value` a line,
   with a comment above it: the piece that reads it, its issue, and `played` or `unplayed` (whether
@@ -1198,9 +1231,19 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   While the installed `Gw2-64.exe` has a list, the rule has `FEX_INLINECALLS` with
   `FEX_INLINECALLSITES=Z:\…\callsites\<sha256>.txt` right after it, so status and `session.env`'s
   `DEV_SWITCHES` name the list used. For any other build both stay out, and status and
-  `DEV_SWITCHES_OUT` say "no call-site list for this game build": without a list FEX would inline
+  `DEV_SWITCHES_OUT` say "no call-site list for this game build" (until version 23, which made the
+  pair the rule's own: now the rule alone shows it, in `session.env`'s `RULE`): without a list FEX would inline
   every call that qualifies, 48 to 115% more code. A list FEX can't use (unreadable, a line that
   isn't an offset in the image, or no sites) turns inlining off, and FEX logs why.
+  Version 23 takes out the nine lines of versions 19 to 22 (#415, [ADR
+  0030](docs/adr/0030-0.2.2-is-the-build-i-played-on-dev.8.md)), because I played them on
+  0.2.2-dev.8 and the game's rule has them in every build now, before the file's lines. A line as
+  the table wrote it goes with its comment. One I changed stays and still wins, and a changed
+  `FEX_INLINECALLS` goes in as it is, list or not. One I commented out becomes FEX's own default
+  under a comment, so it stays off: `FEX_EXITFPCRCHECK=always`, `FEX_ABIFLAGS=off`, `NAME=0` for the
+  other FEX lines, and `GW2_UI_SCALE_IMPORTS=0`. One I deleted leaves nothing to keep, so the rule's
+  entry goes in. The inline pair is the rule's own now, so status and `DEV_SWITCHES_OUT` no longer
+  say when it stays out.
   A row whose variable a line of the file sets, *Faster locks* with the file's
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,
@@ -1254,8 +1297,9 @@ The other settings:
 | `retina` | `RetinaMode` in the bottle's `user.reg` |
 | `fpscap` | `d3d11.preferredMaxFrameRate` in `dxmt.conf` |
 | `ncpu` | `WINENCPU`, bounded by `sysctl hw.logicalcpu` |
-| `uiscale` | the addon files in the game folder |
+| `uiscale` | the addon files in the game folder, and its ini's `enabled=1`, or `enabled=0` while the addon is there for its import bodies alone |
 | `uiscale_size`, `uiscale_sans`, `uiscale_cinema` | the addon's ini: `scale`, `sans=cronos` or `keep`, `cinema=1` |
+| `imports` | on (the default): the addon's ini says `imports=1`, and the addon is in the game folder with *Larger interface* off too. Off: `imports=0`, and with *Larger interface* off no addon. No row in Settings ([Larger interface](#larger-interface)) |
 | `reshade` | ReShade's files in the game folder; the game's compatdb rule gives `d3dcompiler_47` as `n,b` while a ReShade is there |
 
 The script writes registry settings straight into the bottle's `user.reg`, as SWTOR on Mac does.
@@ -1661,7 +1705,10 @@ same source, which differs only in link timestamps, or this repository's with
 `UISCALE_BUILD="$PWD/work/ui-scale/build"`. `build.sh` refuses an addon older than its source:
 each setting in `addon/ui-scale/gw2-ui-scale.ini` has to be a `key=` line in the bundled ini and a
 string in the bundled `version.dll`. `imports` is read but not yet a line of the shipped ini, since
-the components archive's `version.dll` predates it. The script also builds `imports-stress.exe`,
+the components archive's `version.dll` predates it. gw2om.sh writes the line into the game
+folder's ini. That archive's addon also predates the import bodies alone at `enabled=0`, so an app
+built from it puts the addon in only for *Larger interface*. `release.sh` refuses a release from
+0.2.2 on with such an addon. The script also builds `imports-stress.exe`,
 the stress test of the import bodies (`addon/ui-scale/test/stress.c`), which Checks runs under the
 arm64 engine.
 
@@ -1671,7 +1718,7 @@ staged, the addon, fonts, art and licences. It
 downloads Sparkle at a pinned version and sha256, and compiles the Icon Composer icon
 `src/AppIcon.icon` with actool into `Assets.car` and a fallback `AppIcon.icns`.
 
-- `GW2_ON_MAC_VERSION` sets the version, 0.2.1 by default. `X.Y.Z-dev.N` makes a development build,
+- `GW2_ON_MAC_VERSION` sets the version, 0.2.2 by default. `X.Y.Z-dev.N` makes a development build,
   as in SWTOR on Mac, and `X.Y.Z-rc.N` a release candidate, N below 1000 in both. A release
   candidate is a development build in everything but its name: the chip says "Release candidate ·
   0.2.0-rc.1" and the release's title "(release candidate)". Its `CFBundleVersion` sorts above
@@ -1851,18 +1898,15 @@ Without one, those checks are skipped. It covers:
   file at version 15 updated (the fences' and the code buffer's lines gone, a changed one kept and
   winning, a commented-out one kept off with `=0` or `=16`), no `DXMT_PSO_TABLE` in a fresh
   file or the rule with a tree that names it, a file at version 17 updated (`DXMT_PSO_TABLE`'s line
-  gone, a changed, commented-out or deleted one kept so), version 19's four FEX lines in and out
-  (out with the engine's own FEX), a file at version 18 updated (the four added, and with a
-  changed and a commented-out one of them, both kept so and the other two added), version 20's
-  `FEX_ABIFLAGS` in and out (out with the engine's own FEX), a file at version 19 updated (the
-  line added, and a changed or a commented-out one kept so), version 21's `GW2_UI_SCALE_IMPORTS`
-  in and out (out without a game, with an addon that doesn't name it and with the larger interface
-  off), a file at version 20 updated the same way, version 22's three FEX lines in and out (out
-  with the engine's own FEX, and `FEX_INLINECALLS` out without a game or for a game build without
-  a list, in with `FEX_INLINECALLSITES` naming the list for the build that has one), a file at
-  version 21 updated (the three added, and with a changed and a commented-out one, both kept so
-  and the other added), both in a release's rule and the FEX lines of versions 12, 19, 20 and 22
-  not, a line
+  gone, a changed, commented-out or deleted one kept so), the eight FEX switches of #415 as the
+  rule's own after `FEX_INITIALCODEBUFFERMB=128` with my FEX whose record names them (none with a
+  record that doesn't or with the engine's own FEX, and `FEX_INLINECALLS` with `FEX_INLINECALLSITES`
+  only for a game build with a list), `GW2_UI_SCALE_IMPORTS=1` as the rule's own while the game
+  folder's addon names it (none without a game, with an addon from before #404, with `imports` off
+  or with the addon gone), a file at version 22 updated (the nine lines gone, a changed one kept and
+  in the rule as it is, a commented-out one kept off with FEX's default or `=0`, a deleted one
+  staying deleted), the fences, the code buffer and the eight with `FEX_INLINECALLSITES` in a
+  release's rule and version 12's FEX line not, and the pinned FEX's record naming them, a line
   commented out or added, the engine's own DXMT, a second start
   that changes nothing, an update that adds a newer switch and keeps the rest, a row turned off
   that stays off, a release that writes no file and reads none, and a release's install updated
@@ -1964,7 +2008,7 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
 ```
 
 - Without `version` the run takes `DEV_VERSION` from `build.sh`, and never `APP_VERSION`, which is
-  0.2.1 while I prepare that release. A version below `DEV_VERSION` is refused, so a number isn't
+  0.2.2 while I prepare that release. A version below `DEV_VERSION` is refused, so a number isn't
   published twice. `DEV_VERSION` is still 0.2.0-dev.5, so a run without `version` stops at its tag.
 - DXMT is my fork's build of a commit on its `gw2-on-mac`: the release asset
   `dxmt-arm64-<commit>.tar.xz` of jdrly/dxmt's `arm64-builds`, checked against GitHub's digest,

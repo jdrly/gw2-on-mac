@@ -12,7 +12,7 @@
  * (csspin=, off by default, 2026-11-11) gives the game's critical sections a spin count. Eight
  * more (imports=, off by default, 2026-11-29, docs/adr/0029) point the game's calls of eight small
  * kernel32 functions at x86 bodies in imports.S. Nothing else is written: no other code, no file
- * of the game, no pref.
+ * of the game, no pref. With enabled=0 the eight import slots are all it does (docs/adr/0030).
  *
  * Every check passes before anything is written, or nothing is written. The table is watched
  * for reloads (a language change) and patched again. gw2-ui-scale.ini next to the DLL sets the
@@ -921,8 +921,8 @@ static void image_range(const char *dll, int i)
 
 static void imp_install(uintptr_t base)
 {
-  if (!cfg.imports || !cfg.enabled) {
-    ui_log("imports: the eight left as they are (%s)", cfg.enabled ? "imports=0" : "enabled=0");
+  if (!cfg.imports) {
+    ui_log("imports: the eight left as they are (imports=0)");
     return;
   }
   image_range("kernel32.dll", 0);
@@ -1029,6 +1029,22 @@ static DWORD WINAPI worker(LPVOID arg)
   }
 }
 
+/* At load in the game, from DllMain: before the game's own code makes its first critical section.
+ * The config, csspin= and imports=. 1 when the font worker (the font table, the cinema detour)
+ * should start. enabled=0 (the app's, with the larger interface off: #415, docs/adr/0030) is the
+ * eight import slots alone: no spin count, no worker, so nothing reads or writes the font table and
+ * the cinema code stays as it is. gw2om.sh installs the addon with enabled=0 only when the DLL
+ * holds UI_IMPORTS_ONLY: an addon from before this would watch the font table instead. */
+#define UI_IMPORTS_ONLY "gw2-on-mac ui-scale imports-only"
+static int ui_scale_load(uintptr_t base)
+{
+  read_config();
+  if (!cfg.enabled) ui_log("%s: enabled=0, so the eight import slots (imports=) and nothing else", UI_IMPORTS_ONLY);
+  cs_install(base);
+  imp_install(base);
+  return cfg.enabled;
+}
+
 void ui_scale_start(HINSTANCE self)
 {
   InitializeCriticalSection(&log_lock);
@@ -1042,11 +1058,7 @@ void ui_scale_start(HINSTANCE self)
     return;
   }
   ui_log("gw2-on-mac ui-scale, loaded as version.dll");
-  read_config();
-  if (!cfg.enabled) ui_log("disabled in the ini: observing only, nothing is written");
-  /* now, from DllMain: before the game's own code makes its first critical section */
-  cs_install((uintptr_t)GetModuleHandleW(NULL));
-  imp_install((uintptr_t)GetModuleHandleW(NULL));
+  if (!ui_scale_load((uintptr_t)GetModuleHandleW(NULL))) return;
   HANDLE h = CreateThread(NULL, 0, worker, NULL, 0, NULL);
   if (h) CloseHandle(h);
 }

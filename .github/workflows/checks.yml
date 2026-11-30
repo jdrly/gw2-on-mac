@@ -233,9 +233,10 @@ jobs:
 
       # From 0.2.2 on a release starts on my FEX (docs/adr/0025): release.sh --sign-only refuses one
       # whose app carries none, or another commit than prebuilt.lock pins, before it signs anything,
-      # on a fixture app in a copy of the files it reads. With the pinned FEX, and for a release
-      # before 0.2.2, a release candidate or a dev build, it goes on to the signing, which fails
-      # here on the fixture.
+      # on a fixture app in a copy of the files it reads. It refuses one whose interface addon lacks
+      # the import bodies alone at enabled=0 too (docs/adr/0030). With the pinned FEX and such an
+      # addon, and for a release before 0.2.2, a release candidate or a dev build, it goes on to the
+      # signing, which fails here on the fixture.
       - name: release.sh refuses a release from 0.2.2 on without the FEX prebuilt.lock pins
         run: |
           d="$RUNNER_TEMP/release-fex"
@@ -244,11 +245,13 @@ jobs:
           a="$d/dist/$(sed -n 's/^APP_NAME="\(.*\)"$/\1/p' src/gw2om.sh).app/Contents"
           pinned="$(sed -n 's|^fex_url=.*/fex-arm64-\([0-9a-f]\{40\}\)\.tar\.xz$|\1|p' prebuilt.lock)"
           [ -n "$pinned" ]
-          run() { # <version> <FEX commit, or none>: what release.sh --sign-only says on an app of <version>
+          run() { # <version> <FEX commit, or none>: what release.sh --sign-only says on an app of <version>, its addon ADDON (new or old)
             local c="$a/Resources/components"
             rm -rf "$d/dist" "$d/release"
-            mkdir -p "$c/dxmt"
+            mkdir -p "$c/dxmt" "$c/ui-scale"
             echo "commit: 1111111111111111111111111111111111111111" >"$c/dxmt/VERSION"
+            if [ "${ADDON:-new}" = new ]; then printf 'x\0gw2-on-mac ui-scale imports-only\0' >"$c/ui-scale/version.dll"
+            else printf 'x\0gw2-on-mac ui-scale, loaded as version.dll\0' >"$c/ui-scale/version.dll"; fi
             printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>%s</string></dict></plist>\n' "$1" >"$a/Info.plist"
             if [ "$2" != none ]; then
               mkdir -p "$c/fex/aarch64-windows" "$c/fex/aarch64-unix"
@@ -267,6 +270,13 @@ jobs:
             refused "$v" none "$v is a release from 0.2.2 on, which starts on my FEX, and the app bundles none"
           done
           refused 0.2.2 2222222222222222222222222222222222222222 "The app bundles my FEX of another commit than prebuilt.lock's $pinned"
+          ADDON=old refused 0.2.2 "$pinned" "0.2.2 is a release from 0.2.2 on, whose interface addon runs the game's import bodies for every player, and the app's addon is older"
+          for v in 0.2.1 0.2.2-rc.1; do
+            out="$(ADDON=old run "$v" none)"
+            if grep -q "interface addon" <<<"$out" || ! grep -q "signing nested code" <<<"$out"; then
+              echo "$out"; echo "::error::release.sh stopped $v for its older addon"; exit 1
+            fi
+          done
           for vf in "0.2.2:$pinned" 0.2.1:none 0.2.2-rc.1:none 0.2.2-dev.1:none; do
             out="$(run "${vf%:*}" "${vf#*:}")"
             if grep -qE "my FEX|FEX of mine" <<<"$out" || ! grep -q "signing nested code" <<<"$out"; then
