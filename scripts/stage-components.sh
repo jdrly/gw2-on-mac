@@ -18,7 +18,8 @@
 #                       VERSION, WINESERVER.txt, LICENSE, COPYING.LIB
 #   prebuilt/winemac/   Wine's Mac driver: the engine's winemac.so with patches/winemac-gw2-launcher.patch
 #                       and SWTOR on Mac's keyboard and mouse patches (winemac-physical-keys,
-#                       winemac-swgl-relative-mouse, winemac-swgl-input-thread, winemac-swtor-mouse),
+#                       winemac-swgl-relative-mouse, winemac-swgl-input-thread, winemac-swtor-mouse)
+#                       and its native fullscreen patch (winemac-native-fullscreen, ported onto them),
 #                       its PE sides x86_64-windows/ and i386-windows/winemac.drv (the same build),
 #                       and win32u.so with its layered-window drawing at -O2 (LGPL)
 #   prebuilt/ui-scale/  the interface-scale addon, version.dll and gw2-ui-scale.ini (GW2 on Mac's
@@ -26,7 +27,7 @@
 #
 # Sources: GW2_ON_MAC_WORKSPACE (default ../gw2-on-mac, next to this repository) and in it
 # (defaults: the live engine's builds on 2026-11-04, DXMT the fork's e02a4d6: DXMT_CACHE_DIR, and the exit-crash fix #139;
-# the Mac driver: the workspace's scripts/build-winemac.zsh --km of 2026-11-05):
+# the Mac driver: the workspace's scripts/build-winemac.zsh --km with the native fullscreen patch, 2026-11-30):
 #   DXMT_INSTALL=work/dxmt-rollback/e02a4d6-install   HEAT_INSTALL=work/heat/install-r7c
 #   WINEMAC_INSTALL=work/winemac/install-km           UISCALE_BUILD=work/ui-scale/build
 # (relative to the workspace, or absolute)
@@ -117,7 +118,7 @@ done
 # the Mac driver: winemac.so and its PE sides go together (the PE sides start raw mouse-look's
 # input thread, which only this winemac.so has)
 WINEMAC_FILES="winemac.so x86_64-windows/winemac.drv i386-windows/winemac.drv win32u.so"
-WINEMAC_PATCHES="winemac-gw2-launcher.patch winemac-physical-keys.patch winemac-swgl-relative-mouse.patch winemac-swgl-input-thread.patch winemac-swtor-mouse.patch"
+WINEMAC_PATCHES="winemac-gw2-launcher.patch winemac-physical-keys.patch winemac-swgl-relative-mouse.patch winemac-swgl-input-thread.patch winemac-swtor-mouse.patch winemac-native-fullscreen.patch"
 for f in $WINEMAC_FILES VERSION LICENSE COPYING.LIB; do need "$WINEMAC_INSTALL/$f"; done
 for f in $WINEMAC_FILES; do
   grep -q "sha256 $(sha "$WINEMAC_INSTALL/$f")" "$WINEMAC_INSTALL/VERSION" || die "$WINEMAC_INSTALL/$f is not the file its VERSION names"
