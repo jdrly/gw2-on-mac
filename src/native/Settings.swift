@@ -899,7 +899,7 @@ struct InterfaceWarning: View {
         bullet("It changes the game's memory while it runs: the font table, and one piece of the game's code (a small patch so story cinematics' dialogue draws at the same size).")
         bullet("ArenaNet doesn't support addons that do this. Use it at your own risk.")
         bullet("It may stop working after a game update. Then turn it off here.")
-        bullet("It uses version.dll and gw2-ui-scale.ini in the game folder. Turning it off sets the interface back. The two files stay for the game's faster calls into Windows.")
+        bullet("It uses version.dll and gw2-ui-scale.ini in the game folder. Turning it off sets the interface back. The two files usually stay, for the game's faster calls into Windows.")
       }
       HStack {
         Spacer()

@@ -1368,8 +1368,10 @@ fex_switch_state() {
 # fex_entries: the entries of FEX_SWITCHES for the game's rule, one a line, through cdb_value, then
 # FEX_DEFAULTS, each while my FEX is in place and its record names the switch. They have no setting,
 # and the engine's own FEX gets none. FEX_INLINECALLS=256 also needs this app's call-site list for
-# the installed game build, which FEX_INLINECALLSITES names right after it (inline_sites): without
-# a list FEX would inline every call that qualifies, so neither goes in.
+# the installed game build, which FEX_INLINECALLSITES names right after it (inline_sites), and the
+# record to name that one too: without a list FEX would inline every call that qualifies, so neither
+# goes in. Steam may update the game after Play wrote the rule, and that session reads the last
+# build's list: it picks other call sites or none, and FEX checks each callee whatever the list says.
 fex_entries() {
   local k e n v fex sites
   fex=$(fex_in_use)
@@ -1383,6 +1385,7 @@ fex_entries() {
   for e in $FEX_DEFAULTS; do
     fex_in_version "$e" || continue
     if [ "${e%%=*}" = FEX_INLINECALLS ]; then
+      fex_in_version FEX_INLINECALLSITES || continue
       sites=$(inline_sites)
       [ -n "$sites" ] || continue
       echo "$e"; cdb_value "FEX_INLINECALLSITES=$sites"; echo
@@ -2567,10 +2570,11 @@ sync_uiscale() {
     if [ "$want" = full ]; then say "The larger interface: version.dll and gw2-ui-scale.ini in the game folder"
     else say "The game's import bodies: the interface addon's version.dll and gw2-ui-scale.ini in the game folder, the interface as the game draws it"
     fi
+    # (the ini first: a version.dll without it would read enabled=1 and draw the larger interface)
+    write_uiscale_ini "$GAME_DIR/gw2-ui-scale.ini" "$want"
     run install -m 644 "$COMP/ui-scale/version.dll" "$dll"
     # (install copies the quarantine attribute too, as cp -p does in dxmt_switch)
     if [ -z "$DRY" ] && xattr "$dll" | grep -qx com.apple.quarantine; then run xattr -d com.apple.quarantine "$dll"; fi
-    write_uiscale_ini "$GAME_DIR/gw2-ui-scale.ini" "$want"
   else
     if [ -f "$dll" ]; then run rm -f "$dll"; say "Removed the larger interface's version.dll"; fi
     if [ -f "$GAME_DIR/gw2-ui-scale.ini" ]; then run rm -f "$GAME_DIR/gw2-ui-scale.ini"; fi
@@ -5042,7 +5046,10 @@ cmd_set() {
   write_settings "$key" "$value"
   case "$key" in
     fpscap) write_dxmt_conf ;;
-    uiscale|uiscale_size|uiscale_sans|uiscale_cinema|imports) sync_uiscale ;;
+    uiscale|uiscale_size|uiscale_sans|uiscale_cinema) sync_uiscale ;;
+    # (and the rules at once: a game started from an open Steam reads them, and their
+    # GW2_UI_SCALE_IMPORTS would win over the ini's imports=0)
+    imports) sync_uiscale; [ ! -f "$RULES" ] || write_rules ;;
     retina) apply_registry ;;
     dxmt) apply_engine_files; [ "$(graphics_state)" != other ] || warn "The engine's DXMT is neither its own nor mine. Click Repair." ;;
   esac
@@ -6030,14 +6037,15 @@ cmd_play() {
   fi
   # This Play's own session (it holds the session's lock: no other Play, session or registry write
   # until its watcher takes over), with no Wine of the bottle running: the manifest follows this
-  # version, and after an update the interface addon too (sync_uiscale: an update to 0.2.2 brings
-  # the import bodies, #415), a development build's switches (dev_update), ReShade's and arcdps's files
+  # version, after the interface addon (sync_uiscale: an update to 0.2.2 brings the import bodies,
+  # #415; a sync that fails leaves the manifest for the next Play to try again), a development
+  # build's switches (dev_update), ReShade's and arcdps's files
   # (sync_reshade, sync_arcdps), then the registry, the DXMT tree, my unix libraries and DXMT's
   # options. A Play that joined a session changes nothing; without the session
   # helper the registry and the engine's files wait.
   if [ "$fresh" = yes ] && [ -z "$DRY" ]; then SESSION_LOCKED=yes; fi
   if { [ "$fresh" = yes ] || [ -n "$DRY" ] || [ ! -x "$LOCKER" ]; } && ! session_running; then
-    [ "$(json_get "$MANIFEST" version)" = "$VERSION" ] || [ -n "$DRY" ] || { write_manifest; sync_uiscale; }
+    [ "$(json_get "$MANIFEST" version)" = "$VERSION" ] || [ -n "$DRY" ] || { sync_uiscale; write_manifest; }
     dev_update
     sync_reshade
     sync_arcdps

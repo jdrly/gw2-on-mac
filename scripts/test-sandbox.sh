@@ -115,11 +115,16 @@ if [ -f "$COMP/kosmickrisp/libvulkan_kosmickrisp.dylib" ]; then MYKK=yes; else M
 MYKK_COMMIT="$(sed -n 's/^commit: //p' "$COMP/kosmickrisp/VERSION" 2>/dev/null || true)"
 ENGINE_MESA=d62ee13d18
 kkb() { [ "$MYKK" = yes ]; }
-# The interface addon as the components archive has it, which goes in only for the larger
-# interface. One built from this commit (a dev build's) also goes in for its import bodies alone
-# (#415, docs/adr/0030), which would change every check of the rules and the game folder, so its
-# marker gets one letter changed here. The checks of #415 put in a stand-in that has it
-if [ -f "$COMP/ui-scale/version.dll" ]; then LC_ALL=C perl -pi -e 's/ui-scale imports-only/ui-scale imports-0nly/g' "$COMP/ui-scale/version.dll"; fi
+# The interface addon as one from before #404: it goes in only for the larger interface, and no
+# GW2_UI_SCALE_IMPORTS follows it into the rule. One built from this commit (a dev build's) also
+# goes in for its import bodies alone and names the variable (#415, docs/adr/0030), which would
+# change every check of the rules and the game folder. So a stand-in replaces it for the run, and
+# finish puts the real one back. The checks of #415 put in stand-ins of their own
+UIREAL="$SANDBOX/ui-scale-version.dll.real"
+if [ -f "$COMP/ui-scale/version.dll" ]; then
+  cp -p "$COMP/ui-scale/version.dll" "$UIREAL"
+  printf 'MZ\0gw2-on-mac ui-scale, loaded as version.dll\0' >"$COMP/ui-scale/version.dll"
+fi
 mkdir -p "$H"
 # Another DXMT setup's caches in the per-user cache folder, which the app must never touch: a
 # stand-in getconf on PATH points DARWIN_USER_CACHE_DIR at the sandbox's usercache/
@@ -235,6 +240,7 @@ finish() {
   echo
   echo "$pass passed, $fail failed"
   end_sandbox_processes
+  [ ! -f "$UIREAL" ] || cp -p "$UIREAL" "$COMP/ui-scale/version.dll"
   if [ "$fail" != 0 ]; then
     first=$(grep -m1 '^[0-9]* FAIL ' "$CHECKS/checks.txt")
     { echo "First failed check: ${first#* FAIL }"; echo
@@ -1316,8 +1322,8 @@ rm -f "$GD/version.dll"
 out=$(g repair 2>&1) && rc=0 || rc=$?
 check "  a version.dll I deleted: Repair puts it back" eval '[ "$rc" = 0 ] && same "$COMP/ui-scale/version.dll" "$GD/version.dll" && ui_ini 0 1'
 check "  set uiscale on: enabled=1, imports=1" eval 'g set uiscale on >/dev/null && same "$COMP/ui-scale/version.dll" "$GD/version.dll" && ui_ini 1 1 && imp_rule yes yes'
-check "  set imports off with the larger interface on: the addon stays, imports=0, no GW2_UI_SCALE_IMPORTS" \
-  eval 'g set imports off >/dev/null && [ -f "$GD/version.dll" ] && ui_ini 1 0 && imp_rule yes no'
+check "  set imports off with the larger interface on: the addon stays, imports=0, no GW2_UI_SCALE_IMPORTS, the rules file written again for a game started from an open Steam" \
+  eval 'g set imports off >/dev/null && [ -f "$GD/version.dll" ] && ui_ini 1 0 && imp_rule yes no && [ "$(cat "$AD/compatdb.rules")" = "$(cat "$SANDBOX/imp-rules.txt")" ]'
 check "  and the larger interface off: no addon, neither in the game's rule" \
   eval 'g set uiscale off >/dev/null && [ ! -e "$GD/version.dll" ] && [ ! -e "$GD/gw2-ui-scale.ini" ] && imp_rule no no'
 check "  set imports on: the addon back, enabled=0" eval 'g set imports on >/dev/null && [ -f "$GD/version.dll" ] && ui_ini 0 1 && imp_rule yes yes'

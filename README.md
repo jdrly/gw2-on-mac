@@ -26,9 +26,11 @@ Website: [gw2onmac.com](https://gw2onmac.com). Download: the
 >
 > **It doesn't host or change the game.** Steam comes from Valve, and the game comes from Steam or
 > ArenaNet. The app only provides the layer the game runs on, which is Wine plus DXMT for
-> Direct3D 11 on Metal. CrossOver and Proton are the same kind of software. One optional addon is the exception.
-> *Larger interface* changes the game's memory for a sharper interface at 4K. It is off by default
-> and asks before it goes in. The *arcdps* switch downloads deltaconnected's arcdps from
+> Direct3D 11 on Metal. CrossOver and Proton are the same kind of software. My interface addon is the
+> exception. It is in the game folder for every player and points eight of the game's imports of
+> kernel32 at its own code, so those calls stay in the translated code (`gw2om.sh set imports off`
+> takes it out). *Larger interface* also lets it change the game's memory for a sharper interface
+> at 4K. That part is off by default and asks before it goes on. The *arcdps* switch downloads deltaconnected's arcdps from
 > deltaconnected.com. It is also off by default and asks first, and I don't host or change arcdps.
 > The *ReShade* switch works the same way with crosire's ReShade from reshade.me.
 >
@@ -1016,8 +1018,9 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   in the game only. `CefHost.exe`, which the game starts for its launcher and the Trading Post,
   would inherit them, so its rule takes them away.
 - `d3d11,dxgi=n,b` is there while a `d3d11.dll` or `dxgi.dll` is in the game folder, such as
-  arcdps or Nexus. `version=n,b` is there while the larger interface is on. With no such file Wine
-  loads its own.
+  arcdps or Nexus. `version=n,b` is there while the larger interface is on, or the interface addon
+  is there for its import bodies alone. Another program's `version.dll` gets it only with the
+  larger interface on, as before. With no such file Wine loads its own.
 - `DXMT_SHADER_CACHE_PATH` keeps DXMT's shader cache for the game in the app's cache folder, never
   in the per-user one another DXMT setup may use: `dxmt/Gw2-64.exe` for the engine's own DXMT, as
   in 0.2.0-dev.1, and `fork/dxmt/Gw2-64.exe` while my fork is active. My fork doesn't read the
@@ -1235,7 +1238,8 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   `FEX_INLINECALLS` goes in as it is, list or not. One I commented out becomes FEX's own default
   under a comment, so it stays off: `FEX_EXITFPCRCHECK=always`, `FEX_ABIFLAGS=off`, `NAME=0` for the
   other FEX lines, and `GW2_UI_SCALE_IMPORTS=0`. One I deleted leaves nothing to keep, so the rule's
-  entry goes in.
+  entry goes in. The inline pair is the rule's own now, so status and `DEV_SWITCHES_OUT` no longer
+  say when it stays out.
   A row whose variable a line of the file sets, *Faster locks* with the file's
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,
