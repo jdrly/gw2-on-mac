@@ -4650,6 +4650,63 @@ shipped_ok() {
     ! awk 'length($0) == 7 && $0 >= "2c52000" { f = 1 } END { exit !f }' "$SHIPPED"
 }
 check "the app carries the call-site list of the game build of 2026-11-24: 1,232 hex offsets, each inside the image, as in src/callsites" shipped_ok
+# The call-site patterns made from that list (#416): 1,189 of its 1,232 sites, as in src/callsites.
+# The other 43 are in functions the exe has several copies of, which no pattern tells apart.
+PATTERNS="${SHIPPED%.txt}.patterns"
+check "  and the patterns that find 1,189 of its sites in another game build, as in src/callsites" \
+  eval 'same "$PATTERNS" "$ROOT/src/callsites/${PATTERNS##*/}" && [ "$(head -1 "$PATTERNS" | cut -d" " -f1-4)" = "# 1189 of 1232" ] && [ "$(grep -vc "^#" "$PATTERNS")" = 1189 ]'
+CSH="$APP/Contents/Resources/helpers/callsites"
+check "helpers/callsites is bundled and signed" eval '[ -x "$CSH" ] && codesign --verify "$CSH" 2>/dev/null'
+# Two builds of a stand-in game for the scan: an x86-64 PE with a .text of small functions and the
+# .pdata that names the callers. Build a: callees F1 to F3, then callers C1 to C5. C1 to C4 each
+# call one (the list's four sites); C5 is C4's copy but for its RIP-relative operand, so C4's site
+# has no unique pattern. Build b: a function more before the callers moves them by 0x30, which
+# changes each call's rel32 and each RIP-relative disp32, and C3 keeps its argument in rsi, not rbx,
+# in the instruction before its call. Build c: build b with no .pdata entry for C1.
+hx32() { printf '%02x%02x%02x%02x' $(($1 & 255)) $((($1 >> 8) & 255)) $((($1 >> 16) & 255)) $((($1 >> 24) & 255)); }
+pad_to() { local h=$1; while [ ${#h} -lt $(($2 * 2)) ]; do h="${h}cc"; done; printf '%s' "$h"; }  # <hex> <bytes>: int3 up to there
+hexbin() { printf "$(printf '%s' "$1" | sed 's/../\\x&/g')"; }
+synth_game() { # <out> <shift> <C3's mov rbx, rcx or mov rsi, rcx> [nopdata1]
+  local s=$2 t c1 c2 c3 c4 c5 pd="" b
+  c1=$((64 + s)) c2=$((128 + s)) c3=$((192 + s)) c4=$((256 + s)) c5=$((320 + s))
+  t=$(pad_to 8b4108c3 16)488d4110c3; t=$(pad_to "$t" 32)8b4118c3
+  [ "$s" = 0 ] || t=$(pad_to "$t" 64)31c0c3
+  t=$(pad_to "$t" $c1)4883ec28488b0d$(hx32 $((0x1234 + s)))e8$(hx32 $((0 - c1 - 16)))8905$(hx32 $((0x2345 + s)))4883c428c3
+  t=$(pad_to "$t" $c2)4883ec38488d0d$(hx32 $((0x3456 + s)))e8$(hx32 $((16 - c2 - 16)))488905$(hx32 $((0x4567 + s)))4883c438c3
+  t=$(pad_to "$t" $c3)534883ec20${3}e8$(hx32 $((0 - c3 - 13)))01d84883c4205bc3
+  t=$(pad_to "$t" $c4)4883ec28488b0d$(hx32 $((0x5678 + s)))e8$(hx32 $((32 - c4 - 16)))4883c428c3
+  t=$(pad_to "$t" $c5)4883ec28488b0d$(hx32 $((0x6789 + s)))e8$(hx32 $((32 - c5 - 16)))4883c428c3
+  for b in "$c1 27" "$c2 28" "$c3 21" "$c4 21" "$c5 21"; do [ "${4:-}$b" != "nopdata1$c1 27" ] || continue; pd="$pd$(hx32 $((4096 + ${b% *})))$(hx32 $((4096 + ${b% *} + ${b#* })))00000000"; done
+  {
+    printf 'MZ'; head -c 58 /dev/zero; le32w 64
+    printf 'PE\0\0'; le16w 34404; le16w 2; head -c 12 /dev/zero; le16w 240; le16w 34
+    le16w 523; head -c 54 /dev/zero; le32w 12288; le32w 1024; head -c 44 /dev/zero; le32w 16
+    head -c 24 /dev/zero; le32w 8192; le32w $((${#pd} / 2)); head -c 96 /dev/zero
+    printf '.text\0\0\0'; le32w 512; le32w 4096; le32w 512; le32w 1024; head -c 12 /dev/zero; le32w 1610612768
+    printf '.pdata\0\0'; le32w 512; le32w 8192; le32w 512; le32w 1536; head -c 12 /dev/zero; le32w 1073741888
+    head -c 616 /dev/zero
+    hexbin "$(pad_to "$t" 512)"; hexbin "$pd"; head -c $((512 - ${#pd} / 2)) /dev/zero
+  } >"$1"
+}
+CS="$SANDBOX/callsites"
+mkdir -p "$CS"
+synth_game "$CS/a.exe" 0 4889cb; synth_game "$CS/b.exe" 48 4889ce; synth_game "$CS/c.exe" 48 4889ce nopdata1
+# (the sites as the list names them: each call's return address; 1044 is no call's)
+printf '%s\n' 1050 1090 10cd 1110 >"$CS/a.txt"
+"$CSH" make "$CS/a.exe" "$CS/a.txt" >"$CS/a.patterns" 2>"$CS/make.err"; rc=$?
+check "the scan's make: patterns for build a's sites, refusing C4's, whose function has a copy, and saying so" \
+  eval '[ "$rc" = 0 ] && [ "$(head -1 "$CS/a.patterns" | cut -d" " -f1-4)" = "# 3 of 4" ] && [ "$(grep -vc "^#" "$CS/a.patterns")" = 3 ] && grep -qx "callsites: site 1110: no unique pattern within its function" "$CS/make.err"'
+check "  and refusing an offset with no direct call before it" \
+  eval 'printf "1044\n1050\n" >"$CS/n.txt" && "$CSH" make "$CS/a.exe" "$CS/n.txt" 2>&1 >/dev/null | grep -qx "callsites: site 1044: no direct call before it"'
+check "  the patterns hold no unmasked rel32 or disp32: none of build a's operands" \
+  eval '! grep -v "^#" "$CS/a.patterns" | grep -qE "$(hx32 $((0 - 64 - 16)))|$(hx32 0x1234)|$(hx32 0x2345)|$(hx32 0x3456)"'
+check "  resolving in build a gives its list back without C4's site" \
+  eval '[ "$("$CSH" resolve "$CS/a.exe" "$CS/a.patterns" "$CS/a.found")" = "3 4" ] && [ "$(cat "$CS/a.found")" = "$(printf "1050\n1090\n10cd")" ]'
+check "  in build b: C1's and C2's sites where they moved to, 0x30 on, and not C3's, which changed" \
+  eval '[ "$("$CSH" resolve "$CS/b.exe" "$CS/a.patterns" "$CS/b.found")" = "2 4" ] && [ "$(cat "$CS/b.found")" = "$(printf "1080\n10c0")" ]'
+check "  in build c: not C1's, whose call no function of .pdata holds" \
+  eval '[ "$("$CSH" resolve "$CS/c.exe" "$CS/a.patterns" "$CS/c.found")" = "1 4" ] && [ "$(cat "$CS/c.found")" = 10c0 ]'
+check "  not a PE: exit 1" eval 'echo "stand-in game" >"$CS/x.exe" && { "$CSH" resolve "$CS/x.exe" "$CS/a.patterns" "$CS/x.found" >/dev/null 2>&1; [ $? = 1 ]; }'
 # (since version 15 no row is my Mac driver's or my win32u.so's)
 table_pieces() { local p; [ "$DEVVER" -ge 1 ] || return 1; for p in wine fex fexany dxmt; do printf '%s\n' "$DEVTABLE" | grep -q "^$p " || return 1; done; ! printf '%s\n' "$DEVTABLE" | grep -q -e "^macdrv " -e "^win32u "; }
 check "the table has switches of each piece but my Mac driver and my win32u.so, which have none" table_pieces
@@ -4777,6 +4834,7 @@ check "status lists the lines in the rule, and those left out" \
   eval 'ST_OUT=$(dg status); [ "$(kv "$ST_OUT" dev_switches)" = "$(dev_expect | tr "\n" " " | sed "s/ \$//")" ] && kv "$ST_OUT" dev_switches_out | grep -qF "$OUTEX ($OUTWHY)"'
 check "the install's start of Steam: session.env names the lines in the rule, install.log those left out" \
   eval '[ "$(sed -n "s/^DEV_SWITCHES=//p" "$DLOGS/session.env")" = "$(dev_expect | tr "\n" " " | sed "s/ \$//")" ] && grep -qF "dev-switches.conf: left out $OUTEX ($OUTWHY)" "$DLOGS/install.log"'
+check "  and that no call-site list ran (CALLSITES=none, as status's callsites=): no game yet" grep -qx CALLSITES=none "$DLOGS/session.env"
 printf 'info:  GW2 fork v0.80-441-ge02a4d6: DXMT_STATS=1 cpus=8 refresh=60\n' >"$DLOGS/Gw2-64_d3d11.log"
 # (the report to a file first: a grep -q on its pipe would end it with a broken pipe, which
 # pipefail counts as the check's failure)
@@ -4917,40 +4975,66 @@ if fexb; then
   }
   # no_sites: no FEX_INLINECALLS or FEX_INLINECALLSITES in the rules or status; sites_in:
   # FEX_INLINECALLS=256 right after the other seven in the game's rule, FEX_INLINECALLSITES right
-  # after it naming $SITES as Wine sees it through Z:, and the file that path names is there; both
-  # unset for CefHost.exe and neither in status. (grep -F for the path: in_status hands it to awk
-  # -v, which reads \r in it as a carriage return)
+  # after it naming <list> as Wine sees it through Z:, and the file that path names is there and
+  # holds <what>; both unset for CefHost.exe and neither in status. (grep -F for the path: in_status
+  # hands it to awk -v, which reads \r in it as a carriage return.) cs_status: status's callsites=
+  # (#416)
   no_sites() { ! grep -q FEX_INLINECALLS "$SANDBOX/dev-rules.txt" "$SANDBOX/dev-status.txt"; }
-  sites_in() {
+  sites_in() { # <list> <what>
     local w f
-    w="Z:$(printf '%s' "$DEVR/callsites/${SITES##*/}" | tr '/' '\\')"
+    w="Z:$(printf '%s' "$1" | tr '/' '\\')"
     f=$(sed -n 1p "$SANDBOX/dev-rules.txt" | tr ';' '\n' | sed -n 's/^env=FEX_INLINECALLSITES=Z://p' | tr '\\' '/')
     sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qF "$RULEFEXT;env=FEX_INLINECALLS=256;env=FEX_INLINECALLSITES=$w" &&
-      [ -f "$f" ] && same "$f" "$SHIPPED" && ! grep -q FEX_INLINECALLS "$SANDBOX/dev-status.txt" &&
+      [ -f "$f" ] && same "$f" "$2" && ! grep -q FEX_INLINECALLS "$SANDBOX/dev-status.txt" &&
       sed -n 2p "$SANDBOX/dev-rules.txt" | grep -qE ";env=FEX_INLINECALLS=;env=FEX_INLINECALLSITES=(;|\$)"
   }
+  cs_status() { [ "$(sed -n 's/^callsites=//p' "$SANDBOX/dev-status.txt")" = "$1" ]; }
   dev_files
-  check "my FEX's record naming none of the rule's own switches of #415: none in the rules" eval 'own_fex out && no_sites'
+  check "my FEX's record naming none of the rule's own switches of #415: none in the rules, callsites=none" eval 'own_fex out && no_sites && cs_status none'
   dev_switches_line fex FEX_INITIALCODEBUFFERMB FEX_GUESTADDRESSLITERALS FEX_EXITFPCRCHECK FEX_FOLDBRANCHPASTMARKERS FEX_SKIPRETURNSITESUSPENDCHECK FEX_ABIFLAGS FEX_LOOKUPCACHEUNMARKFIRST FEX_EXITDOORBELLFROMFRAME FEX_INLINECALLS FEX_INLINECALLSITES
   dev_files
   check "  one that names them: seven in the game's rule right after FEX_INITIALCODEBUFFERMB=128, unset for CefHost.exe, not in status" own_fex in
-  check "  FEX_INLINECALLS without a game: neither it nor FEX_INLINECALLSITES" no_sites
+  check "  FEX_INLINECALLS without a game: neither it nor FEX_INLINECALLSITES, callsites=none" eval 'no_sites && cs_status none'
   DSTEAM="$DAD/bottle/drive_c/Program Files (x86)/Steam"
   DGD="$DSTEAM/steamapps/common/Guild Wars 2"
   mkdir -p "$DGD"
   printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"4"\n}\n' >"$DSTEAM/steamapps/appmanifest_1284210.acf"
   echo "stand-in game" >"$DGD/Gw2-64.exe"
   dev_files
-  check "  a game build without a list: the same" eval 'own_fex in && no_sites'
+  check "  a game build without a list, which isn't a PE the patterns can scan: the same" eval 'own_fex in && no_sites && cs_status none'
   SITES="$APP/Contents/Resources/callsites/$(shasum -a 256 "$DGD/Gw2-64.exe" | cut -d' ' -f1).txt"
   cp "$SHIPPED" "$SITES"
   dev_files
-  check "  one with a list: FEX_INLINECALLS=256 after the seven, FEX_INLINECALLSITES right after it naming the list as Z:\\..., which is there; both unset for CefHost.exe" sites_in
+  check "  one with a list: FEX_INLINECALLS=256 after the seven, FEX_INLINECALLSITES right after it naming the list as Z:\\..., which is there; both unset for CefHost.exe; callsites=shipped" \
+    eval 'sites_in "$DEVR/callsites/${SITES##*/}" "$SHIPPED" && cs_status shipped'
   dg set fex engine >/dev/null 2>&1
   dev_files
-  check "  the engine's own FEX: none of the eight, though the game build has a list" eval 'own_fex out && no_sites'
+  check "  the engine's own FEX: none of the eight, though the game build has a list; callsites=none" eval 'own_fex out && no_sites && cs_status none'
   dg set fex mine >/dev/null 2>&1
   rm -f "$SITES"
+  # A game build without a list, in which the app's patterns find sites (#416): stand-in build b,
+  # with the patterns of build a's list (the scan's checks above) as the app's, the last by name.
+  # Half its sites found: their list goes into the app's folder, made once a build. Fewer than half:
+  # no list, and no FEX_INLINECALLS
+  cp "$CS/b.exe" "$DGD/Gw2-64.exe"
+  CSP="$APP/Contents/Resources/callsites/stand-in.patterns" BSHA=$(shasum -a 256 "$CS/b.exe" | cut -d' ' -f1)
+  cp "$CS/a.patterns" "$CSP"
+  rm -rf "$DAD/callsites"
+  check "  a dry run's status: no scan, nothing written, callsites=none" \
+    eval '[ "$(GW2_ON_MAC_DRY_RUN=1 dg status | sed -n "s/^callsites=//p")" = none ] && [ ! -e "$DAD/callsites" ]'
+  dev_files
+  check "  one the patterns find 2 of 4 sites in, half: their list in the app's folder, which FEX_INLINECALLSITES names; callsites=resolved, 2 of 4 sites found" \
+    eval 'sites_in "$DAD/callsites/$BSHA.txt" "$CS/b.found" && cs_status "resolved, 2 of 4 sites found"'
+  mv "$CSH" "$SANDBOX/callsites.aside"
+  dev_files
+  check "  status and rules again: the same, from that list, with no scan (the helper taken away)" \
+    eval 'sites_in "$DAD/callsites/$BSHA.txt" "$CS/b.found" && cs_status "resolved, 2 of 4 sites found"'
+  mv "$SANDBOX/callsites.aside" "$CSH"
+  sed -i '' '1s/ of 4 / of 1001 /' "$CSP"
+  dev_files
+  check "  other patterns, from a list of 1,001 sites, 2 of them found: no FEX_INLINECALLS, no list, callsites says so" \
+    eval 'own_fex in && no_sites && cs_status "none, only 2 of 1,001 sites found" && [ ! -f "$DAD/callsites/$BSHA.txt" ]'
+  rm -f "$CSP"
   rm -rf "$DGD" "$DSTEAM/steamapps/appmanifest_1284210.acf"
   dev_switches_line fex FEX_INITIALCODEBUFFERMB
 else
@@ -5623,8 +5707,8 @@ rel_fex() {
     sed -n 2p "$SANDBOX/rel-rules.txt" | grep -qE ";env=${e%%=*}=(;|\$)" || return 1
   done
 }
-check "  with a tree that names DXMT_MTL4_PRESENT_FENCES, my FEX whose record names the rule's own FEX switches and FEX_RETURNLOOKUPOUTOFLINE, a game build with a call-site list, and no dev-switches.conf: DXMT_MTL4_PRESENT_FENCES=1 right after DXMT_MTL4_PRESENT=mtl3, FEX_INITIALCODEBUFFERMB=128 and the eight of #415 with FEX_INLINECALLSITES, unset for CefHost.exe; no FEX_RETURNLOOKUPOUTOFLINE" \
-  eval 'sed -n 1p "$SANDBOX/rel-rules.txt" | grep -qE ";env=DXMT_MTL4_PRESENT=mtl3;env=DXMT_MTL4_PRESENT_FENCES=1(;|\$)" && sed -n 2p "$SANDBOX/rel-rules.txt" | grep -qE ";env=DXMT_MTL4_PRESENT=;env=DXMT_MTL4_PRESENT_FENCES=(;|\$)" && { ! fexb || { grep -qx fex_file=mine "$SANDBOX/rel-status.txt" && rel_fex; }; } && ! grep -q FEX_RETURNLOOKUPOUTOFLINE "$SANDBOX/rel-rules.txt"'
+check "  with a tree that names DXMT_MTL4_PRESENT_FENCES, my FEX whose record names the rule's own FEX switches and FEX_RETURNLOOKUPOUTOFLINE, a game build with a call-site list, and no dev-switches.conf: DXMT_MTL4_PRESENT_FENCES=1 right after DXMT_MTL4_PRESENT=mtl3, FEX_INITIALCODEBUFFERMB=128 and the eight of #415 with FEX_INLINECALLSITES, unset for CefHost.exe, callsites=shipped; no FEX_RETURNLOOKUPOUTOFLINE" \
+  eval 'sed -n 1p "$SANDBOX/rel-rules.txt" | grep -qE ";env=DXMT_MTL4_PRESENT=mtl3;env=DXMT_MTL4_PRESENT_FENCES=1(;|\$)" && sed -n 2p "$SANDBOX/rel-rules.txt" | grep -qE ";env=DXMT_MTL4_PRESENT=;env=DXMT_MTL4_PRESENT_FENCES=(;|\$)" && { ! fexb || { grep -qx fex_file=mine "$SANDBOX/rel-status.txt" && rel_fex && grep -qx callsites=shipped "$SANDBOX/rel-status.txt"; }; } && ! grep -q FEX_RETURNLOOKUPOUTOFLINE "$SANDBOX/rel-rules.txt"'
 # (prebuilt.lock's FEX, when it is the one the app carries: its record names each of them)
 PINNED=$(sed -n 's|^fex_url=.*/fex-arm64-\([0-9a-f]\{40\}\)\.tar\.xz$|\1|p' "$ROOT/prebuilt.lock")
 if fexb && [ "$MYFEX_COMMIT" = "$PINNED" ]; then

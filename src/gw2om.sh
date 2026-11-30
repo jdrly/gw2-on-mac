@@ -365,7 +365,7 @@ LAST_01=0.1.4
 LAST_01_DMG="https://github.com/jdrly/gw2-on-mac/releases/download/v$LAST_01/GW2-on-Mac-$LAST_01.dmg"
 # What uninstall removes in APPDIR (the folder itself goes too once empty; gamemode is what a build
 # of this line before the Mach9 engine made). Not .session.lock: a lock file stays, held or not.
-APP_FILES="engine bottle gamemode settings.conf state install-manifest.json dxmt.conf compatdb.rules compatdb.local dev-switches.conf engine.new bottle.new session session.req reshade-compiler 0.1-addons"
+APP_FILES="engine bottle gamemode settings.conf state install-manifest.json dxmt.conf compatdb.rules compatdb.local dev-switches.conf engine.new bottle.new session session.req reshade-compiler 0.1-addons callsites"
 LOGFILE=/dev/null
 
 # --- Output and logging
@@ -1367,8 +1367,9 @@ fex_switch_state() {
 }
 # fex_entries: the entries of FEX_SWITCHES for the game's rule, one a line, through cdb_value, then
 # FEX_DEFAULTS, each while my FEX is in place and its record names the switch. They have no setting,
-# and the engine's own FEX gets none. FEX_INLINECALLS=256 also needs this app's call-site list for
-# the installed game build, which FEX_INLINECALLSITES names right after it (inline_sites), and the
+# and the engine's own FEX gets none. FEX_INLINECALLS=256 also needs a call-site list for the
+# installed game build, shipped or found by the app's patterns (callsite_list), which
+# FEX_INLINECALLSITES names right after it (inline_sites), and the
 # record to name that one too: without a list FEX would inline every call that qualifies, so neither
 # goes in. Steam may update the game after Play wrote the rule, and that session reads the last
 # build's list: it picks other call sites or none, and FEX checks each callee whatever the list says.
@@ -1714,18 +1715,101 @@ sampler_fex() {
   heat_prof_on && [ "$(fex_in_use)" = mine ] && fex_in_version FEX_ENTRYHEADERLOOKUP || return 0
   echo FEX_ENTRYHEADERLOOKUP=0
 }
-# inline_sites: the Windows path (Z:\...) of this app's call-site list for the installed Gw2-64.exe,
-# callsites/<its sha256>.txt (#408, jdrly/FEX's ADR 0019), or nothing without a game or a list for its
-# build. The list names the call sites whose callee FEX_INLINECALLS may compile into the caller's
+# callsite_list: the call-site list for the installed Gw2-64.exe (#408, jdrly/FEX's ADR 0019), one
+# line. The list names the call sites whose callee FEX_INLINECALLS may compile into the caller's
 # unit, as offsets of their return addresses from the image base, so it holds for one build only.
-# FEX checks each callee whatever the list says: a list of another build inlines other calls or none.
-inline_sites() {
-  local exe f
+#   shipped <file>             this app's list for the build, callsites/<its sha256>.txt
+#   resolved <n> <m> <file>    none shipped: the app's call-site patterns (callsites/*.patterns,
+#                              made from a shipped list by helpers/callsites make) found <n> of
+#                              that list's <m> sites in this build, at least half (#416). The list
+#                              is in the app's folder, callsites/<sha256>.txt, made once a build
+#   few <n> <m>                they found fewer than half: no list, and inlining stays off
+#   none                       no game, or neither a list nor patterns for it
+# helpers/callsites resolve scans the exe once a build (well under 2 s): <sha256>.found records
+# "<n> <m> <the patterns' sha256>", written after the list, and other patterns scan again. An exe
+# whose sha256 changed during the scan (the game updating) keeps nothing. A dry run, which writes
+# nothing, scans nothing either: none until a status or a Play has. FEX checks
+# each callee whatever the list says: a list of another build inlines other calls or none.
+callsite_list() {
+  local exe sha f pat psha r n m
   # (game_state in a subshell: it sets the GAME variables)
   exe=$(game_state; echo "$GAME_DIR/Gw2-64.exe")
-  [ -n "${exe%/Gw2-64.exe}" ] && [ -f "$exe" ] || return 0
-  f="$RES/callsites/$(sha256 "$exe").txt"
-  [ ! -f "$f" ] || printf 'Z:%s' "$f" | tr '/' '\\'
+  if [ -z "${exe%/Gw2-64.exe}" ] || [ ! -f "$exe" ]; then echo none; return 0; fi
+  sha=$(sha256 "$exe")
+  [ ${#sha} = 64 ] || { echo none; return 0; }
+  if [ -f "$RES/callsites/$sha.txt" ]; then echo "shipped $RES/callsites/$sha.txt"; return 0; fi
+  pat=""
+  for f in "$RES"/callsites/*.patterns; do [ ! -f "$f" ] || pat=$f; done
+  [ -n "$pat" ] || { echo none; return 0; }
+  f="$APPDIR/callsites/$sha" psha=$(sha256 "$pat")
+  [ ${#psha} = 64 ] || { echo none; return 0; }
+  r=$(cat "$f.found" 2>/dev/null || true)
+  if [ "${r#* * }" != "$psha" ]; then
+    # (below the macOS the engine needs, the app writes nothing: docs/adr/0021. Each write is
+    # checked: set -e doesn't hold in the $(...) this runs in. The old .found goes first, so no
+    # .found ever vouches for another scan's list, and one that is missing scans again)
+    { [ -z "$DRY" ] && macos_ok && mkdir -p "$APPDIR/callsites" 2>/dev/null && rm -f "$f.found"; } || { echo none; return 0; }
+    r=$("$RES/helpers/callsites" resolve "$exe" "$pat" "$f.txt.new.$$" 2>/dev/null) || r=""
+    n=${r% *} m=${r#* }
+    case "$n:$m" in [0-9]*:[0-9]*) case "$n$m" in *[!0-9]*) r="" ;; esac ;; *) r="" ;; esac
+    [ -n "$r" ] && [ "$(sha256 "$exe")" = "$sha" ] || { rm -f "$f.txt.new.$$"; echo none; return 0; }
+    if [ "$n" -gt 0 ] && [ $((2 * n)) -ge "$m" ]; then mv -f "$f.txt.new.$$" "$f.txt"; else rm -f "$f.txt.new.$$" "$f.txt"; fi ||
+      { rm -f "$f.txt.new.$$"; echo none; return 0; }
+    r="$n $m $psha"
+    { printf '%s\n' "$r" >"$f.found.new.$$" && mv -f "$f.found.new.$$" "$f.found"; } || { rm -f "$f.found.new.$$" "$f.txt"; echo none; return 0; }
+  fi
+  r=${r% *}
+  if [ -f "$f.txt" ]; then echo "resolved $r $f.txt"; else echo "few $r"; fi
+}
+# session_callsites: session.env's CALLSITES=, from the list the rules just written name, as
+# callsite_state says it: shipped, or resolved with the count its .found recorded. While they name
+# none: callsite_state's "none, only <n> of <m> sites found", or none
+session_callsites() {
+  local w n m
+  w=$(grep -o ';env=FEX_INLINECALLSITES=Z:[^;]*' "$RULES" 2>/dev/null | head -1 | sed 's/^;env=FEX_INLINECALLSITES=Z://' | tr '\\' '/' || true)
+  case "$w" in
+    "") w=$(callsite_state); case "$w" in "none, only "*) echo "CALLSITES=$w" ;; *) echo CALLSITES=none ;; esac ;;
+    "$RES/callsites/"*) echo CALLSITES=shipped ;;
+    *)
+      n=$(cat "${w%.txt}.found" 2>/dev/null || true) && m=${n#* } && n=${n%% *} && m=${m%% *}
+      case "$n:$m" in
+        [0-9]*:[0-9]*) echo "CALLSITES=resolved, $(thousands "$n") of $(thousands "$m") sites found" ;;
+        *) echo CALLSITES=resolved ;;
+      esac ;;
+  esac
+}
+# inline_sites: the Windows path (Z:\...) of the list callsite_list gives, shipped or resolved, or
+# nothing
+inline_sites() {
+  local cs
+  cs=$(callsite_list)
+  case "$cs" in
+    "shipped "*) cs=${cs#shipped } ;;
+    "resolved "*) cs=${cs#resolved * * } ;;
+    *) return 0 ;;
+  esac
+  printf 'Z:%s' "$cs" | tr '/' '\\'
+}
+# callsite_state: which call-site list the game's rule names (status's callsites=, session.env's
+# CALLSITES=): shipped, "resolved, <n> of <m> sites found", "none, only <n> of <m> sites found"
+# (fewer than half), or none: no game, no list or patterns for its build, or a rule without
+# FEX_INLINECALLS (the engine's own FEX, or mine without the switch; fex_entries)
+callsite_state() {
+  local cs n m
+  if [ "$(fex_in_use)" != mine ] || ! fex_in_version FEX_INLINECALLS || ! fex_in_version FEX_INLINECALLSITES; then
+    echo none; return 0
+  fi
+  cs=$(callsite_list)
+  case "$cs" in
+    "shipped "*) echo shipped ;;
+    "resolved "*)
+      n=${cs#resolved } && m=${n#* } && n=${n%% *} && m=${m%% *}
+      echo "resolved, $(thousands "$n") of $(thousands "$m") sites found" ;;
+    "few "*)
+      n=${cs#few } && m=${n#* } && n=${n% *}
+      echo "none, only $(thousands "$n") of $(thousands "$m") sites found" ;;
+    *) echo none ;;
+  esac
 }
 # dev_lines: dev-switches.conf's switch lines in a development build, one a line: "in NAME=value"
 # for one that goes into the game's rule, "out NAME=value <why>" for one that stays out. The
@@ -4965,6 +5049,8 @@ status() {
   b=$(dev_lines)
   echo "dev_switches=$(printf '%s\n' "$b" | sed -n 's/^in //p' | tr '\n' ' ' | sed 's/ $//')"
   echo "dev_switches_out=$(printf '%s\n' "$b" | sed -n 's/^out //p' | tr '\n' ';' | sed 's/;$//')"
+  # (the game build's call-site list for FEX_INLINECALLS: callsite_state)
+  echo "callsites=$(callsite_state)"
   # (the engine's loader is a Game Mode app: nothing for the app to set up or switch)
   echo "gamemode=engine"
   echo "route=$(state route)"
@@ -5341,12 +5427,13 @@ launch() {
       echo "d3dcompiler_47=$([ -z "$GAME_DIR" ] || [ ! -f "$GAME_DIR/d3dcompiler_47.dll" ] || sha256 "$GAME_DIR/d3dcompiler_47.dll")"
       printf '%s\n' "${E[@]}"
       dev_session_line "$dev"
+      session_callsites
       sed 's/^/RULE=/' "$RULES"; } >"$LOGS/session.env"
     printf '%s\n' "${E[@]}" | shasum | cut -c1-12 >"$LOGS/session.key"
   elif [ -f "$LOGS/session.env" ] && { [ "$1" = "${GAME_EXE:-}" ] || in_list -applaunch "$*"; }; then
     # (a game start in a running session, with Steam still open: this start's rules and dev
     # switches, the rest as the session started)
-    { sed -e '/^RULE=/d' -e '/^DEV_SWITCHES=/d' -e '/^DEV_SWITCHES_OUT=/d' "$LOGS/session.env"; dev_session_line "$dev"; sed 's/^/RULE=/' "$RULES"; } >"$LOGS/session.env.new.$$"
+    { sed -e '/^RULE=/d' -e '/^DEV_SWITCHES=/d' -e '/^DEV_SWITCHES_OUT=/d' -e '/^CALLSITES=/d' "$LOGS/session.env"; dev_session_line "$dev"; session_callsites; sed 's/^/RULE=/' "$RULES"; } >"$LOGS/session.env.new.$$"
     mv -f "$LOGS/session.env.new.$$" "$LOGS/session.env"
   fi
   echo "=== $(date '+%F %T') $*" >>"$LOGS/wine.log"

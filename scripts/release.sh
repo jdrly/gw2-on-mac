@@ -331,7 +331,8 @@ package() {
     [ "$(codesign -dv "$APP" 2>&1 | sed -n 's/^Signature=//p')" = adhoc ] || { echo "$SRC is not signed ad hoc" >&2; exit 1; }
     echo "[release] ad hoc signature verified"
   else
-    # Inside out: the process lister and the session's lock (helpers/procpaths, sessionlock), my
+    # Inside out: the process lister, the session's lock and the call-site scan
+    # (helpers/procpaths, sessionlock, callsites), my
     # DXMT fork's winemetal.so (gw2om.sh puts it into the engine's DXMT tree, where Wine loads it;
     # every Mach-O of a notarized app is signed; the PE DLLs are not Mach-O), my ntdll.so,
     # winemac.so, win32u.so, FEX's libarm64ecfex.so and my KosmicKrisp if the app has them (the engine's loader has
@@ -343,6 +344,7 @@ package() {
     echo "[release] signing nested code"
     sign "$APP/Contents/Resources/helpers/procpaths"
     sign "$APP/Contents/Resources/helpers/sessionlock"
+    sign "$APP/Contents/Resources/helpers/callsites"
     sign "$APP/Contents/Resources/components/dxmt/aarch64-unix/winemetal.so"
     [ ! -f "$APP/Contents/Resources/components/ntdll/ntdll.so" ] || sign "$APP/Contents/Resources/components/ntdll/ntdll.so"
     [ ! -f "$APP/Contents/Resources/components/macdrv/winemac.so" ] || sign "$APP/Contents/Resources/components/macdrv/winemac.so"
