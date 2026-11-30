@@ -1721,8 +1721,8 @@ same way and stages it as from the workspace. My `winemac.so` is the same with `
 `macdrv_sha256=`, my FEX with `fex_url=` and `fex_sha256=`, and my KosmicKrisp with
 `kosmickrisp_url=` and `kosmickrisp_sha256=`. `prebuilt.lock` pins all four today. Since 0.2.2.1 it
 pins my `ntdll.so` at jdrly/wine `acfd77f`, the build 0.2.2 shipped (byte for byte before
-`release.sh` signs it), and my `winemac.so` at `31029e1`, `acfd77f` plus Native fullscreen (#422)
-and nothing else. Until then my Wine builds
+`release.sh` signs it), and my `winemac.so` at `e989d6c`, `acfd77f` plus Native fullscreen (#422) and its fix for GW2's
+maximized Fullscreen window (#435), and nothing else. Until then my Wine builds
 came only from the workspace (`work/ntdll-arm64/install`, `work/macdrv-arm64/install`), and
 `release.sh` still checks neither commit. A
 release from 0.2.2 on carries the FEX it pins: `scripts/release.sh` refuses one without it or with
