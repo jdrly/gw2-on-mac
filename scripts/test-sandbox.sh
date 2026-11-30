@@ -5589,7 +5589,7 @@ check "  a version-22 file without them (deleted): the table's version, nothing 
 if fexb; then dev_switches_line fex FEX_INITIALCODEBUFFERMB FEX_ABIFLAGS; fi
 V22HAND=$(printf '%s\n' "$V22ROWS" | sed -e 's/|FEX_ABIFLAGS=both$/|FEX_ABIFLAGS=ret/' -e 's/|GW2_UI_SCALE_IMPORTS=1$/|GW2_UI_SCALE_IMPORTS=count/' -e 's/|FEX_INLINECALLS=256$/|FEX_INLINECALLS=64/')
 v22_file 22 "$V22HAND" >"$DEVF"
-v22_file 23 "$(printf '%s\n' "$V22HAND" | grep -e '=ret$' -e '=count$' -e '=64$')" >"$SANDBOX/devf.v22hand"
+v22_file "$DEVVER" "$(printf '%s\n' "$V22HAND" | grep -e '=ret$' -e '=count$' -e '=64$')" >"$SANDBOX/devf.v22hand"
 dg repair >/dev/null 2>&1
 dev_files
 check "  FEX_ABIFLAGS=ret, GW2_UI_SCALE_IMPORTS=count and FEX_INLINECALLS=64 (values I changed): kept with their comments, the other six gone, each in the rule as it is, FEX_ABIFLAGS=ret after the rule's own" \
@@ -5645,7 +5645,7 @@ dtree_all() { printf 'x\0DXMT_WARM_JOBS\0DXMT_SKIP_SAME_SRV\0DXMT_COMPILE_DEMAND
 if fexb; then dev_switches_line fex FEX_INITIALCODEBUFFERMB FEX_HOSTFEATURES=disableavx; fi
 V23HAND=$(printf '%s\n' "$V23ROWS" | sed -e 's/|DXMT_RENAME_TRIM=600$/|DXMT_RENAME_TRIM=300/' -e 's/|DXMT_WARM_JOBS=2$/|DXMT_WARM_JOBS=3/' -e 's/|FEX_HOSTFEATURES=disableavx$/|FEX_HOSTFEATURES=disableavx,enableafp/')
 v23_file 23 "$V23HAND" >"$DEVF"
-v23_file 24 "$(printf '%s\n' "$V23HAND" | grep -e '=300$' -e '=3$' -e '=disableavx,enableafp$')" >"$SANDBOX/devf.v23hand"
+v23_file "$DEVVER" "$(printf '%s\n' "$V23HAND" | grep -e '=300$' -e '=3$' -e '=disableavx,enableafp$')" >"$SANDBOX/devf.v23hand"
 dg repair >/dev/null 2>&1
 dtree_all
 dev_files
