@@ -1374,7 +1374,9 @@ fex_entries() {
 #   win32u  my win32u.so, which comes in the same build as my winemac.so, when that build has one,
 #           and on its switches: line: in place only with my winemac.so, as one set (unix_lib).
 #           Since version 15 (#373) no row is a macdrv or win32u one
-#   fex     my FEX, its VERSION's switches: line (fex_in_version)
+#   fex     my FEX, its VERSION's switches: line (fex_in_version). FEX_INLINECALLS also needs this
+#           app's call-site list for the installed game build, which the rule names after it
+#           (inline_sites)
 #   fexany  FEX's own option, which the engine's FEX has too: always
 #   dxmt    my DXMT fork. Its build carries no record of its switches: the app looks for the
 #           variable's name in the DLLs of the fork's tree in the engine (dxmt_names), where each
@@ -1434,6 +1436,9 @@ DEV_SWITCHES="
 19 fex #389 unplayed FEX_SKIPRETURNSITESUSPENDCHECK=1 a block that a call earlier in the same unit returns to doesn't poll the suspend doorbell, since the callee's entry polled it. Every other entry point keeps its poll, and the checks on backward jumps stay as they are. An accepted risk (jdrly/FEX's ADR 0016): if the game hangs in SuspendThread, take this line out first.
 20 fex #390 unplayed FEX_ABIFLAGS=both a call or a return in Gw2-64.exe's own .text leaves the six arithmetic flags dead, as the Windows x64 ABI allows, so FEX drops the flag work only that exit would have read: 27,350 of 1,088,837 host instructions in the game's busy code, three in every epilogue of the form add rsp, N; pop; ret. DLLs, Wine's x86 code and code the game generates keep every flag. ret or call does only one of the two. An accepted risk (jdrly/FEX's ADR 0017): a routine that hands a flag across a call or a return would branch wrong. The scan of the game build of 2026-11-24 found none, and has to run again on each new one: if the game misbehaves after an update, take this line out first.
 21 addon #404 unplayed GW2_UI_SCALE_IMPORTS=1 the game's calls of eight small kernel32 functions (its thread id, a TLS slot, the critical sections, the SLists), 33,000 a frame at the busy spot, run in the addon's x86 code instead of leaving FEX for each one (docs/adr/0029). =count also counts each function's calls and logs them every 5 s in gw2-ui-scale.log. Only with the larger interface on, which puts the addon in the game folder.
+22 fex #406 unplayed FEX_LOOKUPCACHEUNMARKFIRST=1 a thread's lookup cache leaves FEX's emulated overcommit before it frees its range, not after, so a thread that starts meanwhile and gets the same addresses keeps its mark. In FEX's order its first fault on a lazily committed page can deadlock the process (aurora-silicon/fex pull request 58, seen in Hearthstone). Nothing of mine has shown that hang, and it adds no work on a hot path.
+22 fex #407 unplayed FEX_EXITDOORBELLFROMFRAME=1 an exit from FEX's code into native code reads the suspend doorbell from the CPU state frame in one load, not three through the CPU area: the game thread makes 36,800 such exits a frame at the busy spot
+22 fex #408 unplayed FEX_INLINECALLS=256 a direct call at a hot call site to a callee of at most 256 guest instructions that leaves only by its ret compiles into the caller's unit: 7 host instructions of call and ret instead of 12, no call-return stack and no poll at the callee's entry (jdrly/FEX's ADR 0019). The sites come from this app's list for the installed Gw2-64.exe, found by its sha256, which the rule names in FEX_INLINECALLSITES right after this line. For a game build without a list this line stays out: without a list every call that qualifies inlines, for 48 to 115% more code.
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and
@@ -1672,12 +1677,26 @@ sampler_fex() {
   heat_prof_on && [ "$(fex_in_use)" = mine ] && fex_in_version FEX_ENTRYHEADERLOOKUP || return 0
   echo FEX_ENTRYHEADERLOOKUP=0
 }
+# inline_sites: the Windows path (Z:\...) of this app's call-site list for the installed Gw2-64.exe,
+# callsites/<its sha256>.txt (#408, jdrly/FEX's ADR 0019), or nothing without a game or a list for its
+# build. The list names the call sites whose callee FEX_INLINECALLS may compile into the caller's
+# unit, as offsets of their return addresses from the image base, so it holds for one build only.
+# FEX checks each callee whatever the list says: a list of another build inlines other calls or none.
+inline_sites() {
+  local exe f
+  # (game_state in a subshell: it sets the GAME variables)
+  exe=$(game_state; echo "$GAME_DIR/Gw2-64.exe")
+  [ -n "${exe%/Gw2-64.exe}" ] && [ -f "$exe" ] || return 0
+  f="$RES/callsites/$(sha256 "$exe").txt"
+  [ ! -f "$f" ] || printf 'Z:%s' "$f" | tr '/' '\\'
+}
 # dev_lines: dev-switches.conf's switch lines in a development build, one a line: "in NAME=value"
 # for one that goes into the game's rule, "out NAME=value <why>" for one that stays out. The
-# FEX_HOSTFEATURES lines that go in are one "in" line, at the first one's place (hf_join).
+# FEX_HOSTFEATURES lines that go in are one "in" line, at the first one's place (hf_join). A
+# FEX_INLINECALLS line that goes in is followed by "in FEX_INLINECALLSITES=<the list>" (inline_sites).
 dev_lines() {
   [ -n "$DEV_ON" ] && [ -f "$DEV_FILE" ] || return 0
-  local l row piece wine macdrv fex dxmt dnames="" why sampler hf lhf hfdone=""
+  local l row piece wine macdrv fex dxmt dnames="" why sampler hf lhf hfdone="" sites
   wine=$(lib_in_use wine) macdrv=$(lib_in_use macdrv) fex=$(fex_in_use) dxmt=$(dxmt_in_use)
   [ "$dxmt" != fork ] || dnames=$(dxmt_names)
   sampler=$(sampler_fex)
@@ -1700,6 +1719,9 @@ dev_lines() {
       fex)
         if [ "$fex" != mine ]; then why="$(dev_piece_label fex) isn't in the engine"
         elif ! fex_in_version "$l"; then why="$(dev_piece_label fex) doesn't have it"
+        elif [ "${l%%=*}" = FEX_INLINECALLS ]; then
+          sites=$(inline_sites)
+          [ -n "$sites" ] || why="no call-site list for this game build"
         elif [ "${l%%=*}" = FEX_HOSTFEATURES ] && [ -n "$lhf" ]; then
           why="compatdb.local's rule for Gw2-64.exe sets $lhf, which comes later and replaces it. For both, write FEX_HOSTFEATURES=$(hf_join "$hf" "${lhf#*=}") there"
         elif [ "${l%%=*}" = FEX_HOSTFEATURES ]; then
@@ -1721,6 +1743,7 @@ dev_lines() {
         fi ;;
     esac
     if [ -z "$why" ]; then echo "in $l"; else echo "out $l ($why)"; fi
+    if [ -z "$why" ] && [ "${l%%=*}" = FEX_INLINECALLS ]; then echo "in FEX_INLINECALLSITES=$sites"; fi
   done
 }
 # dev_entries: the lines of dev_lines that go in, for the game's rule, one a line, through cdb_value

@@ -1183,6 +1183,24 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   calls of eight small kernel32 functions run in the addon's x86 code instead of leaving FEX for
   each one ([ADR 0029](docs/adr/0029-the-addon-writes-eight-of-the-games-import-slots.md)).
   `GW2_UI_SCALE_IMPORTS=count` also counts the calls and logs them every 5 s.
+  Version 22 adds three lines of my FEX, each going in only while my FEX is in place and its
+  `VERSION` names it. `FEX_LOOKUPCACHEUNMARKFIRST=1` (#406): a thread's lookup cache leaves FEX's
+  emulated overcommit before it frees its range, so a thread that starts meanwhile and gets the
+  same addresses keeps its mark. In FEX's order that can deadlock the process
+  (aurora-silicon/fex pull request 58), which nothing of mine has shown.
+  `FEX_EXITDOORBELLFROMFRAME=1` (#407): an exit into native code reads the suspend doorbell in one
+  load from the CPU state frame instead of three. `FEX_INLINECALLS=256` (#408, jdrly/FEX's ADR
+  0019): a direct call at a hot call site to a callee of at most 256 instructions that leaves only
+  by its `ret` compiles into the caller's unit, 7 host instructions of call and return instead of
+  12. The hot sites are a list per game build: the app carries them in `Resources/callsites/`,
+  each named by its `Gw2-64.exe`'s sha256, one hex offset of a call's return address from the
+  image base a line. The list of the build of 2026-11-24 has the 1,232 sites of #175's session.
+  While the installed `Gw2-64.exe` has a list, the rule has `FEX_INLINECALLS` with
+  `FEX_INLINECALLSITES=Z:\…\callsites\<sha256>.txt` right after it, so status and `session.env`'s
+  `DEV_SWITCHES` name the list used. For any other build both stay out, and status and
+  `DEV_SWITCHES_OUT` say "no call-site list for this game build": without a list FEX would inline
+  every call that qualifies, 48 to 115% more code. A list FEX can't use (unreadable, a line that
+  isn't an offset in the image, or no sites) turns inlining off, and FEX logs why.
   A row whose variable a line of the file sets, *Faster locks* with the file's
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,
@@ -1839,8 +1857,12 @@ Without one, those checks are skipped. It covers:
   `FEX_ABIFLAGS` in and out (out with the engine's own FEX), a file at version 19 updated (the
   line added, and a changed or a commented-out one kept so), version 21's `GW2_UI_SCALE_IMPORTS`
   in and out (out without a game, with an addon that doesn't name it and with the larger interface
-  off), a file at version 20 updated the same way, both in a release's rule and the FEX
-  lines of versions 12, 19 and 20 not, a line
+  off), a file at version 20 updated the same way, version 22's three FEX lines in and out (out
+  with the engine's own FEX, and `FEX_INLINECALLS` out without a game or for a game build without
+  a list, in with `FEX_INLINECALLSITES` naming the list for the build that has one), a file at
+  version 21 updated (the three added, and with a changed and a commented-out one, both kept so
+  and the other added), both in a release's rule and the FEX lines of versions 12, 19, 20 and 22
+  not, a line
   commented out or added, the engine's own DXMT, a second start
   that changes nothing, an update that adds a newer switch and keeps the rest, a row turned off
   that stays off, a release that writes no file and reads none, and a release's install updated
