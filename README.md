@@ -637,8 +637,7 @@ nothing in `/Applications` besides itself.
 | `…/GW2 on Mac arm64/moved-from-0.1` | `moved` once the move from GW2 on Mac 0.1 has run, with the renamed folder's two places, or `skipped` after *Start fresh*: either way the move doesn't start by itself again | kept |
 | `…/GW2 on Mac arm64/0.1-addons/` | the addon files GW2 on Mac 0.1 had in the game folder on the day of the move, which *Rollback* puts back | removed |
 | `…/GW2 on Mac arm64/move-undo` | only while the move, *Rollback* or *Move it in again* runs: what it made and renamed, so a run that is killed is undone at the next start | not there |
-| `…/GW2 on Mac arm64/move-undo.loader` | only while my loader goes into the engine: what that step renames, so one that is cut short is finished before Wine starts again | not there |
-| `…/GW2 on Mac arm64/metal-cache-moved` | the date Metal's cache moved to my loader's id: from then on `cz.jandrly.gw2onmac.game/` is this app's, never 0.1.x's to rename aside | kept |
+| `…/GW2 on Mac arm64/metal-cache-moved` | `mine` once `cz.jandrly.gw2onmac.game/` is this app's, never 0.1.x's to rename aside, and `moved` once Metal's cache has moved into it | kept |
 | `~/Library/Caches/GW2 on Mac arm64/downloads/` | the engine archive, `SteamSetup.exe`, a copy of `Gw2Setup-64.exe`, and in `reshade/` the checked `ReShade64.dll` and fxc2's compiler | removed |
 | `~/Library/Caches/GW2 on Mac arm64/fork/dxmt/` | my DXMT fork's caches (`DXMT_CACHE_DIR`): `Gw2-64.exe/` holds the game's shaders, recorded pipelines and pipeline archives, and the other processes keep theirs next to it | removed. *Reset the shader cache* in Settings empties it too |
 | `~/Library/Caches/GW2 on Mac arm64/dxmt/Gw2-64.exe/` | the engine's own DXMT's shader cache for the game, where 0.2.0-dev.1 kept it, apart from my fork's, which translates shaders differently. Other processes keep theirs where the engine's DXMT puts it by default | removed, and emptied by *Reset the shader cache* |
@@ -770,17 +769,21 @@ An app without it leaves the loader in place as it is, so a development build af
 keeps mine. Repair unpacks the engine again only when its files changed, and then puts mine back.
 
 Metal keys its cache by hashes of what it compiles, not by the bundle id, but keeps it in a folder
-named after the bundle id. So with the switch to my loader, the app renames `com.apple.metal` and
+named after the bundle id. So once my loader is in place, the app renames `com.apple.metal` and
 `com.apple.metalfe` from `app.mach9.loader/` into `cz.jandrly.gw2onmac.game/` in the per-user cache
-folder, in the same step, and the game's first session with my loader finds its shaders compiled.
-Renamed, never copied: it takes no space. A `cz.jandrly.gw2onmac.game/` there before, which 0.1.x's
-Game Mode bundle made, holds another DXMT build's pipelines; it is renamed aside to
-`cz.jandrly.gw2onmac.game.0.1` and kept. If that name is taken too, the cache stays where it is and
-the log says so. A link at either folder keeps the cache where it is. Once the cache has moved,
-`metal-cache-moved` marks the folder as this app's, so a later switch, after Repair unpacked the
-engine again, never renames my own cache aside. The step writes `move-undo.loader` before its
-first rename. One that is cut short is finished from it by the next status, Play, install lock or
-engine change, before any Wine starts, and nothing starts Wine while it is left.
+folder, before any Wine starts, and the game's first session with my loader finds its shaders
+compiled. Renamed, never copied: it takes no space. A `cz.jandrly.gw2onmac.game/` there before,
+which 0.1.x's Game Mode bundle made, holds another DXMT build's pipelines; it is renamed aside to
+`cz.jandrly.gw2onmac.game.0.1` and kept. If that name is taken too, my loader uses the folder as it
+is and the log says so. A link at either folder keeps the cache where it is. `metal-cache-moved`
+records the folder as this app's before anything moves into it, and the move once it's done, so a
+later switch, after Repair unpacked the engine again, never renames my own cache aside.
+
+Each rename of the switch leaves a state the next step can tell from the disk: my copy is
+`wine.app.copy` until it is whole and `wine.app.new` after, the loader it replaces goes aside before
+mine takes its place, and the record says how far the cache got. So a switch that is cut short is
+finished by the next status, Play, install lock or engine change, before any Wine starts. Nothing
+starts Wine on my loader before its cache has followed, or with no loader in place.
 
 My files are built for one engine, and each `VERSION` in `components/` names it in a line
 `engine: Mach9 v0.4.0 (wine-v0.4.0-macos-arm64.tar.xz, sha256 <the tarball's>)`. A `VERSION`

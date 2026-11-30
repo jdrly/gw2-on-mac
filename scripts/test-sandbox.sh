@@ -3143,6 +3143,7 @@ watch_done
 GW2_ON_MAC_ENGINE_LOADER_SHA256=$(shasum -a 256 "$S/$LOADER" | cut -d' ' -f1)
 export GW2_ON_MAC_ENGINE_LOADER_SHA256
 WA="$ENG/lib/wine/aarch64-unix/wine.app" SA="$S/lib/wine/aarch64-unix/wine.app" ML="$COMP/loader/wine.app"
+MR="$AD/metal-cache-moved"
 mkdir -p "$ML/Contents/MacOS"
 { cat "$S/$LOADER"; echo "# my loader"; } >"$ML/Contents/MacOS/wine" && chmod 755 "$ML/Contents/MacOS/wine"
 printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n\t<key>CFBundleIdentifier</key>\n\t<string>cz.jandrly.gw2onmac.game</string>\n</dict>\n</plist>\n' >"$ML/Contents/Info.plist"
@@ -3156,11 +3157,11 @@ metal_fixture "$MO" warm
 mkdir -p "$MO/com.apple.gpuarchiver/gpuarchiver-1" && echo old >"$MO/com.apple.gpuarchiver/gpuarchiver-1/PersistentState"
 MI=$(stat -f %i "$MO/com.apple.metal")
 # loader_is mine|engine: wine.app as the app leaves it, with no switch unfinished. mine: the app's
-# components/loader/wine.app, the engine's own next to it as wine.app.engine
+# components/loader/wine.app, the engine's own next to it as wine.app.engine, Metal's cache moved
 loader_is() {
-  [ ! -e "$WA.new" ] && [ ! -e "$WA.old" ] && [ ! -e "$AD/move-undo.loader" ] || return 1
+  [ ! -e "$WA.copy" ] && [ ! -e "$WA.new" ] && [ ! -e "$WA.old" ] || return 1
   if [ "$1" = engine ]; then diff -r "$SA" "$WA" >/dev/null && [ ! -e "$WA.engine" ]; return; fi
-  diff -r "$ML" "$WA" >/dev/null && diff -r "$SA" "$WA.engine" >/dev/null
+  diff -r "$ML" "$WA" >/dev/null && diff -r "$SA" "$WA.engine" >/dev/null && [ "$(tail -1 "$MR")" = moved ]
 }
 # engine_loader_back: the engine's own loader in place again, by hand
 engine_loader_back() { rm -rf "$WA" && mv "$WA.engine" "$WA"; }
@@ -3175,8 +3176,8 @@ kill $lp 2>/dev/null; wait $lp 2>/dev/null; rm -f "$ENG/bin/leftover"
 out=$(g set dxmt fork 2>&1)
 check "once nothing runs: my loader in the engine, the engine's own next to it as wine.app.engine, saying so" \
   eval 'loader_is mine && echo "$out" | grep -qxF "The loader: mine (cz.jandrly.gw2onmac.game, \"Guild Wars 2\") is in the engine, the engine'"'"'s own kept next to it as wine.app.engine"'
-check "  Metal's cache renamed into cz.jandrly.gw2onmac.game (the same folder, by its inode), app.mach9.loader left with its gpuarchiver alone" \
-  eval '[ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ] && has "$MN/com.apple.metalfe/modules.timestamp" warm && [ ! -e "$MO/com.apple.metal" ] && [ ! -e "$MO/com.apple.metalfe" ] && has "$MO/com.apple.gpuarchiver/gpuarchiver-1/PersistentState" old && [ -f "$AD/metal-cache-moved" ]'
+check "  Metal's cache renamed into cz.jandrly.gw2onmac.game (the same folder, by its inode), app.mach9.loader left with its gpuarchiver alone, the move recorded" \
+  eval '[ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ] && has "$MN/com.apple.metalfe/modules.timestamp" warm && [ ! -e "$MO/com.apple.metal" ] && [ ! -e "$MO/com.apple.metalfe" ] && has "$MO/com.apple.gpuarchiver/gpuarchiver-1/PersistentState" old && [ "$(cat "$MR")" = "$(printf "mine\nmoved")" ]'
 check "  another DXMT setup's caches in the per-user cache folder untouched" other_dxmt_kept
 mv "$COMP/loader" "$SANDBOX/loader.away"
 g set dxmt fork >/dev/null 2>&1
@@ -3186,31 +3187,31 @@ check "an app without my loader (a dev build from GitHub's runners) keeps mine i
 echo "# an earlier release's" >>"$WA/Contents/MacOS/wine"
 metal_fixture "$MO" fresh
 g set dxmt fork >/dev/null 2>&1
-check "an earlier loader of mine in place: this app's replaces it, the engine's own stays next to it, and Metal's cache stays where each part is" \
+check "an earlier loader of mine in place: this app's replaces it, the engine's own stays next to it, Metal's cache where it was" \
   eval 'loader_is mine && has "$MO/com.apple.metal/16777235_355/functions.data" fresh && [ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ]'
-# A switch from the engine's loader once more (Repair unpacked the engine again, say), with Metal's
-# cache under the engine's id again (another Mach9 app used it): the cz.jandrly.gw2onmac.game folder
-# is mine by the record, so it isn't renamed aside, and a part in both places stays in both
+# From the engine's loader once more (Repair unpacked the engine again, say), with Metal's cache
+# under the engine's id again (another Mach9 app used it): the move is recorded, so nothing moves
 engine_loader_back
 g set dxmt fork >/dev/null 2>&1
-check "my cache folder known by its record: not renamed aside, the parts in both places left in both, and the log says so" \
-  eval 'loader_is mine && [ -f "$AD/metal-cache-moved" ] && [ ! -e "$MN.0.1" ] && [ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ] && has "$MO/com.apple.metal/16777235_355/functions.data" fresh && has "$LOGS/install.log" "are both there; both stay"'
+check "the switch again after the move is recorded: my folder isn't renamed aside, and nothing of the cache moves" \
+  eval 'loader_is mine && [ ! -e "$MN.0.1" ] && [ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ] && has "$MO/com.apple.metal/16777235_355/functions.data" fresh'
 # From the engine's loader with a cz.jandrly.gw2onmac.game folder that isn't mine (0.1.x's Game
-# Mode bundle had that id, and there is no record): the switch killed once the cache has moved
-rm -rf "$MO/com.apple.metal" "$MO/com.apple.metalfe" "$MN" "$AD/metal-cache-moved"
+# Mode bundle had that id, and there is no record): killed once the folder is recorded as mine,
+# before the cache moved into it
+rm -rf "$MO/com.apple.metal" "$MO/com.apple.metalfe" "$MN" "$MR"
 engine_loader_back
 metal_fixture "$MN" "from 0.1"
 metal_fixture "$MO" warm
 MI=$(stat -f %i "$MO/com.apple.metal")
 P="$SANDBOX/pause-loader"
 touch "$P"; rm -f "$P.at"
-GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-cache-moved "$GW2OM" set dxmt fork >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
+GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=metal-recorded "$GW2OM" set dxmt fork >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
 wait_file "$P.at"
 kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
-check "a switch killed after Metal's cache moved: the journal left, 0.1.x's folder aside as cz.jandrly.gw2onmac.game.0.1, the cache in, the engine's loader still in place" \
-  eval 'has "$AD/move-undo.loader" "^aside=yes$" && has "$MN.0.1/com.apple.metal/16777235_355/functions.data" "from 0.1" && [ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ] && [ -d "$WA.new" ] && diff -r "$SA" "$WA" >/dev/null'
+check "a cache move killed after its folder is recorded: my loader in, 0.1.x's folder aside as cz.jandrly.gw2onmac.game.0.1, the cache not moved yet" \
+  eval 'diff -r "$ML" "$WA" >/dev/null && [ "$(cat "$MR")" = mine ] && has "$MN.0.1/com.apple.metal/16777235_355/functions.data" "from 0.1" && [ ! -e "$MN/com.apple.metal" ] && [ "$(stat -f %i "$MO/com.apple.metal")" = "$MI" ]'
 : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
-check "  the next Play finishes it before Wine starts: my loader in, the journal gone, the game started, 0.1.x's folder kept" \
+check "  the next Play finishes it before Wine starts: the cache moved into my folder, the game started, 0.1.x's folder kept" \
   eval 'loader_is mine && has "$STANDIN_LOG" "^wine " && [ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ] && has "$MN.0.1/com.apple.metal/16777235_355/functions.data" "from 0.1"'
 watch_done
 # Killed between the loader's two renames: wine.app isn't there, and bin/wine leads nowhere
@@ -3219,34 +3220,35 @@ touch "$P"; rm -f "$P.at"
 GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-between-renames "$GW2OM" set dxmt fork >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
 wait_file "$P.at"
 kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
-check "a switch killed between the loader's two renames: no wine.app, the journal left" eval '[ ! -e "$WA" ] && [ -d "$WA.new" ] && [ -f "$AD/move-undo.loader" ]'
+check "a switch killed between the loader's two renames: no wine.app, my copy whole as wine.app.new" eval '[ ! -e "$WA" ] && diff -r "$ML" "$WA.new" >/dev/null'
 check "  status finishes it (recover) and says installed" eval '[ "$(st installed)" = yes ] && loader_is mine'
-# cz.jandrly.gw2onmac.game and its .0.1 both there, and no record: the cache stays
-rm -f "$AD/metal-cache-moved"
+# A copy cut short (wine.app.copy) goes, and the switch is done afresh
+engine_loader_back
+mkdir -p "$WA.copy/Contents" && echo "half a copy" >"$WA.copy/Contents/Info.plist"
+g set dxmt fork >/dev/null 2>&1
+check "a copy of my loader cut short (wine.app.copy): it goes, and the switch is done afresh" loader_is mine
+# cz.jandrly.gw2onmac.game and its .0.1 both there, and no record: the cache stays, my loader uses it
+rm -f "$MR"
 engine_loader_back
 metal_fixture "$MO" again
 g set dxmt fork >/dev/null 2>&1
 check "cz.jandrly.gw2onmac.game and its .0.1 both there, not mine by a record: my loader goes in, Metal's cache stays in app.mach9.loader, and the log says why" \
   eval 'loader_is mine && has "$MO/com.apple.metal/16777235_355/functions.data" again && [ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ] && has "$LOGS/install.log" "are both there already, so the cache stays in"'
-# A journal cut short as it was written (put publishes what it got): nothing of its step was done,
-# so it goes, and the switch starts again
+# A cache move that can't be done (app.mach9.loader's parts can't leave it): Play starts no Wine
+rm -rf "$MN" "$MN.0.1" "$MR" "$MO/com.apple.metal" "$MO/com.apple.metalfe"
 engine_loader_back
-printf 'kind=loader\nwas=engine\n' >"$AD/move-undo.loader"
-g set dxmt fork >/dev/null 2>&1
-check "a journal cut short as it was written: it goes, and the switch is done afresh" eval 'loader_is mine && has "$LOGS/install.log" "move-undo.loader is incomplete"'
-# A journal whose step can't be finished (the loader in place can't be renamed aside)
-printf 'kind=loader\nwas=mine\ncache=none\naside=no\nend\n' >"$AD/move-undo.loader"
-ditto "$ML" "$WA.new" && mkdir -p "$WA.old/in-the-way"
+metal_fixture "$MO" stuck
+chmod 555 "$MO"
 : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?
-check "a loader switch that can't be finished: Play says so and starts no Wine" \
-  eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error $APP_NAME couldn.t finish putting its loader into the engine" && ! has "$STANDIN_LOG" "^wine " && [ -f "$AD/move-undo.loader" ]'
+check "a cache move that can't be done: Play says so and starts no Wine" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error $APP_NAME couldn.t finish putting its loader into the engine" && ! has "$STANDIN_LOG" "^wine " && has "$MO/com.apple.metal/16777235_355/functions.data" stuck'
 watch_done
-rm -rf "$WA.old"
+chmod 755 "$MO"
 : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
-check "  once it can: the next Play finishes it, and the game starts" eval 'loader_is mine && has "$STANDIN_LOG" "^wine "'
+check "  once it can: the next Play moves it, and the game starts" eval 'loader_is mine && has "$STANDIN_LOG" "^wine " && has "$MN/com.apple.metal/16777235_355/functions.data" stuck'
 watch_done
 engine_loader_back
-rm -rf "$COMP/loader" "$MO" "$MN" "$MN.0.1" "$AD/metal-cache-moved"
+rm -rf "$COMP/loader" "$MO" "$MN" "$MN.0.1" "$MR"
 unset GW2_ON_MAC_ENGINE_LOADER_SHA256
 check "the engine's own loader back by hand for the checks after these" eval 'loader_is engine && [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]'
 

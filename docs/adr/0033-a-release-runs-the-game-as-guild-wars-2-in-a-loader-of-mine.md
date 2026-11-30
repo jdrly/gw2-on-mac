@@ -44,21 +44,22 @@ a provisioning profile embedded in the bundle and a signature by the profile's t
 - **0.1.x's folder goes aside.** 0.1.x's Game Mode bundle had the id `cz.jandrly.gw2onmac.game`
   too, on by default, so a player from 0.1.x may have a cache under that name. It holds another DXMT
   build's pipelines, which mostly miss on 0.2, while every 0.2 player has a warm `app.mach9.loader`
-  cache. The switch renames that folder to `cz.jandrly.gw2onmac.game.0.1` first and keeps it. If
-  `.0.1` is there too, nothing of the cache moves, the loader goes in anyway, and `install.log` says
-  so.
-- **One step, journaled.** My bundle is copied in as `wine.app.new` first. Then
-  `move-undo.loader`, next to the move's `move-undo`, records what the step does before its first
-  change: what was in place, whether the cache moves, whether 0.1.x's folder goes aside. Then come
-  the renames: 0.1.x's folder, the two cache folders, the old loader aside, mine into place. A step
-  cut short is finished from the journal before any Wine runs: by the next status, Play, install
-  lock or engine change, each part only if it isn't done yet. Nothing starts Wine while the journal
-  is left. It is a file of its own because the move from 0.1.x holds `move-undo` while it installs
-  the engine.
-- **The moved cache is marked as mine.** `metal-cache-moved` records the move and stays, through
-  Uninstall too. A later switch, after Repair unpacked the engine again, then never renames my own
-  cache aside as 0.1.x's. A part that is in both folders by then stays in both, and my loader uses
-  its own. A link at either folder keeps the cache where it is.
+  cache. The move renames that folder to `cz.jandrly.gw2onmac.game.0.1` first and keeps it, only
+  while nothing of 0.1.x runs. If `.0.1` is there too, nothing of the cache moves, my loader uses
+  the folder as it is, and `install.log` says so.
+- **The cache follows the loader.** The loader switch comes first, then the cache moves, both
+  while nothing of the engine runs. Nothing starts Wine on my loader before its cache has followed:
+  `wine_do` and `launch` refuse, so no session ever runs my loader on the old folder. The cache
+  moves only to my loader in place, so none runs Mach9's loader on the moved folder either, except
+  after Repair in a development build, below.
+- **The disk is the journal.** Each rename leaves a state the next step can tell apart: my copy is
+  `wine.app.copy` until it is whole and `wine.app.new` after, the loader it replaces goes aside
+  before mine takes its place, and `metal-cache-moved` says `mine` once the folder is this app's
+  (written before anything moves into it, so a move cut short never renames my own folder aside)
+  and `moved` once the cache is in. A step cut short is finished from there by the next status,
+  Play, install lock or engine change. The record stays, through Uninstall too. A later switch,
+  after Repair unpacked the engine again, then moves nothing, and a part that another Mach9 app
+  made under `app.mach9.loader` meanwhile stays there.
 
 ## Consequences
 
@@ -95,5 +96,9 @@ a provisioning profile embedded in the bundle and a signature by the profile's t
   reads again.
 - **Undoing a step cut short instead of finishing it.** The app that carries my loader would redo it
   right away, and a finished step leaves fewer states behind.
+- **A journal of the step, as `move-undo` is for the move.** The first version wrote one, and every
+  review round found another way for it to disagree with the disk: a record cut short, a staged
+  loader removed with the engine, a replay against an uninstalled app. The disk can't disagree with
+  itself.
 - **Removing the cache folders on Uninstall.** Uninstall never touched Metal's caches, and Mach9's
   folder may belong to another app.
