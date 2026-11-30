@@ -164,6 +164,7 @@ scripting.
 | | arcdps | `arcdps` | off | downloads or removes arcdps, see below |
 | | ReShade | `reshade` | off | downloads or removes ReShade, see below |
 | Game | Game Mode | `gamemode` | on | in full screen, macOS gives the game priority on the CPU and GPU and lowers Bluetooth latency |
+| | Native fullscreen (own Space) | `nativefs` | off | see below |
 | | Start Steam in the background | `steambg` | on | Steam starts without a window once it remembers your login |
 | | Quit Steam when the game quits | `quitsteam` | on | shown while the previous setting is on |
 | | Launch options | `launchopts` | none | arguments for `Gw2-64.exe`, using letters, digits and `-_.:=,/+` |
@@ -182,6 +183,17 @@ pointer stays frozen and the game gets the mouse's own movement as it arrives, a
 second for a typical mouse. At 1× the camera turns as fast as it would with the pointer, including
 your pointer speed in System Settings. A trackpad keeps the pointer's movement, because macOS
 doesn't report its raw counts. Turn the setting off to get Wine's usual mouse-look back.
+
+### Native fullscreen
+
+GW2 on Mac draws the game's full screen as a borderless window that covers the display. With
+*Native fullscreen (own Space)* on, the Mac driver moves that window into a fullscreen Space of its
+own, as a native Mac game's full screen. Cmd-Tab and swipes slide to it and back, and Mission
+Control shows it as its own Space. While another app is in front, the game isn't drawn, so leave it
+off if you record or stream the game from the same Mac. It comes from SWTOR on Mac, as the Mac
+driver's `NativeFullscreen` option, which the app writes for `Gw2-64.exe` only. Like the mouse
+settings, a change waits until the game and Steam have quit. With it on, the driver's `NATIVEFS`
+lines go to `wine.log`.
 
 ### Larger interface
 
@@ -838,6 +850,8 @@ these patches:
 - SWTOR on Mac's keyboard and mouse patches for the Mac driver, unchanged:
   `winemac-physical-keys.patch`, `winemac-swgl-relative-mouse.patch`,
   `winemac-swgl-input-thread.patch` and `winemac-swtor-mouse.patch`
+- SWTOR on Mac's native fullscreen for the Mac driver, `winemac-native-fullscreen.patch`, ported
+  onto the patches above (its header says what differs)
 
 They're configured as the engine is. The Wine pieces' build records, also in the app under
 `Resources/Licenses`, name their sources, patches and sha256. DXMT's record names its revision,
@@ -856,7 +870,7 @@ string in the bundled `version.dll`.
 downloads Sparkle at a pinned version and sha256, and compiles the Icon Composer icon
 `src/AppIcon.icon` with actool into `Assets.car` and a fallback `AppIcon.icns`.
 
-- `GW2_ON_MAC_VERSION` sets the version, 0.1.4 by default. `X.Y.Z-dev.N` makes a development build,
+- `GW2_ON_MAC_VERSION` sets the version, 0.1.4.1 by default. `X.Y.Z-dev.N` makes a development build,
   as in SWTOR on Mac.
 - `GW2_ON_MAC_FEED_URL` and `GW2_ON_MAC_ED_PUBLIC_KEY` turn updates on. Without them Sparkle stays
   off, which is normal for local builds.

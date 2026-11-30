@@ -37,7 +37,7 @@ cd "$(dirname "$0")"
 ROOT="$PWD"
 
 # GW2_ON_MAC_VERSION overrides the version for test builds.
-APP_VERSION=${GW2_ON_MAC_VERSION:-0.1.4}
+APP_VERSION=${GW2_ON_MAC_VERSION:-0.1.4.1}
 
 # Development builds: X.Y.Z-dev.N, as SWTOR on Mac's. CFBundleShortVersionString is the version as
 # is; CFBundleVersion (what Sparkle compares) is numeric and sorts above the previous release and
@@ -117,7 +117,7 @@ done
 for l in winemac.so x86_64-windows/winemac.drv i386-windows/winemac.drv win32u.so; do
   grep -q "sha256 $(sha "$P/winemac/$l")" "$P/winemac/VERSION" || { echo "$P/winemac/$l does not match its VERSION" >&2; exit 1; }
 done
-WINEMAC_PATCHES="winemac-gw2-launcher.patch winemac-physical-keys.patch winemac-swgl-relative-mouse.patch winemac-swgl-input-thread.patch winemac-swtor-mouse.patch"
+WINEMAC_PATCHES="winemac-gw2-launcher.patch winemac-physical-keys.patch winemac-swgl-relative-mouse.patch winemac-swgl-input-thread.patch winemac-swtor-mouse.patch winemac-native-fullscreen.patch"
 for p in $WINEMAC_PATCHES; do
   grep -q "patches/$p sha256 $(sha "patches/$p")" "$P/winemac/VERSION" ||
     { echo "$P/winemac was not built from patches/$p as it is now; rebuild and restage" >&2; exit 1; }

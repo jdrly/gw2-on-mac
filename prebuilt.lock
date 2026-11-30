@@ -1,6 +1,6 @@
 # The components build.sh bundles (prebuilt/), for a checkout without my development workspace:
 # https://github.com/jdrly/gw2-on-mac/releases/download/<tag>/<file>, a pre-release, made by
 # scripts/stage-components.sh --pack and fetched and checked by scripts/stage-components.sh.
-tag=components-2026-11-16
-file=gw2-on-mac-components-2026-11-16.tar.xz
-sha256=f89e06724e26ac886e6ac634e99f1aad2f5c87b50872a4d48d403b303cd9709f
+tag=components-2026-11-30
+file=gw2-on-mac-components-2026-11-30.tar.xz
+sha256=2239e09f9f9807b47ccb247ca70b8acccf5e6c70f0d4cdc219bf99e031afd0af

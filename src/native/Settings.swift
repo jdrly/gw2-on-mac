@@ -8,7 +8,8 @@
 // Mouse is SWTOR on Mac's raw mouse-look: an option of the app's build of Wine's Mac driver, which
 // gw2om.sh turns on for Gw2-64.exe in the bottle's registry (only while no session runs, like
 // Retina). The driver also has SWTOR on Mac's game keys by keyboard position; there is no Keyboard
-// pane, and nothing turns it on.
+// pane, and nothing turns it on. Game's "Native fullscreen (own Space)" is SWTOR on Mac's too: the
+// driver's NativeFullscreen option for Gw2-64.exe, written the same way, off by default.
 
 import AppKit
 import SwiftUI
@@ -558,6 +559,9 @@ struct SettingsView: View {
         }
         SettingRow("Game Mode", "While the game is in full screen, macOS gives it priority on the CPU and GPU and lowers the latency of Bluetooth controllers and headphones.") {
           InkSwitch(isOn: settings.toggle("gamemode"))
+        }
+        SettingRow("Native fullscreen (own Space)", "When the game fills the screen, it gets a Space of its own, like a native Mac game: Cmd-Tab and swipes slide to it and back. While another app is in front the game isn't drawn, so leave this off if you record or stream it from this Mac.") {
+          InkSwitch(isOn: settings.toggle("nativefs"))
         }
       }
       SettingsGroup {
