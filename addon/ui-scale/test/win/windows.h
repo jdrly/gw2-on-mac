@@ -14,6 +14,8 @@ typedef int BOOL;
 typedef uint32_t DWORD;
 typedef unsigned int UINT;
 typedef int32_t LONG;
+typedef int64_t LONG64;
+#define CALLBACK
 typedef wchar_t WCHAR;
 typedef void *HANDLE, *HINSTANCE, *HMODULE, *LPVOID;
 typedef const void *LPCVOID;
@@ -56,6 +58,11 @@ BOOL test_qpc(LARGE_INTEGER *c);
 void test_yield(void);
 BOOL test_protect(void *a, size_t n);
 BOOL test_cs_init(void *cs, DWORD spin);
+/* imports=: the environment, the modules kernel32 and ntdll, ntdll's export, the vectored handler */
+const char *test_env(const char *name);
+HMODULE test_module(const char *name);
+void *test_proc(HMODULE m, const char *name);
+void *test_add_veh(ULONG first, void *handler);
 
 static inline void GetLocalTime(SYSTEMTIME *t) { memset(t, 0, sizeof *t); }
 static inline void InitializeCriticalSection(CRITICAL_SECTION *c) { (void)c; }
@@ -98,6 +105,27 @@ static inline BOOL InitializeCriticalSectionAndSpinCount(CRITICAL_SECTION *c, DW
 static inline HANDLE GetCurrentProcess(void) { return NULL; }
 static inline BOOL FlushInstructionCache(HANDLE h, const void *a, size_t n) { (void)h; (void)a; (void)n; return 1; }
 static inline DWORD GetLastError(void) { return 0; }
+typedef void (*FARPROC)(void);
+typedef struct { DWORD ExceptionCode; } EXCEPTION_RECORD;
+typedef struct { uint64_t Rip; } CONTEXT;
+typedef struct { EXCEPTION_RECORD *ExceptionRecord; CONTEXT *ContextRecord; } EXCEPTION_POINTERS;
+typedef LONG (*PVECTORED_EXCEPTION_HANDLER)(EXCEPTION_POINTERS *);
+#define EXCEPTION_ACCESS_VIOLATION 0xc0000005u
+#define EXCEPTION_CONTINUE_EXECUTION (-1)
+#define EXCEPTION_CONTINUE_SEARCH 0
+static inline DWORD GetEnvironmentVariableA(const char *name, char *out, DWORD n)
+{
+  const char *v = test_env(name);
+  if (!v) return 0;
+  if (strlen(v) >= n) return (DWORD)strlen(v) + 1;
+  strcpy(out, v);
+  return (DWORD)strlen(v);
+}
+static inline HMODULE GetModuleHandleA(const char *n) { return test_module(n); }
+static inline FARPROC GetProcAddress(HMODULE m, const char *n) { return (FARPROC)test_proc(m, n); }
+static inline void *AddVectoredExceptionHandler(ULONG first, PVECTORED_EXCEPTION_HANDLER h) { return test_add_veh(first, (void *)h); }
+static inline DWORD GetCurrentThreadId(void) { return 0x640; }
+static inline LONG InterlockedIncrement(volatile LONG *p) { return ++*p; }
 static inline DWORD GetPrivateProfileStringA(const char *sec, const char *key, const char *def, char *out, DWORD n,
                                              const char *file)
 {

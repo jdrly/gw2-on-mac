@@ -87,8 +87,10 @@ jobs:
   # (docs/adr/0013-checks-skip-renders-and-addon-by-change.md).
   # renders: skipped when every file of the pull request is one the pictures and the Swift model
   #   can't depend on (the list below). scripts/ui-render.swift starts no gw2om.sh.
-  # addon: run only when the pull request touches addon/, scripts/build-addon.sh or this file. In a
-  #   dev build the components job has run build-addon.sh on the same commit.
+  # addon: run only when the pull request touches addon/, scripts/build-addon.sh or this file, or
+  #   changes what its stress test runs on: prebuilt.lock (my FEX) or a line of src/gw2om.sh that
+  #   pins the engine (ENGINE_URL, ENGINE_SHA256). In a dev build the components job has run
+  #   build-addon.sh on the same commit.
   # Anything else (a push, a list that can't be read) runs both.
   # A caller's renders false skips renders whatever changed (a pull request's dry run, ADR 0022).
   # The token has only contents: read. devbuild.yml calls this file with no more, and a called
@@ -115,11 +117,12 @@ jobs:
             addon=0 read="a dev build"
           elif [[ $GITHUB_EVENT_NAME == pull_request && -n $PR ]]; then
             # (a rename counts with both names)
-            if files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | .filename, (.previous_filename // empty)') && [[ -n $files ]]; then
+            if files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | .filename, (.previous_filename // empty)') && [[ -n $files ]] &&
+              engine=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | select(.filename == "src/gw2om.sh") | (.patch // "PATCH MISSING")'); then
               renders=0 addon=0 read="$(wc -l <<<"$files") file names"
               while IFS= read -r f; do
                 case "$f" in
-                  addon/*|scripts/build-addon.sh|.github/workflows/checks.yml) addon=1 ;;
+                  addon/*|scripts/build-addon.sh|.github/workflows/checks.yml|prebuilt.lock) addon=1 ;;
                 esac
                 case "$f" in
                   src/gw2om.sh|src/collect-logs.sh|scripts/test-sandbox.sh|scripts/session-report.sh) ;;
@@ -127,6 +130,8 @@ jobs:
                   *) renders=1 ;;
                 esac
               done <<<"$files"
+              # (GitHub leaves out the patch of a very large diff: then the addon runs)
+              if grep -qE '^[-+]ENGINE_(URL|SHA256)=|^PATCH MISSING$' <<<"$engine"; then addon=1; fi
             else
               echo "::warning::Couldn't read pull request #$PR's files, so renders and addon run"
             fi
@@ -598,13 +603,15 @@ jobs:
   # The jobs above take the addon's version.dll prebuilt from the components archive, so on a pull
   # request this is the one job that compiles addon/ui-scale and runs its native test
   # (addon/ui-scale/test/test.c), with Homebrew's mingw-w64, the toolchain the shipped addon is
-  # built with. It runs when the pull request touches addon/, scripts/build-addon.sh or this file
-  # (the changes job). A dev build's components job has run the same script on the same commit.
+  # built with, and the stress test of its import bodies (addon/ui-scale/test/stress.c) on the
+  # arm64 engine. It runs when the pull request touches addon/, scripts/build-addon.sh or this file,
+  # or the engine or FEX pin the stress test runs on (the changes job). A dev build's components job has run the same script on the same commit, but
+  # not the stress test.
   addon:
     needs: changes
     if: needs.changes.outputs.addon != '0'
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -621,3 +628,42 @@ jobs:
 
       - name: The native test's log
         run: cat "$RUNNER_TEMP/addon/test.log"
+
+      # imports.S's bodies (#404) under the engine the app installs: Mach9's release, by the URL and
+      # sha256 gw2om.sh pins, with my FEX from prebuilt.lock in the files the app puts it in
+      # (gw2om.sh's FEX_FILES), in a new prefix with Wine's crash dialog off, so a crash ends the run
+      # with winedbg's report instead of waiting for a click. 10 million rounds took 4 s on my rented
+      # M1. The program calls a thread that hasn't finished after 480 s a hang and exits; the step's
+      # limit is for a Wine that hangs before that.
+      - name: The import bodies' stress test on the arm64 engine
+        timeout-minutes: 15
+        run: |
+          url=$(sed -n 's/^ENGINE_URL=//p' src/gw2om.sh | head -1)
+          sha=$(sed -n 's/^ENGINE_SHA256=//p' src/gw2om.sh | head -1)
+          fex_url=$(sed -n 's/^fex_url=//p' prebuilt.lock)
+          fex_sha=$(sed -n 's/^fex_sha256=//p' prebuilt.lock)
+          [ -n "$url" ] && [ -n "$sha" ] && [ -n "$fex_url" ] && [ -n "$fex_sha" ]
+          w="$RUNNER_TEMP/engine-run" e="$RUNNER_TEMP/engine-run/engine"
+          mkdir -p "$e" "$w/fex"
+          curl -fsSL --retry 3 -o "$w/engine.tar.xz" "$url"
+          echo "$sha  $w/engine.tar.xz" | shasum -a 256 -c -
+          tar -xJf "$w/engine.tar.xz" -C "$e" --strip-components 1
+          curl -fsSL --retry 3 -o "$w/fex.tar.xz" "$fex_url"
+          echo "$fex_sha  $w/fex.tar.xz" | shasum -a 256 -c -
+          tar -xJf "$w/fex.tar.xz" -C "$w/fex"
+          for n in libarm64ecfex.dll xtajit64.dll; do cp "$w/fex/aarch64-windows/libarm64ecfex.dll" "$e/lib/wine/aarch64-windows/$n"; done
+          cp "$w/fex/aarch64-unix/libarm64ecfex.so" "$e/lib/wine/aarch64-unix/libarm64ecfex.so"
+          export WINEPREFIX="$w/prefix" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
+          "$e/bin/wine" wineboot -i >/dev/null 2>&1 || echo "wineboot exited $?"
+          "$e/bin/wine" reg add 'HKCU\Software\Wine\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null
+          "$e/bin/wineserver" -w
+          cp "$RUNNER_TEMP/addon/imports-stress.exe" "$w/"
+          cd "$w"
+          rc=0
+          "$e/bin/wine" imports-stress.exe 10000000 480 >stress.txt 2>&1 || rc=$?
+          { grep -v '^compatdb' stress.txt || true; } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "--- gw2-ui-scale.log"
+          cat gw2-ui-scale.log || true
+          "$e/bin/wineserver" -k || true
+          echo "exit $rc"
+          [ "$rc" = 0 ] && grep -q '^imports stress: passed' stress.txt

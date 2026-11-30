@@ -12,7 +12,7 @@ static float g_w, g_h, g_px;
 /* sub-font names (UTF-16, nul-terminated, an empty name is one 0) and ranges */
 static const uint16_t names[] = { 'a', 'b', 0, 0, 'c', 'd', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 static const uint32_t ranges[13][2] = { { 0x20, 0x7f }, { 0x80, 0xff }, { 0x100, 0x17f } };
-static const char *ini_scale, *ini_enabled, *ini_sans, *ini_keep, *ini_csspin;
+static const char *ini_scale, *ini_enabled, *ini_sans, *ini_keep, *ini_csspin, *ini_imports, *env_imports;
 static int failures, screen_w, screen_h;
 
 int test_bad_ptr(const void *p, size_t n) { (void)n; return p == NULL; }
@@ -24,8 +24,10 @@ const char *test_ini(const char *key)
   if (!strcmp(key, "sans")) return ini_sans;
   if (!strcmp(key, "keep")) return ini_keep;
   if (!strcmp(key, "csspin")) return ini_csspin;
+  if (!strcmp(key, "imports")) return ini_imports;
   return NULL;
 }
+const char *test_env(const char *name) { return !strcmp(name, "GW2_UI_SCALE_IMPORTS") ? env_imports : NULL; }
 
 /* The clock for the spin calibration: time runs in picoseconds, each turn of the loop (its pause)
  * costs ps_per_turn, and QueryPerformanceCounter call number jump_at adds jump_ps once (a
@@ -100,7 +102,7 @@ static void build(int size, float inv)
   ui_w = (uintptr_t)&g_w; ui_h = (uintptr_t)&g_h; ui_px = (uintptr_t)&g_px;
   g_w = 3141; g_h = 1767; g_px = inv;  /* 3840x2160 at Larger */
   screen_w = 3840; screen_h = 2160;
-  ini_scale = ini_enabled = ini_sans = ini_keep = ini_csspin = NULL;
+  ini_scale = ini_enabled = ini_sans = ini_keep = ini_csspin = ini_imports = env_imports = NULL;
 }
 
 static int run(const char *name)
@@ -246,7 +248,7 @@ static int cs_run(const char *name, const char *enabled, const char *csspin, int
   printf("--- %s\n", name);
   build_image();
   memcpy(before, img, sizeof img);
-  ini_scale = ini_sans = ini_keep = NULL;
+  ini_scale = ini_sans = ini_keep = ini_imports = env_imports = NULL;
   ini_enabled = enabled;
   ini_csspin = csspin;
   clock_ps = 0;
@@ -300,6 +302,173 @@ static void test_csspin(void)
         "redirected, or timed past 2^24 turns (%d clock reads, want 30)", qpc_calls);
   protect_ok = 0;
   CHECK(cs_run("csspin=5, VirtualProtect fails", NULL, "5", rosetta), "wrote an import it could not unprotect");
+}
+
+/* ---- the eight imports in x86 code (imports=) ---- */
+
+/* imports.S's tables, here made-up addresses */
+const uintptr_t imp_bodies[IMP_N] = { 0xb000, 0xb001, 0xb002, 0xb003, 0xb004, 0xb005, 0xb006, 0xb007 };
+const uintptr_t imp_counted[IMP_N] = { 0xc000, 0xc001, 0xc002, 0xc003, 0xc004, 0xc005, 0xc006, 0xc007 };
+char imp_slist_pop_load[1], imp_slist_pop_retry[1];
+
+/* Two made-up DLL images, kernel32 and ntdll, 0x1000 bytes each, and whether ntdll exports
+ * RtlpUnWaitCriticalSection and the vectored handler can be added */
+static _Alignas(16) uint8_t k32[0x1000], ntd[0x1000];
+static int unwait_ok, veh_ok, vehs;
+static void *veh_seen;
+HMODULE test_module(const char *name)
+{
+  if (!strcmp(name, "kernel32.dll")) return k32;
+  if (!strcmp(name, "ntdll.dll")) return ntd;
+  return NULL;
+}
+void *test_proc(HMODULE m, const char *name)
+{
+  return m == ntd && unwait_ok && !strcmp(name, "RtlpUnWaitCriticalSection") ? ntd + 0x800 : NULL;
+}
+void *test_add_veh(ULONG first, void *handler) { (void)first; vehs++; veh_seen = handler; return veh_ok ? handler : NULL; }
+static void fake_dll(uint8_t *m)
+{
+  memset(m, 0, 0x1000);
+  ((IMAGE_DOS_HEADER *)m)->e_lfanew = 0x40;
+  ((IMAGE_NT_HEADERS64 *)(m + 0x40))->OptionalHeader.SizeOfImage = 0x1000;
+}
+
+/* The exe: KERNEL32.dll imports the eight (slots 0x300 + 8 * i) and one more name, CloseHandle
+ * (0x340); an API set imports TlsGetValue again (0x380). Where each slot points: kernel32's
+ * GetCurrentThreadId, TlsGetValue and QueryDepthSList stubs, ntdll's functions for the rest. */
+static _Alignas(16) uint8_t xi[0x1000];
+static uintptr_t xi_want[IMP_N];
+static uint64_t xslot(int at) { uint64_t v; memcpy(&v, xi + at, 8); return v; }
+static void xput(int at, uint64_t v) { memcpy(xi + at, &v, 8); }
+static void build_exe(void)
+{
+  memset(xi, 0, sizeof xi);
+  fake_dll(k32);
+  fake_dll(ntd);
+  ((IMAGE_DOS_HEADER *)xi)->e_lfanew = 0x40;
+  IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(xi + 0x40);
+  nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT] = (IMAGE_DATA_DIRECTORY){ 0x100, 3 * sizeof(IMAGE_IMPORT_DESCRIPTOR) };
+  IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(xi + 0x100);
+  d[0] = (IMAGE_IMPORT_DESCRIPTOR){ .OriginalFirstThunk = 0x200, .Name = 0xf00, .FirstThunk = 0x300 };
+  d[1] = (IMAGE_IMPORT_DESCRIPTOR){ .OriginalFirstThunk = 0x280, .Name = 0xf20, .FirstThunk = 0x380 };
+  strcpy((char *)xi + 0xf00, "KERNEL32.dll");
+  strcpy((char *)xi + 0xf20, "api-ms-win-core-processthreads-l1-1-0.dll");
+  for (int i = 0; i <= IMP_N; i++) {
+    const char *n = i < IMP_N ? imp_names[i] : "CloseHandle";
+    memcpy(xi + 0x400 + 0x40 * i + 2, n, strlen(n) + 1);
+    xput(0x200 + 8 * i, 0x400 + 0x40 * i);
+    uintptr_t at = i == 0 || i == 1 || i == 7 ? (uintptr_t)k32 + 0x100 + 0x10 * i : (uintptr_t)ntd + 0x100 + 0x10 * i;
+    if (i < IMP_N) xi_want[i] = at;
+    xput(0x300 + 8 * i, i < IMP_N ? at : (uintptr_t)k32 + 0x500);
+  }
+  xput(0x280, 0x400 + 0x40);  /* the API set's TlsGetValue: elsewhere in kernel32 */
+  xput(0x380, (uintptr_t)k32 + 0x900);
+}
+
+/* Builds the exe, sets the ini, the environment and the hooks, runs imp_install; 1 when the exe is
+ * unchanged */
+static int imp_run(const char *name, const char *enabled, const char *ini, const char *env)
+{
+  static uint8_t before[sizeof xi];
+  printf("--- %s\n", name);
+  build_exe();
+  memcpy(before, xi, sizeof xi);
+  ini_scale = ini_sans = ini_keep = ini_csspin = NULL;
+  ini_enabled = enabled;
+  ini_imports = ini;
+  env_imports = env;
+  memset(imp_old, 0, sizeof imp_old);
+  imp_unwait = 0;
+  protects = vehs = 0;
+  read_config();
+  imp_install((uintptr_t)xi);
+  unwait_ok = veh_ok = protect_ok = 1;
+  return !memcmp(xi, before, sizeof xi);
+}
+
+/* every slot i in `bits` points at to[i] and kept its old pointer in imp_old; every other one as
+ * built; the API set's and CloseHandle's slots as built */
+static int imp_slots(const uintptr_t *to, unsigned bits)
+{
+  for (int i = 0; i < IMP_N; i++) {
+    if (bits >> i & 1) { if (xslot(0x300 + 8 * i) != to[i] || imp_old[i] != xi_want[i]) return 0; }
+    else if (xslot(0x300 + 8 * i) != xi_want[i]) return 0;
+  }
+  return xslot(0x380) == (uintptr_t)k32 + 0x900 && xslot(0x340) == (uintptr_t)k32 + 0x500;
+}
+
+static void test_imports(void)
+{
+  unwait_ok = veh_ok = protect_ok = 1;
+  const char *off[][4] = { { "imports not set", NULL, NULL, NULL }, { "imports=0", NULL, "0", NULL },
+                           { "enabled=0, imports=1", "0", "1", NULL }, { "imports=yes", NULL, "yes", NULL },
+                           { "GW2_UI_SCALE_IMPORTS=0 over imports=1", NULL, "1", "0" },
+                           { "a GW2_UI_SCALE_IMPORTS too long to read, over imports=1", NULL, "1", "1111111111111111111" } };
+  for (int i = 0; i < 6; i++)
+    CHECK(imp_run(off[i][0], off[i][1], off[i][2], off[i][3]) && !protects && !vehs, "%s: the import table changed", off[i][0]);
+
+  CHECK(!imp_run("imports=1", NULL, "1", NULL), "nothing redirected");
+  CHECK(imp_slots(imp_bodies, 0xff), "the eight slots not at their bodies, or another slot changed");
+  CHECK(imp_unwait == (uintptr_t)ntd + 0x800, "RtlpUnWaitCriticalSection not kept for the leave's wake");
+  CHECK(vehs == 1 && veh_seen == (void *)imp_guard && protects == 16, "%d handlers, %d VirtualProtect calls", vehs, protects);
+  CHECK(cfg.imports == IMPORTS_ON && imp_main_tid == 0x640, "the loading thread's id not kept");
+
+  CHECK(!imp_run("GW2_UI_SCALE_IMPORTS=count over imports=0", NULL, "0", "count") && imp_slots(imp_counted, 0xff),
+        "the counting entries not in the slots");
+
+  build_exe();
+  xput(0x300 + 8 * 3, 0x1111);
+  uint8_t before[sizeof xi];
+  ini_imports = "1"; env_imports = NULL; ini_enabled = NULL;
+  memset(imp_old, 0, sizeof imp_old);
+  printf("--- imports=1, EnterCriticalSection's slot outside kernel32 and ntdll\n");
+  read_config();
+  memcpy(before, xi, sizeof xi);
+  imp_install((uintptr_t)xi);
+  xi_want[3] = 0x1111;
+  CHECK(imp_slots(imp_bodies, 0xf7) && !imp_old[3], "a slot outside kernel32 and ntdll changed, or the rest didn't");
+
+  /* the first TlsGetValue slot (KERNEL32.dll's) points outside kernel32 and ntdll, the API set's
+   * into kernel32: the first is the reference, so neither changes */
+  build_exe();
+  xput(0x308, 0x2222);
+  xput(0x380, xi_want[1]);
+  memset(imp_old, 0, sizeof imp_old);
+  printf("--- imports=1, the first TlsGetValue slot outside kernel32, the second inside\n");
+  read_config();
+  imp_install((uintptr_t)xi);
+  CHECK(xslot(0x308) == 0x2222 && xslot(0x380) == xi_want[1] && !imp_old[1] && xslot(0x300) == imp_bodies[0],
+        "a later slot of a name changed though the first of it points outside kernel32 and ntdll");
+  build_exe();
+  xput(0x308, 0);
+  xput(0x380, xi_want[1]);
+  memset(imp_old, 0, sizeof imp_old);
+  printf("--- imports=1, the first TlsGetValue slot null, the second inside kernel32\n");
+  imp_install((uintptr_t)xi);
+  CHECK(xslot(0x308) == 0 && xslot(0x380) == xi_want[1] && !imp_old[1], "a later slot changed though the first of its name is null");
+
+  unwait_ok = 0;
+  CHECK(!imp_run("imports=1, ntdll without RtlpUnWaitCriticalSection", NULL, "1", NULL) && imp_slots(imp_bodies, 0xef),
+        "LeaveCriticalSection changed without the wake, or the rest didn't");
+  veh_ok = 0;
+  CHECK(!imp_run("imports=1, no vectored handler: no SList bodies", NULL, "1", NULL) && imp_slots(imp_bodies, 0x1f),
+        "an SList body went in without the pop's fault guard");
+  protect_ok = 0;
+  CHECK(imp_run("imports=1, VirtualProtect fails", NULL, "1", NULL), "wrote an import it could not unprotect");
+
+  /* the guard: an access violation at the pop's load goes back to the header, nothing else is its */
+  EXCEPTION_RECORD r = { EXCEPTION_ACCESS_VIOLATION };
+  CONTEXT c = { (uintptr_t)imp_slist_pop_load };
+  EXCEPTION_POINTERS e = { &r, &c };
+  imp_restarts = 0;
+  CHECK(imp_guard(&e) == EXCEPTION_CONTINUE_EXECUTION && c.Rip == (uintptr_t)imp_slist_pop_retry && imp_restarts == 1,
+        "the pop's fault not sent back to the header");
+  c.Rip = (uintptr_t)imp_slist_pop_load + 1;
+  CHECK(imp_guard(&e) == EXCEPTION_CONTINUE_SEARCH && c.Rip == (uintptr_t)imp_slist_pop_load + 1, "took a fault elsewhere");
+  c.Rip = (uintptr_t)imp_slist_pop_load;
+  r.ExceptionCode = 0x80000003u;
+  CHECK(imp_guard(&e) == EXCEPTION_CONTINUE_SEARCH && c.Rip == (uintptr_t)imp_slist_pop_load, "took another exception");
 }
 
 int main(void)
@@ -404,6 +573,7 @@ int main(void)
 
   test_cinema();
   test_csspin();
+  test_imports();
 
   printf("%s (%d failure%s)\n", failures ? "FAILED" : "ok", failures, failures == 1 ? "" : "s");
   return failures != 0;

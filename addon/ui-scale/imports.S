@@ -1,0 +1,206 @@
+/* x86 bodies for eight kernel32 imports of Gw2-64.exe (imports=, #404; docs/adr/0029).
+ *
+ * On the arm64 engine every call from the game into a Windows DLL leaves FEX's translated code,
+ * about 16 ns a call, and 33,000 calls a frame on the game thread go to functions of 3 to 45
+ * native instructions (advisor-plans/2026-11-28-native-exits/STUDY.md in my workspace). These
+ * bodies do the same work as translated x86 code, so the call never leaves. ui_scale.c points the
+ * exe's import slots at them (imports=1) or at the counting entries below (imports=count).
+ *
+ * Each body does to the same memory what Wine's function does (dlls/ntdll/sync.c,
+ * RtlEnterCriticalSection to RtlLeaveCriticalSection and the SList functions; kernelbase's
+ * TlsGetValue; kernel32's GetCurrentThreadId), written from the layouts, since native code works
+ * on the same critical sections and lists at the same time:
+ *   TEB (gs:)             +0x48 the thread id, +0x68 the last error, +0x1480 the 64 TLS slots
+ *   RTL_CRITICAL_SECTION  +8 LockCount (-1 free), +12 RecursionCount, +16 OwningThread
+ *   SLIST_HEADER (16 B)   low qword: Depth bits 0-15, Sequence bits 16-63; high qword:
+ *                         HeaderType, Init and Reserved bits 0-3, the first entry bits 4-63
+ * Where Wine's function would wait, wake or report, the body jumps to the import's old pointer
+ * (imp_old) or to ntdll's RtlpUnWaitCriticalSection, with nothing changed that Wine's function
+ * wouldn't have changed by then. No body moves rsp or calls anything: the SList bodies keep rbx in
+ * the caller's home space, so a restart after a fault needs no stack work. Those two have unwind
+ * records (.seh_savereg) say where rbx is, so a stack walk or an unwind that passes through one of
+ * them gives the caller its rbx back. */
+  .intel_syntax noprefix
+  .text
+
+  .globl imp_bodies, imp_counted, imp_slist_pop_load, imp_slist_pop_retry
+
+/* GetCurrentThreadId: the TEB's ClientId.UniqueThread */
+imp_GetCurrentThreadId:
+  mov eax, dword ptr gs:[0x48]
+  ret
+
+/* TlsGetValue(index): the last error cleared, then the slot. An index of 64 or more is in
+ * the expansion slots: kernel32's own function. */
+imp_TlsGetValue:
+  cmp ecx, 64
+  jae 1f
+  mov dword ptr gs:[0x68], 0
+  mov eax, ecx
+  mov rax, qword ptr gs:[0x1480 + rax * 8]
+  ret
+1:jmp qword ptr [rip + imp_old + 8]
+
+/* TryEnterCriticalSection(cs): LockCount from -1 to 0 takes it. Else, if this thread owns it,
+ * one more recursion. Else FALSE. */
+imp_TryEnterCriticalSection:
+  mov r8d, dword ptr gs:[0x48]
+  xor edx, edx
+  mov eax, -1
+  lock cmpxchg dword ptr [rcx + 8], edx
+  jne 1f
+  mov qword ptr [rcx + 16], r8
+  mov dword ptr [rcx + 12], 1
+  mov eax, 1
+  ret
+1:cmp qword ptr [rcx + 16], r8
+  jne 2f
+  lock inc dword ptr [rcx + 8]
+  inc dword ptr [rcx + 12]
+  mov eax, 1
+  ret
+2:xor eax, eax
+  ret
+
+/* EnterCriticalSection(cs): the same two ways in. A section another thread holds goes to ntdll's
+ * own function whole (its spin, then its wait), since nothing here has changed it. */
+imp_EnterCriticalSection:
+  mov r8d, dword ptr gs:[0x48]
+  xor edx, edx
+  mov eax, -1
+  lock cmpxchg dword ptr [rcx + 8], edx
+  jne 1f
+  mov qword ptr [rcx + 16], r8
+  mov dword ptr [rcx + 12], 1
+  xor eax, eax
+  ret
+1:cmp qword ptr [rcx + 16], r8
+  jne 2f
+  lock inc dword ptr [rcx + 8]
+  inc dword ptr [rcx + 12]
+  xor eax, eax
+  ret
+2:jmp qword ptr [rip + imp_old + 24]
+
+/* LeaveCriticalSection(cs): one recursion less. The last one clears the owner, and a LockCount
+ * still at 0 or more after its decrement means a waiter: RtlpUnWaitCriticalSection(cs) wakes it
+ * and returns STATUS_SUCCESS to the caller. A section not entered (RecursionCount 0 or less) goes
+ * to ntdll's own function, which reports it. */
+imp_LeaveCriticalSection:
+  mov eax, dword ptr [rcx + 12]
+  cmp eax, 1
+  jl 3f
+  je 1f
+  dec eax
+  mov dword ptr [rcx + 12], eax
+  lock dec dword ptr [rcx + 8]
+  xor eax, eax
+  ret
+1:mov dword ptr [rcx + 12], 0
+  mov qword ptr [rcx + 16], 0
+  lock dec dword ptr [rcx + 8]
+  js 2f
+  jmp qword ptr [rip + imp_unwait]
+2:xor eax, eax
+  ret
+3:jmp qword ptr [rip + imp_old + 32]
+
+/* InterlockedPopEntrySList(list): the first entry, its Next the new first, Depth - 1, Sequence
+ * + 1, in one cmpxchg16b. The load of the entry's Next faults when another thread popped the entry
+ * and freed it meanwhile. Wine's function catches that and goes round again; here ui_scale.c's
+ * vectored handler sends a fault at imp_slist_pop_load, and only there, to imp_slist_pop_retry,
+ * which reads the header again. rsp and r8 are as they were at the fault. */
+  .seh_proc imp_InterlockedPopEntrySList
+imp_InterlockedPopEntrySList:
+  mov qword ptr [rsp + 8], rbx
+  .seh_savereg %rbx, 8
+  .seh_endprologue
+  mov r8, rcx
+imp_slist_pop_retry:
+  mov rax, qword ptr [r8]
+  mov rdx, qword ptr [r8 + 8]
+1:mov r9, rdx
+  and r9, -16
+  jz 2f
+imp_slist_pop_load:
+  mov r10, qword ptr [r9]
+  and r10, -16
+  mov rbx, rax
+  add rbx, 0x10000
+  mov bx, ax
+  dec bx
+  mov rcx, rdx
+  and ecx, 15
+  or rcx, r10
+  lock cmpxchg16b xmmword ptr [r8]
+  jne 1b
+2:mov rax, r9
+  mov rbx, qword ptr [rsp + 8]
+  ret
+  .seh_endproc
+
+/* InterlockedPushEntrySList(list, entry): entry's Next the old first, entry the new first, Depth
+ * + 1, Sequence + 1, in one cmpxchg16b. Returns the old first entry. */
+  .seh_proc imp_InterlockedPushEntrySList
+imp_InterlockedPushEntrySList:
+  mov qword ptr [rsp + 8], rbx
+  .seh_savereg %rbx, 8
+  .seh_endprologue
+  mov r8, rcx
+  mov r9, rdx
+  and r9, -16
+  mov rax, qword ptr [r8]
+  mov rdx, qword ptr [r8 + 8]
+1:mov r10, rdx
+  and r10, -16
+  mov qword ptr [r9], r10
+  mov rbx, rax
+  add rbx, 0x10000
+  mov bx, ax
+  inc bx
+  mov rcx, rdx
+  and ecx, 15
+  or rcx, r9
+  lock cmpxchg16b xmmword ptr [r8]
+  jne 1b
+  mov rax, r10
+  mov rbx, qword ptr [rsp + 8]
+  ret
+  .seh_endproc
+
+/* QueryDepthSList(list): Depth */
+imp_QueryDepthSList:
+  movzx eax, word ptr [rcx]
+  ret
+
+/* imports=count: each call counted, then the body. imp_calls counts every thread's calls,
+ * imp_main_calls the calls of the thread that loaded the addon (the game thread), which only that
+ * thread writes. */
+.macro counted i, body
+imp_count_\body:
+  mov eax, dword ptr gs:[0x48]
+  cmp eax, dword ptr [rip + imp_main_tid]
+  jne 1f
+  inc qword ptr [rip + imp_main_calls + 8 * \i]
+1:lock inc qword ptr [rip + imp_calls + 8 * \i]
+  jmp imp_\body
+.endm
+  counted 0, GetCurrentThreadId
+  counted 1, TlsGetValue
+  counted 2, TryEnterCriticalSection
+  counted 3, EnterCriticalSection
+  counted 4, LeaveCriticalSection
+  counted 5, InterlockedPopEntrySList
+  counted 6, InterlockedPushEntrySList
+  counted 7, QueryDepthSList
+
+  .section .rdata, "dr"
+  .p2align 3
+/* in the order of imp_names in ui_scale.c */
+imp_bodies:
+  .quad imp_GetCurrentThreadId, imp_TlsGetValue, imp_TryEnterCriticalSection, imp_EnterCriticalSection
+  .quad imp_LeaveCriticalSection, imp_InterlockedPopEntrySList, imp_InterlockedPushEntrySList, imp_QueryDepthSList
+imp_counted:
+  .quad imp_count_GetCurrentThreadId, imp_count_TlsGetValue, imp_count_TryEnterCriticalSection
+  .quad imp_count_EnterCriticalSection, imp_count_LeaveCriticalSection, imp_count_InterlockedPopEntrySList
+  .quad imp_count_InterlockedPushEntrySList, imp_count_QueryDepthSList
