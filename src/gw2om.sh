@@ -1761,6 +1761,11 @@ callsite_list() {
   r=${r% *}
   if [ -f "$f.txt" ]; then echo "resolved $r $f.txt"; else echo "few $r"; fi
 }
+# session_callsites: session.env's CALLSITES=, callsite_state for the rules just written: none
+# while they name no list (a scan that failed meanwhile)
+session_callsites() {
+  if grep -q ';env=FEX_INLINECALLSITES=Z:' "$RULES" 2>/dev/null; then echo "CALLSITES=$(callsite_state)"; else echo CALLSITES=none; fi
+}
 # inline_sites: the Windows path (Z:\...) of the list callsite_list gives, shipped or resolved, or
 # nothing
 inline_sites() {
@@ -5410,13 +5415,13 @@ launch() {
       echo "d3dcompiler_47=$([ -z "$GAME_DIR" ] || [ ! -f "$GAME_DIR/d3dcompiler_47.dll" ] || sha256 "$GAME_DIR/d3dcompiler_47.dll")"
       printf '%s\n' "${E[@]}"
       dev_session_line "$dev"
-      echo "CALLSITES=$(callsite_state)"
+      session_callsites
       sed 's/^/RULE=/' "$RULES"; } >"$LOGS/session.env"
     printf '%s\n' "${E[@]}" | shasum | cut -c1-12 >"$LOGS/session.key"
   elif [ -f "$LOGS/session.env" ] && { [ "$1" = "${GAME_EXE:-}" ] || in_list -applaunch "$*"; }; then
     # (a game start in a running session, with Steam still open: this start's rules and dev
     # switches, the rest as the session started)
-    { sed -e '/^RULE=/d' -e '/^DEV_SWITCHES=/d' -e '/^DEV_SWITCHES_OUT=/d' -e '/^CALLSITES=/d' "$LOGS/session.env"; dev_session_line "$dev"; echo "CALLSITES=$(callsite_state)"; sed 's/^/RULE=/' "$RULES"; } >"$LOGS/session.env.new.$$"
+    { sed -e '/^RULE=/d' -e '/^DEV_SWITCHES=/d' -e '/^DEV_SWITCHES_OUT=/d' -e '/^CALLSITES=/d' "$LOGS/session.env"; dev_session_line "$dev"; session_callsites; sed 's/^/RULE=/' "$RULES"; } >"$LOGS/session.env.new.$$"
     mv -f "$LOGS/session.env.new.$$" "$LOGS/session.env"
   fi
   echo "=== $(date '+%F %T') $*" >>"$LOGS/wine.log"

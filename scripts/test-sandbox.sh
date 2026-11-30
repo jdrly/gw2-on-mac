@@ -5019,6 +5019,7 @@ if fexb; then
   cp "$CS/b.exe" "$DGD/Gw2-64.exe"
   CSP="$APP/Contents/Resources/callsites/stand-in.patterns" BSHA=$(shasum -a 256 "$CS/b.exe" | cut -d' ' -f1)
   cp "$CS/a.patterns" "$CSP"
+  rm -rf "$DAD/callsites"
   check "  a dry run's status: no scan, nothing written, callsites=none" \
     eval '[ "$(GW2_ON_MAC_DRY_RUN=1 dg status | sed -n "s/^callsites=//p")" = none ] && [ ! -e "$DAD/callsites" ]'
   dev_files

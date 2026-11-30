@@ -1233,7 +1233,8 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   `FEX_INLINECALLSITES=Z:\…\callsites\<sha256>.txt` right after it, so status and `session.env`'s
   `DEV_SWITCHES` name the list used. For any other build both stay out, and status and
   `DEV_SWITCHES_OUT` say "no call-site list for this game build" (until version 23, which made the
-  pair the rule's own: now the rule alone shows it, in `session.env`'s `RULE`): without a list FEX would inline
+  pair the rule's own: now the rule shows it, in `session.env`'s `RULE`, and `callsites=` and
+  `CALLSITES=` say which list, below): without a list FEX would inline
   every call that qualifies, 48 to 115% more code. A list FEX can't use (unreadable, a line that
   isn't an offset in the image, or no sites) turns inlining off, and FEX logs why.
   A game patch moves code but mostly leaves functions' bytes alone, so the app also carries
