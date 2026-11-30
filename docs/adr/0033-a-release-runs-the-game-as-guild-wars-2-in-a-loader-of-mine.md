@@ -51,9 +51,14 @@ a provisioning profile embedded in the bundle and a signature by the profile's t
   `move-undo.loader`, next to the move's `move-undo`, records what the step does before its first
   change: what was in place, whether the cache moves, whether 0.1.x's folder goes aside. Then come
   the renames: 0.1.x's folder, the two cache folders, the old loader aside, mine into place. A step
-  cut short is finished from the journal by the next start, before any Wine runs. Each part is done
-  only if it isn't yet. Play starts no session while the journal is left. It is a file of its own
-  because the move from 0.1.x holds `move-undo` while it installs the engine.
+  cut short is finished from the journal before any Wine runs: by the next status, Play, install
+  lock or engine change, each part only if it isn't done yet. Nothing starts Wine while the journal
+  is left. It is a file of its own because the move from 0.1.x holds `move-undo` while it installs
+  the engine.
+- **The moved cache is marked as mine.** `metal-cache-moved` records the move and stays, through
+  Uninstall too. A later switch, after Repair unpacked the engine again, then never renames my own
+  cache aside as 0.1.x's. A part that is in both folders by then stays in both, and my loader uses
+  its own. A link at either folder keeps the cache where it is.
 
 ## Consequences
 

@@ -276,7 +276,8 @@ profile_check() {
   [[ "$(xval "$x" "/plist/dict/key[.='ExpirationDate']/following-sibling::date[1]")" > "$now" ]] ||
     { rm -f "$x"; echo "$LOADER_PROFILE expires within 30 days: make a new one for $LOADER_ID" >&2; exit 1; }
   # (the certificate IDENTITY names, by its SHA-1, among the profile's)
-  hashes="$(security find-identity -v -p codesigning | awk -v id="\"$IDENTITY\"" 'index($0, id) { print $2 }')"
+  # (IDENTITY is a name or a SHA-1)
+  hashes="$(security find-identity -v -p codesigning | awk -v id="$IDENTITY" '$2 == toupper(id) || index($0, "\"" id "\"") { print $2 }')"
   n="$(xmllint --xpath "count(/plist/dict/key[.='DeveloperCertificates']/following-sibling::array[1]/data)" "$x" 2>/dev/null || echo 0)"
   for ((i = 1; i <= n; i++)); do
     h="$(xval "$x" "/plist/dict/key[.='DeveloperCertificates']/following-sibling::array[1]/data[$i]" | tr -d ' \t\n' |
@@ -287,7 +288,7 @@ profile_check() {
   [ -n "$ok" ] || { echo "$LOADER_PROFILE doesn't list the certificate of $IDENTITY: make a new one for $LOADER_ID with it" >&2; exit 1; }
 }
 loader_bundle() {
-  local url sha lsha tarball member tmp l="$APP/Contents/Resources/components/loader/wine.app" info
+  local url sha lsha tarball member tmp l="$APP/Contents/Resources/components/loader/wine.app" info x
   url="$(pin ENGINE_URL)" sha="$(pin ENGINE_SHA256)" lsha="$(pin ENGINE_LOADER_SHA256)"
   [ -n "$url" ] && [ -n "$sha" ] && [ -n "$lsha" ] || { echo "No ENGINE_URL, ENGINE_SHA256 or ENGINE_LOADER_SHA256 line in src/gw2om.sh" >&2; exit 1; }
   profile_check
@@ -317,9 +318,12 @@ loader_bundle() {
   sign --entitlements "$ENT/loader.plist" "$l"
   codesign --verify --strict "$l"
   info="$(codesign -dv "$l" 2>&1)"
+  x="$(mktemp)"
+  codesign -d --entitlements - --xml "$l" >"$x" 2>/dev/null || true
   grep -qx "Identifier=$LOADER_ID" <<<"$info" && grep -qx "TeamIdentifier=$LOADER_TEAM" <<<"$info" &&
-    codesign -d --entitlements - --xml "$l" 2>/dev/null | grep -q '<key>com.apple.developer.cross-architecture-support</key><true/>' ||
-    { echo "My loader isn't signed as $LOADER_ID by $LOADER_TEAM with the cross-architecture entitlement" >&2; exit 1; }
+    [ "$(xmllint --xpath "name(/plist/dict/key[.='com.apple.developer.cross-architecture-support']/following-sibling::*[1])" "$x" 2>/dev/null)" = true ] ||
+    { rm -f "$x"; echo "My loader isn't signed as $LOADER_ID by $LOADER_TEAM with the cross-architecture entitlement" >&2; exit 1; }
+  rm -f "$x"
 }
 
 # Submits $1 and polls Apple until it is processed (retrying through network errors, up to
@@ -427,8 +431,8 @@ package() {
     # no --deep; build.sh removed its XPC services), then the app (app.plist: no exceptions). My
     # loader is signed before them (loader_bundle). The engine is downloaded at install time, signed
     # by its author, and nothing goes inside its wine.app.
-    loader_bundle
     echo "[release] signing nested code"
+    loader_bundle
     sign "$APP/Contents/Resources/helpers/procpaths"
     sign "$APP/Contents/Resources/helpers/sessionlock"
     sign "$APP/Contents/Resources/helpers/callsites"
