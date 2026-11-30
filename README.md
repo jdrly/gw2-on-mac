@@ -776,7 +776,7 @@ compiled. Renamed, never copied: it takes no space. A `cz.jandrly.gw2onmac.game/
 which 0.1.x's Game Mode bundle made, holds another DXMT build's pipelines; it is renamed aside to
 `cz.jandrly.gw2onmac.game.0.1` and kept. If that name is taken too, my loader uses the folder as it
 is and the log says so. A link at either folder keeps the cache where it is. `metal-cache-moved`
-records the folder as this app's before anything moves into it, and the move once it's done, so a
+records the folder as this app's before it makes it, and the move once it's done, so a
 later switch, after Repair unpacked the engine again, never renames my own cache aside.
 
 Each rename of the switch leaves a state the next step can tell from the disk: my copy is

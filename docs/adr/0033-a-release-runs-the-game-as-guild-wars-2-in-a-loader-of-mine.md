@@ -55,7 +55,7 @@ a provisioning profile embedded in the bundle and a signature by the profile's t
 - **The disk is the journal.** Each rename leaves a state the next step can tell apart: my copy is
   `wine.app.copy` until it is whole and `wine.app.new` after, the loader it replaces goes aside
   before mine takes its place, and `metal-cache-moved` says `mine` once the folder is this app's
-  (written before anything moves into it, so a move cut short never renames my own folder aside)
+  (written before the folder is made, so a move cut short never renames my own folder aside)
   and `moved` once the cache is in. A step cut short is finished from there by the next status,
   Play, install lock or engine change. The record stays, through Uninstall too. A later switch,
   after Repair unpacked the engine again, then moves nothing, and a part that another Mach9 app
