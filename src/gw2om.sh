@@ -145,6 +145,8 @@
 #                              unix_lib, fex_file, kk_file)
 #   GW2_ON_MAC_FEX_SWITCHES    rows for FEX_SWITCHES, whose table is empty until a switch of mine
 #                              has one (the rules check's fork and any rows)
+#   GW2_ON_MAC_DXMT_DEFAULTS   another DXMT_DEFAULTS, empty for the rules' pinned texts, which
+#                              can't hold what a build's DXMT tree names
 #   GW2_ON_MAC_MACOS           the macOS version preflight sees
 #   GW2_ON_MAC_STEAMSETUP_URL  another SteamSetup.exe
 #   GW2_ON_MAC_SIGNER          the signer check-setup accepts (default ArenaNet)
@@ -1178,9 +1180,9 @@ cdb_value() {
 #                      DXMT doesn't read it) and at Metal 4 its present (metal_present) with the
 #                      present's fences (DXMT_MTL4_PRESENT_FENCES=1, while the tree names them,
 #                      jdrly/dxmt#358, docs/adr/0028), with Vsync
-#                      off DXMT_DISPLAY_SYNC=0 (my fork's display sync is on without it), then the
-#                      switches of my ntdll.so and my Mac
-#                      driver (heat_entries), then FEX's (fex_entries), then the addon's import
+#                      off DXMT_DISPLAY_SYNC=0 (my fork's display sync is on without it), and
+#                      DXMT_DEFAULTS while the tree names each, then the switches of my ntdll.so
+#                      and my Mac driver (heat_entries), then FEX's (fex_entries), then the addon's import
 #                      bodies (addon_imports), then, in a development build, the lines of
 #                      dev-switches.conf (dev_entries)
 # CefHost.exe, which the game starts for its launcher and the Trading Post, inherits the game's
@@ -1194,7 +1196,7 @@ cdb_value() {
 # #209). A line of compatdb.local comes after the rules (write_rules), so its DXMT_METAL4 wins
 # over the row's.
 rules_text() {
-  local game="exe=Gw2-64.exe" cef="exe=CefHost.exe" rundll="" entries="" removed="" e metal="" present="" fences="" sync=""
+  local game="exe=Gw2-64.exe" cef="exe=CefHost.exe" rundll="" entries="" removed="" e metal="" present="" fences="" sync="" dnames="" dxdef=""
   [ "$(setting rawmouse)" = on ] || game="$game;gcmouse=false"
   if [ "$(setting hud)" = on ]; then game="$game;metal_hud=true" cef="$cef;metal_hud=false"; fi
   arcdps_state
@@ -1214,10 +1216,14 @@ rules_text() {
   if [ "$(dxmt_in_use)" = fork ]; then
     if [ "$(setting metal)" = 4 ]; then metal=DXMT_METAL4=1; else metal=DXMT_METAL4=0; fi
     present=$(metal_present | sed -n 's/^in //p')
+    dnames=$(dxmt_names)
     if [ -n "$present" ]; then
-      case "$NL$(dxmt_names)$NL" in *"${NL}DXMT_MTL4_PRESENT_FENCES$NL"*) fences=DXMT_MTL4_PRESENT_FENCES=1 ;; esac
+      case "$NL$dnames$NL" in *"${NL}DXMT_MTL4_PRESENT_FENCES$NL"*) fences=DXMT_MTL4_PRESENT_FENCES=1 ;; esac
     fi
     [ "$(setting vsync)" = on ] || sync=DXMT_DISPLAY_SYNC=0
+    for e in $DXMT_DEFAULTS; do
+      case "$NL$dnames$NL" in *"$NL${e%%=*}$NL"*) dxdef="$dxdef$NL$e" ;; esac
+    done
   fi
   while IFS= read -r e; do
     if [ -n "$e" ]; then entries="$entries;env=$e" removed="$removed;env=${e%%=*}="; fi
@@ -1226,6 +1232,7 @@ $metal
 $present
 $fences
 $sync
+$dxdef
 $(heat_entries)
 $(fex_entries)
 $(addon_imports)
@@ -1253,6 +1260,20 @@ metal_present() {
   fi
   if [ -z "$why" ]; then echo "in $e"; else echo "out $e ($why)"; fi
 }
+
+# The switches of my DXMT fork that the game's rule has in every build while the fork's tree in the
+# engine names them (dxmt_names, as for a development build's DXMT lines), once lines of
+# dev-switches.conf, on in every dev build since 0.2.0 and played on 0.2.2-dev.8 (#418,
+# docs/adr/0031): with Shader warming, two speculative jobs while Metal's cache is cold
+# (jdrly/dxmt#159), SetShaderResources skipping a slot that already holds the view (jdrly/dxmt#147),
+# the compile service's declared policy (jdrly/dxmt#73), the rename queues' trim every 2 s
+# (jdrly/dxmt#265), a present without a drawable skipped (jdrly/dxmt#324), the teardown's drain
+# waiting for split-off command buffers (jdrly/dxmt#316: it acts on Metal 3 only and stays in at
+# Metal 4, where it does nothing, as its line did), and the refresh rate read again and the frame
+# limiter's sleeps on QueryPerformanceCounter (jdrly/dxmt#314). The engine's DXMT gets none.
+DXMT_DEFAULTS="DXMT_WARM_JOBS=2 DXMT_SKIP_SAME_SRV=1 DXMT_COMPILE_DEMAND=1 DXMT_RENAME_TRIM=600 DXMT_PRESENT_SKIP_NIL=1 DXMT_DRAIN_SPLITS=1 DXMT_REFRESH_REQUERY=1 DXMT_STEADY_SLEEP=1"
+# (the sandbox's checks of the rules' pinned texts set it empty: a build's DXMT tree names them or not)
+[ -z "$ROOT" ] || DXMT_DEFAULTS="${GW2_ON_MAC_DXMT_DEFAULTS-$DXMT_DEFAULTS}"
 
 # The game's switches in my Wine builds (jdrly/wine; they act on them in Gw2-64.exe only, which is
 # the launcher too), one row per setting: "<setting> <entry>". The entry goes into the game's rule
@@ -1348,8 +1369,15 @@ FEX_SWITCHES="
 # this is the first to turn off, with FEX_SKIPRETURNSITESUSPENDCHECK=0 in compatdb.local), the
 # arithmetic flags dead across a call and a return in Gw2-64.exe's .text (#390), a thread's lookup
 # cache out of FEX's emulated overcommit before it's freed (#406), the suspend doorbell read from
-# the CPU state frame (#407), and hot calls compiled into their caller's unit (#408).
-FEX_DEFAULTS="FEX_INITIALCODEBUFFERMB=128 FEX_GUESTADDRESSLITERALS=1 FEX_EXITFPCRCHECK=afp FEX_FOLDBRANCHPASTMARKERS=1 FEX_SKIPRETURNSITESUSPENDCHECK=1 FEX_ABIFLAGS=both FEX_LOOKUPCACHEUNMARKFIRST=1 FEX_EXITDOORBELLFROMFRAME=1 FEX_INLINECALLS=256"
+# the CPU state frame (#407), and hot calls compiled into their caller's unit (#408). And the four
+# of #418 (docs/adr/0031), on in every dev build since 0.2.0: hardware memory ordering kept through
+# Wine's system calls (#113), FEX's own fixed L1 lookup cache instead of the dynamic one (#47: an
+# option of upstream's, so my FEX's record doesn't name it and only my FEX in place counts; it hung
+# once at process start on the runner, #132, so if the game doesn't start, FEX_DYNAMICL1CACHE=1 in
+# compatdb.local is the first thing to try), no AVX, AVX2, BMI, FMA or F16C for the game (#118: if
+# the game crashes, FEX_HOSTFEATURES=enableavx in compatdb.local), and a return's L1 lookup out of
+# line (#343).
+FEX_DEFAULTS="FEX_INITIALCODEBUFFERMB=128 FEX_HARDWARETSOSYSCALLS=keep FEX_DYNAMICL1CACHE=0 FEX_HOSTFEATURES=disableavx FEX_RETURNLOOKUPOUTOFLINE=1 FEX_GUESTADDRESSLITERALS=1 FEX_EXITFPCRCHECK=afp FEX_FOLDBRANCHPASTMARKERS=1 FEX_SKIPRETURNSITESUSPENDCHECK=1 FEX_ABIFLAGS=both FEX_LOOKUPCACHEUNMARKFIRST=1 FEX_EXITDOORBELLFROMFRAME=1 FEX_INLINECALLS=256"
 # fex_switch_row <setting>: its row's entry and needs, or nothing
 fex_switch_row() { printf '%s\n' "$FEX_SWITCHES" | awk -v k="$1" '$1 == k { print $2, $3 }'; }
 # fex_in_version <entry>: my FEX's VERSION names the entry's variable on its switches: line. A
@@ -1366,10 +1394,12 @@ fex_switch_state() {
   fi
 }
 # fex_entries: the entries of FEX_SWITCHES for the game's rule, one a line, through cdb_value, then
-# FEX_DEFAULTS, each while my FEX is in place and its record names the switch. They have no setting,
-# and the engine's own FEX gets none. FEX_INLINECALLS=256 also needs a call-site list for the
-# installed game build, shipped or found by the app's patterns (callsite_list), which
-# FEX_INLINECALLSITES names right after it (inline_sites), and the
+# FEX_DEFAULTS, each while my FEX is in place and its record names the switch (FEX_DYNAMICL1CACHE,
+# upstream's option, while my FEX is in place). They have no setting, and the engine's own FEX gets
+# none. A compatdb.local rule for the game that sets FEX_HOSTFEATURES comes later and replaces the
+# rule's (hf_local_out says what to write there for both). FEX_INLINECALLS=256 also needs a
+# call-site list for the installed game build, shipped or found by the app's patterns
+# (callsite_list), which FEX_INLINECALLSITES names right after it (inline_sites), and the
 # record to name that one too: without a list FEX would inline every call that qualifies, so neither
 # goes in. Steam may update the game after Play wrote the rule, and that session reads the last
 # build's list: it picks other call sites or none, and FEX checks each callee whatever the list says.
@@ -1384,7 +1414,7 @@ fex_entries() {
   done
   [ "$fex" = mine ] || return 0
   for e in $FEX_DEFAULTS; do
-    fex_in_version "$e" || continue
+    [ "${e%%=*}" = FEX_DYNAMICL1CACHE ] || fex_in_version "$e" || continue
     if [ "${e%%=*}" = FEX_INLINECALLS ]; then
       fex_in_version FEX_INLINECALLSITES || continue
       sites=$(inline_sites)
@@ -1393,6 +1423,15 @@ fex_entries() {
     else echo "$e"
     fi
   done
+}
+# hf_local_out: while the rule has its own FEX_HOSTFEATURES (fex_entries) and a compatdb.local rule
+# for the game sets it, which replaces it, a sentence that says so and names the value to write there
+# for both, as a development build's lines do (dev_lines); else nothing
+hf_local_out() {
+  local own lhf
+  own=$(printf '%s\n' $FEX_DEFAULTS | sed -n 's/^FEX_HOSTFEATURES=//p')
+  [ "$(fex_in_use)" = mine ] && fex_in_version FEX_HOSTFEATURES && lhf=$(local_hostfeatures) && [ -n "$lhf" ] || return 0
+  echo "compatdb.local's rule for Gw2-64.exe sets $lhf, which replaces the rule's FEX_HOSTFEATURES=$own. For both, write FEX_HOSTFEATURES=$(hf_join "$own" "${lhf#*=}") there"
 }
 
 # --- dev-switches.conf: a development build's switches (DEV_ON)
@@ -1409,12 +1448,15 @@ fex_entries() {
 #   win32u  my win32u.so, which comes in the same build as my winemac.so, when that build has one,
 #           and on its switches: line: in place only with my winemac.so, as one set (unix_lib).
 #           Since version 15 (#373) no row is a macdrv or win32u one
-#   fex     my FEX, its VERSION's switches: line (fex_in_version)
-#   fexany  FEX's own option, which the engine's FEX has too: always
+#   fex     my FEX, its VERSION's switches: line (fex_in_version). Since version 24 no row is
+#           my FEX's, but a FEX_HOSTFEATURES line of mine counts as one (dev_lines)
+#   fexany  FEX's own option, which the engine's FEX has too: always. Since version 24 no row is
+#           one
 #   dxmt    my DXMT fork. Its build carries no record of its switches: the app looks for the
 #           variable's name in the DLLs of the fork's tree in the engine (dxmt_names), where each
 #           switch it reads is a string. That tree can be an earlier build of mine while Steam
-#           still runs with it, so it's the one read, not this app's.
+#           still runs with it, so it's the one read, not this app's. Since version 24 no row is
+#           my DXMT fork's
 #   addon   the interface addon (addon/ui-scale), which reads the variable in the game's process:
 #           while its version.dll is in the game folder (uiscale_state on) and names the variable
 #           as a string, as for my DXMT fork. Since version 23 no row is the addon's
@@ -1439,7 +1481,8 @@ fex_entries() {
 # version 4: the game's rule has it at Metal 4 in every build (metal_present). DXMT_MTL4_PRESENT_FENCES=1
 # and FEX_INITIALCODEBUFFERMB=128 left it at version 16: the rule has them in every build too
 # (rules_text, fex_entries), as it has the nine lines that left at version 23 (fex_entries,
-# addon_imports). DXMT_MTL4_LAYER_SET
+# addon_imports) and the twelve that left at version 24 (fex_entries, rules_text).
+# DXMT_MTL4_LAYER_SET
 # (jdrly/dxmt#226), a diagnostic for the same stutter, stays out: I turn it on by hand, so a change
 # in play has one cause. My ntdll.so's other changes
 # have no line: #99's counts act only with WINE_HEAT_COUNT=1, which Debug logging sets; the app sets
@@ -1448,22 +1491,11 @@ fex_entries() {
 # of the file that turns it on stays out then.
 # FEX_HOSTFEATURES (#118) is a comma list that FEX ORs into one mask, and in a compatdb rule a later
 # entry for a variable replaces the earlier one. So the file's FEX_HOSTFEATURES lines go into the
-# rule as one entry (hf_join), and while a rule of compatdb.local for Gw2-64.exe sets it
-# (local_hostfeatures), that rule replaces them: they stay out, saying what to write there instead.
+# rule as one entry, joined after the rule's own disableavx (hf_join), and while a rule of
+# compatdb.local for Gw2-64.exe sets it (local_hostfeatures), that rule replaces them: they stay
+# out, saying what to write there instead.
 DEV_SWITCHES="
 1 wine #14,#45,#370 unplayed WINE_HEAT_SPIN=lock=20:game,event=30:game the Faster locks row's two spins, on the game thread only. The job workers stay out of the lock spin (docs/adr/0026). While this line is here, its value replaces the row's.
-1 fex #113 unplayed FEX_HARDWARETSOSYSCALLS=keep the hardware memory ordering stays on through Wine's system calls
-1 fexany #47 unplayed FEX_DYNAMICL1CACHE=0 a fixed L1 lookup cache instead of the dynamic one (16 MB of address space a thread). Hung once at process start on the runner (jdrly/FEX run 43315659403, #132): if a development build doesn't start, take this line out first.
-1 dxmt jdrly/dxmt#159 unplayed DXMT_WARM_JOBS=2 with Shader warming, two speculative jobs at once while Metal's cache is cold
-1 dxmt jdrly/dxmt#147 unplayed DXMT_SKIP_SAME_SRV=1 SetShaderResources skips a slot that already holds the incoming view
-1 dxmt jdrly/dxmt#73 unplayed DXMT_COMPILE_DEMAND=1 the compile service's declared policy (Shader warming turns it on too)
-6 fex #118 unplayed FEX_HOSTFEATURES=disableavx the game sees no AVX, AVX2, BMI, FMA or F16C and takes its SSE paths. Another FEX_HOSTFEATURES line here joins this one. A compatdb.local rule for Gw2-64.exe that sets FEX_HOSTFEATURES replaces them, and status says what to write there instead. If the game crashes at start or in play, take this line out first.
-6 dxmt jdrly/dxmt#265 unplayed DXMT_RENAME_TRIM=600 every 2 s, the rename queues give back the allocations the GPU finished with more than 600 sequence ids (about 10 s) ago
-10 dxmt jdrly/dxmt#324 unplayed DXMT_PRESENT_SKIP_NIL=1 a present whose layer gave no drawable (nextDrawable timed out, or the drawable size is zero) is skipped: no pass, no wait and no present call, instead of the nil going to Metal
-10 dxmt jdrly/dxmt#316 unplayed DXMT_DRAIN_SPLITS=1 only with the Metal row at Metal 3, nothing on Metal 4: at teardown the drain also waits for the split-off command buffers of chunks not yet retired, so it frees nothing they still use
-10 dxmt jdrly/dxmt#314 unplayed DXMT_REFRESH_REQUERY=1 the swap chain reads the monitor's refresh rate again after exclusive fullscreen and for a fullscreen mode of 0 Hz, instead of assuming 60 Hz
-10 dxmt jdrly/dxmt#314 unplayed DXMT_STEADY_SLEEP=1 the frame limiter and the background throttle keep their deadlines on QueryPerformanceCounter and sleep for what is left, so a wall clock that steps back can't lengthen a sleep
-12 fex #343 unplayed FEX_RETURNLOOKUPOUTOFLINE=1 a guest return's L1 lookup goes after the unit's code, so a return site is 4 instructions instead of 12 and a return the call-return stack predicted no longer branches over the lookup
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and
@@ -1497,6 +1529,13 @@ DEV_SWITCHES="
 # in every build now (#415, docs/adr/0030): my FEX's eight (FEX_DEFAULTS, fex_entries) and the
 # addon's GW2_UI_SCALE_IMPORTS (addon_imports). A line I commented out becomes FEX's default
 # (always for FEX_EXITFPCRCHECK, off for FEX_ABIFLAGS, 0 for the rest) or GW2_UI_SCALE_IMPORTS=0.
+# Version 24: the other twelve lines I played on 0.2.2-dev.8, which the game's rule has in every
+# build now too (#418, docs/adr/0031): my FEX's three and FEX's own FEX_DYNAMICL1CACHE, which needs
+# my FEX in place now (FEX_DEFAULTS, fex_entries), and my DXMT fork's eight (DXMT_DEFAULTS,
+# rules_text). A line I commented out becomes FEX's or my fork's default: switch for
+# FEX_HARDWARETSOSYSCALLS, 1 for FEX_DYNAMICL1CACHE and DXMT_WARM_JOBS, enableavx for
+# FEX_HOSTFEATURES (FEX's own AVX on an Apple CPU; it joins the rule's disableavx, hf_join, and the
+# later item stays), 0 for the rest.
 DEV_GONE="
 4 jdrly/dxmt#227 DXMT_MTL4_PRESENT=mtl3 mtl4
 8 jdrly/dxmt#157 DXMT_PRESENT_QUEUE=pace -
@@ -1532,6 +1571,18 @@ DEV_GONE="
 23 #406 FEX_LOOKUPCACHEUNMARKFIRST=1 0
 23 #407 FEX_EXITDOORBELLFROMFRAME=1 0
 23 #408 FEX_INLINECALLS=256 0
+24 #113 FEX_HARDWARETSOSYSCALLS=keep switch
+24 #47 FEX_DYNAMICL1CACHE=0 1
+24 jdrly/dxmt#159 DXMT_WARM_JOBS=2 1
+24 jdrly/dxmt#147 DXMT_SKIP_SAME_SRV=1 0
+24 jdrly/dxmt#73 DXMT_COMPILE_DEMAND=1 0
+24 #118 FEX_HOSTFEATURES=disableavx enableavx
+24 jdrly/dxmt#265 DXMT_RENAME_TRIM=600 0
+24 jdrly/dxmt#324 DXMT_PRESENT_SKIP_NIL=1 0
+24 jdrly/dxmt#316 DXMT_DRAIN_SPLITS=1 0
+24 jdrly/dxmt#314 DXMT_REFRESH_REQUERY=1 0
+24 jdrly/dxmt#314 DXMT_STEADY_SLEEP=1 0
+24 #343 FEX_RETURNLOOKUPOUTOFLINE=1 0
 "
 DEV_SWITCHES_VERSION=$(printf '%s\n' "$DEV_SWITCHES" "$DEV_GONE" | awk 'NF && $1 > v { v = $1 } END { print v + 0 }')
 # dev_piece_label <piece>: what the file and the log call it
@@ -1611,19 +1662,8 @@ dev_update() {
   say "dev-switches.conf: version $DEV_SWITCHES_VERSION, switched on: $(printf '%s' "${added:-nothing}" | tr '\n' ' ')${gone:+; out of the list: $(printf '%s' "$gone" | tr '\n' ' ')}"
 }
 # dev_names <entry of a row>: dev-switches.conf has a line for the entry's variable, on or commented
-# out. For FEX_HOSTFEATURES only a line with one of the row's features, enabled or disabled, counts:
-# a line of mine with other items (enableafp) isn't a choice about AVX.
-dev_names() {
-  [ -f "$DEV_FILE" ] || return 1
-  if [ "${1%%=*}" != FEX_HOSTFEATURES ]; then grep -qE "^[#[:space:]]*${1%%=*}=" "$DEV_FILE"; return; fi
-  awk -v row="${1#*=}" '
-    BEGIN { n = split(row, r, ","); for (i = 1; i <= n; i++) { k = r[i]; sub(/^(enable|disable)/, "", k); want[k] = 1 } }
-    /^[#[:space:]]*FEX_HOSTFEATURES=/ {
-      v = $0; sub(/^[^=]*=/, "", v); n = split(v, it, ",")
-      for (i = 1; i <= n; i++) { k = it[i]; sub(/^(enable|disable)/, "", k); if (k in want) f = 1 }
-    }
-    END { exit !f }' "$DEV_FILE"
-}
+# out
+dev_names() { [ -f "$DEV_FILE" ] && grep -qE "^[#[:space:]]*${1%%=*}=" "$DEV_FILE"; }
 # hf_join <value>...: FEX_HOSTFEATURES values (comma lists; an argument can hold several, one a line)
 # as one, their items in order. Of two items for one feature (enableX, disableX) the later stays: FEX
 # refuses a value with both (ENABLE_DISABLE_OPTION in jdrly/FEX's Source/Common/HostFeatures.cpp). An
@@ -1813,7 +1853,8 @@ callsite_state() {
 }
 # dev_lines: dev-switches.conf's switch lines in a development build, one a line: "in NAME=value"
 # for one that goes into the game's rule, "out NAME=value <why>" for one that stays out. The
-# FEX_HOSTFEATURES lines that go in are one "in" line, at the first one's place (hf_join).
+# FEX_HOSTFEATURES lines that go in are one "in" line, at the first one's place, the rule's own
+# value first (hf_join): they come after the rule's entry and replace it.
 dev_lines() {
   [ -n "$DEV_ON" ] && [ -f "$DEV_FILE" ] || return 0
   local l row piece wine macdrv fex dxmt dnames="" why sampler hf lhf hfdone=""
@@ -1822,10 +1863,12 @@ dev_lines() {
   sampler=$(sampler_fex)
   # (the file's FEX_HOSTFEATURES as one value, and compatdb.local's for the game, which replaces it)
   hf=$(sed -n 's/^FEX_HOSTFEATURES=//p' "$DEV_FILE")
-  hf=$(hf_join "$hf")
+  hf=$(hf_join "$(printf '%s\n' $FEX_DEFAULTS | sed -n 's/^FEX_HOSTFEATURES=//p')" "$hf")
   lhf=$(local_hostfeatures)
   awk '/^[A-Za-z_][A-Za-z0-9_]*=/ && !/^version=/' "$DEV_FILE" | while IFS= read -r l; do
     row=$(printf '%s\n' "$DEV_SWITCHES" | awk -v n="${l%%=*}" '{ e = $5; sub(/=.*/, "", e) } e == n { print $2; exit }')
+    # (FEX_HOSTFEATURES left the table at version 24, and its lines still join: my FEX's)
+    [ "${l%%=*}" != FEX_HOSTFEATURES ] || row=fex
     # (a line of mine that isn't in the table: no piece, it goes in as it is)
     piece=${row:-none} why=""
     case "$piece" in
@@ -5374,22 +5417,26 @@ own_rules() { [ -e "$RULES" ] || [ -L "$RULES" ] || CREATED="$CREATED compatdb.r
 # sha256 of the d3dcompiler_47.dll next to Gw2-64.exe, and each later game start in the session
 # (Play with Steam still open, not Show Steam) updates the rules there
 launch() {
-  local e k f dev
+  local e k f dev hf
   game_env
   write_rules
   test_pause rules-written
   # (a development build's switches: those that stay out, once in the log; those in, for
-  # session.env)
+  # session.env. compatdb.local replacing the rule's own FEX_HOSTFEATURES, once in the log, unless
+  # a line of the file already says so)
   dev=$(dev_lines)
+  case "$NL$dev" in *"${NL}out FEX_HOSTFEATURES="*) hf="" ;; *) hf=$(hf_local_out) ;; esac
   if [ -n "$DRY" ]; then
     echo "[dry-run] environment:"; for e in "${E[@]}"; do printf '[dry-run]   %s\n' "$e"; done
     rules_text | sed 's/^/[dry-run] rule /'
     printf '%s\n' "$dev" | sed -n 's/^out /[dry-run] dev-switches.conf leaves out /p'
+    [ -z "$hf" ] || echo "[dry-run] $hf"
     echo "[dry-run] wine $*"
     return
   fi
   [ -z "$dev" ] || log "dev-switches.conf: in the game's rule: $(printf '%s\n' "$dev" | sed -n 's/^in //p' | tr '\n' ' ')"
   printf '%s\n' "$dev" | sed -n 's/^out //p' | while IFS= read -r e; do log "dev-switches.conf: left out $e"; done
+  [ -z "$hf" ] || log "$hf"
   wine_allowed
   mkdir -p "$LOGS"
   if ! session_running; then

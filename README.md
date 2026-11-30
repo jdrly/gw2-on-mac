@@ -920,9 +920,13 @@ FEX's options are `FEX_*` variables, and a rule's `env=` sets them for the game.
 `fork` for an option only my FEX has and `any` for one the engine's FEX has too. An entry goes into
 the game's rule while its setting isn't off and, for `fork`, while my FEX is in place and its
 `VERSION`'s `switches:` line names the variable. A setting whose FEX is missing is greyed with the
-reason, and `set` refuses it. The table is empty: each switch of mine adds its row. Nine options
-have no setting: with my FEX in place, the game's rule has each of `FEX_DEFAULTS` whenever its
-`VERSION` names it, `FEX_INITIALCODEBUFFERMB=128` (ADR 0028) and the eight of 0.2.2 (ADR 0030).
+reason, and `set` refuses it. The table is empty: each switch of mine adds its row. Thirteen
+options have no setting: with my FEX in place, the game's rule has each of `FEX_DEFAULTS` whenever
+its `VERSION` names it, `FEX_INITIALCODEBUFFERMB=128` (ADR 0028), the eight of 0.2.2 (ADR 0030) and
+`FEX_HARDWARETSOSYSCALLS=keep`, `FEX_HOSTFEATURES=disableavx` and `FEX_RETURNLOOKUPOUTOFLINE=1`
+([ADR 0031](docs/adr/0031-0.2.2-has-every-line-of-dev.8.md)). `FEX_DYNAMICL1CACHE=0`, FEX's own
+option, goes in with my FEX in place, whatever its `VERSION` names. A `compatdb.local` rule for `Gw2-64.exe` that sets
+`FEX_HOSTFEATURES` replaces the rule's, and the log says what to write there for both.
 
 A build of the app without my FEX has no `components/fex`. `set fex mine` is refused with "This
 build carries no FEX of mine", and the engine's files are never touched.
@@ -1058,6 +1062,12 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   cap, the cap's interval with one, so 120 on a 60 Hz display asks for 8.3 ms. Without a cap that
   needs DXMT to know the refresh rate; when it doesn't, there is no minimum. At interval 0 display
   sync is off either way, and a cap gives the same minimum interval. `CefHost.exe` gets it removed.
+- `DXMT_DEFAULTS` follow while my fork is active, each while its tree names it, in every build
+  ([ADR 0031](docs/adr/0031-0.2.2-has-every-line-of-dev.8.md)): `DXMT_WARM_JOBS=2`,
+  `DXMT_SKIP_SAME_SRV=1`, `DXMT_COMPILE_DEMAND=1`, `DXMT_RENAME_TRIM=600`,
+  `DXMT_PRESENT_SKIP_NIL=1`, `DXMT_DRAIN_SPLITS=1`, `DXMT_REFRESH_REQUERY=1` and
+  `DXMT_STEADY_SLEEP=1`, the lines of `dev-switches.conf` I played on 0.2.2-dev.8. `DXMT_DRAIN_SPLITS`
+  acts on Metal 3 only and stays in at Metal 4, as its line did. `CefHost.exe` gets each removed.
 - The `WINE_HEAT_*` entries are my `ntdll.so`'s switches, which it acts on in `Gw2-64.exe` only.
   They follow the cache path, one `env=` field each, and only while my file is in place. The table
   `HEAT_SWITCHES` in `gw2om.sh` has one row per setting, `<key> <entry>`: *Job wakes* writes
@@ -1267,6 +1277,13 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   other FEX lines, and `GW2_UI_SCALE_IMPORTS=0`. One I deleted leaves nothing to keep, so the rule's
   entry goes in. The inline pair is the rule's own now, so status and `DEV_SWITCHES_OUT` no longer
   say when it stays out.
+  Version 24 takes out the other twelve lines I played on 0.2.2-dev.8 (#418, [ADR
+  0031](docs/adr/0031-0.2.2-has-every-line-of-dev.8.md)): `FEX_HARDWARETSOSYSCALLS=keep`,
+  `FEX_DYNAMICL1CACHE=0`, `FEX_HOSTFEATURES=disableavx`, `FEX_RETURNLOOKUPOUTOFLINE=1` and my DXMT
+  fork's eight, which the game's rule has in every build now, the same way. One I commented out
+  becomes `FEX_HARDWARETSOSYSCALLS=switch`, `FEX_DYNAMICL1CACHE=1`, `DXMT_WARM_JOBS=1`,
+  `FEX_HOSTFEATURES=enableavx` (AVX on, FEX's own on an Apple CPU) or `NAME=0`. Since then the
+  table's one line is `WINE_HEAT_SPIN`'s.
   A row whose variable a line of the file sets, *Faster locks* with the file's
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,
@@ -1274,7 +1291,7 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   lines, none since version 15, needed it in place with my `winemac.so`, as one set. My DXMT fork's build has no such
   record: the app looks for the name in the DLLs of the fork's tree in the engine, where each
   switch it reads is a string. That tree can be an earlier build while Steam still runs with it.
-  `FEX_DYNAMICL1CACHE` is FEX's own and goes in with either FEX. While the rule can start my
+  `FEX_DYNAMICL1CACHE` is FEX's own and went in with either FEX until version 24. While the rule can start my
   `ntdll.so`'s sampler (`WINE_HEAT_PROF=on` or `=1`, or `WINE_HEAT_CONTROL`, whose file can say
   `prof=on` in a session, in a line of the file or of any rule of `compatdb.local`) and my
   FEX, whose `VERSION` names `FEX_ENTRYHEADERLOOKUP`, is in the engine, the game's rule ends with
@@ -1288,11 +1305,11 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   FEX reads `FEX_HOSTFEATURES` as a comma list, but in the rules a later entry for a variable
   replaces the earlier one. So the file's `FEX_HOSTFEATURES` lines go in as one entry, their items
   joined in order (`disableavx,enableafp`); of `enableavx` and `disableavx` the later one stays,
-  since FEX refuses a value with both. A rule of `compatdb.local` for `Gw2-64.exe` that sets it
-  comes after the app's and replaces that entry, and the app doesn't write that file. The file's
-  `FEX_HOSTFEATURES` lines then stay out, and the reason names the value to write in
-  `compatdb.local` for both. An update adds `disableavx` to a file whose own `FEX_HOSTFEATURES`
-  lines say nothing about AVX. Version 7 added `DXMT_MTL4_SHOWN_WAIT=write` (jdrly/dxmt#271), and
+  since FEX refuses a value with both. Since version 24 the rule's own `disableavx` comes first in
+  that join, and the entry replaces the rule's. A rule of `compatdb.local` for `Gw2-64.exe` that
+  sets it comes after the app's and replaces that entry, and the app doesn't write that file. The
+  file's `FEX_HOSTFEATURES` lines then stay out, and the reason names the value to write in
+  `compatdb.local` for both. Version 7 added `DXMT_MTL4_SHOWN_WAIT=write` (jdrly/dxmt#271), and
   version 10 took it out again. It acts only at Metal 4, where the rule has `DXMT_MTL4_PRESENT=mtl3`: the Metal 4 queue waits for
   the last present's `shown` event only before the first encoder that writes the presented
   texture, not before the next frame's work, so a GPU frame over 16.7 ms needn't skip a refresh.
@@ -1306,7 +1323,9 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
 The engine's built-in rules already give every process DXMT, DPI awareness, raw mouse input from
 GameController and FEX's reduced x87 precision. The `compatdb` check on GitHub's runners reads each
 text the sandbox suite pins (`scripts/compatdb-check/rules`) with Mach9 0.4.0's `compatdb-core` and
-checks that it writes back byte for byte.
+checks that it writes back byte for byte. Those texts have none of `DXMT_DEFAULTS`: the suite sets
+`GW2_ON_MAC_DXMT_DEFAULTS` empty while it compares them, since a dev build's DXMT tree names them
+and Checks' stand-in doesn't.
 
 A setting change that only changes the rules or `dxmt.conf` takes effect at the next game start.
 One that changes the environment, the registry or the engine's files (`ncpu`, `debug`, `retina`,
@@ -1895,36 +1914,35 @@ Without one, those checks are skipped. It covers:
 - a development build's switches, last. The checks above run with them off
   (`GW2_ON_MAC_DEV_SWITCHES=off`). These run two copies of the app's `Resources`, one with
   `channel=dev` and one without a channel, in roots of their own: a development build's fresh
-  install with every switch of the table in `dev-switches.conf` and the rows on, `build.sh`'s
+  install with every switch of the table in `dev-switches.conf` after a line of mine and the rows on, `build.sh`'s
   versions (0.2.0-rc.1 between 0.2.0's dev builds and 0.2.0, a malformed version refused) and a
   release candidate's install, whose status shows its version, the rule with
   each line whose file has the switch and none whose file hasn't, status, `session.env`, the log
   and the session report, `FEX_ENTRYHEADERLOOKUP=0` in the rule with each of the sampler's lines,
   in `dev-switches.conf` or `compatdb.local` (a line of mine turning it on left out, none with the
-  engine's own FEX, and in a release too), version 6's `FEX_HOSTFEATURES` and `DXMT_RENAME_TRIM` in
-  and out, `FEX_HOSTFEATURES` joined with a line of mine, `enableavx` after `disableavx`, and out under
-  a `compatdb.local` rule for the game but not one for another program, a file at version 5
-  updated (with a `FEX_HOSTFEATURES` line of mine, and with AVX already decided there), version
-  10's four DXMT lines in and out (in a dry run of Play's rule too, with no `DXMT_MTL4_SHOWN_WAIT`),
-  a file at version 9 updated (and with one of those lines commented out, which stays so), a file
-  at version 7 updated (version 8's three lines gone, a changed or commented-out one kept), a file
+  engine's own FEX, and in a release too), the rule's own `FEX_HOSTFEATURES=disableavx` in and out,
+  a `FEX_HOSTFEATURES` line of mine joined after it, `enableavx` after `disableavx`, and out under a
+  `compatdb.local` rule for the game but not one for another program, the dry run's line that
+  says what such a rule replaces when no line of mine does, my DXMT fork's eight as the rule's own with trees that name
+  none, one, four or all of them (in a dry run of Play's rule too, with no `DXMT_MTL4_SHOWN_WAIT`),
+  none with the engine's own DXMT, and a changed line of mine after them, a file at version 7 updated (version 8's three lines gone, a changed or commented-out one kept), a file
   at version 8 updated (version 9's three lines gone, a commented-out one kept off), a file at
   version 9 with `DXMT_MTL4_SHOWN_WAIT=write` updated (the line gone, a changed one kept, a
   commented-out one kept off with `=next`), a file at version 10 updated (version 11's two FEX
   lines gone, a commented-out one kept off with `=0`), `DXMT_MTL4_PRESENT_FENCES=1` as the rule's own
   entry at Metal 4 (none at Metal 3) and `FEX_INITIALCODEBUFFERMB=128` as the rule's own with my
-  FEX, version 12's `FEX_RETURNLOOKUPOUTOFLINE` in and out (out with the
-  engine's own FEX), a file at version 11 updated (its line added), a file at version 12 or 13
+  FEX, a file at version 0 updated (its line added), a file at version 12 or 13
   updated (`WINE_HEAT_SPIN`'s line as that build wrote it replaced by version 14's at the end, a
   changed, commented-out or deleted one kept so and no new line), a file at version 14 updated
   (the ten lines of the dropped topics gone, a changed, commented-out or deleted one kept so), a
   file at version 15 updated (the fences' and the code buffer's lines gone, a changed one kept and
   winning, a commented-out one kept off with `=0` or `=16`), no `DXMT_PSO_TABLE` in a fresh
   file or the rule with a tree that names it, a file at version 17 updated (`DXMT_PSO_TABLE`'s line
-  gone, a changed, commented-out or deleted one kept so), the eight FEX switches of #415 as the
-  rule's own after `FEX_INITIALCODEBUFFERMB=128` with my FEX whose record names them (none with a
-  record that doesn't or with the engine's own FEX, and `FEX_INLINECALLS` with `FEX_INLINECALLSITES`
-  only for a game build with a list), the
+  gone, a changed, commented-out or deleted one kept so), the ten FEX switches of #415 and #418 as
+  the rule's own after `FEX_INITIALCODEBUFFERMB=128` with my FEX whose record names them, and
+  `FEX_DYNAMICL1CACHE=0` with my FEX whatever its record names (none with a record that doesn't or
+  with the engine's own FEX, and `FEX_INLINECALLS` with `FEX_INLINECALLSITES` only for a game build
+  with a list), the
   call-site scan on two stand-in game builds (`helpers/callsites make` refusing a site in a
   copied function and an offset with no call before it, no rel32 or disp32 in a pattern, the list
   back from its own build, and in the second, with its code moved by 0x30 and one caller changed,
@@ -1935,9 +1953,11 @@ Without one, those checks are skipped. It covers:
   folder's addon names it (none without a game, with an addon from before #404, with `imports` off
   or with the addon gone), a file at version 22 updated (the nine lines gone, a changed one kept and
   in the rule as it is, a commented-out one kept off with FEX's default or `=0`, a deleted one
-  staying deleted), the fences, the code buffer and the eight with `FEX_INLINECALLSITES` in a
-  release's rule and version 12's FEX line not, and the pinned FEX's record naming them, a line
-  commented out or added, the engine's own DXMT, a second start
+  staying deleted), a file at version 23 updated (the twelve lines gone the same way, a
+  commented-out one kept off with FEX's or my fork's default), the fences, the eight DXMT entries,
+  the code buffer, the ten, `FEX_DYNAMICL1CACHE=0` and the inline pair in a release's rule, the log
+  line for `compatdb.local`'s `FEX_HOSTFEATURES` there, and the pinned FEX's record naming them, a
+  line commented out or added, a second start
   that changes nothing, an update that adds a newer switch and keeps the rest, a row turned off
   that stays off, a release that writes no file and reads none, and a release's install updated
   by a development build
