@@ -438,8 +438,9 @@ names it. `gw2om.sh set imports off`, a key with no row in Settings, takes the b
 The app puts the addon in with *Larger interface* off only when its `version.dll` has the import
 bodies alone at `enabled=0`, which it says with the string `gw2-on-mac ui-scale imports-only`.
 Install, Repair and the first Play after an update of the app put it in, so an update from 0.2.1
-brings it at the next Play that finds no Wine of the bottle running (with Steam open, Play changes
-no file, and the one after Steam has quit does it). A `version.dll` of mine that a player deletes comes back at the next
+brings it at the next Play that finds no Wine of the bottle running. With Steam open, that Play
+leaves the addon and the manifest as they are, and the first one after Steam has quit puts the
+addon in. A `version.dll` of mine that a player deletes comes back at the next
 Repair.
 
 ### arcdps
