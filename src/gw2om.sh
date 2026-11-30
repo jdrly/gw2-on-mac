@@ -811,11 +811,14 @@ apply_registry() {
 # as my choice, so no reset. gamemode left the keys in #269: nothing read it on this line, where
 # the engine's loader is the Game Mode app, and a file's gamemode= line goes at its next write, as
 # coolworkers' did. dxmt, wine, macdrv and fex have no row in the
-# Settings window: they are for my comparisons from Terminal (gw2om.sh set …). On this engine some
+# Settings window: they are for my comparisons from Terminal (gw2om.sh set …). Nor has imports (on:
+# the interface addon's import bodies for the game, also with the larger interface off; off: none,
+# and with the larger interface off no addon: #415, docs/adr/0030), which I can ask a player with a
+# problem to turn off from Terminal. On this engine some
 # of the keys need pieces of mine that come in later steps: setting_state says so, the Settings
 # window greys them with the reason, set refuses them, and they keep what settings.conf says without
 # an effect.
-SETTING_KEYS="retina fpscap vsync metal metalfx hud warm fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema launchopts rawmouse mousespeed updates debug steambg quitsteam dxmt wine jobwakes macdrv launcherframes eventpool fex reshade"
+SETTING_KEYS="retina fpscap vsync metal metalfx hud warm fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema imports launchopts rawmouse mousespeed updates debug steambg quitsteam dxmt wine jobwakes macdrv launcherframes eventpool fex reshade"
 # settings.conf's version, its line settings_version=. Install and Repair write every key with its
 # value, so a file holds the defaults it was written with, as if I had chosen them. A default that
 # changes for the files that exist gets a row here, "<version> <keys>": in a file older than
@@ -918,7 +921,7 @@ CPU_MAX="$(sysctl -n hw.logicalcpu 2>/dev/null || echo 8)"
 UI_SCALES="1.5 1.75 1.8 2.0"
 setting_default() {
   case "$1" in
-    retina|vsync|warm|uiscale_sans|rawmouse|updates|steambg|quitsteam|jobwakes|eventpool|fastlocks) echo on ;;
+    retina|vsync|warm|uiscale_sans|imports|rawmouse|updates|steambg|quitsteam|jobwakes|eventpool|fastlocks) echo on ;;
     metalfx|hud|uiscale|uiscale_cinema|launcherframes|reshade) echo off ;;
     mousespeed) echo 1 ;;
     debug) if [ "$CHANNEL" = dev ]; then echo on; else echo off; fi ;;
@@ -934,7 +937,7 @@ setting_default() {
 }
 setting_valid() { # <key> <value>
   case "$1" in
-    retina|vsync|metalfx|hud|warm|fastlocks|uiscale|uiscale_sans|uiscale_cinema|rawmouse|updates|debug|steambg|quitsteam|jobwakes|launcherframes|eventpool|reshade)
+    retina|vsync|metalfx|hud|warm|fastlocks|uiscale|uiscale_sans|uiscale_cinema|imports|rawmouse|updates|debug|steambg|quitsteam|jobwakes|launcherframes|eventpool|reshade)
       [ "$2" = on ] || [ "$2" = off ] ;;
     mousespeed) in_list "$2" "$MOUSE_SPEEDS" ;;
     fpscap) in_list "$2" "$FPS_CAPS" ;;
@@ -1167,7 +1170,8 @@ cdb_value() {
 #                      there (arcdps, a ReShade, Nexus), d3dcompiler_47 while a ReShade is
 #                      (Microsoft's compiler next to Gw2-64.exe: ReShade loads it by name, and
 #                      Wine's own can't compile ReShade's effects), version while the larger
-#                      interface is on. With no such file Wine loads its own (n,b).
+#                      interface is on, or the interface addon is there for its import bodies
+#                      alone (addon_want). With no such file Wine loads its own (n,b).
 #   env                DXMT's shader cache in the app's cache folder (dxmt_cache: my fork's, or
 #                      the engine's DXMT's own), with my fork in place the Metal it draws with
 #                      (DXMT_METAL4=0 for Metal 3, =1 for Metal 4: the Metal row; the engine's
@@ -1176,8 +1180,9 @@ cdb_value() {
 #                      jdrly/dxmt#358, docs/adr/0028), with Vsync
 #                      off DXMT_DISPLAY_SYNC=0 (my fork's display sync is on without it), then the
 #                      switches of my ntdll.so and my Mac
-#                      driver (heat_entries), then FEX's (fex_entries), then, in a development
-#                      build, the lines of dev-switches.conf (dev_entries)
+#                      driver (heat_entries), then FEX's (fex_entries), then the addon's import
+#                      bodies (addon_imports), then, in a development build, the lines of
+#                      dev-switches.conf (dev_entries)
 # CefHost.exe, which the game starts for its launcher and the Trading Post, inherits the game's
 # variables: the rule takes the cache path and the switches away from it again (an empty value
 # unsets a variable), and the HUD while it is on. rundll32.exe gets the game's d3d11 and dxgi
@@ -1199,7 +1204,11 @@ rules_text() {
       game="$game;dll_overrides=d3d11,dxgi=n,b" rundll="exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b" ;;
   esac
   case "$RSH" in on|foreign) game="$game;dll_overrides=d3dcompiler_47=n,b" ;; esac
-  [ "$(setting uiscale)" != on ] || game="$game;dll_overrides=version=n,b"
+  # (the import bodies alone never put another program's version.dll first: uiscale_state foreign)
+  case "$(addon_want)" in
+    full) game="$game;dll_overrides=version=n,b" ;;
+    imports) [ "$(uiscale_state)" = foreign ] || game="$game;dll_overrides=version=n,b" ;;
+  esac
   # (the tree read once for this run: dxmt_cache asks again)
   dxmt_look "$DXGI/dxmt"
   if [ "$(dxmt_in_use)" = fork ]; then
@@ -1219,6 +1228,7 @@ $fences
 $sync
 $(heat_entries)
 $(fex_entries)
+$(addon_imports)
 $(dev_entries)
 $(sampler_fex)
 EOF
@@ -1328,6 +1338,18 @@ heat_entries() {
 FEX_SWITCHES="
 "
 [ -z "$ROOT" ] || FEX_SWITCHES="${GW2_ON_MAC_FEX_SWITCHES:-$FEX_SWITCHES}"
+# The switches of my FEX that the game's rule has in every build while my FEX is in place and its
+# VERSION names them (fex_entries), each once a line of dev-switches.conf, played on 0.2.2-dev.8:
+# FEX_INITIALCODEBUFFERMB=128 (#112, docs/adr/0028), the first code buffer at 128 MB instead of 16,
+# so GW2 doesn't throw its translations away twice in its first minutes; and the eight of #415
+# (docs/adr/0030): a guest address above 4 GB as one ldr of a literal (#391), FPCR read at an exit
+# only while AFP is in use (#392), a compare with zero and its jz or jnz as one cbz or cbnz (#395),
+# no suspend poll where a call in the same unit returns (#389: if the game hangs in SuspendThread,
+# this is the first to turn off, with FEX_SKIPRETURNSITESUSPENDCHECK=0 in compatdb.local), the
+# arithmetic flags dead across a call and a return in Gw2-64.exe's .text (#390), a thread's lookup
+# cache out of FEX's emulated overcommit before it's freed (#406), the suspend doorbell read from
+# the CPU state frame (#407), and hot calls compiled into their caller's unit (#408).
+FEX_DEFAULTS="FEX_INITIALCODEBUFFERMB=128 FEX_GUESTADDRESSLITERALS=1 FEX_EXITFPCRCHECK=afp FEX_FOLDBRANCHPASTMARKERS=1 FEX_SKIPRETURNSITESUSPENDCHECK=1 FEX_ABIFLAGS=both FEX_LOOKUPCACHEUNMARKFIRST=1 FEX_EXITDOORBELLFROMFRAME=1 FEX_INLINECALLS=256"
 # fex_switch_row <setting>: its row's entry and needs, or nothing
 fex_switch_row() { printf '%s\n' "$FEX_SWITCHES" | awk -v k="$1" '$1 == k { print $2, $3 }'; }
 # fex_in_version <entry>: my FEX's VERSION names the entry's variable on its switches: line. A
@@ -1344,12 +1366,12 @@ fex_switch_state() {
   fi
 }
 # fex_entries: the entries of FEX_SWITCHES for the game's rule, one a line, through cdb_value, then
-# FEX_INITIALCODEBUFFERMB=128 while my FEX is in place and its record names the switch: the first
-# code buffer is 128 MB instead of FEX's 16, so GW2 doesn't throw its translations away twice in the
-# first minutes of a session (#112, docs/adr/0028). It has no setting, and the engine's own FEX gets
-# nothing.
+# FEX_DEFAULTS, each while my FEX is in place and its record names the switch. They have no setting,
+# and the engine's own FEX gets none. FEX_INLINECALLS=256 also needs this app's call-site list for
+# the installed game build, which FEX_INLINECALLSITES names right after it (inline_sites): without
+# a list FEX would inline every call that qualifies, so neither goes in.
 fex_entries() {
-  local k e n v fex
+  local k e n v fex sites
   fex=$(fex_in_use)
   printf '%s\n' "$FEX_SWITCHES" | while read -r k e n; do
     [ -n "$k" ] && v=$(setting "$k") && [ "$v" != off ] || continue
@@ -1357,7 +1379,16 @@ fex_entries() {
     [ "$n" != fork ] || { [ "$fex" = mine ] && fex_in_version "$e"; } || continue
     cdb_value "$e"; echo
   done
-  if [ "$fex" = mine ] && fex_in_version FEX_INITIALCODEBUFFERMB; then echo FEX_INITIALCODEBUFFERMB=128; fi
+  [ "$fex" = mine ] || return 0
+  for e in $FEX_DEFAULTS; do
+    fex_in_version "$e" || continue
+    if [ "${e%%=*}" = FEX_INLINECALLS ]; then
+      sites=$(inline_sites)
+      [ -n "$sites" ] || continue
+      echo "$e"; cdb_value "FEX_INLINECALLSITES=$sites"; echo
+    else echo "$e"
+    fi
+  done
 }
 
 # --- dev-switches.conf: a development build's switches (DEV_ON)
@@ -1374,9 +1405,7 @@ fex_entries() {
 #   win32u  my win32u.so, which comes in the same build as my winemac.so, when that build has one,
 #           and on its switches: line: in place only with my winemac.so, as one set (unix_lib).
 #           Since version 15 (#373) no row is a macdrv or win32u one
-#   fex     my FEX, its VERSION's switches: line (fex_in_version). FEX_INLINECALLS also needs this
-#           app's call-site list for the installed game build, which the rule names after it
-#           (inline_sites)
+#   fex     my FEX, its VERSION's switches: line (fex_in_version)
 #   fexany  FEX's own option, which the engine's FEX has too: always
 #   dxmt    my DXMT fork. Its build carries no record of its switches: the app looks for the
 #           variable's name in the DLLs of the fork's tree in the engine (dxmt_names), where each
@@ -1384,7 +1413,7 @@ fex_entries() {
 #           still runs with it, so it's the one read, not this app's.
 #   addon   the interface addon (addon/ui-scale), which reads the variable in the game's process:
 #           while its version.dll is in the game folder (uiscale_state on) and names the variable
-#           as a string, as for my DXMT fork
+#           as a string, as for my DXMT fork. Since version 23 no row is the addon's
 # A line that isn't in the table (one I added) goes in as it is. What stays out is said once in the
 # log at each start (launch), and status and the session report list what went in.
 #
@@ -1405,7 +1434,8 @@ fex_entries() {
 # where it does nothing, so my lines last through a switch of Metal; its comment says so. DXMT_MTL4_PRESENT=mtl3 left the table at
 # version 4: the game's rule has it at Metal 4 in every build (metal_present). DXMT_MTL4_PRESENT_FENCES=1
 # and FEX_INITIALCODEBUFFERMB=128 left it at version 16: the rule has them in every build too
-# (rules_text, fex_entries). DXMT_MTL4_LAYER_SET
+# (rules_text, fex_entries), as it has the nine lines that left at version 23 (fex_entries,
+# addon_imports). DXMT_MTL4_LAYER_SET
 # (jdrly/dxmt#226), a diagnostic for the same stutter, stays out: I turn it on by hand, so a change
 # in play has one cause. My ntdll.so's other changes
 # have no line: #99's counts act only with WINE_HEAT_COUNT=1, which Debug logging sets; the app sets
@@ -1430,15 +1460,6 @@ DEV_SWITCHES="
 10 dxmt jdrly/dxmt#314 unplayed DXMT_REFRESH_REQUERY=1 the swap chain reads the monitor's refresh rate again after exclusive fullscreen and for a fullscreen mode of 0 Hz, instead of assuming 60 Hz
 10 dxmt jdrly/dxmt#314 unplayed DXMT_STEADY_SLEEP=1 the frame limiter and the background throttle keep their deadlines on QueryPerformanceCounter and sleep for what is left, so a wall clock that steps back can't lengthen a sleep
 12 fex #343 unplayed FEX_RETURNLOOKUPOUTOFLINE=1 a guest return's L1 lookup goes after the unit's code, so a return site is 4 instructions instead of 12 and a return the call-return stack predicted no longer branches over the lookup
-19 fex #391 unplayed FEX_GUESTADDRESSLITERALS=1 a guest address above 4 GB, such as a return address or a [rip + ...] address, is one ldr of a literal after the unit's code instead of three moves (four where code caching pads them)
-19 fex #392 unplayed FEX_EXITFPCRCHECK=afp an exit from FEX's code into native code reads FPCR to clear AH and NEP only while AFP is in use. Without AFP nothing sets them, so the exit skips the read and the tests. FEX_EXITFPCRCHECK=always is FEX's default, the read at every exit.
-19 fex #395 unplayed FEX_FOLDBRANCHPASTMARKERS=1 a compare with zero and the jz or jnz after it fold into one cbz or cbnz across the guest-opcode marker and TEST's flag invalidation, when the flags are dead after the jump
-19 fex #389 unplayed FEX_SKIPRETURNSITESUSPENDCHECK=1 a block that a call earlier in the same unit returns to doesn't poll the suspend doorbell, since the callee's entry polled it. Every other entry point keeps its poll, and the checks on backward jumps stay as they are. An accepted risk (jdrly/FEX's ADR 0016): if the game hangs in SuspendThread, take this line out first.
-20 fex #390 unplayed FEX_ABIFLAGS=both a call or a return in Gw2-64.exe's own .text leaves the six arithmetic flags dead, as the Windows x64 ABI allows, so FEX drops the flag work only that exit would have read: 27,350 of 1,088,837 host instructions in the game's busy code, three in every epilogue of the form add rsp, N; pop; ret. DLLs, Wine's x86 code and code the game generates keep every flag. ret or call does only one of the two. An accepted risk (jdrly/FEX's ADR 0017): a routine that hands a flag across a call or a return would branch wrong. The scan of the game build of 2026-11-24 found none, and has to run again on each new one: if the game misbehaves after an update, take this line out first.
-21 addon #404 unplayed GW2_UI_SCALE_IMPORTS=1 the game's calls of eight small kernel32 functions (its thread id, a TLS slot, the critical sections, the SLists), 33,000 a frame at the busy spot, run in the addon's x86 code instead of leaving FEX for each one (docs/adr/0029). =count also counts each function's calls and logs them every 5 s in gw2-ui-scale.log. Only with the larger interface on, which puts the addon in the game folder.
-22 fex #406 unplayed FEX_LOOKUPCACHEUNMARKFIRST=1 a thread's lookup cache leaves FEX's emulated overcommit before it frees its range, not after, so a thread that starts meanwhile and gets the same addresses keeps its mark. In FEX's order its first fault on a lazily committed page can deadlock the process (aurora-silicon/fex pull request 58, seen in Hearthstone). Nothing of mine has shown that hang, and it adds no work on a hot path.
-22 fex #407 unplayed FEX_EXITDOORBELLFROMFRAME=1 an exit from FEX's code into native code reads the suspend doorbell from the CPU state frame in one load, not three through the CPU area: the game thread makes 36,800 such exits a frame at the busy spot
-22 fex #408 unplayed FEX_INLINECALLS=256 a direct call at a hot call site to a callee of at most 256 guest instructions that leaves only by its ret compiles into the caller's unit: 7 host instructions of call and ret instead of 12, no call-return stack and no poll at the callee's entry (jdrly/FEX's ADR 0019). The sites come from this app's list for the installed Gw2-64.exe, found by its sha256, which the rule names in FEX_INLINECALLSITES right after this line. For a game build without a list this line stays out: without a list every call that qualifies inlines, for 48 to 115% more code.
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and
@@ -1468,6 +1489,10 @@ DEV_SWITCHES="
 # Version 18: DXMT_PSO_TABLE=1, which version 17 added and my DXMT fork drops (jdrly/dxmt#370): its
 # table saved about 0.02 ms a frame (jdrly/dxmt#366). It leaves my fork, so a line I commented out
 # stays as it is.
+# Version 23: the lines of versions 19 to 22 that I played on 0.2.2-dev.8, which the game's rule has
+# in every build now (#415, docs/adr/0030): my FEX's eight (FEX_DEFAULTS, fex_entries) and the
+# addon's GW2_UI_SCALE_IMPORTS (addon_imports). A line I commented out becomes FEX's default
+# (always for FEX_EXITFPCRCHECK, off for FEX_ABIFLAGS, 0 for the rest) or GW2_UI_SCALE_IMPORTS=0.
 DEV_GONE="
 4 jdrly/dxmt#227 DXMT_MTL4_PRESENT=mtl3 mtl4
 8 jdrly/dxmt#157 DXMT_PRESENT_QUEUE=pace -
@@ -1494,6 +1519,15 @@ DEV_GONE="
 16 jdrly/dxmt#358 DXMT_MTL4_PRESENT_FENCES=1 0
 16 #112 FEX_INITIALCODEBUFFERMB=128 16
 18 jdrly/dxmt#366 DXMT_PSO_TABLE=1 -
+23 #391 FEX_GUESTADDRESSLITERALS=1 0
+23 #392 FEX_EXITFPCRCHECK=afp always
+23 #395 FEX_FOLDBRANCHPASTMARKERS=1 0
+23 #389 FEX_SKIPRETURNSITESUSPENDCHECK=1 0
+23 #390 FEX_ABIFLAGS=both off
+23 #404 GW2_UI_SCALE_IMPORTS=1 0
+23 #406 FEX_LOOKUPCACHEUNMARKFIRST=1 0
+23 #407 FEX_EXITDOORBELLFROMFRAME=1 0
+23 #408 FEX_INLINECALLS=256 0
 "
 DEV_SWITCHES_VERSION=$(printf '%s\n' "$DEV_SWITCHES" "$DEV_GONE" | awk 'NF && $1 > v { v = $1 } END { print v + 0 }')
 # dev_piece_label <piece>: what the file and the log call it
@@ -1692,11 +1726,10 @@ inline_sites() {
 }
 # dev_lines: dev-switches.conf's switch lines in a development build, one a line: "in NAME=value"
 # for one that goes into the game's rule, "out NAME=value <why>" for one that stays out. The
-# FEX_HOSTFEATURES lines that go in are one "in" line, at the first one's place (hf_join). A
-# FEX_INLINECALLS line that goes in is followed by "in FEX_INLINECALLSITES=<the list>" (inline_sites).
+# FEX_HOSTFEATURES lines that go in are one "in" line, at the first one's place (hf_join).
 dev_lines() {
   [ -n "$DEV_ON" ] && [ -f "$DEV_FILE" ] || return 0
-  local l row piece wine macdrv fex dxmt dnames="" why sampler hf lhf hfdone="" sites
+  local l row piece wine macdrv fex dxmt dnames="" why sampler hf lhf hfdone=""
   wine=$(lib_in_use wine) macdrv=$(lib_in_use macdrv) fex=$(fex_in_use) dxmt=$(dxmt_in_use)
   [ "$dxmt" != fork ] || dnames=$(dxmt_names)
   sampler=$(sampler_fex)
@@ -1719,9 +1752,6 @@ dev_lines() {
       fex)
         if [ "$fex" != mine ]; then why="$(dev_piece_label fex) isn't in the engine"
         elif ! fex_in_version "$l"; then why="$(dev_piece_label fex) doesn't have it"
-        elif [ "${l%%=*}" = FEX_INLINECALLS ]; then
-          sites=$(inline_sites)
-          [ -n "$sites" ] || why="no call-site list for this game build"
         elif [ "${l%%=*}" = FEX_HOSTFEATURES ] && [ -n "$lhf" ]; then
           why="compatdb.local's rule for Gw2-64.exe sets $lhf, which comes later and replaces it. For both, write FEX_HOSTFEATURES=$(hf_join "$hf" "${lhf#*=}") there"
         elif [ "${l%%=*}" = FEX_HOSTFEATURES ]; then
@@ -1743,7 +1773,6 @@ dev_lines() {
         fi ;;
     esac
     if [ -z "$why" ]; then echo "in $l"; else echo "out $l ($why)"; fi
-    if [ -z "$why" ] && [ "${l%%=*}" = FEX_INLINECALLS ]; then echo "in FEX_INLINECALLSITES=$sites"; fi
   done
 }
 # dev_entries: the lines of dev_lines that go in, for the game's rule, one a line, through cdb_value
@@ -2474,7 +2503,33 @@ game_state() {
 }
 
 # --- The interface addon (addon/ui-scale: version.dll and gw2-ui-scale.ini in the game folder)
+#
+# With the larger interface on (uiscale) it draws the game's Larger size larger. Since #415 it also
+# goes in with the larger interface off, as enabled=0, for its import bodies alone: eight kernel32
+# functions the game calls 33,000 times a frame run as x86 code in the addon instead of leaving FEX
+# (docs/adr/0029, docs/adr/0030). imports=off takes the bodies out, and with the larger interface
+# off the addon too. That form needs an addon that does nothing else at enabled=0, which says so
+# with UI_IMPORTS_MARK; an older one goes in only for the larger interface, as before.
 UI_MARK='gw2-on-mac ui-scale'
+UI_IMPORTS_MARK='gw2-on-mac ui-scale imports-only'
+# addon_want: what the game folder should have: full (the larger interface), imports (the import
+# bodies alone) or none
+addon_want() {
+  if [ "$(setting uiscale)" = on ]; then echo full
+  elif [ "$(setting imports)" = on ] && LC_ALL=C grep -aqF "$UI_IMPORTS_MARK" "$COMP/ui-scale/version.dll" 2>/dev/null; then echo imports
+  else echo none
+  fi
+}
+# addon_imports: GW2_UI_SCALE_IMPORTS=1 for the game's rule while imports is on and the game folder's
+# version.dll is the addon and names the variable (an addon from before #404 doesn't), else nothing.
+# The ini says imports=1 too: the variable wins over it, and a line of dev-switches.conf over both.
+addon_imports() {
+  [ "$(setting imports)" = on ] || return 0
+  # (game_state in a subshell: it sets the GAME variables)
+  (game_state; [ -n "$GAME_DIR" ] && grep -aq "$UI_MARK" "$GAME_DIR/version.dll" 2>/dev/null &&
+    LC_ALL=C grep -aqF GW2_UI_SCALE_IMPORTS "$GAME_DIR/version.dll") || return 0
+  echo GW2_UI_SCALE_IMPORTS=1
+}
 uiscale_state() {
   local dll
   game_state
@@ -2484,16 +2539,22 @@ uiscale_state() {
   if [ "$(setting uiscale)" != on ]; then echo off; return; fi
   if [ -f "$dll" ]; then echo on; else echo missing; fi
 }
+# write_uiscale_ini <path> <full|imports>: the ini, enabled=0 for the import bodies alone, and
+# imports= last as the setting says (an ini of the addon from before #404 has no such line)
 write_uiscale_ini() {
-  sed -e "s/^scale=.*/scale=$(setting uiscale_size)/" \
+  { sed -e "s/^enabled=.*/enabled=$([ "$2" = full ] && echo 1 || echo 0)/" \
+    -e '/^;*imports=/d' \
+    -e "s/^scale=.*/scale=$(setting uiscale_size)/" \
     -e "s/^sans=.*/sans=$([ "$(setting uiscale_sans)" = on ] && echo cronos || echo keep)/" \
     -e "s/^cinema=.*/cinema=$([ "$(setting uiscale_cinema)" = on ] && echo 1 || echo 0)/" \
-    "$COMP/ui-scale/gw2-ui-scale.ini" | put "$1" 644
+    "$COMP/ui-scale/gw2-ui-scale.ini"
+    echo "imports=$([ "$(setting imports)" = on ] && echo 1 || echo 0)"; } | put "$1" 644
 }
-# The addon in or out of the game folder, as the setting says (another program's version.dll is
-# never touched). The game's compatdb rules give version.dll its native-first order (rules_text).
+# The addon in or out of the game folder, as the settings say (addon_want; another program's
+# version.dll is never touched). The game's compatdb rules give version.dll its native-first order
+# (rules_text).
 sync_uiscale() {
-  local dll
+  local dll want
   game_state
   [ -n "$GAME_DIR" ] || return 0
   dll="$GAME_DIR/version.dll"
@@ -2501,12 +2562,15 @@ sync_uiscale() {
     [ "$(setting uiscale)" != on ] || warn "The game folder has another version.dll (another addon?); the larger interface stays off."
     return 0
   fi
-  if [ "$(setting uiscale)" = on ]; then
-    say "The larger interface: version.dll and gw2-ui-scale.ini in the game folder"
+  want=$(addon_want)
+  if [ "$want" != none ]; then
+    if [ "$want" = full ]; then say "The larger interface: version.dll and gw2-ui-scale.ini in the game folder"
+    else say "The game's import bodies: the interface addon's version.dll and gw2-ui-scale.ini in the game folder, the interface as the game draws it"
+    fi
     run install -m 644 "$COMP/ui-scale/version.dll" "$dll"
     # (install copies the quarantine attribute too, as cp -p does in dxmt_switch)
     if [ -z "$DRY" ] && xattr "$dll" | grep -qx com.apple.quarantine; then run xattr -d com.apple.quarantine "$dll"; fi
-    write_uiscale_ini "$GAME_DIR/gw2-ui-scale.ini"
+    write_uiscale_ini "$GAME_DIR/gw2-ui-scale.ini" "$want"
   else
     if [ -f "$dll" ]; then run rm -f "$dll"; say "Removed the larger interface's version.dll"; fi
     if [ -f "$GAME_DIR/gw2-ui-scale.ini" ]; then run rm -f "$GAME_DIR/gw2-ui-scale.ini"; fi
@@ -4978,7 +5042,7 @@ cmd_set() {
   write_settings "$key" "$value"
   case "$key" in
     fpscap) write_dxmt_conf ;;
-    uiscale|uiscale_size|uiscale_sans|uiscale_cinema) sync_uiscale ;;
+    uiscale|uiscale_size|uiscale_sans|uiscale_cinema|imports) sync_uiscale ;;
     retina) apply_registry ;;
     dxmt) apply_engine_files; [ "$(graphics_state)" != other ] || warn "The engine's DXMT is neither its own nor mine. Click Repair." ;;
   esac
@@ -5966,13 +6030,14 @@ cmd_play() {
   fi
   # This Play's own session (it holds the session's lock: no other Play, session or registry write
   # until its watcher takes over), with no Wine of the bottle running: the manifest follows this
-  # version, a development build's switches (dev_update), ReShade's and arcdps's files
+  # version, and after an update the interface addon too (sync_uiscale: an update to 0.2.2 brings
+  # the import bodies, #415), a development build's switches (dev_update), ReShade's and arcdps's files
   # (sync_reshade, sync_arcdps), then the registry, the DXMT tree, my unix libraries and DXMT's
   # options. A Play that joined a session changes nothing; without the session
   # helper the registry and the engine's files wait.
   if [ "$fresh" = yes ] && [ -z "$DRY" ]; then SESSION_LOCKED=yes; fi
   if { [ "$fresh" = yes ] || [ -n "$DRY" ] || [ ! -x "$LOCKER" ]; } && ! session_running; then
-    [ "$(json_get "$MANIFEST" version)" = "$VERSION" ] || [ -n "$DRY" ] || write_manifest
+    [ "$(json_get "$MANIFEST" version)" = "$VERSION" ] || [ -n "$DRY" ] || { write_manifest; sync_uiscale; }
     dev_update
     sync_reshade
     sync_arcdps

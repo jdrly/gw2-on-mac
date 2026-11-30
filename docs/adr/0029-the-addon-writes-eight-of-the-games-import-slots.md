@@ -1,6 +1,7 @@
 # The addon writes eight of the game's import slots
 
-Decided 2026-11-29. Status: accepted. `arm64` only.
+Decided 2026-11-29. Status: accepted. `arm64` only. Its default, off, superseded by ADR 0030 on
+2026-11-30: the bodies are on in every build, and the addon goes in for every player.
 
 On 0.2 every call from the game into a Windows DLL leaves FEX's translated code and comes back.
 #175's session counted 36,800 such exits a frame on the game thread at the busy spot, about 16 ns

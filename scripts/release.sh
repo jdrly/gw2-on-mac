@@ -292,7 +292,7 @@ package() {
   ditto "$SRC" "$APP"
   xattr -cr "$APP"
 
-  local fw stage fex pinned low
+  local fw stage fex pinned low ui
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/dxmt/VERSION" ||
     { echo "The app bundles the stand-in DXMT (scripts/stage-components.sh --standin); stage the real one" >&2; exit 1; }
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/ntdll/VERSION" 2>/dev/null ||
@@ -302,7 +302,10 @@ package() {
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/fex/VERSION" 2>/dev/null ||
     { echo "The app bundles the stand-in FEX (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
   # From 0.2.2 on a release starts on my FEX (docs/adr/0025), so it has to carry it, of the commit
-  # prebuilt.lock pins. Development builds and release candidates may go without.
+  # prebuilt.lock pins, and its interface addon has the import bodies alone at enabled=0
+  # (docs/adr/0030), which gw2om.sh installs for every player: an addon from before that is
+  # installed only for the larger interface, so most players would go without. Development builds
+  # and release candidates may go without either.
   case "$VERSION" in
     *-*) ;;
     *) low="$(printf '%s\n' 0.2.2 "$VERSION" | sort -V | head -1)"
@@ -315,6 +318,9 @@ package() {
            { echo "$VERSION is a release from 0.2.2 on, which starts on my FEX, and the app bundles none: unpack jdrly/FEX's fex-arm64-$pinned.tar.xz (prebuilt.lock's fex_url) into the workspace's work/fex-arm64/install, then run scripts/stage-components.sh and ./build.sh again" >&2; exit 1; }
          grep -qx "commit: $pinned" "$fex/VERSION" ||
            { echo "The app bundles my FEX of another commit than prebuilt.lock's $pinned: unpack fex-arm64-$pinned.tar.xz (prebuilt.lock's fex_url) into the workspace's work/fex-arm64/install, then run scripts/stage-components.sh and ./build.sh again, or pin this one" >&2; exit 1; }
+         ui="$APP/Contents/Resources/components/ui-scale/version.dll"
+         LC_ALL=C grep -aqF 'gw2-on-mac ui-scale imports-only' "$ui" 2>/dev/null ||
+           { echo "$VERSION is a release from 0.2.2 on, whose interface addon runs the game's import bodies for every player, and the app's addon is older: build addon/ui-scale into the workspace's work/ui-scale/build (scripts/build-addon.sh), then run scripts/stage-components.sh and ./build.sh again" >&2; exit 1; }
        fi ;;
   esac
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/kosmickrisp/VERSION" 2>/dev/null ||

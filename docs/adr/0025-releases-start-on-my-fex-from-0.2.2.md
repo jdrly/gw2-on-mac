@@ -26,7 +26,8 @@ I have played that build.
 - `prebuilt.lock` pins my FEX (`fex_url=`, `fex_sha256=`), as it pins my KosmicKrisp (ADR 0023):
   first `jdrly/FEX` `537a2281c`, the FEX 0.2.2-dev.1 carries, then `9085ab554ec`, which 0.2.2-dev.4
   carries: the same series after the drops of jdrly/FEX#28 (suspend-fix) and #29
-  (entry-compile-lock, codegen-cuts and singlestep-fix). `scripts/stage-components.sh --fetch`
+  (entry-compile-lock, codegen-cuts and singlestep-fix). Then `f39e65aea27`, which 0.2.2-dev.8
+  carries, the build I decided becomes 0.2.2 (ADR 0030). `scripts/stage-components.sh --fetch`
   stages it with the refusals it already has for my FEX.
 - `scripts/release.sh` refuses a release from 0.2.2 on whose app carries no FEX of mine, or one of
   another commit than the pin, before it signs anything. I build releases on my Mac, where
