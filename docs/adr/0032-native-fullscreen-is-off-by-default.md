@@ -44,9 +44,10 @@ trouble. 0.2.2.1 is a hotfix on 0.2.2 that adds only this, the same way (#423).
 - `prebuilt.lock` pins my `winemac.so` at jdrly/wine `31029e1`, the commit with the option, and my
   `ntdll.so` at `acfd77f`, 0.2.2's. Between 0.2.2's `acfd77f` and `31029e1` there is the one
   commit of #422, which changes only `dlls/winemac.drv` (and the fork's tests and docs), so 0.2.2.1
-  is 0.2.2 with that driver. `acfd77f`'s `ntdll-arm64` asset holds the `ntdll.so` 0.2.2 shipped,
-  byte for byte (sha256 `e4d4d8d9…`); `31029e1`'s is a rebuild of the same source with other
-  bytes, so the pin stays on `acfd77f`. The app bundles no `mmdevapi` of mine.
+  is 0.2.2 with that driver. `acfd77f`'s `ntdll-arm64` asset holds the build of `ntdll.so` 0.2.2
+  shipped (sha256 `e4d4d8d9…`, the file before `release.sh` signs it with my Developer ID);
+  `31029e1`'s is a rebuild of the same source with other bytes, so the pin stays on `acfd77f`.
+  The app bundles no `mmdevapi` of mine.
 - A driver without the option ignores the value, and the app needs no check for it.
 
 ## Alternatives I rejected
