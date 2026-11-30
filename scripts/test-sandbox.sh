@@ -39,10 +39,14 @@ G="$APP/Contents/Resources/gw2om.sh"
 GW2OM="$G"
 SANDBOX="${SANDBOX:-$ROOT/work/app-sandbox/test}"
 case "$SANDBOX" in "$ROOT"/work/app-sandbox/*) ;; *) echo "SANDBOX must be under work/app-sandbox/" >&2; exit 1 ;; esac
+# (no . or .. in it: the reset deletes SANDBOX and SANDBOX.failed, which must stay in that folder)
+case "/$SANDBOX/" in */../*|*/./*) echo "SANDBOX must not have . or .. in it" >&2; exit 1 ;; esac
 # The app's real folder (pwd -P: an app given through a symlink), which the sandbox clones below. Read
-# before the sandbox is reset, and never one under work/app-sandbox/, which a reset deletes
+# before the sandbox is reset, and never one in work/app-sandbox/, compared as real folders (work/
+# may be a link), since a reset deletes there
 APP_SRC="$(cd "$APP" && pwd -P)"
-case "$APP_SRC/" in /|"$(cd "$ROOT" && pwd -P)"/work/app-sandbox/*) echo "The app must be outside work/app-sandbox/: $APP_SRC" >&2; exit 1 ;; esac
+SANDBOXES="$(mkdir -p "$ROOT/work/app-sandbox" && cd "$ROOT/work/app-sandbox" && pwd -P)"
+case "$APP_SRC/" in /|"$SANDBOXES"/*) echo "The app must be outside work/app-sandbox/: $APP_SRC" >&2; exit 1 ;; esac
 # (the checks' files after a failure)
 FAILED="$SANDBOX.failed"
 SIGNED_PE="${SIGNED_PE:-$WS/work/bottles/gw2/drive_c/Program Files (x86)/Steam/steamapps/common/Guild Wars 2/Gw2-64.exe}"
