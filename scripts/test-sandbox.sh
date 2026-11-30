@@ -47,6 +47,12 @@ case "/$SANDBOX/" in */../*|*/./*) echo "SANDBOX must not have . or .. in it" >&
 APP_SRC="$(cd "$APP" && pwd -P)"
 SANDBOXES="$(mkdir -p "$ROOT/work/app-sandbox" && cd "$ROOT/work/app-sandbox" && pwd -P)"
 case "$APP_SRC/" in /|"$SANDBOXES"/*) echo "The app must be outside work/app-sandbox/: $APP_SRC" >&2; exit 1 ;; esac
+# (and the reset's targets really in that folder: neither a link, their folder inside it once its
+# links are followed, as a link placed in work/app-sandbox/ could lead elsewhere)
+if [ -d "${SANDBOX%/*}" ]; then
+  case "$(cd "${SANDBOX%/*}" && pwd -P)/" in "$SANDBOXES"/*) ;; *) echo "SANDBOX must be in work/app-sandbox/ once its links are followed" >&2; exit 1 ;; esac
+fi
+[ ! -L "$SANDBOX" ] && [ ! -L "$SANDBOX.failed" ] || { echo "SANDBOX and SANDBOX.failed must not be links" >&2; exit 1; }
 # (the checks' files after a failure)
 FAILED="$SANDBOX.failed"
 SIGNED_PE="${SIGNED_PE:-$WS/work/bottles/gw2/drive_c/Program Files (x86)/Steam/steamapps/common/Guild Wars 2/Gw2-64.exe}"
