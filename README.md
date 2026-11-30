@@ -630,6 +630,7 @@ nothing in `/Applications` besides itself.
 | `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships, without its SDK, about 1 GB, with my DXMT fork's tree in `lib/wine/dxgi/dxmt` and my `ntdll.so` and `winemac.so` (with `win32u.so` when my driver's build has one) in `lib/wine/aarch64-unix`, and my FEX's three files unless `fex` is `engine`, the engine's own next to each | removed |
 | `…/GW2 on Mac arm64/bottle/` | the game's Wine prefix with Steam, the game's files and the game's settings. About 75 GB, or no extra space for a clone of files on the same disk or a game moved from 0.1 | removed, with the game |
 | `…/GW2 on Mac arm64/settings.conf`, `state`, `install-manifest.json`, `dxmt.conf`, `compatdb.rules`, `compatdb.local`, `dev-switches.conf`, `session`, `session.req`, `reshade-compiler` | settings, install state, what was installed, DXMT's options, the game's compatdb rules and my own, a development build's switches, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
+| `…/GW2 on Mac arm64/callsites/` | the call-site list the app found in an installed game build it has no list for, `<sha256>.txt`, and how many sites it found, `<sha256>.found` | removed |
 | `…/GW2 on Mac arm64/ReShade/` | ReShade's settings, log, presets, shaders, textures and screenshots | kept |
 | `…/GW2 on Mac arm64/.session.lock` | the game session's lock (a `flock`), which Play, the move and Rollback take | kept: a lock file is never removed while anyone may hold it |
 | `…/GW2 on Mac arm64/moved-from-0.1` | `moved` once the move from GW2 on Mac 0.1 has run, with the renamed folder's two places, or `skipped` after *Start fresh*: either way the move doesn't start by itself again | kept |
@@ -1235,6 +1236,27 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   pair the rule's own: now the rule alone shows it, in `session.env`'s `RULE`): without a list FEX would inline
   every call that qualifies, 48 to 115% more code. A list FEX can't use (unreadable, a line that
   isn't an offset in the image, or no sites) turns inlining off, and FEX logs why.
+  A game patch moves code but mostly leaves functions' bytes alone, so the app also carries
+  `callsites/<sha256>.patterns`, made from that list (#416): for each site, whole instructions
+  around its direct call, as few as make it unique in its exe, and the callee's first
+  instructions, with every rel32 and RIP-relative operand masked. For a build without a list,
+  `helpers/callsites` scans its `Gw2-64.exe` once (about 0.2 s) and keeps each site whose pattern
+  matches exactly once, at an instruction its function's start (`.pdata`) decodes to, with the
+  call still going to a matching callee. The list it finds goes to the app's folder as
+  `callsites/<sha256>.txt`, with `<sha256>.found` recording the count, and the rule names it the
+  same way. If it finds fewer than half the sites, there's no list and the pair stays out. In
+  every build, status's `callsites=` and `session.env`'s `CALLSITES=` say which list the rule
+  names: `shipped`, `resolved, 1,189 of 1,232 sites found`, `none, only <n> of <m> sites found`, or
+  `none`.
+  The patterns file of the 2026-11-24 list is 79,533 bytes: per site the call's offset in the
+  pattern, the anchor's, and in hex 14,373 bytes of call sites and 13,796 of callees' first
+  instructions, every rel32 and RIP-relative operand masked. A callee that is a thunk (`jmp`
+  first) matches any thunk, 46 of the sites. It holds 1,189 of the list's 1,232 sites: the other
+  43 sit in functions the exe has several byte-identical copies of once the operands are masked,
+  so no pattern tells them apart. That build keeps its shipped list of all 1,232. To make patterns from
+  a new list: `cc -O2 -o callsites src/helpers/callsites.c && ./callsites make Gw2-64.exe
+  src/callsites/<sha256>.txt >src/callsites/<sha256>.patterns`. It names each site it refuses,
+  and the app uses the last patterns file by name.
   Version 23 takes out the nine lines of versions 19 to 22 (#415, [ADR
   0030](docs/adr/0030-0.2.2-is-the-build-i-played-on-dev.8.md)), because I played them on
   0.2.2-dev.8 and the game's rule has them in every build now, before the file's lines. A line as
@@ -1901,7 +1923,14 @@ Without one, those checks are skipped. It covers:
   gone, a changed, commented-out or deleted one kept so), the eight FEX switches of #415 as the
   rule's own after `FEX_INITIALCODEBUFFERMB=128` with my FEX whose record names them (none with a
   record that doesn't or with the engine's own FEX, and `FEX_INLINECALLS` with `FEX_INLINECALLSITES`
-  only for a game build with a list), `GW2_UI_SCALE_IMPORTS=1` as the rule's own while the game
+  only for a game build with a list), the
+  call-site scan on two stand-in game builds (`helpers/callsites make` refusing a site in a
+  copied function and an offset with no call before it, no rel32 or disp32 in a pattern, the list
+  back from its own build, and in the second, with its code moved by 0x30 and one caller changed,
+  the moved sites found and the changed one dropped, and in a third a call no `.pdata` function
+  holds dropped), status's `callsites=` shipped (in a release too), resolved (the list in the
+  app's folder, read again without a scan, and nothing scanned or written in a dry run), too few
+  and none, `GW2_UI_SCALE_IMPORTS=1` as the rule's own while the game
   folder's addon names it (none without a game, with an addon from before #404, with `imports` off
   or with the addon gone), a file at version 22 updated (the nine lines gone, a changed one kept and
   in the rule as it is, a commented-out one kept off with FEX's default or `=0`, a deleted one

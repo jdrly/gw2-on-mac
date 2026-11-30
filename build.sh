@@ -25,9 +25,12 @@
 #                                      check; src/helpers/procpaths.c)
 #   Contents/Resources/helpers/sessionlock  the game session's kernel lock (gw2om.sh's watcher;
 #                                      src/helpers/sessionlock.c)
+#   Contents/Resources/helpers/callsites  finds a list's call sites in another game build by their
+#                                      patterns (gw2om.sh's callsite_list; src/helpers/callsites.c)
 #   Contents/Resources/callsites/      the hot call sites of a game build for my FEX's
 #                                      FEX_INLINECALLS in a development build, a list per build
-#                                      named by its Gw2-64.exe's sha256 (src/callsites)
+#                                      named by its Gw2-64.exe's sha256, and the patterns that find
+#                                      a list's sites in another build (src/callsites)
 #   Contents/Resources/Fonts/, Art/    the design's typefaces (SIL OFL) and artwork
 #   Contents/Resources/Licenses/       licences of the app and everything bundled
 # The Wine engine is not bundled: gw2om.sh downloads athei's Mach9 release at install time (an arm64
@@ -259,9 +262,10 @@ install -m 755 scripts/session-report.sh "$R/session-report.sh"
 mkdir -p "$R/Fonts" "$R/Art"
 install -m 644 src/fonts/*.ttf "$R/Fonts/"
 install -m 644 src/art/* "$R/Art/"
-# FEX_INLINECALLS's call-site lists, one per game build, named by its Gw2-64.exe's sha256 (#408)
+# FEX_INLINECALLS's call-site lists, one per game build, named by its Gw2-64.exe's sha256 (#408), and
+# the patterns made from one, which find its sites in another build (#416)
 mkdir -p "$R/callsites"
-install -m 644 src/callsites/*.txt "$R/callsites/"
+install -m 644 src/callsites/*.txt src/callsites/*.patterns "$R/callsites/"
 
 C="$R/components"
 mkdir -p "$C"
@@ -299,6 +303,8 @@ mkdir -p "$R/helpers"
 clang -O2 -arch arm64 -mmacosx-version-min=$APP_MACOS_MIN -o "$R/helpers/procpaths" src/helpers/procpaths.c
 # The session's lock (flock on an inherited descriptor: one watcher per game session)
 clang -O2 -arch arm64 -mmacosx-version-min=$APP_MACOS_MIN -o "$R/helpers/sessionlock" src/helpers/sessionlock.c
+# The call-site scan: a shipped list's sites found again in a game build the app has no list for
+clang -O2 -arch arm64 -mmacosx-version-min=$APP_MACOS_MIN -o "$R/helpers/callsites" src/helpers/callsites.c
 
 # Licences: the app's own (zlib), the overview of what is bundled and what is downloaded
 # (THIRD_PARTY_NOTICES.md), and each component's
@@ -413,6 +419,7 @@ fw="$APP/Contents/Frameworks/Sparkle.framework"
 for f in "$fw/Versions/B/Autoupdate" "$fw/Versions/B/Updater.app" "$fw"; do codesign --force --sign - "$f"; done
 codesign --force --sign - "$R/helpers/procpaths"
 codesign --force --sign - "$R/helpers/sessionlock"
+codesign --force --sign - "$R/helpers/callsites"
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
 # Every file's sha256, what scripts/release.sh --adhoc compares the app in its DMG with
