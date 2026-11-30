@@ -628,7 +628,7 @@ nothing in `/Applications` besides itself.
 
 | Path | What | Uninstall |
 |---|---|---|
-| `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships, without its SDK, about 1 GB, with my DXMT fork's tree in `lib/wine/dxgi/dxmt` and my `ntdll.so` and `winemac.so` (with `win32u.so` when my driver's build has one) in `lib/wine/aarch64-unix`, and my FEX's three files unless `fex` is `engine`, the engine's own next to each | removed |
+| `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships, without its SDK, about 1 GB, with my DXMT fork's tree in `lib/wine/dxgi/dxmt` and my `ntdll.so` and `winemac.so` (with `win32u.so` when my driver's build has one) in `lib/wine/aarch64-unix`, my FEX's three files unless `fex` is `engine`, and in a release my loader as `lib/wine/aarch64-unix/wine.app`, the engine's own next to each | removed |
 | `…/GW2 on Mac arm64/bottle/` | the game's Wine prefix with Steam, the game's files and the game's settings. About 75 GB, or no extra space for a clone of files on the same disk or a game moved from 0.1 | removed, with the game |
 | `…/GW2 on Mac arm64/settings.conf`, `state`, `install-manifest.json`, `dxmt.conf`, `compatdb.rules`, `compatdb.local`, `dev-switches.conf`, `session`, `session.req`, `reshade-compiler` | settings, install state, what was installed, DXMT's options, the game's compatdb rules and my own, a development build's switches, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
 | `…/GW2 on Mac arm64/callsites/` | the call-site list the app found in an installed game build it has no list for, `<sha256>.txt`, and how many sites it found, `<sha256>.found` | removed |
@@ -637,10 +637,12 @@ nothing in `/Applications` besides itself.
 | `…/GW2 on Mac arm64/moved-from-0.1` | `moved` once the move from GW2 on Mac 0.1 has run, with the renamed folder's two places, or `skipped` after *Start fresh*: either way the move doesn't start by itself again | kept |
 | `…/GW2 on Mac arm64/0.1-addons/` | the addon files GW2 on Mac 0.1 had in the game folder on the day of the move, which *Rollback* puts back | removed |
 | `…/GW2 on Mac arm64/move-undo` | only while the move, *Rollback* or *Move it in again* runs: what it made and renamed, so a run that is killed is undone at the next start | not there |
+| `…/GW2 on Mac arm64/move-undo.loader` | only while my loader goes into the engine: what that step renames, so one that is cut short is finished before Wine starts again | removed |
 | `~/Library/Caches/GW2 on Mac arm64/downloads/` | the engine archive, `SteamSetup.exe`, a copy of `Gw2Setup-64.exe`, and in `reshade/` the checked `ReShade64.dll` and fxc2's compiler | removed |
 | `~/Library/Caches/GW2 on Mac arm64/fork/dxmt/` | my DXMT fork's caches (`DXMT_CACHE_DIR`): `Gw2-64.exe/` holds the game's shaders, recorded pipelines and pipeline archives, and the other processes keep theirs next to it | removed. *Reset the shader cache* in Settings empties it too |
 | `~/Library/Caches/GW2 on Mac arm64/dxmt/Gw2-64.exe/` | the engine's own DXMT's shader cache for the game, where 0.2.0-dev.1 kept it, apart from my fork's, which translates shaders differently. Other processes keep theirs where the engine's DXMT puts it by default | removed, and emptied by *Reset the shader cache* |
 | `~/Library/Caches/GW2 on Mac arm64/reshade/` | ReShade's compiled effects | removed. *Reset the shader cache* empties it too |
+| `$(getconf DARWIN_USER_CACHE_DIR)cz.jandrly.gw2onmac.game/` | Metal's shader cache for every Wine process with my loader (`com.apple.metal`, `com.apple.metalfe`), renamed there from the engine's loader's `app.mach9.loader/` when my loader goes in. A folder of that name from 0.1.x's Game Mode is renamed aside to `cz.jandrly.gw2onmac.game.0.1` first. `app.mach9.loader/` stays, with Metal's old `com.apple.gpuarchiver` in it | kept, as Metal's caches always were |
 | `~/Library/Logs/GW2 on Mac arm64/` | `install.log`, `wine.log`, DXMT's `Gw2-64_d3d11.log`, `session.env`, the heat logs, and `.lock-claim` for the install lock | kept |
 | `~/Library/Application Support/GW2 on Mac/`, `~/Library/Caches/GW2 on Mac/`, `~/Library/Logs/GW2 on Mac/` | GW2 on Mac 0.1.x's folders, not this app's. The move renames their Steam or game folder into this app's bottle and writes nothing else of them, and *Rollback* renames it back. They are the way back ([Going back to 0.1.x](#going-back-to-01x)) | kept |
 
@@ -743,10 +745,38 @@ it removes the SDK, which nothing reads at run time: `include/`, `lib/wine/tests
 and the identifier `app.mach9.loader`. That reads the signature and starts nothing.
 
 The app writes nothing into the engine afterwards but its DXMT tree, `ntdll.so`, `winemac.so`,
-`win32u.so` and FEX's three files, and nothing at all inside `wine.app`. The loader is signed with an embedded
-provisioning profile, and a re-signed, edited or copied loader exits. The check of the engine's
-`ntdll.so`, `winemac.so`, `win32u.so` and FEX files takes each where it is, in place or next to
-mine as `<file>.engine`.
+`win32u.so`, FEX's three files and, in a release, my loader, and nothing at all inside `wine.app`.
+The loader is signed with an embedded provisioning profile, and a re-signed or edited loader exits.
+The check of the engine's `ntdll.so`, `winemac.so`, `win32u.so`, FEX files and loader takes each
+where it is, in place or next to mine as `<file>.engine`. With my loader in place, the check also
+reads its signature: valid, by my team `3JT82CY6ZK`, with the identifier `cz.jandrly.gw2onmac.game`.
+
+### My loader
+
+Every process Wine starts in the bottle runs as the loader in `wine.app`: the game, Steam's web
+helper and the rest. `steam.exe` itself gets no bundle, since the app starts it through
+`bin/wine`, and macOS calls it "wine". Mach9's bundle calls the loader "Mach9", with the bundle id `app.mach9.loader`, so Mission Control and Activity
+Monitor show the game as Mach9, and Metal keeps the game's compiled shaders under that id. A release
+carries my own loader ([ADR 0033](docs/adr/0033-a-release-runs-the-game-as-guild-wars-2-in-a-loader-of-mine.md)):
+the same binary, byte for byte athei's code, in a bundle named "Guild Wars 2" with the bundle id
+`cz.jandrly.gw2onmac.game`, Game Mode's keys, and my provisioning profile for the
+cross-architecture entitlement, signed with my Developer ID by `scripts/release.sh`. The profile
+stays on my Mac. The development builds from GitHub's runners are signed ad hoc and can't carry it.
+
+It has no setting. When the app carries it and nothing of the engine runs, not even a leftover
+process, the app puts it in as `wine.app`, the engine's own kept next to it as `wine.app.engine`.
+An app without it leaves the loader in place as it is, so a development build after a release
+keeps mine. Repair unpacks the engine again only when its files changed, and then puts mine back.
+
+Metal keys its cache by hashes of what it compiles, not by the bundle id, but keeps it in a folder
+named after the bundle id. So with the switch to my loader, the app renames `com.apple.metal` and
+`com.apple.metalfe` from `app.mach9.loader/` into `cz.jandrly.gw2onmac.game/` in the per-user cache
+folder, in the same step, and the game's first session with my loader finds its shaders compiled.
+Renamed, never copied: it takes no space. A `cz.jandrly.gw2onmac.game/` there before, which 0.1.x's
+Game Mode bundle made, holds another DXMT build's pipelines; it is renamed aside to
+`cz.jandrly.gw2onmac.game.0.1` and kept. If that name is taken too, the cache stays where it is and
+the log says so. The step writes `move-undo.loader` before its first rename, and one that is cut
+short is finished from it before any Wine starts again. Play starts no session while it is left.
 
 My files are built for one engine, and each `VERSION` in `components/` names it in a line
 `engine: Mach9 v0.4.0 (wine-v0.4.0-macos-arm64.tar.xz, sha256 <the tarball's>)`. A `VERSION`
@@ -1384,8 +1414,9 @@ settings, the environment and the rules.
 
 Play refuses while a `Gw2-64.exe` of another app runs, such as 0.1.x's or a Mach9.app's: one
 account, one login. While this bottle's game runs, Play brings it to the front instead. Every Wine
-process here runs as the engine's loader, `app.mach9.loader`, and so does Steam's, so the window
-finds the game by the pid that `status` and `session-status` print as `game_pid`.
+process here runs as the engine's loader, `app.mach9.loader`, or as mine,
+`cz.jandrly.gw2onmac.game`, and so does Steam's, so the window finds the game by the pid that
+`status` and `session-status` print as `game_pid`.
 
 One session runs at a time. The session's lock is a kernel `flock` on `.session.lock`, taken by the
 app's helper `helpers/sessionlock`. Play takes it before it writes registry settings, and passes it to the

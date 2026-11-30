@@ -65,9 +65,21 @@
 #                                    minimum macOS, on that file (the Checks workflow runs it on
 #                                    fixture feeds)
 #
+# Every mode that signs with my Developer ID puts my loader into the app
+# (Contents/Resources/components/loader/wine.app, docs/adr/0033): the engine's loader binary, taken
+# from the engine's archive (src/gw2om.sh's ENGINE_URL, checked against its ENGINE_SHA256 and
+# ENGINE_LOADER_SHA256, downloaded once into .cache/), in a bundle with src/loader/Info.plist and my
+# provisioning profile, signed with src/entitlements/loader.plist. The profile stays on my Mac:
+# LOADER_PROFILE, default work/signing/GW2_on_Mac_game_DevID.provisionprofile in my development
+# workspace (GW2_ON_MAC_WORKSPACE, default ../gw2-on-mac). It must grant the cross-architecture
+# entitlement for 3JT82CY6ZK.cz.jandrly.gw2onmac.game, list the certificate IDENTITY signs with,
+# and not expire within 30 days. --adhoc carries no loader of mine (an ad hoc signature can't hold
+# the entitlement).
+#
 # Releases from GitHub Actions (SWTOR on Mac's .github/workflows/release.yml; this repository has no
-# workflow yet) come in two halves, so
-# Sparkle's EdDSA key never leaves my Mac:
+# workflow yet) would come in two halves, so
+# Sparkle's EdDSA key never leaves my Mac. --ci and --ci-dry-run stop: my loader's profile never
+# goes into a workflow, so a release is signed on my Mac.
 #   scripts/release.sh --ci          (CI) sign, package, notarize, and create the draft release
 #                                    with the DMG only
 #   scripts/release.sh --ci-dry-run  (CI) the same without a release (the workflow keeps the DMG
@@ -104,6 +116,9 @@ case "$MODE:${2:-}" in
     [ "${GW2_ON_MAC_PUBLISH:-}" = 1 ] || {
       echo "This mode creates or changes a GitHub release. Set GW2_ON_MAC_PUBLISH=1 to publish, or use --sign-only, --no-notarize or --no-release." >&2
       exit 1; } ;;
+esac
+case "$MODE" in
+  --ci|--ci-dry-run) echo "$MODE stops: my loader's provisioning profile stays on my Mac and out of every workflow (docs/adr/0033), so a release is signed there" >&2; exit 1 ;;
 esac
 DEV_NO_RELEASE=""
 if { [ "$MODE" = --dev ] || [ "$MODE" = --adhoc ]; } && [ "${2:-}" = --no-release ]; then DEV_NO_RELEASE=1; fi
@@ -237,6 +252,74 @@ esac
 
 sign() { codesign --force --timestamp --options runtime --sign "$IDENTITY" "$@"; }
 
+# My loader (see the header): the profile checked, the engine's loader binary taken from its
+# archive, the bundle made in the app's components and signed. Nothing of the profile is printed.
+LOADER_ID=cz.jandrly.gw2onmac.game
+LOADER_TEAM=3JT82CY6ZK
+WS="${GW2_ON_MAC_WORKSPACE:-../gw2-on-mac}"
+LOADER_PROFILE="${LOADER_PROFILE:-$WS/work/signing/GW2_on_Mac_game_DevID.provisionprofile}"
+# pin <name>: a NAME=value line of src/gw2om.sh
+pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" src/gw2om.sh; }
+# xval <plist> <xpath>: a value of an XML plist
+xval() { xmllint --xpath "string($2)" "$1" 2>/dev/null; }
+profile_check() {
+  local x ent now hashes h i n ok=""
+  [ -f "$LOADER_PROFILE" ] || { echo "Missing my loader's provisioning profile: $LOADER_PROFILE (LOADER_PROFILE)" >&2; exit 1; }
+  x="$(mktemp)"
+  security cms -D -i "$LOADER_PROFILE" >"$x" 2>/dev/null || { rm -f "$x"; echo "$LOADER_PROFILE isn't a signed provisioning profile" >&2; exit 1; }
+  ent="/plist/dict/key[.='Entitlements']/following-sibling::dict[1]"
+  [ "$(xval "$x" "$ent/key[.='com.apple.application-identifier']/following-sibling::*[1]")" = "$LOADER_TEAM.$LOADER_ID" ] &&
+    [ "$(xmllint --xpath "name($ent/key[.='com.apple.developer.cross-architecture-support']/following-sibling::*[1])" "$x" 2>/dev/null)" = true ] ||
+    { rm -f "$x"; echo "$LOADER_PROFILE doesn't grant com.apple.developer.cross-architecture-support for $LOADER_TEAM.$LOADER_ID" >&2; exit 1; }
+  # (ISO dates compare as strings)
+  now="$(date -u -v+30d +%Y-%m-%dT%H:%M:%SZ)"
+  [[ "$(xval "$x" "/plist/dict/key[.='ExpirationDate']/following-sibling::date[1]")" > "$now" ]] ||
+    { rm -f "$x"; echo "$LOADER_PROFILE expires within 30 days: make a new one for $LOADER_ID" >&2; exit 1; }
+  # (the certificate IDENTITY names, by its SHA-1, among the profile's)
+  hashes="$(security find-identity -v -p codesigning | awk -v id="\"$IDENTITY\"" 'index($0, id) { print $2 }')"
+  n="$(xmllint --xpath "count(/plist/dict/key[.='DeveloperCertificates']/following-sibling::array[1]/data)" "$x" 2>/dev/null || echo 0)"
+  for ((i = 1; i <= n; i++)); do
+    h="$(xval "$x" "/plist/dict/key[.='DeveloperCertificates']/following-sibling::array[1]/data[$i]" | tr -d ' \t\n' |
+      openssl base64 -d -A | shasum -a 1 | cut -d' ' -f1 | tr a-f A-F)"
+    ! grep -qx "$h" <<<"$hashes" || ok=1
+  done
+  rm -f "$x"
+  [ -n "$ok" ] || { echo "$LOADER_PROFILE doesn't list the certificate of $IDENTITY: make a new one for $LOADER_ID with it" >&2; exit 1; }
+}
+loader_bundle() {
+  local url sha lsha tarball member tmp l="$APP/Contents/Resources/components/loader/wine.app" info
+  url="$(pin ENGINE_URL)" sha="$(pin ENGINE_SHA256)" lsha="$(pin ENGINE_LOADER_SHA256)"
+  [ -n "$url" ] && [ -n "$sha" ] && [ -n "$lsha" ] || { echo "No ENGINE_URL, ENGINE_SHA256 or ENGINE_LOADER_SHA256 line in src/gw2om.sh" >&2; exit 1; }
+  profile_check
+  tarball=".cache/engine-$sha.tar.xz"
+  if [ "$(shasum -a 256 "$tarball" 2>/dev/null | cut -d' ' -f1)" != "$sha" ]; then
+    echo "[release] downloading the engine's archive for its loader"
+    mkdir -p .cache
+    curl -fL --retry 3 -o "$tarball.part" "$url"
+    [ "$(shasum -a 256 "$tarball.part" | cut -d' ' -f1)" = "$sha" ] || { rm -f "$tarball.part"; echo "The engine's archive from $url isn't the one src/gw2om.sh pins" >&2; exit 1; }
+    mv -f "$tarball.part" "$tarball"
+  fi
+  # (awk reads the whole listing: tar would end with SIGPIPE under pipefail)
+  member="$(tar -tJf "$tarball" | awk '/\/lib\/wine\/aarch64-unix\/wine\.app\/Contents\/MacOS\/wine$/ && !f { print; f = 1 }')"
+  [ -n "$member" ] || { echo "The engine's archive has no wine.app/Contents/MacOS/wine" >&2; exit 1; }
+  tmp="$(mktemp -d)"
+  tar -xJf "$tarball" -C "$tmp" "$member"
+  [ "$(shasum -a 256 "$tmp/$member" | cut -d' ' -f1)" = "$lsha" ] || { rm -rf "$tmp"; echo "The engine's loader isn't the one src/gw2om.sh pins (ENGINE_LOADER_SHA256)" >&2; exit 1; }
+  echo "[release] my loader: the engine's loader binary in a bundle of mine ($LOADER_ID)"
+  rm -rf "$l"
+  mkdir -p "$l/Contents/MacOS"
+  cp "$tmp/$member" "$l/Contents/MacOS/wine"
+  rm -rf "$tmp"
+  cp src/loader/Info.plist "$l/Contents/Info.plist"
+  cp "$LOADER_PROFILE" "$l/Contents/embedded.provisionprofile"
+  sign --entitlements "$ENT/loader.plist" "$l"
+  codesign --verify --strict "$l"
+  info="$(codesign -dv "$l" 2>&1)"
+  grep -qx "Identifier=$LOADER_ID" <<<"$info" && grep -qx "TeamIdentifier=$LOADER_TEAM" <<<"$info" &&
+    codesign -d --entitlements - --xml "$l" 2>/dev/null | grep -q '<key>com.apple.developer.cross-architecture-support</key><true/>' ||
+    { echo "My loader isn't signed as $LOADER_ID by $LOADER_TEAM with the cross-architecture entitlement" >&2; exit 1; }
+}
+
 # Submits $1 and polls Apple until it is processed (retrying through network errors, up to
 # 3 hours); prints Apple's log and fails unless it was accepted.
 notarize() {
@@ -339,8 +422,10 @@ package() {
     # library validation off, so it loads them with my signature too; the app tells each from the
     # engine's own by its bytes, not by the fork's hash), Sparkle in its
     # documented order (Autoupdate, Updater.app, the framework, each with the hardened runtime and
-    # no --deep; build.sh removed its XPC services), then the app (app.plist: no exceptions). The
-    # engine is downloaded at install time, signed by its author, and nothing goes inside wine.app.
+    # no --deep; build.sh removed its XPC services), then the app (app.plist: no exceptions). My
+    # loader is signed before them (loader_bundle). The engine is downloaded at install time, signed
+    # by its author, and nothing goes inside its wine.app.
+    loader_bundle
     echo "[release] signing nested code"
     sign "$APP/Contents/Resources/helpers/procpaths"
     sign "$APP/Contents/Resources/helpers/sessionlock"
