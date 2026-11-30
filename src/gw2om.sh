@@ -621,7 +621,8 @@ registry_unlock() { [ -z "$DRY" ] && [ -z "${SESSION_LOCKED:-}" ] || return 0; e
 # d3d11/dxgi addon order, the addon's version.dll override, raw mouse-look and its speed, native
 # fullscreen; the d3d11/dxgi order for rundll32.exe while an addon is in the game folder): only
 # while no session runs or starts (Wine reads user.reg when its wineserver starts and writes it
-# back), else at the next game start that finds none (play)
+# back), else at the next game start that finds none (play). apply_registry nativefs: that
+# setting's NativeFullscreen only, under the same conditions (set nativefs: nothing else changes)
 apply_registry() {
   [ -f "$BOTTLE/user.reg" ] || [ -n "$DRY" ] || return 0
   if ! registry_lock; then
@@ -633,6 +634,8 @@ apply_registry() {
     log "registry settings wait for the next start without a running session"
     return 0
   fi
+  set_reg "$REG_GW2_MAC" NativeFullscreen "$([ "$(setting nativefs)" = on ] && echo y || echo n)"
+  if [ "${1:-}" = nativefs ]; then registry_unlock; return 0; fi
   set_reg "$REG_MAC" RetinaMode "$([ "$(setting retina)" = on ] && echo y || echo n)"
   # Addons that install as d3d11.dll (or dxgi.dll) next to Gw2-64.exe, like arcdps and Nexus,
   # load first, then load the system32 d3d11.dll: Wine's built-in, which the compatdb points at
@@ -642,7 +645,6 @@ apply_registry() {
   set_reg "$REG_GW2_DLLS" dxgi native,builtin
   set_reg "$REG_GW2_MAC" RawMouseWhenCursorHidden "$([ "$(setting rawmouse)" = on ] && echo y || echo n)"
   set_reg "$REG_GW2_MAC" RawMouseGameControllerScale "$(setting mousespeed)"
-  set_reg "$REG_GW2_MAC" NativeFullscreen "$([ "$(setting nativefs)" = on ] && echo y || echo n)"
   if [ "$(setting uiscale)" = on ] && [ "$(uiscale_state)" = on ]; then
     set_reg "$REG_GW2_DLLS" version native,builtin
   else
@@ -2796,7 +2798,8 @@ cmd_set() {
   case "$key" in
     fpscap) write_dxmt_conf ;;
     uiscale|uiscale_size|uiscale_sans|uiscale_cinema) sync_uiscale; apply_registry ;;
-    retina|rawmouse|mousespeed|nativefs) apply_registry ;;
+    retina|rawmouse|mousespeed) apply_registry ;;
+    nativefs) apply_registry nativefs ;;
     gamemode) [ "$value" = off ] || gamemode_current || install_gamemode ;;
   esac
   if session_running; then

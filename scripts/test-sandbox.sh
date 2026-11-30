@@ -323,7 +323,9 @@ check "  but the registry is left alone" reg "$GW2_MAC" RawMouseWhenCursorHidden
 check "set nativefs on then: saved, NativeFullscreen stays n" eval '"$G" set nativefs on | grep -q "@done" && [ "$(sett nativefs)" = on ] && reg "$GW2_MAC" NativeFullscreen n'
 check "  and the lock is still the Play's" "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock"
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
-check "  once it's free, a setting writes the registry and lets the lock go" sh -c "'$G' set mousespeed 1 >/dev/null && ! '$APP/Contents/Resources/helpers/sessionlock' held '$AD/.session.lock'"
+check "  once it's free, set nativefs on writes NativeFullscreen=y only (raw mouse-look's saved off still waits)" \
+  eval '"$G" set nativefs on >/dev/null && reg "$GW2_MAC" NativeFullscreen y && reg "$GW2_MAC" RawMouseWhenCursorHidden y && ! "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock"'
+check "  then any other setting writes the registry and lets the lock go" sh -c "'$G' set mousespeed 1 >/dev/null && ! '$APP/Contents/Resources/helpers/sessionlock' held '$AD/.session.lock'"
 check "  RawMouseWhenCursorHidden=n, NativeFullscreen=y" eval 'reg "$GW2_MAC" RawMouseWhenCursorHidden n && reg "$GW2_MAC" NativeFullscreen y'
 g set rawmouse on >/dev/null; g set nativefs off >/dev/null
 check "set launchopts -maploadinfo" g set launchopts "-maploadinfo"
