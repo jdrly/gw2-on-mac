@@ -39,6 +39,10 @@ G="$APP/Contents/Resources/gw2om.sh"
 GW2OM="$G"
 SANDBOX="${SANDBOX:-$ROOT/work/app-sandbox/test}"
 case "$SANDBOX" in "$ROOT"/work/app-sandbox/*) ;; *) echo "SANDBOX must be under work/app-sandbox/" >&2; exit 1 ;; esac
+# The app's real folder (pwd -P: an app given through a symlink), which the sandbox clones below. Read
+# before the sandbox is reset, and never one under work/app-sandbox/, which a reset deletes
+APP_SRC="$(cd "$APP" && pwd -P)"
+case "$APP_SRC/" in /|"$(cd "$ROOT" && pwd -P)"/work/app-sandbox/*) echo "The app must be outside work/app-sandbox/: $APP_SRC" >&2; exit 1 ;; esac
 # (the checks' files after a failure)
 FAILED="$SANDBOX.failed"
 SIGNED_PE="${SIGNED_PE:-$WS/work/bottles/gw2/drive_c/Program Files (x86)/Steam/steamapps/common/Guild Wars 2/Gw2-64.exe}"
@@ -47,7 +51,7 @@ SIGNED_PE="${SIGNED_PE:-$WS/work/bottles/gw2/drive_c/Program Files (x86)/Steam/s
 end_sandbox_processes() { [ ! -d "$SANDBOX" ] || pkill -f "^$(cd "$SANDBOX" && pwd -P)/" 2>/dev/null || true; pkill -f "^/bin/bash $GW2OM watch-session" 2>/dev/null || true; }
 end_sandbox_processes
 # (and the watchers of an earlier run, which ran that run's clone of the app, below)
-[ ! -d "$SANDBOX/app" ] || pkill -f "^/bin/bash $(cd "$SANDBOX" && pwd -P)/app/${APP##*/}/Contents/Resources/gw2om.sh watch-session" 2>/dev/null || true
+[ ! -d "$SANDBOX/app" ] || pkill -f "^/bin/bash $(cd "$SANDBOX" && pwd -P)/app/.*/Contents/Resources/gw2om.sh watch-session" 2>/dev/null || true
 # sessions_reset: a section that plays starts from no session: no stand-in game or Steam, no
 # watcher and no holder of the session's lock left by an earlier check (one that failed leaves
 # them running for minutes, and every check after it would fail on them)
@@ -64,12 +68,12 @@ mkdir -p "$SANDBOX"
 SANDBOX="$(cd "$SANDBOX" && pwd -P)"
 # The checks run a clone of the app, so what they change in its files (records narrowed, a stand-in
 # addon, quarantine attributes) never reaches the app given, also when a run stops early. Its
-# contents are copied from the real folder (pwd -P): an app given through a symlink would otherwise
+# contents are copied from the real folder, APP_SRC: an app given through a symlink would otherwise
 # be cloned as the link. (cp -c clones on APFS)
-APP_SRC="$(cd "$APP" && pwd -P)"
 mkdir -p "$SANDBOX/app/${APP##*/}"
 cp -Rpc "$APP_SRC/." "$SANDBOX/app/${APP##*/}/" 2>/dev/null ||
-  { rm -rf "$SANDBOX/app/${APP##*/}" && mkdir -p "$SANDBOX/app/${APP##*/}" && cp -Rp "$APP_SRC/." "$SANDBOX/app/${APP##*/}/"; }
+  { rm -rf "$SANDBOX/app/${APP##*/}" && mkdir -p "$SANDBOX/app/${APP##*/}" && cp -Rp "$APP_SRC/." "$SANDBOX/app/${APP##*/}/"; } ||
+  { echo "Could not clone $APP_SRC into $SANDBOX/app" >&2; exit 1; }
 APP="$SANDBOX/app/${APP##*/}"
 [ ! -L "$APP" ] && [ -f "$APP/Contents/Resources/gw2om.sh" ] || { echo "Could not clone $APP_SRC into $SANDBOX/app" >&2; exit 1; }
 G="$APP/Contents/Resources/gw2om.sh"
