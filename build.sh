@@ -45,14 +45,14 @@
 #   ./build.sh                   build into dist/, ad-hoc signed
 #
 # Signing for distribution (Developer ID, hardened runtime, notarization) is scripts/release.sh,
-# which re-signs a copy of dist/ inside out. GW2_ON_MAC_VERSION=X.Y.Z[-dev.N|-rc.N] sets the version;
+# which re-signs a copy of dist/ inside out. GW2_ON_MAC_VERSION=X.Y.Z[-dev.N|-rc.N] or X.Y.Z.W sets the version;
 # GW2_ON_MAC_FEED_URL and GW2_ON_MAC_ED_PUBLIC_KEY turn updates on; a build without them has them off.
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$PWD"
 
 # GW2_ON_MAC_VERSION overrides the version for test builds.
-APP_VERSION=${GW2_ON_MAC_VERSION:-0.2.2}
+APP_VERSION=${GW2_ON_MAC_VERSION:-0.2.2.1}
 # The Dev build workflow's version when it is given none, and the lowest one release.sh --adhoc
 # publishes, so no dev build or release candidate number goes out twice. This script doesn't use it:
 # APP_VERSION above is the release while I prepare it.
@@ -64,12 +64,15 @@ DEV_VERSION=0.2.0-dev.5
 # compares) is numeric and sorts above the previous release and below X.Y.Z, each rc above every
 # dev build: 0.1.1-dev.N -> 0.1.0.(1000+N), 0.2.0-dev.N -> 0.1.9999.(1000+N), 0.2.0-rc.N ->
 # 0.1.9999.(2000+N). Releases: CFBundleVersion = the version. X, Y and Z stay below 10000 and the
-# numbers have no leading zeros, so no two versions get the same CFBundleVersion.
+# numbers have no leading zeros, so no two versions get the same CFBundleVersion. A hotfix release,
+# X.Y.Z.W with W from 1 to 999 (0.2.2.1), has no dev build or release candidate: its CFBundleVersion
+# is the version too, above X.Y.Z and below the dev builds of the next version, X.Y.Z.(1000+N).
 bundle_version() {
   local v=$1 x y z n
+  if [[ $v =~ ^(0|[1-9][0-9]?[0-9]?[0-9]?)\.(0|[1-9][0-9]?[0-9]?[0-9]?)\.(0|[1-9][0-9]?[0-9]?[0-9]?)\.[1-9][0-9]?[0-9]?$ ]]; then echo "$v"; return; fi
   [[ $v =~ ^(0|[1-9][0-9]?[0-9]?[0-9]?)\.(0|[1-9][0-9]?[0-9]?[0-9]?)\.(0|[1-9][0-9]?[0-9]?[0-9]?)(-(dev|rc)\.(0|[1-9][0-9]?[0-9]?))?$ ]] &&
     [[ $v != 0.0.0-* ]] ||
-    { echo "Unsupported version $v (X.Y.Z, X.Y.Z-dev.N or X.Y.Z-rc.N, above 0.0.0, no leading zeros, X, Y and Z below 10000, N below 1000)" >&2; return 1; }
+    { echo "Unsupported version $v (X.Y.Z, X.Y.Z-dev.N, X.Y.Z-rc.N or X.Y.Z.W, above 0.0.0, no leading zeros, X, Y and Z below 10000, N and W below 1000)" >&2; return 1; }
   x=${BASH_REMATCH[1]} y=${BASH_REMATCH[2]} z=${BASH_REMATCH[3]}
   case "${BASH_REMATCH[5]}" in
     dev) n=$((1000 + ${BASH_REMATCH[6]})) ;;

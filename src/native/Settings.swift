@@ -629,6 +629,15 @@ struct SettingsView: View {
           InkSwitch(isOn: $quitAfterLaunch)
         }
       }
+      // Native fullscreen (gw2om.sh nativefs), off by default: players opt in (docs/adr/0032)
+      SettingsGroup {
+        SettingRow("Native fullscreen (own Space)", settings.running
+                   ? "Quit the game and Steam to change it."
+                   : "In fullscreen the game gets its own Space, like native Mac games: Cmd-Tab and swipes slide to it and back. While another app is in front the game isn't drawn, so leave this off if you record or stream it from this Mac. From the next game start.") {
+          InkSwitch(isOn: settings.toggle("nativefs"))
+            .disabled(settings.running)
+        }
+      }
 
     case .mouse:
       SettingsGroup {

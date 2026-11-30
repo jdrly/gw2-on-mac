@@ -369,6 +369,7 @@ chosen, and the main window's *Engine* and *Graphics* checks name the files in p
 | | Quit Steam when the game quits | `quitsteam` | on | kept | shown while the previous setting is on |
 | | Launch options | `launchopts` | none | kept | arguments for `Gw2-64.exe`, using letters, digits and `-_.:=,/+` |
 | | Quit GW2 on Mac after launching | | off | kept | the app quits once Play has started Steam or the game |
+| | Native fullscreen (own Space) | `nativefs` | off | new | in fullscreen the game gets its own Space, like native Mac games: Cmd-Tab and swipes slide to it and back. While another app is in front the game isn't drawn, so a recording or stream of it from the same Mac freezes. `NativeFullscreen=y` for `Gw2-64.exe` in the bottle's registry, which my `winemac.so` reads (`n` while off), and my driver's `nativefs` channel for `Gw2-64.exe` in the game's `WINEDEBUG`, with or without *Debug logging*: its `NATIVEFS:` lines in `wine.log`, which the session report sums up. Changes only while the game and Steam are closed. The engine's own `winemac.so` ignores the option ([ADR 0032](docs/adr/0032-native-fullscreen-is-off-by-default.md)) |
 | Mouse | Raw mouse-look | `rawmouse` | on | kept | on, the game's raw input is the mouse's own counts from GameController; off, it is the pointer's movement, see below |
 | | Mouse-look speed | `mousespeed` | 1× | kept | a factor on the mouse's own counts, from 0.5× to 3×, which my `winemac.so` applies before the game gets them (`WINE_MACDRV_MOUSE_SCALE`). The game's own camera settings apply on top. Greyed while *Raw mouse-look* is off, while the engine's own `winemac.so` is chosen, or while my file in this app doesn't have the switch |
 | Updates | Check automatically | `updates` | on | kept | Sparkle checks for new versions. Off in development builds, which have no update feed |
@@ -1001,7 +1002,8 @@ The environment is fixed while Steam runs, because Steam passes its own on to th
 `DXMT_CONFIG_FILE`, `DXMT_LOG_PATH`, `WINE_COMPATDB_FILE`, and `WINENCPU` unless the game sees every
 CPU. Debug logging adds `DXMT_LOG_LEVEL=debug` and sets `WINEDEBUG=err+all,fixme-all`, with
 `,Gw2-64.exe:+macsurface` while my `winemac.so` is in place: my driver's channel, in the launcher
-and the game only.
+and the game only. *Native fullscreen* adds `,Gw2-64.exe:warn+nativefs`, with or without Debug
+logging: my driver's `NATIVEFS:` lines in `wine.log`.
 
 With my DXMT fork in the engine, it also gets what the fork reads (its `docs/gw2/README.md`):
 `DXMT_CACHE_DIR` set to `~/Library/Caches/GW2 on Mac arm64/fork`, so the fork's caches stay in
@@ -1599,6 +1601,11 @@ last session from DXMT's own log lines:
 - which `winemac.so` ran and its switches, and with Debug logging the last `macsurface` line of
   the launcher's window from `wine.log`. The launcher's is the window with the most flushes, about
   40 a second, since the game draws with Metal
+- with *Native fullscreen* on, or `NATIVEFS:` lines in `wine.log`, whether my driver read the
+  option (`NATIVEFS: on`), its entries into and exits from the game's own Space by reason, its
+  failures and the longest transition, as SWTOR on Mac's report has them, with a warning for an
+  enter that never finished, a window stuck in the Space, a fight over the window's size, or the
+  setting on without the driver's `on`
 - "FEX that ran": my FEX with its commit or the engine's own, and the `FEX_*` entries of the game's
   rule
 - in a development build, the lines of `dev-switches.conf` the game's rule had (`DEV_SWITCHES` in
@@ -1838,6 +1845,10 @@ Without one, those checks are skipped. It covers:
 - my `winemac.so` the same way, switched apart from `ntdll.so`, with the `WINE_MACDRV_*` entry in
   the rules and none while the engine's own is chosen, `macsurface` in `WINEDEBUG`, and the
   report's `macsurface` line from a stand-in `wine.log`
+- *Native fullscreen*: off by default with `NativeFullscreen=n` for `Gw2-64.exe` in a dev build and
+  a release, `set nativefs on` and `off` changing that one value and nothing else, the `nativefs`
+  channel in `WINEDEBUG` with and without Debug logging, `set` refused while the game or the
+  session runs, and the report's block from a stand-in `wine.log`
 - my `winemac.so` and `win32u.so` as one set, with a stand-in `win32u.so` when the build has
   none: both in and both back byte for byte, a switch cut short after each of its renames finished
   by the next, Play refusing a mix while Steam runs and finishing it once Steam has quit, a mix it

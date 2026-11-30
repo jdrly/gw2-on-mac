@@ -58,6 +58,11 @@
 # driver writes its macsurface lines to wine.log for Gw2-64.exe ("hwnd <h> ...: <n> flushes, ..."
 # every 600 flushes of a window): the report prints the last line of the window with the most
 # flushes, which is the launcher's (it flushes about 40 times a second; the game draws with Metal).
+# With Native fullscreen on (session.env's SETTING_nativefs), my Mac driver writes its NATIVEFS:
+# lines to wine.log for Gw2-64.exe (channel nativefs, jdrly/gw2-on-mac#422): the report says whether
+# the driver read the option ("NATIVEFS: on"), its entries into and exits from the game's own Space
+# (by reason), its failures and the longest transition, with a warning for an "enter" without
+# "entered" or "enter failed", "stuck", "fight", or the setting on without the driver's "on".
 # Each vmmap-<date>-<time>.txt written since the session started (gw2om.sh vmmap, or Collect Logs
 # while the game runs) gives one line: minutes in, the footprint, and FEX's code buffers (its rwx/rwx
 # regions) by size. FEX starts a new buffer twice the size, up to 128 MB, each time it throws its
@@ -495,6 +500,61 @@ macdrv_report() {
     }' "$LOGS/wine.log"
 }
 
+# nativefs_report: Native fullscreen as the session started (session.env) and my Mac driver's
+# NATIVEFS: lines in wine.log, SWTOR on Mac's Native fullscreen block; nothing with the setting off
+# and no such line
+nativefs_report() {
+  local on
+  on=$(sed -n 's/^SETTING_nativefs=//p' "$LOGS/session.env" | head -1)
+  [ "$on" = on ] || grep -q 'NATIVEFS: ' "$LOGS/wine.log" 2>/dev/null || return 0
+  { cat "$LOGS/wine.log" 2>/dev/null || true; } | LC_ALL=C awk -v set="${on:-not recorded}" '
+    # the longest transition, from "... in <ms> ms"
+    function took(l, what,    v) {
+      v = l; if (!sub(/.* in /, "", v)) return; sub(/ ms.*/, "", v)
+      if (v + 0 > longest) { longest = v + 0; longw = what }
+    }
+    /NATIVEFS: / {
+      l = $0; sub(/.*NATIVEFS: /, "", l)
+      if (l ~ /^on( |$)/) drv = 1
+      else if (l ~ /^enter screen=/) { if (pend) noent++; pend = 1; started++ }
+      else if (l ~ /^entered /) { pend = 0; entered++; took(l, "entering") }
+      else if (l ~ /^enter failed/) { pend = 0; efail++ }
+      else if (l ~ /^exit reason=/) {
+        r = l; sub(/^exit reason=/, "", r); sub(/ .*/, "", r); exits++
+        if (!(r in reason)) order[++nr] = r
+        reason[r]++
+      }
+      else if (l ~ /^exited /) took(l, "leaving")
+      else if (l ~ /^exit failed/) xfail++
+      else if (l ~ /^stuck/) stuck++
+      else if (l ~ /^fight/) fight++
+    }
+    END {
+      if (set == "on") print "Native fullscreen: on, " (drv ? "my Mac driver read it (NATIVEFS: on)" : "not confirmed by the Mac driver (no NATIVEFS: on line)")
+      else print "Native fullscreen: " set (drv ? ", but the Mac driver said NATIVEFS: on" : "")
+      if (pend) noent++
+      if (drv || started || exits) {
+        printf "  entries: %d entered, %d started\n", entered, started
+        rs = ""; for (k = 1; k <= nr; k++) rs = rs (k > 1 ? ", " : "") order[k] " " reason[order[k]]
+        printf "  exits: %d%s\n", exits, (rs == "" ? "" : " (" rs ")")
+        if (reason["fight"] > fight) fight = reason["fight"]
+        fs = ""
+        if (efail) fs = fs ", enter failed " efail
+        if (xfail) fs = fs ", exit failed " xfail
+        if (stuck) fs = fs ", stuck " stuck
+        if (fight) fs = fs ", fight " fight
+        print "  failures: " (fs == "" ? "none" : substr(fs, 3))
+        if (longest) printf "  longest transition: %s ms (%s)\n", longest, longw
+      }
+      ws = ""
+      if (set == "on" && !drv) ws = ws "; the setting was on, the driver never said NATIVEFS: on (the engine\047s own winemac.so ran, or mine without the option?)"
+      if (noent) ws = ws sprintf("; %d enter without entered or enter failed", noent)
+      if (stuck) ws = ws "; stuck in the Space"
+      if (fight) ws = ws "; a fight over the window size"
+      if (ws != "") print "  warning: " substr(ws, 3)
+    }'
+}
+
 # vmmap_report: a line for each vmmap file of the session, in the order they were taken
 vmmap_report() {
   local f
@@ -634,6 +694,7 @@ report() {  # <log>
     fex_report
     fex_tso_report
     macdrv_report
+    nativefs_report
     vmmap_report
   fi
   if [ "$(get "$s" sessions)" = 0 ]; then
