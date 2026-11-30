@@ -503,7 +503,8 @@ macdrv_report() {
 # nativefs_report: Native fullscreen as the session started (session.env) and my Mac driver's
 # NATIVEFS: lines in wine.log (jdrly/wine 31029e1's nativefs_log: "warn:nativefs:<function> NATIVEFS:
 # <text>", straight to stderr), SWTOR on Mac's Native fullscreen block; nothing with the setting off
-# and no such line
+# and no such line. From e989d6c (#435) the driver also logs "facts hwnd=... qualifies=0|1 ..." when a
+# window's facts change: a session with no entry prints the last one, which names the fact that failed
 nativefs_report() {
   local on
   on=$(sed -n 's/^SETTING_nativefs=//p' "$LOGS/session.env" | head -1)
@@ -529,6 +530,7 @@ nativefs_report() {
       else if (l ~ /^exit failed/) xfail++
       else if (l ~ /^stuck/) stuck++
       else if (l ~ /^fight/) fight++
+      else if (l ~ /^facts /) lastfacts = l
     }
     END {
       if (set == "on") print "Native fullscreen: on, " (drv ? "my Mac driver read it (NATIVEFS: on)" : "not confirmed by the Mac driver (no NATIVEFS: on line)")
@@ -546,6 +548,7 @@ nativefs_report() {
         if (fight) fs = fs ", fight " fight
         print "  failures: " (fs == "" ? "none" : substr(fs, 3))
         if (longest) printf "  longest transition: %s ms (%s)\n", longest, longw
+        if (!started && lastfacts != "") print "  last facts: " lastfacts
       }
       ws = ""
       if (set == "on" && !drv) ws = ws "; the setting was on, the driver never said NATIVEFS: on (the engine\047s own winemac.so ran, or mine without the option?)"
