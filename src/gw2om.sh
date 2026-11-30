@@ -1761,10 +1761,22 @@ callsite_list() {
   r=${r% *}
   if [ -f "$f.txt" ]; then echo "resolved $r $f.txt"; else echo "few $r"; fi
 }
-# session_callsites: session.env's CALLSITES=, callsite_state for the rules just written: none
-# while they name no list (a scan that failed meanwhile)
+# session_callsites: session.env's CALLSITES=, from the list the rules just written name, as
+# callsite_state says it: shipped, or resolved with the count its .found recorded. While they name
+# none: callsite_state's "none, only <n> of <m> sites found", or none
 session_callsites() {
-  if grep -q ';env=FEX_INLINECALLSITES=Z:' "$RULES" 2>/dev/null; then echo "CALLSITES=$(callsite_state)"; else echo CALLSITES=none; fi
+  local w n m
+  w=$(grep -o ';env=FEX_INLINECALLSITES=Z:[^;]*' "$RULES" 2>/dev/null | head -1 | sed 's/^;env=FEX_INLINECALLSITES=Z://' | tr '\\' '/' || true)
+  case "$w" in
+    "") w=$(callsite_state); case "$w" in "none, only "*) echo "CALLSITES=$w" ;; *) echo CALLSITES=none ;; esac ;;
+    "$RES/callsites/"*) echo CALLSITES=shipped ;;
+    *)
+      n=$(cat "${w%.txt}.found" 2>/dev/null || true) && m=${n#* } && n=${n%% *} && m=${m%% *}
+      case "$n:$m" in
+        [0-9]*:[0-9]*) echo "CALLSITES=resolved, $(thousands "$n") of $(thousands "$m") sites found" ;;
+        *) echo CALLSITES=resolved ;;
+      esac ;;
+  esac
 }
 # inline_sites: the Windows path (Z:\...) of the list callsite_list gives, shipped or resolved, or
 # nothing
