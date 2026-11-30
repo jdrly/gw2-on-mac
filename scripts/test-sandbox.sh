@@ -3197,7 +3197,7 @@ check "the switch again after the move is recorded: my folder isn't renamed asid
   eval 'loader_is mine && [ ! -e "$MN.0.1" ] && [ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ] && has "$MO/com.apple.metal/16777235_355/functions.data" fresh'
 # From the engine's loader with a cz.jandrly.gw2onmac.game folder that isn't mine (0.1.x's Game
 # Mode bundle had that id, and there is no record): killed once the folder is recorded as mine,
-# before the cache moved into it
+# before it is made
 rm -rf "$MO/com.apple.metal" "$MO/com.apple.metalfe" "$MN" "$MR"
 engine_loader_back
 metal_fixture "$MN" "from 0.1"
@@ -3208,8 +3208,8 @@ touch "$P"; rm -f "$P.at"
 GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=metal-recorded "$GW2OM" set dxmt fork >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
 wait_file "$P.at"
 kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
-check "a cache move killed after its folder is recorded: my loader in, 0.1.x's folder aside as cz.jandrly.gw2onmac.game.0.1, the cache not moved yet" \
-  eval 'diff -r "$ML" "$WA" >/dev/null && [ "$(cat "$MR")" = mine ] && has "$MN.0.1/com.apple.metal/16777235_355/functions.data" "from 0.1" && [ ! -e "$MN/com.apple.metal" ] && [ "$(stat -f %i "$MO/com.apple.metal")" = "$MI" ]'
+check "a cache move killed once its folder is recorded as mine: my loader in, 0.1.x's folder aside as cz.jandrly.gw2onmac.game.0.1, the new folder not made yet, the cache not moved" \
+  eval 'diff -r "$ML" "$WA" >/dev/null && [ "$(cat "$MR")" = mine ] && has "$MN.0.1/com.apple.metal/16777235_355/functions.data" "from 0.1" && [ ! -e "$MN" ] && [ "$(stat -f %i "$MO/com.apple.metal")" = "$MI" ]'
 : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
 check "  the next Play finishes it before Wine starts: the cache moved into my folder, the game started, 0.1.x's folder kept" \
   eval 'loader_is mine && has "$STANDIN_LOG" "^wine " && [ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ] && has "$MN.0.1/com.apple.metal/16777235_355/functions.data" "from 0.1"'

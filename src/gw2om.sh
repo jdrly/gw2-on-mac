@@ -2659,10 +2659,12 @@ metal_follow() {
       rename_dir "$to" "$to.0.1" || { log "Metal's cache: $to couldn't be renamed to $to.0.1"; return 1; }
       say "Metal's cache: $to, from $OLD_LABEL's Game Mode, renamed aside to $to.0.1"
     fi
-    there "$to" || mkdir "$to" || { log "Metal's cache: couldn't make $to"; return 1; }
-    printf 'mine\n' | put "$METAL_RECORD" 644
+    # (the folder recorded as mine before it is made: one made and not recorded would look like
+    # 0.1.x's to a move cut short and done again)
+    [ "$(head -1 "$METAL_RECORD" 2>/dev/null)" = mine ] || printf 'mine\n' | put "$METAL_RECORD" 644
     [ "$(head -1 "$METAL_RECORD" 2>/dev/null)" = mine ] || { log "couldn't write $METAL_RECORD"; return 1; }
     test_pause metal-recorded
+    there "$to" || mkdir "$to" || { log "Metal's cache: couldn't make $to"; return 1; }
     for p in $METAL_PARTS; do
       real_dir "$from/$p" || continue
       if there "$to/$p"; then
