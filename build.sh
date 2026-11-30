@@ -25,6 +25,9 @@
 #                                      check; src/helpers/procpaths.c)
 #   Contents/Resources/helpers/sessionlock  the game session's kernel lock (gw2om.sh's watcher;
 #                                      src/helpers/sessionlock.c)
+#   Contents/Resources/callsites/      the hot call sites of a game build for my FEX's
+#                                      FEX_INLINECALLS in a development build, a list per build
+#                                      named by its Gw2-64.exe's sha256 (src/callsites)
 #   Contents/Resources/Fonts/, Art/    the design's typefaces (SIL OFL) and artwork
 #   Contents/Resources/Licenses/       licences of the app and everything bundled
 # The Wine engine is not bundled: gw2om.sh downloads athei's Mach9 release at install time (an arm64
@@ -256,6 +259,9 @@ install -m 755 scripts/session-report.sh "$R/session-report.sh"
 mkdir -p "$R/Fonts" "$R/Art"
 install -m 644 src/fonts/*.ttf "$R/Fonts/"
 install -m 644 src/art/* "$R/Art/"
+# FEX_INLINECALLS's call-site lists, one per game build, named by its Gw2-64.exe's sha256 (#408)
+mkdir -p "$R/callsites"
+install -m 644 src/callsites/*.txt "$R/callsites/"
 
 C="$R/components"
 mkdir -p "$C"
