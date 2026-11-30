@@ -4557,8 +4557,12 @@ V22ON="FEX_LOOKUPCACHEUNMARKFIRST=1 FEX_EXITDOORBELLFROMFRAME=1 FEX_INLINECALLS=
 # The call-site list for FEX_INLINECALLS the app ships for the game build of 2026-11-24 (#408): the
 # repository's, one hex offset a line within that Gw2-64.exe's SizeOfImage (0x2c52000)
 SHIPPED="$APP/Contents/Resources/callsites/67ebca2776db344d0ca3ea30f94f2c2f8ad3d202a9a52b1a24b56183bc12221e.txt"
-check "the app carries the call-site list of the game build of 2026-11-24: 1,232 hex offsets, each inside the image, as in src/callsites" \
-  eval 'same "$SHIPPED" "$ROOT/src/callsites/${SHIPPED##*/}" && [ "$(grep -c . "$SHIPPED")" = 1232 ] && [ "$(grep -cvE "^[0-9a-f]{1,7}\$" "$SHIPPED")" = 0 ] && [ "$(awk "length(\$0) == 7 && \$0 >= \"2c52000\"" "$SHIPPED" | wc -l | tr -d " ")" = 0 ]'
+# (a function, not an eval: bash 3.2 splits an escaped quote inside "$(...)" of an eval's string)
+shipped_ok() {
+  same "$SHIPPED" "$ROOT/src/callsites/${SHIPPED##*/}" && [ "$(grep -c . "$SHIPPED")" = 1232 ] && ! grep -qvE '^[0-9a-f]{1,7}$' "$SHIPPED" &&
+    ! awk 'length($0) == 7 && $0 >= "2c52000" { f = 1 } END { exit !f }' "$SHIPPED"
+}
+check "the app carries the call-site list of the game build of 2026-11-24: 1,232 hex offsets, each inside the image, as in src/callsites" shipped_ok
 # (since version 15 no row is my Mac driver's or my win32u.so's)
 table_pieces() { local p; [ "$DEVVER" -ge 1 ] || return 1; for p in wine fex fexany dxmt; do printf '%s\n' "$DEVTABLE" | grep -q "^$p " || return 1; done; ! printf '%s\n' "$DEVTABLE" | grep -q -e "^macdrv " -e "^win32u "; }
 check "the table has switches of each piece but my Mac driver and my win32u.so, which have none" table_pieces
