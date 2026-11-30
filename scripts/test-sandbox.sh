@@ -4824,7 +4824,8 @@ if fexb; then
   }
   # no_sites: FEX_INLINECALLSITES in neither rule nor status; sites_in: FEX_INLINECALLS=256 in the
   # game's rule and status, FEX_INLINECALLSITES right after it in both naming $SITES as Wine sees it
-  # through Z:, and the file that path names is there; both unset for CefHost.exe
+  # through Z:, and the file that path names is there; both unset for CefHost.exe. (grep -F for the
+  # path: in_status hands it to awk -v, which reads \r in it as a carriage return)
   NOSITES="no call-site list for this game build"
   no_sites() { ! grep -q FEX_INLINECALLSITES "$SANDBOX/dev-rules.txt" "$SANDBOX/dev-status.txt"; }
   sites_in() {
@@ -4832,7 +4833,8 @@ if fexb; then
     w="Z:$(printf '%s' "$DEVR/callsites/${SITES##*/}" | tr '/' '\\')"
     f=$(sed -n 1p "$SANDBOX/dev-rules.txt" | tr ';' '\n' | sed -n 's/^env=FEX_INLINECALLSITES=Z://p' | tr '\\' '/')
     sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qF ";env=FEX_INLINECALLS=256;env=FEX_INLINECALLSITES=$w" &&
-      [ -f "$f" ] && same "$f" "$SHIPPED" && in_word FEX_INLINECALLS=256 && in_status "FEX_INLINECALLS=256 FEX_INLINECALLSITES=$w" && ! out_status FEX_INLINECALLS &&
+      [ -f "$f" ] && same "$f" "$SHIPPED" && in_word FEX_INLINECALLS=256 && ! out_status FEX_INLINECALLS &&
+      grep '^dev_switches=' "$SANDBOX/dev-status.txt" | grep -qF "FEX_INLINECALLS=256 FEX_INLINECALLSITES=$w" &&
       sed -n 2p "$SANDBOX/dev-rules.txt" | grep -qE ";env=FEX_INLINECALLS=;env=FEX_INLINECALLSITES=(;|\$)"
   }
   dev_files
