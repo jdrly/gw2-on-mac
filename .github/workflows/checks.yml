@@ -389,9 +389,8 @@ jobs:
           [ "$ARCHIVE" = true ] || exit 0
           # My ntdll.so and my winemac.so as pinned downloads (prebuilt.lock's ntdll_url and
           # ntdll_sha256, macdrv_url and macdrv_sha256), each in the layout of its jdrly/wine asset:
-          # a signed dylib in place of the real file, which has no asset yet, and my Mac driver's
-          # with win32u.so, as a build that has one lays it out. Staged with the right sha256s,
-          # refused with another for either.
+          # a signed dylib in place of the real file, and my Mac driver's with win32u.so, as a build
+          # that has one lays it out. Staged with the right sha256s, refused with another for either.
           engine_sha="$(sed -n 's/^ENGINE_SHA256=\([0-9a-f]*\).*/\1/p' src/gw2om.sh)"
           engine_wine="$(sed -n 's/^ENGINE_WINE=\([0-9a-f]*\).*/\1/p' src/gw2om.sh)"
           commit=1111111111111111111111111111111111111111
@@ -440,8 +439,9 @@ jobs:
           tar -cJf "$kd/kosmickrisp-arm64-$commit.tar.xz" -C "$kd/files" libvulkan_kosmickrisp.dylib kosmickrisp_mesa_icd.aarch64.json LICENSE.rst VERSION
           kx="$kd/kosmickrisp-arm64-$commit.tar.xz"
           lock() { # <ntdll sha256> <macdrv sha256> <fex sha256> [<kosmickrisp sha256>]
-            # (without prebuilt.lock's own fex_ and kosmickrisp_ lines, which the fixture's replace)
-            grep -v -e '^fex_' -e '^kosmickrisp_' "$RUNNER_TEMP/prebuilt.lock"
+            # (without prebuilt.lock's own ntdll_, macdrv_, fex_ and kosmickrisp_ lines, which the
+            # fixture's replace)
+            grep -v -e '^ntdll_' -e '^macdrv_' -e '^fex_' -e '^kosmickrisp_' "$RUNNER_TEMP/prebuilt.lock"
             echo "ntdll_url=file://$nt"; echo "ntdll_sha256=$1"; echo "macdrv_url=file://$md"; echo "macdrv_sha256=$2"
             echo "fex_url=file://$fx"; echo "fex_sha256=$3"
             echo "kosmickrisp_url=file://$kx"; echo "kosmickrisp_sha256=${4:-$(sum "$kx")}"

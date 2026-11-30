@@ -750,6 +750,7 @@ get_reg() {
     insec && index($0, n) == 1 { v = substr($0, length(n) + 1); sub(/"$/, "", v); print v }' "$BOTTLE/user.reg" 2>/dev/null || true
 }
 REG_MAC='Software\\Wine\\Mac Driver'
+REG_GW2_MAC='Software\\Wine\\AppDefaults\\Gw2-64.exe\\Mac Driver'
 REG_X11='Software\\Wine\\X11 Driver'
 REG_WINEDBG='Software\\Wine\\WineDbg'
 
@@ -772,16 +773,16 @@ registry_lock() {
 }
 registry_unlock() { [ -z "$DRY" ] && [ -z "${SESSION_LOCKED:-}" ] || return 0; exec 8>&-; }
 
-# The bottle's registry settings: RetinaMode (from settings.conf), EmulateModeset off and
-# ShowCrashDialog off. Mach9's own launcher writes EmulateModeset on; 0.1.x never writes it. I
-# write it off, as N, so a bottle with Y from an earlier 0.2 build loses it (#90). With Y, moving
-# the cursor made the frame interval saw between 16.7 and 33 ms, where 0.1.x stays at 16.7: win32u
-# fakes the game's mode set and drops its gamma ramp (dlls/win32u/dc.c), so the window server flips
-# the game's frames straight to the display and each cursor update blocks a frame's swap (the
-# value is measured in play, the gamma part read from samples). The game's Gamma slider did
-# nothing either. Values under AppDefaults stay as they are. Only while no session runs or starts
-# (Wine reads user.reg when its wineserver starts and writes it back), else at the next game start
-# that finds none (play).
+# The bottle's registry settings: RetinaMode and, for Gw2-64.exe, NativeFullscreen (from
+# settings.conf), EmulateModeset off and ShowCrashDialog off. Mach9's own launcher writes
+# EmulateModeset on; 0.1.x never writes it. I write it off, as N, so a bottle with Y from an
+# earlier 0.2 build loses it (#90). With Y, moving the cursor made the frame interval saw between
+# 16.7 and 33 ms, where 0.1.x stays at 16.7: win32u fakes the game's mode set and drops its gamma
+# ramp (dlls/win32u/dc.c), so the window server flips the game's frames straight to the display and
+# each cursor update blocks a frame's swap (the value is measured in play, the gamma part read from
+# samples). The game's Gamma slider did nothing either. Other values under AppDefaults stay as they
+# are. Only while no session runs or starts (Wine reads user.reg when its wineserver starts and
+# writes it back), else at the next game start that finds none (play).
 apply_registry() {
   [ -f "$BOTTLE/user.reg" ] || [ -n "$DRY" ] || return 0
   if ! registry_lock; then
@@ -794,6 +795,7 @@ apply_registry() {
     return 0
   fi
   set_reg "$REG_MAC" RetinaMode "\"$([ "$(setting retina)" = on ] && echo y || echo n)\""
+  set_reg "$REG_GW2_MAC" NativeFullscreen "\"$([ "$(setting nativefs)" = on ] && echo y || echo n)\""
   set_reg "$REG_X11" EmulateModeset '"N"'
   set_reg "$REG_WINEDBG" ShowCrashDialog dword:00000000
   registry_unlock
@@ -816,11 +818,16 @@ apply_registry() {
 # Settings window: they are for my comparisons from Terminal (gw2om.sh set …). Nor has imports (on:
 # the interface addon's import bodies for the game, also with the larger interface off; off: none,
 # and with the larger interface off no addon: #415, docs/adr/0030), which I can ask a player with a
-# problem to turn off from Terminal. On this engine some
+# problem to turn off from Terminal. nativefs (Native fullscreen (own Space), off by default:
+# docs/adr/0032) is NativeFullscreen=y|n for Gw2-64.exe in the bottle's registry (apply_registry),
+# which my Mac driver reads (jdrly/gw2-on-mac#422): it moves the game's borderless, screen-covering
+# window into a fullscreen Space of its own. On, the game's WINEDEBUG also takes my driver's nativefs
+# channel for Gw2-64.exe (game_env), for its NATIVEFS: lines in wine.log. set changes it only while
+# the game and Steam are closed. On this engine some
 # of the keys need pieces of mine that come in later steps: setting_state says so, the Settings
 # window greys them with the reason, set refuses them, and they keep what settings.conf says without
 # an effect.
-SETTING_KEYS="retina fpscap vsync metal metalfx hud warm fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema imports launchopts rawmouse mousespeed updates debug steambg quitsteam dxmt wine jobwakes macdrv launcherframes eventpool fex reshade"
+SETTING_KEYS="retina fpscap vsync metal metalfx hud warm fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema imports launchopts rawmouse mousespeed updates debug steambg quitsteam dxmt wine jobwakes macdrv launcherframes eventpool fex reshade nativefs"
 # settings.conf's version, its line settings_version=. Install and Repair write every key with its
 # value, so a file holds the defaults it was written with, as if I had chosen them. A default that
 # changes for the files that exist gets a row here, "<version> <keys>": in a file older than
@@ -924,7 +931,7 @@ UI_SCALES="1.5 1.75 1.8 2.0"
 setting_default() {
   case "$1" in
     retina|vsync|warm|uiscale_sans|imports|rawmouse|updates|steambg|quitsteam|jobwakes|eventpool|fastlocks) echo on ;;
-    metalfx|hud|uiscale|uiscale_cinema|launcherframes|reshade) echo off ;;
+    metalfx|hud|uiscale|uiscale_cinema|launcherframes|reshade|nativefs) echo off ;;
     mousespeed) echo 1 ;;
     debug) if [ "$CHANNEL" = dev ]; then echo on; else echo off; fi ;;
     fpscap) echo off ;;
@@ -939,7 +946,7 @@ setting_default() {
 }
 setting_valid() { # <key> <value>
   case "$1" in
-    retina|vsync|metalfx|hud|warm|fastlocks|uiscale|uiscale_sans|uiscale_cinema|imports|rawmouse|updates|debug|steambg|quitsteam|jobwakes|launcherframes|eventpool|reshade)
+    retina|vsync|metalfx|hud|warm|fastlocks|uiscale|uiscale_sans|uiscale_cinema|imports|rawmouse|updates|debug|steambg|quitsteam|jobwakes|launcherframes|eventpool|reshade|nativefs)
       [ "$2" = on ] || [ "$2" = off ] ;;
     mousespeed) in_list "$2" "$MOUSE_SPEEDS" ;;
     fpscap) in_list "$2" "$FPS_CAPS" ;;
@@ -1112,13 +1119,17 @@ write_dxmt_conf() {
 # The engine's DXMT reads none of them, so they stay out while it runs. With Debug logging and my
 # winemac.so in the engine, WINEDEBUG also takes my Mac driver's channel macsurface for Gw2-64.exe
 # (the launcher and the game; Wine's <process>:<channel> form): each window surface's flushes and
-# skipped frames every 600 flushes, in wine.log, which the session report reads.
+# skipped frames every 600 flushes, in wine.log, which the session report reads. With Native
+# fullscreen on, with or without Debug logging, it takes my driver's channel nativefs for Gw2-64.exe
+# too (its warn class): the driver's NATIVEFS: lines in wine.log, also for the session report. The
+# engine's own winemac.so has no such channel and writes none.
 game_env() {
   local n debug=-all fork=""
   if [ "$(setting debug)" = on ]; then
     debug=err+all,fixme-all
     [ "$(lib_in_use macdrv)" != mine ] || debug="$debug,Gw2-64.exe:+macsurface"
   fi
+  [ "$(setting nativefs)" != on ] || debug="$debug,Gw2-64.exe:warn+nativefs"
   [ "$(dxmt_in_use)" != fork ] || fork=yes
   E=(
     "USER=$(bottle_user)"
@@ -5172,6 +5183,7 @@ cmd_set() {
   trap 'unlock' EXIT
   if [ "$key" = arcdps ]; then set_arcdps "$value"; return; fi
   if [ "$key" = reshade ]; then set_reshade "$value"; return; fi
+  if [ "$key" = nativefs ]; then set_nativefs "$value"; return; fi
   write_settings "$key" "$value"
   case "$key" in
     fpscap) write_dxmt_conf ;;
@@ -5197,6 +5209,21 @@ cmd_set() {
   else
     echo "@done $key=$value. It takes effect the next time the game starts."
   fi
+}
+
+# set_nativefs <on|off>: settings.conf's nativefs and NativeFullscreen for Gw2-64.exe, that one
+# value, under the session's lock (registry_lock) and only while no session runs. Wine reads the
+# registry when its session starts and Steam passes the game's WINEDEBUG on, so a change while the
+# game or Steam runs, or while a Play is starting them, would only take effect after that session:
+# refused instead, as it is without the lock's helper.
+set_nativefs() {
+  local busy="Quit Guild Wars 2 and Steam first: Native fullscreen changes only while they are closed."
+  registry_lock || die "$busy"
+  if session_running; then registry_unlock; die "$busy"; fi
+  write_settings nativefs "$1"
+  [ ! -f "$BOTTLE/user.reg" ] || set_reg "$REG_GW2_MAC" NativeFullscreen "\"$([ "$1" = on ] && echo y || echo n)\""
+  registry_unlock
+  echo "@done nativefs=$1. It takes effect the next time the game starts."
 }
 
 # lock: the install lock (no two installs, repairs, uninstalls, settings changes or engine

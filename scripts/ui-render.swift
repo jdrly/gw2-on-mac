@@ -316,7 +316,7 @@ func settings(_ extra: [String: String] = [:]) -> GameSettings {
              "uiscale_size": "1.75", "uiscale_sans": "on", "uiscale_cinema": "off", "launchopts": "",
              "route": "steam", "updates": "off", "debug": "off", "steambg": "on", "quitsteam": "on", "cpus": "12",
              "steam_login": "no", "rawmouse": "on", "mousespeed": "1", "dxmt": "fork", "wine": "mine", "jobwakes": "on",
-             "eventpool": "on", "macdrv": "mine", "launcherframes": "off",
+             "eventpool": "on", "macdrv": "mine", "launcherframes": "off", "nativefs": "off",
              "arcdps": "off", "arcdps_state": "off",
              "arcdps_foreign": "", "reshade": "off", "reshade_state": "off", "reshade_version": "6.8.0",
              "reshade_dll": "", "reshade_blocker": "", "reshade_folder": "", "addons_layout": "together"].merging(engineStates) { $1 }.merging(extra) { $1 })

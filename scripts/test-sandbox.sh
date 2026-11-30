@@ -303,6 +303,7 @@ reg() {
 ALL_MAC='Software\\\\Wine\\\\Mac Driver'
 ALL_X11='Software\\\\Wine\\\\X11 Driver'
 GW2_X11='Software\\\\Wine\\\\AppDefaults\\\\Gw2-64.exe\\\\X11 Driver'
+GW2_MAC='Software\\\\Wine\\\\AppDefaults\\\\Gw2-64.exe\\\\Mac Driver'
 # rundll <on|off>: the game's compatdb rules have rundll32.exe's line, d3d11 and dxgi native first
 # (arcdps's crash window and update), or no line for it
 rundll() {
@@ -840,7 +841,8 @@ check "  no Game Mode bundle (the engine's loader is the Game Mode app)" [ ! -e 
 check "RetinaMode=y in the bottle" reg "$ALL_MAC" RetinaMode y
 check "EmulateModeset=N (0.1.x's behaviour, not Mach9's launcher's Y: #90)" reg "$ALL_X11" EmulateModeset N
 check "ShowCrashDialog=dword:0" eval 'regsec "Software\\\\\\\\Wine\\\\\\\\WineDbg" | grep -qx "\"ShowCrashDialog\"=dword:00000000"'
-check "  nothing for Gw2-64.exe (AppDefaults) and no raw mouse-look values" sh -c "! grep -q -e AppDefaults -e RawMouse '$BOTTLE/user.reg'"
+check "  for Gw2-64.exe (AppDefaults) only NativeFullscreen=n, Native fullscreen off (docs/adr/0032), and no raw mouse-look values" \
+  eval 'reg "$GW2_MAC" NativeFullscreen n && [ "$(grep -c AppDefaults "$BOTTLE/user.reg")" = 1 ] && [ "$(grep -c "^\"NativeFullscreen\"=" "$BOTTLE/user.reg")" = 1 ] && ! grep -q RawMouse "$BOTTLE/user.reg"'
 check "wineboot with WINEMSYNC=1 and winemenubuilder off, nothing else of the app's" \
   eval '[ "$(awk "/^wine wineboot/ { f = 1; next } /^[^ ]/ { f = 0 } f" "$STANDIN_LOG" | sed "s/^  //" | tr "\n" "|")" = "USER=crossover|WINEDEBUG=-all|WINEDLLOVERRIDES=winemenubuilder.exe=d|WINEMSYNC=1|WINEPREFIX=$BOTTLE|" ]'
 check "  every Wine start of the install as the bottle's user, crossover (its folder in users/)" \
@@ -886,7 +888,7 @@ check "  settings.conf of a fresh install: settings_version=4, fastlocks on, dxm
 
 check "default: Steam in the background on" [ "$(sett steambg)" = on ]
 check "default: Quit Steam when the game quits on" [ "$(sett quitsteam)" = on ]
-check "settings: a state for each of the 28 keys" [ "$(g settings | grep -cE '^[a-z_]+_state=(ok|off:.+)$')" = 28 ]
+check "settings: a state for each of the 29 keys" [ "$(g settings | grep -cE '^[a-z_]+_state=(ok|off:.+)$')" = 29 ]
 # (greyed: the ones a later step brings, and those that need a file of mine this app hasn't, in
 # SETTING_KEYS' order)
 OFF=""
@@ -1284,6 +1286,25 @@ check "set debug off: none of them" sh -c "'$G' set debug off >/dev/null && ! '$
 g set retina off >/dev/null; check "set retina off: RetinaMode=n" reg "$ALL_MAC" RetinaMode n
 g set retina on >/dev/null; check "set retina on: RetinaMode=y" reg "$ALL_MAC" RetinaMode y
 check "  one value (not added twice)" [ "$(grep -c '^"RetinaMode"=' "$BOTTLE/user.reg")" = 1 ]
+# Native fullscreen (docs/adr/0032): NativeFullscreen for Gw2-64.exe alone, y while on, and my Mac
+# driver's nativefs channel for Gw2-64.exe in the game's WINEDEBUG, with and without Debug logging
+check "nativefs off by default, not greyed" [ "$(sett nativefs nativefs_state)" = off/ok ]
+# (a value the bottle's other registry settings would write back, EmulateModeset=Y, stays as it is)
+sed -i '' 's/^"EmulateModeset"="N"$/"EmulateModeset"="Y"/' "$BOTTLE/user.reg"
+cp "$BOTTLE/user.reg" "$SANDBOX/user.reg.nf" && cp "$AD/settings.conf" "$SANDBOX/settings.nf"
+check "set nativefs on: NativeFullscreen=y for Gw2-64.exe, the one such value; nothing else in user.reg (EmulateModeset=Y kept) or settings.conf changed" \
+  eval 'g set nativefs on >/dev/null && reg "$GW2_MAC" NativeFullscreen y && [ "$(grep -c "^\"NativeFullscreen\"=" "$BOTTLE/user.reg")" = 1 ] &&
+    diff <(grep -v "^\"NativeFullscreen\"=" "$SANDBOX/user.reg.nf") <(grep -v "^\"NativeFullscreen\"=" "$BOTTLE/user.reg") >/dev/null &&
+    diff <(grep -v "^nativefs=" "$SANDBOX/settings.nf") <(grep -v "^nativefs=" "$AD/settings.conf") >/dev/null && grep -qx nativefs=on "$AD/settings.conf"'
+check "  the game's WINEDEBUG takes my Mac driver's nativefs channel for Gw2-64.exe, without Debug logging" \
+  eval '[ "$(g env | grep ^WINEDEBUG=)" = WINEDEBUG=-all,Gw2-64.exe:warn+nativefs ]'
+check "  and with it, after its channels" \
+  eval 'g set debug on >/dev/null && [ "$(g env | grep ^WINEDEBUG=)" = "WINEDEBUG=$WINEDEBUG_ON,Gw2-64.exe:warn+nativefs" ] && g set debug off >/dev/null'
+check "set nativefs off: NativeFullscreen=n, one value, no nativefs channel" \
+  eval 'g set nativefs off >/dev/null && reg "$GW2_MAC" NativeFullscreen n && [ "$(grep -c "^\"NativeFullscreen\"=" "$BOTTLE/user.reg")" = 1 ] && [ "$(g env | grep ^WINEDEBUG=)" = WINEDEBUG=-all ]'
+check "  and EmulateModeset=Y still there after set nativefs off" reg "$ALL_X11" EmulateModeset Y
+sed -i '' 's/^"EmulateModeset"="Y"$/"EmulateModeset"="N"/' "$BOTTLE/user.reg"
+rm -f "$SANDBOX/user.reg.nf" "$SANDBOX/settings.nf"
 check "status: gamemode=engine (nothing to switch)" [ "$(st gamemode)" = engine ]
 check "settings: rawmouse=on, mousespeed=1 by default" [ "$(sett rawmouse mousespeed)" = on/1 ]
 check "  no physkeys setting (refused, exit 2; not in the settings)" sh -c "'$G' set physkeys on >/dev/null; [ \$? = 2 ] && ! '$G' settings | grep -q '^physkeys='"
@@ -1297,6 +1318,8 @@ i=0; until "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock
 check "set retina off while a Play holds the session's lock: saved" sh -c "'$G' set retina off | grep -q '@done' && [ \"\$('$G' settings | sed -n 's/^retina=//p')\" = off ]"
 check "  but the registry is left alone" reg "$ALL_MAC" RetinaMode y
 check "  and the lock is still the Play's" "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock"
+check "set nativefs on while a Play holds the session's lock: refused, the setting and the registry kept" \
+  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 and Steam first: Native fullscreen" && [ "$(sett nativefs)" = off ] && reg "$GW2_MAC" NativeFullscreen n'
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
 check "  once it's free, a setting writes the registry and lets the lock go" sh -c "'$G' set retina off >/dev/null && ! '$APP/Contents/Resources/helpers/sessionlock' held '$AD/.session.lock'"
 check "  RetinaMode=n" reg "$ALL_MAC" RetinaMode n
@@ -1305,14 +1328,15 @@ check "set launchopts -maploadinfo" g set launchopts "-maploadinfo"
 check "launchopts with a ; refused" sh -c "! '$G' set launchopts '-x; rm -rf /' >/dev/null"
 check "unknown value refused (exit 2)" sh -c "'$G' set fpscap 45 >/dev/null; [ \$? = 2 ]"
 check "unknown key refused" sh -c "! '$G' set colour red >/dev/null"
-check "settings.conf has every key and settings_version" [ "$(grep -c '=' "$AD/settings.conf")" = 30 ]
+check "settings.conf has every key and settings_version" [ "$(grep -c '=' "$AD/settings.conf")" = 31 ]
 
 section "The larger interface (addon)"
 check "uiscale_addon=off by default" [ "$(sett uiscale_addon)" = off ]
 check "set uiscale on" g set uiscale on
 check "  version.dll in the game folder" same "$COMP/ui-scale/version.dll" "$GD/version.dll"
 check "  the ini: scale 1.75, sans cronos, cinema 0 (off on this line)" sh -c "grep -qx 'scale=1.75' '$GD/gw2-ui-scale.ini' && grep -qx 'sans=cronos' '$GD/gw2-ui-scale.ini' && grep -qx 'cinema=0' '$GD/gw2-ui-scale.ini'"
-check "  no registry override for it (the game's compatdb rules carry that on this line)" sh -c "! grep -q AppDefaults '$BOTTLE/user.reg'"
+check "  no registry override for it (the game's compatdb rules carry that on this line): Gw2-64.exe's one section is Native fullscreen's" \
+  eval '[ "$(grep -c AppDefaults "$BOTTLE/user.reg")" = 1 ] && reg "$GW2_MAC" NativeFullscreen n'
 check "  uiscale_addon=on" [ "$(sett uiscale_addon)" = on ]
 check "set uiscale_size 2.0 and sans off: the ini follows" sh -c "'$G' set uiscale_size 2.0 >/dev/null && '$G' set uiscale_sans off >/dev/null && grep -qx 'scale=2.0' '$GD/gw2-ui-scale.ini' && grep -qx 'sans=keep' '$GD/gw2-ui-scale.ini'"
 echo "addon log" >"$GD/gw2-ui-scale.log"
@@ -1813,6 +1837,8 @@ else
     eval '[ "$(sed -n "s/^LIB_macdrv=//p" "$LOGS/session.env")" = "winemac.so engine $ENGINE_WINE $GW2_ON_MAC_ENGINE_WINEMAC_SHA256" ] && ! grep -q WINE_MACDRV_ "$LOGS/session.env"'
 fi
 check "  and which FEX: the engine's own (fex=engine, set in Settings)" eval '[ "$(sed -n "s/^LIB_fex=//p" "$LOGS/session.env")" = engine ]'
+check "  and Native fullscreen: SETTING_nativefs=off, no nativefs channel in its WINEDEBUG" \
+  eval 'has "$LOGS/session.env" "^SETTING_nativefs=off$" && has "$LOGS/session.env" "^WINEDEBUG=" && ! grep -q "^WINEDEBUG=.*nativefs" "$LOGS/session.env"'
 check "  and which KosmicKrisp: $(kkb && echo mine || echo "the engine's own"), with its commit and the sha256 of the file in the engine" \
   eval '[ "$(sed -n "s/^LIB_kosmickrisp=//p" "$LOGS/session.env")" = "$(kkb && echo "mine $MYKK_COMMIT" || echo "engine $ENGINE_MESA") $(shasum -a 256 "$KKF" | cut -d" " -f1)" ]'
 
@@ -2103,6 +2129,31 @@ else
   check "  and which winemac.so ran: the engine's own, no switches" \
     eval '[ "$(grep -A1 "^winemac.so that ran: " "$Z/session-report.txt" | tr "\n" "|")" = "winemac.so that ran: the engine'"'"'s own, athei/wine $ENGINE_WINE|Its switches: none|" ]'
 fi
+# (Native fullscreen, docs/adr/0032: the setting from session.env, my Mac driver's NATIVEFS lines
+# from wine.log, as jdrly/wine 31029e1's nativefs_log writes them)
+cp -p "$LOGS/session.env" "$SANDBOX/session.env.nf" && cp "$LOGS/wine.log" "$SANDBOX/wine.log.nf"
+nf_report() { "$APP/Contents/Resources/session-report.sh" 2>&1 | awk '/^Native fullscreen/ { p = 1; print; next } p && /^  / { print; next } { p = 0 }' | tr '\n' '|'; }
+check "  Native fullscreen off and no NATIVEFS line: no Native fullscreen lines" eval '[ -z "$(nf_report)" ]'
+sed -i '' '/^SETTING_nativefs=/d' "$LOGS/session.env" && echo SETTING_nativefs=on >>"$LOGS/session.env"
+check "  on, and the driver wrote no NATIVEFS: on line: a warning" \
+  eval '[ "$(nf_report)" = "Native fullscreen: on, not confirmed by the Mac driver (no NATIVEFS: on line)|  warning: the setting was on, the driver never said NATIVEFS: on (the engine'"'"'s own winemac.so ran, or mine without the option?)|" ]'
+cat >>"$LOGS/wine.log" <<'NF'
+warn:nativefs:macdrv_nativefs_start NATIVEFS: on (variant=A separateSpaces=1 screens=1)
+warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964)
+warn:nativefs:windowDidEnterFullScreen NATIVEFS: entered content=1512x982pt (3024x1964px) in 812 ms
+warn:nativefs:windowWillExitFullScreen NATIVEFS: exit reason=user
+warn:nativefs:windowDidExitFullScreen NATIVEFS: exited frame=(0,0)-(3024,1964) in 640 ms
+warn:nativefs:windowWillEnterFullScreen NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964) (by hand)
+warn:nativefs:windowDidFailToEnterFullScreen NATIVEFS: enter failed (try 1/3)
+warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964)
+warn:nativefs:windowDidEnterFullScreen NATIVEFS: entered content=1512x982pt (3024x1964px) in 790 ms
+warn:nativefs:reconcile NATIVEFS: fight
+warn:nativefs:doOrderOut NATIVEFS: exit reason=hidden
+warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964)
+NF
+check "  with its lines: confirmed, entries, exits by reason, failures, the longest transition, and the open enter and the fight as warnings" \
+  eval '[ "$(nf_report)" = "Native fullscreen: on, my Mac driver read it (NATIVEFS: on)|  entries: 2 entered, 4 started|  exits: 2 (user 1, hidden 1)|  failures: enter failed 1, fight 1|  longest transition: 812 ms (entering)|  warning: 1 enter without entered or enter failed; a fight over the window size|" ]'
+mv -f "$SANDBOX/session.env.nf" "$LOGS/session.env" && mv -f "$SANDBOX/wine.log.nf" "$LOGS/wine.log"
 # (compatdb.local's FEX_HOSTFEATURES is in the game's rule: a FEX switch the session ran)
 check "  and which FEX ran: the engine's own, with compatdb.local's switch" \
   eval '[ "$(grep -A1 "^FEX that ran: " "$Z/session-report.txt" | tr "\n" "|")" = "FEX that ran: the engine'"'"'s own, athei/FEX $ENGINE_FEX|Its switches: FEX_HOSTFEATURES=disableavx|" ]'
@@ -2289,6 +2340,8 @@ check "set dxmt engine while it runs: saved, and the tree waits (the session's p
   eval '"$G" set dxmt engine | grep -q "after Steam has quit" && [ "$(sett dxmt)" = engine ] && dxgi_is fork && [ "$(st graphics)" = switch ]'
 check "set rawmouse off while it runs: saved, for the next game start with Steam still open (the rules are written at each)" \
   eval '[ "$("$G" set rawmouse off)" = "@done rawmouse=off. It takes effect the next time the game starts." ] && [ "$(sett rawmouse)" = off ] && g set rawmouse on >/dev/null'
+check "set nativefs on while it runs: refused, the setting and the registry kept" \
+  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 and Steam first: Native fullscreen" && [ "$(sett nativefs)" = off ] && reg "$GW2_MAC" NativeFullscreen n'
 check "set arcdps on while it runs: refused, nothing placed" eval '! "$G" set arcdps on >"$SANDBOX/arc.txt" 2>&1 && has "$SANDBOX/arc.txt" "Quit Guild Wars 2 and Steam first" && [ ! -e "$STEAM/steamapps/common/Guild Wars 2/d3d11.dll" ]'
 kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
 mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
@@ -2448,6 +2501,7 @@ sleep 0.3
 check "busy=game with a Gw2-64.exe of the engine running, game_pid its pid" eval '[ "$(st busy game_pid)" = "game/$gp" ]'
 check "play brings it up instead of starting another" sh -c "'$G' play | grep -q 'already running'"
 check "reset-shaders refused while the game runs" sh -c "! '$G' reset-shaders >/dev/null 2>&1"
+check "set nativefs on refused while the game runs, the setting kept" eval '! "$G" set nativefs on >/dev/null 2>&1 && [ "$(sett nativefs)" = off ]'
 rm -f "$SANDBOX/vmmap.args"
 out=$(g vmmap 2>&1)
 vf=${out#@done }
@@ -4811,23 +4865,27 @@ check "  the rows on, once: settings.conf at dev_version=2" rows_on "$DAD/settin
 check "  and the install said both" eval 'echo "$out" | grep -q "^Development build: the switch rows on, once: jobwakes=on " && echo "$out" | grep -q "^dev-switches.conf: version $DEVVER, switched on: "'
 # A release candidate, X.Y.Z-rc.N (docs/adr/0017), is a development build by another name.
 # build.sh's bundle_version (read from build.sh) gives it a CFBundleVersion above every dev build
-# of its version and below the release, and refuses any other form. An app.properties with
+# of its version and below the release, a hotfix release X.Y.Z.W its own version, between X.Y.Z and
+# the next version's dev builds, and refuses any other form. An app.properties with
 # version=0.2.0-rc.1 and the dev channel, as build.sh writes it for one: status shows that version,
 # and its switches are the development build's.
 eval "$(sed -n '/^bundle_version() {/,/^}/p' "$ROOT/build.sh")"
 rc_order() {
   [ "$(bundle_version 0.2.0-dev.23)" = 0.1.9999.1023 ] && [ "$(bundle_version 0.2.0-rc.1)" = 0.1.9999.2001 ] || return 1
   [ "$(printf '%s\n' 1.0.0 0.2.0 0.2.0-rc.1 1.0.0-rc.1 0.2.0-dev.999 0.1.9999 0.2.0-rc.999 0.1.9999-rc.1 0.2.0-dev.23 | while read -r v; do echo "$(bundle_version "$v") $v"; done |
-    sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | cut -d' ' -f2 | tr '\n' ' ')" = "0.1.9999-rc.1 0.1.9999 0.2.0-dev.23 0.2.0-dev.999 0.2.0-rc.1 0.2.0-rc.999 0.2.0 1.0.0-rc.1 1.0.0 " ]
+    sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | cut -d' ' -f2 | tr '\n' ' ')" = "0.1.9999-rc.1 0.1.9999 0.2.0-dev.23 0.2.0-dev.999 0.2.0-rc.1 0.2.0-rc.999 0.2.0 1.0.0-rc.1 1.0.0 " ] || return 1
+  # (a hotfix: its own version, which Sparkle, comparing number by number, puts between)
+  [ "$(for v in 0.2.3-dev.1 0.2.2.999 0.2.2.1 0.2.2; do bundle_version "$v"; done | sort -V | tr '\n' ' ')" = "0.2.2 0.2.2.1 0.2.2.999 0.2.2.1001 " ]
 }
-check "build.sh's versions: 0.2.0-rc.1 is 0.1.9999.2001, above every dev build of 0.2.0 and below 0.2.0, and in order across the patch and major steps" rc_order
+check "build.sh's versions: 0.2.0-rc.1 is 0.1.9999.2001, above every dev build of 0.2.0 and below 0.2.0, the hotfix 0.2.2.1 between 0.2.2 and 0.2.3's dev builds, and in order across the patch and major steps" rc_order
 rc_refused() {
   local v
-  for v in 0.2.0-rc 0.2.0-rc.01 0.2.0-rc.1000 0.2.0-beta.1 0.2.0-rc.1-dev.2 0.2.0-dev.rc.1 0.2-rc.1 0.1.08-rc.1 0.0.0-rc.1 0.10000.0-rc.1 0.2.10000-dev.1 10000.0.0-rc.1; do
-    ! bundle_version "$v" >/dev/null 2>"$SANDBOX/bv.txt" && grep -qxF "Unsupported version $v (X.Y.Z, X.Y.Z-dev.N or X.Y.Z-rc.N, above 0.0.0, no leading zeros, X, Y and Z below 10000, N below 1000)" "$SANDBOX/bv.txt" || return 1
+  for v in 0.2.0-rc 0.2.0-rc.01 0.2.0-rc.1000 0.2.0-beta.1 0.2.0-rc.1-dev.2 0.2.0-dev.rc.1 0.2-rc.1 0.1.08-rc.1 0.0.0-rc.1 0.10000.0-rc.1 0.2.10000-dev.1 10000.0.0-rc.1 \
+    0.2.2.0 0.2.2.01 0.2.2.1000 0.2.2.1-rc.1 0.2.2.1-dev.1 0.2.2.1.1; do
+    ! bundle_version "$v" >/dev/null 2>"$SANDBOX/bv.txt" && grep -qxF "Unsupported version $v (X.Y.Z, X.Y.Z-dev.N, X.Y.Z-rc.N or X.Y.Z.W, above 0.0.0, no leading zeros, X, Y and Z below 10000, N and W below 1000)" "$SANDBOX/bv.txt" || return 1
   done
 }
-check "  and refuses a malformed one (0.2.0-rc, rc.01, rc.1000, beta.1, rc.1-dev.2, dev.rc.1, 0.2-rc.1, 0.1.08-rc.1, 0.0.0-rc.1, 0.10000.0-rc.1, 0.2.10000-dev.1, 10000.0.0-rc.1), saying which forms it takes" rc_refused
+check "  and refuses a malformed one (0.2.0-rc, rc.01, rc.1000, beta.1, rc.1-dev.2, dev.rc.1, 0.2-rc.1, 0.1.08-rc.1, 0.0.0-rc.1, 0.10000.0-rc.1, 0.2.10000-dev.1, 10000.0.0-rc.1, 0.2.2.0, 0.2.2.01, 0.2.2.1000, a hotfix's rc or dev build, 0.2.2.1.1), saying which forms it takes" rc_refused
 RCR="$SANDBOX/res-rc"
 res_copy "$RCR" channel=dev
 sed -i '' 's/^version=.*/version=0.2.0-rc.1/' "$RCR/app.properties"
@@ -5667,6 +5725,8 @@ cp "$SANDBOX/devf.now24" "$DEVF"
 out=$(rg install steam 2>&1) && rc=0 || rc=$?
 check "a release's install: no dev-switches.conf, the rows at their defaults (fex mine), no dev_version" \
   eval '[ "$rc" = 0 ] && [ ! -e "$RDEVF" ] && grep -qx fastlocks=on "$RAD/settings.conf" && grep -qx launcherframes=off "$RAD/settings.conf" && grep -qx fex=mine "$RAD/settings.conf" && ! grep -q "^dev_version=" "$RAD/settings.conf"'
+check "  Native fullscreen off: nativefs=off, NativeFullscreen=n for Gw2-64.exe" \
+  eval 'grep -qx nativefs=off "$RAD/settings.conf" && BOTTLE="$RAD/bottle" reg "$GW2_MAC" NativeFullscreen n'
 # (from 0.2.2 on a release starts on my FEX when it carries it, and keeps the engine's own once I
 # set it: docs/adr/0025)
 if fexb; then
