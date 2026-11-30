@@ -60,6 +60,14 @@ sessions_reset() {
 rm -rf "$SANDBOX" "$FAILED"
 mkdir -p "$SANDBOX"
 SANDBOX="$(cd "$SANDBOX" && pwd -P)"
+# The checks run a clone of the app, so what they change in its files (records narrowed, a stand-in
+# addon, quarantine attributes) never reaches the app given, also when a run stops early. (cp -c
+# clones on APFS)
+mkdir -p "$SANDBOX/app"
+cp -Rpc "$APP" "$SANDBOX/app/" 2>/dev/null || { rm -rf "$SANDBOX/app/${APP##*/}"; cp -Rp "$APP" "$SANDBOX/app/"; }
+APP="$SANDBOX/app/${APP##*/}"
+G="$APP/Contents/Resources/gw2om.sh"
+GW2OM="$G"
 H="$SANDBOX/home"
 AD="$H/Library/Application Support/$APP_FOLDER"
 LOGS="$H/Library/Logs/$APP_FOLDER"
@@ -118,13 +126,12 @@ kkb() { [ "$MYKK" = yes ]; }
 # The interface addon as one from before #404: it goes in only for the larger interface, and no
 # GW2_UI_SCALE_IMPORTS follows it into the rule. One built from this commit (a dev build's) also
 # goes in for its import bodies alone and names the variable (#415, docs/adr/0030), which would
-# change every check of the rules and the game folder. So a stand-in replaces it for the run, and
-# finish puts the real one back. The checks of #415 put in stand-ins of their own
-UIREAL="$SANDBOX/ui-scale-version.dll.real"
-if [ -f "$COMP/ui-scale/version.dll" ]; then
-  cp -p "$COMP/ui-scale/version.dll" "$UIREAL"
-  printf 'MZ\0gw2-on-mac ui-scale, loaded as version.dll\0' >"$COMP/ui-scale/version.dll"
-fi
+# change every check of the rules and the game folder. So a stand-in replaces it in the clone, the
+# real one kept as UIREAL for the check that needs a real PE. The checks of #415 put in stand-ins of
+# their own
+UIREAL="$SANDBOX/ui-scale-version.dll"
+cp -p "$COMP/ui-scale/version.dll" "$UIREAL"
+printf 'MZ\0gw2-on-mac ui-scale, loaded as version.dll\0' >"$COMP/ui-scale/version.dll"
 mkdir -p "$H"
 # Another DXMT setup's caches in the per-user cache folder, which the app must never touch: a
 # stand-in getconf on PATH points DARWIN_USER_CACHE_DIR at the sandbox's usercache/
@@ -240,7 +247,6 @@ finish() {
   echo
   echo "$pass passed, $fail failed"
   end_sandbox_processes
-  [ ! -f "$UIREAL" ] || cp -p "$UIREAL" "$COMP/ui-scale/version.dll"
   if [ "$fail" != 0 ]; then
     first=$(grep -m1 '^[0-9]* FAIL ' "$CHECKS/checks.txt")
     { echo "First failed check: ${first#* FAIL }"; echo
@@ -1376,7 +1382,7 @@ rm -f "$GD/dxgi.dll"
 g set rawmouse on >/dev/null
 check "  gone: rundll32.exe's d3d11 and dxgi deleted" rundll off
 # a real PE DLL with other exports (the app's own interface addon) is not arcdps either
-cp "$COMP/ui-scale/version.dll" "$GD/d3d11.dll"
+cp "$UIREAL" "$GD/d3d11.dll"
 check "a real d3d11.dll that isn't arcdps (the interface addon): foreign" [ "$(arcst)" = foreign ]
 rm -f "$GD/d3d11.dll"
 # the real arcdps, if my development workspace has a copy (only read)

@@ -430,14 +430,16 @@ starts the pop again.
 Since 0.2.2 the import bodies are on for every player, with or without *Larger interface* (#415,
 [ADR 0030](docs/adr/0030-0.2.2-is-the-build-i-played-on-dev.8.md)). With *Larger interface* off the
 addon is in the game folder all the same, with `enabled=0` and `imports=1` in its ini. At
-`enabled=0` it writes the eight import slots and nothing else: no spin count, no font table, no
-cinema patch. The game's rule also has `GW2_UI_SCALE_IMPORTS=1` while the addon in the game folder
+`enabled=0` the eight import slots are the only memory of the game it writes: no spin count, no
+font table, no cinema patch. It still writes `gw2-ui-scale.log`, adds the SList pop's fault guard
+with the bodies, and starts the counting thread for `imports=count`. The game's rule also has `GW2_UI_SCALE_IMPORTS=1` while the addon in the game folder
 names it. `gw2om.sh set imports off`, a key with no row in Settings, takes the bodies out: with
 *Larger interface* off the addon leaves the game folder, and with it on the ini says `imports=0`.
 The app puts the addon in with *Larger interface* off only when its `version.dll` has the import
 bodies alone at `enabled=0`, which it says with the string `gw2-on-mac ui-scale imports-only`.
 Install, Repair and the first Play after an update of the app put it in, so an update from 0.2.1
-brings it at the next Play. A `version.dll` of mine that a player deletes comes back at the next
+brings it at the next Play that finds no Wine of the bottle running (with Steam open, Play changes
+no file, and the one after Steam has quit does it). A `version.dll` of mine that a player deletes comes back at the next
 Repair.
 
 ### arcdps
@@ -1228,7 +1230,8 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   While the installed `Gw2-64.exe` has a list, the rule has `FEX_INLINECALLS` with
   `FEX_INLINECALLSITES=Z:\…\callsites\<sha256>.txt` right after it, so status and `session.env`'s
   `DEV_SWITCHES` name the list used. For any other build both stay out, and status and
-  `DEV_SWITCHES_OUT` say "no call-site list for this game build": without a list FEX would inline
+  `DEV_SWITCHES_OUT` say "no call-site list for this game build" (until version 23, which made the
+  pair the rule's own: now the rule alone shows it, in `session.env`'s `RULE`): without a list FEX would inline
   every call that qualifies, 48 to 115% more code. A list FEX can't use (unreadable, a line that
   isn't an offset in the image, or no sites) turns inlining off, and FEX logs why.
   Version 23 takes out the nine lines of versions 19 to 22 (#415, [ADR
