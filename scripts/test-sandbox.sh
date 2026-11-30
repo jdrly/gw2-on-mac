@@ -1289,8 +1289,10 @@ check "  one value (not added twice)" [ "$(grep -c '^"RetinaMode"=' "$BOTTLE/use
 # Native fullscreen (docs/adr/0032): NativeFullscreen for Gw2-64.exe alone, y while on, and my Mac
 # driver's nativefs channel for Gw2-64.exe in the game's WINEDEBUG, with and without Debug logging
 check "nativefs off by default, not greyed" [ "$(sett nativefs nativefs_state)" = off/ok ]
+# (a value the bottle's other registry settings would write back, EmulateModeset=Y, stays as it is)
+sed -i '' 's/^"EmulateModeset"="N"$/"EmulateModeset"="Y"/' "$BOTTLE/user.reg"
 cp "$BOTTLE/user.reg" "$SANDBOX/user.reg.nf" && cp "$AD/settings.conf" "$SANDBOX/settings.nf"
-check "set nativefs on: NativeFullscreen=y for Gw2-64.exe, the one such value; nothing else in user.reg or settings.conf changed" \
+check "set nativefs on: NativeFullscreen=y for Gw2-64.exe, the one such value; nothing else in user.reg (EmulateModeset=Y kept) or settings.conf changed" \
   eval 'g set nativefs on >/dev/null && reg "$GW2_MAC" NativeFullscreen y && [ "$(grep -c "^\"NativeFullscreen\"=" "$BOTTLE/user.reg")" = 1 ] &&
     diff <(grep -v "^\"NativeFullscreen\"=" "$SANDBOX/user.reg.nf") <(grep -v "^\"NativeFullscreen\"=" "$BOTTLE/user.reg") >/dev/null &&
     diff <(grep -v "^nativefs=" "$SANDBOX/settings.nf") <(grep -v "^nativefs=" "$AD/settings.conf") >/dev/null && grep -qx nativefs=on "$AD/settings.conf"'
@@ -1300,6 +1302,8 @@ check "  and with it, after its channels" \
   eval 'g set debug on >/dev/null && [ "$(g env | grep ^WINEDEBUG=)" = "WINEDEBUG=$WINEDEBUG_ON,Gw2-64.exe:warn+nativefs" ] && g set debug off >/dev/null'
 check "set nativefs off: NativeFullscreen=n, one value, no nativefs channel" \
   eval 'g set nativefs off >/dev/null && reg "$GW2_MAC" NativeFullscreen n && [ "$(grep -c "^\"NativeFullscreen\"=" "$BOTTLE/user.reg")" = 1 ] && [ "$(g env | grep ^WINEDEBUG=)" = WINEDEBUG=-all ]'
+check "  and EmulateModeset=Y still there after set nativefs off" reg "$ALL_X11" EmulateModeset Y
+sed -i '' 's/^"EmulateModeset"="Y"$/"EmulateModeset"="N"/' "$BOTTLE/user.reg"
 rm -f "$SANDBOX/user.reg.nf" "$SANDBOX/settings.nf"
 check "status: gamemode=engine (nothing to switch)" [ "$(st gamemode)" = engine ]
 check "settings: rawmouse=on, mousespeed=1 by default" [ "$(sett rawmouse mousespeed)" = on/1 ]
@@ -1314,6 +1318,8 @@ i=0; until "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock
 check "set retina off while a Play holds the session's lock: saved" sh -c "'$G' set retina off | grep -q '@done' && [ \"\$('$G' settings | sed -n 's/^retina=//p')\" = off ]"
 check "  but the registry is left alone" reg "$ALL_MAC" RetinaMode y
 check "  and the lock is still the Play's" "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock"
+check "set nativefs on while a Play holds the session's lock: refused, the setting and the registry kept" \
+  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 and Steam first: Native fullscreen" && [ "$(sett nativefs)" = off ] && reg "$GW2_MAC" NativeFullscreen n'
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
 check "  once it's free, a setting writes the registry and lets the lock go" sh -c "'$G' set retina off >/dev/null && ! '$APP/Contents/Resources/helpers/sessionlock' held '$AD/.session.lock'"
 check "  RetinaMode=n" reg "$ALL_MAC" RetinaMode n
@@ -1831,6 +1837,8 @@ else
     eval '[ "$(sed -n "s/^LIB_macdrv=//p" "$LOGS/session.env")" = "winemac.so engine $ENGINE_WINE $GW2_ON_MAC_ENGINE_WINEMAC_SHA256" ] && ! grep -q WINE_MACDRV_ "$LOGS/session.env"'
 fi
 check "  and which FEX: the engine's own (fex=engine, set in Settings)" eval '[ "$(sed -n "s/^LIB_fex=//p" "$LOGS/session.env")" = engine ]'
+check "  and Native fullscreen: SETTING_nativefs=off, no nativefs channel in its WINEDEBUG" \
+  eval 'has "$LOGS/session.env" "^SETTING_nativefs=off$" && has "$LOGS/session.env" "^WINEDEBUG=" && ! grep -q "^WINEDEBUG=.*nativefs" "$LOGS/session.env"'
 check "  and which KosmicKrisp: $(kkb && echo mine || echo "the engine's own"), with its commit and the sha256 of the file in the engine" \
   eval '[ "$(sed -n "s/^LIB_kosmickrisp=//p" "$LOGS/session.env")" = "$(kkb && echo "mine $MYKK_COMMIT" || echo "engine $ENGINE_MESA") $(shasum -a 256 "$KKF" | cut -d" " -f1)" ]'
 

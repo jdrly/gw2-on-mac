@@ -22,9 +22,10 @@ trouble. 0.2.2.1 is a hotfix on 0.2.2 that adds only this, the same way (#423).
   `HKCU\Software\Wine\AppDefaults\Gw2-64.exe\Mac Driver`, at the change and wherever the app writes
   the bottle's registry settings (Install, Repair, the finishing touches, each Play that starts a
   session). A bottle without the setting gets `n`, and no other program gets the option.
-- `gw2om.sh set nativefs` refuses while the game or Steam runs. Wine reads the registry when its
-  session starts, and the game's `WINEDEBUG` is Steam's environment, so a change during a session
-  would wait for its end without saying so.
+- `gw2om.sh set nativefs` refuses while the game or Steam runs, or a Play is starting them (it
+  holds the session's lock). Wine reads the registry when its session starts, and the game's
+  `WINEDEBUG` is Steam's environment, so a change during a session would wait for its end without
+  saying so. It writes `NativeFullscreen` alone, none of the bottle's other registry settings.
 - With the setting on, the game's `WINEDEBUG` takes my driver's `nativefs` channel for `Gw2-64.exe`
   (`Gw2-64.exe:warn+nativefs`), with or without *Debug logging*, so its `NATIVEFS:` lines are in
   `wine.log`. `session.env` records the setting and that `WINEDEBUG`, and the session report sums

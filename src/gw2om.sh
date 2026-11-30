@@ -5183,9 +5183,7 @@ cmd_set() {
   trap 'unlock' EXIT
   if [ "$key" = arcdps ]; then set_arcdps "$value"; return; fi
   if [ "$key" = reshade ]; then set_reshade "$value"; return; fi
-  # (Native fullscreen: Wine reads the registry when its session starts, and Steam passes the
-  # game's WINEDEBUG on, so a change during a session would only take effect after it)
-  [ "$key" != nativefs ] || ! session_running || die "Quit Guild Wars 2 and Steam first: Native fullscreen changes only while they are closed."
+  if [ "$key" = nativefs ]; then set_nativefs "$value"; return; fi
   write_settings "$key" "$value"
   case "$key" in
     fpscap) write_dxmt_conf ;;
@@ -5193,7 +5191,7 @@ cmd_set() {
     # (and the rules at once: a game started from an open Steam reads them, and their
     # GW2_UI_SCALE_IMPORTS would win over the ini's imports=0)
     imports) sync_uiscale; [ ! -f "$RULES" ] || write_rules ;;
-    retina|nativefs) apply_registry ;;
+    retina) apply_registry ;;
     dxmt) apply_engine_files; [ "$(graphics_state)" != other ] || warn "The engine's DXMT is neither its own nor mine. Click Repair." ;;
   esac
   if in_list "$key" "$UNIX_LIBS"; then
@@ -5211,6 +5209,21 @@ cmd_set() {
   else
     echo "@done $key=$value. It takes effect the next time the game starts."
   fi
+}
+
+# set_nativefs <on|off>: settings.conf's nativefs and NativeFullscreen for Gw2-64.exe, that one
+# value, under the session's lock (registry_lock) and only while no session runs. Wine reads the
+# registry when its session starts and Steam passes the game's WINEDEBUG on, so a change while the
+# game or Steam runs, or while a Play is starting them, would only take effect after that session:
+# refused instead, as it is without the lock's helper.
+set_nativefs() {
+  local busy="Quit Guild Wars 2 and Steam first: Native fullscreen changes only while they are closed."
+  registry_lock || die "$busy"
+  if session_running; then registry_unlock; die "$busy"; fi
+  write_settings nativefs "$1"
+  [ ! -f "$BOTTLE/user.reg" ] || set_reg "$REG_GW2_MAC" NativeFullscreen "\"$([ "$1" = on ] && echo y || echo n)\""
+  registry_unlock
+  echo "@done nativefs=$1. It takes effect the next time the game starts."
 }
 
 # lock: the install lock (no two installs, repairs, uninstalls, settings changes or engine
