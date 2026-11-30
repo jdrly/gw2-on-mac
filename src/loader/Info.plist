@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- My loader's bundle (scripts/release.sh, docs/adr/0033): Mach9's loader's Info.plist with my
-     name and bundle id. Every Wine process of the bottle runs as it, so macOS shows them as
-     "Guild Wars 2", and Metal keeps their shader cache under cz.jandrly.gw2onmac.game. -->
+     name and bundle id. Every process Wine starts runs as it, so macOS shows them as "Guild Wars 2",
+     and Metal keeps their shader cache under cz.jandrly.gw2onmac.game. The folder stays wine.app,
+     the path Wine starts processes through; the Dock and Finder show a bundle by its folder's name,
+     so en.lproj/InfoPlist.strings gives it a localized one (LSHasLocalizedDisplayName). -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleExecutable</key>
@@ -13,6 +15,10 @@
 	<string>Guild Wars 2</string>
 	<key>CFBundleDisplayName</key>
 	<string>Guild Wars 2</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>LSHasLocalizedDisplayName</key>
+	<true/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.games</string>
 	<key>LSSupportsGameMode</key>

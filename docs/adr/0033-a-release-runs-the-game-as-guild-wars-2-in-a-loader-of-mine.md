@@ -57,10 +57,15 @@ a provisioning profile embedded in the bundle and a signature by the profile's t
 
 ## Consequences
 
-- Mission Control and Activity Monitor read `CFBundleDisplayName`, then `CFBundleName`, through
-  Launch Services. The Dock's tooltip reads the bundle's name on disk, as Finder shows it, and
-  Wine's `ntdll.so` starts every process through the fixed path `wine.app/Contents/MacOS/wine`. See
-  the PR of #33 for how the Dock gets "Guild Wars 2".
+- Mission Control and Activity Monitor read Launch Services' display name: `CFBundleDisplayName`,
+  then `CFBundleName`. Both say "Guild Wars 2". The Dock's tooltip reads the bundle's name as
+  Finder shows it, which is the folder's name, `wine` for `wine.app`, the way Visual Studio
+  Code.app's tooltip says "Visual Studio Code" while its menu says "Code". The folder can't be
+  renamed: Wine's `ntdll.so`, athei's and mine, starts every process through the fixed path
+  `<ntdll.so's folder>/wine.app/Contents/MacOS/wine`, and a process started any other way gets no
+  bundle, so no Game Mode and no cache under my id. So the bundle keeps `wine.app` and gets a
+  localized name, `LSHasLocalizedDisplayName` and `en.lproj/InfoPlist.strings` with
+  "Guild Wars 2".
 - `steam.exe` itself, which the app starts through `bin/wine`, has no bundle and stays "wine" to
   macOS. Its children run as my loader.
 - Another Mach9-based app on the same Mac shares `app.mach9.loader`. The move takes the cache away

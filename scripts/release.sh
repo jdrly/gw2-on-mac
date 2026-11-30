@@ -68,8 +68,8 @@
 # Every mode that signs with my Developer ID puts my loader into the app
 # (Contents/Resources/components/loader/wine.app, docs/adr/0033): the engine's loader binary, taken
 # from the engine's archive (src/gw2om.sh's ENGINE_URL, checked against its ENGINE_SHA256 and
-# ENGINE_LOADER_SHA256, downloaded once into .cache/), in a bundle with src/loader/Info.plist and my
-# provisioning profile, signed with src/entitlements/loader.plist. The profile stays on my Mac:
+# ENGINE_LOADER_SHA256, downloaded once into .cache/), in a bundle with src/loader/Info.plist, its
+# en.lproj/InfoPlist.strings and my provisioning profile, signed with src/entitlements/loader.plist. The profile stays on my Mac:
 # LOADER_PROFILE, default work/signing/GW2_on_Mac_game_DevID.provisionprofile in my development
 # workspace (GW2_ON_MAC_WORKSPACE, default ../gw2-on-mac). It must grant the cross-architecture
 # entitlement for 3JT82CY6ZK.cz.jandrly.gw2onmac.game, list the certificate IDENTITY signs with,
@@ -311,6 +311,8 @@ loader_bundle() {
   cp "$tmp/$member" "$l/Contents/MacOS/wine"
   rm -rf "$tmp"
   cp src/loader/Info.plist "$l/Contents/Info.plist"
+  mkdir -p "$l/Contents/Resources/en.lproj"
+  cp src/loader/en.lproj/InfoPlist.strings "$l/Contents/Resources/en.lproj/InfoPlist.strings"
   cp "$LOADER_PROFILE" "$l/Contents/embedded.provisionprofile"
   sign --entitlements "$ENT/loader.plist" "$l"
   codesign --verify --strict "$l"

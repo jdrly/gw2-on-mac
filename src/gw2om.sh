@@ -2603,7 +2603,8 @@ loader_switch() {
       fi
     fi
   fi
-  printf 'kind=loader\nwas=%s\ncache=%s\naside=%s\n' "$cur" "$cache" "$aside" | put "$LOADER_UNDO" 644
+  printf 'kind=loader\nwas=%s\ncache=%s\naside=%s\n' "$cur" "$cache" "$aside" | put "$LOADER_UNDO" 644 &&
+    [ "$(undo_loader was)" = "$cur" ] || { log "couldn't write $LOADER_UNDO; the loader stays as it is"; safe_rm --quiet "$LOADER_APP.new"; return 1; }
   loader_finish
 }
 
