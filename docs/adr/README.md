@@ -4,7 +4,7 @@ One decision per file. The files go by number, not by date. 0001 to 0011 record 
 wrote them down on 2026-11-17, after 0012 and 0013 had landed, and kept their numbers below
 those two. Their dates don't follow their numbers. A new decision takes the next free number.
 
-0001, 0002 and 0014 are about 0.1.x and live on `main`. 0003 to 0010, 0012, 0013 and 0015 to 0033
+0001, 0002 and 0014 are about 0.1.x and live on `main`. 0003 to 0010, 0012, 0013 and 0015 to 0034
 are about the 0.2 line on this branch, `arm64`. 0011 is on both. The two branches share one set of
 numbers, so a number taken on one is not used on the other.
 
@@ -43,3 +43,4 @@ numbers, so a number taken on one is not used on the other.
 | [0031](0031-0.2.2-has-every-line-of-dev.8.md) | 2026-11-30 | 0.2.2 has every line of dev.8's `dev-switches.conf`. The game's rule has `FEX_HARDWARETSOSYSCALLS`, `FEX_DYNAMICL1CACHE`, `FEX_HOSTFEATURES` and `FEX_RETURNLOOKUPOUTOFLINE` and my DXMT fork's eight lines in every build, each under its dev row's condition. The dev table goes to version 24 and keeps `WINE_HEAT_SPIN` alone. |
 | [0032](0032-native-fullscreen-is-off-by-default.md) | 2026-11-30 | *Native fullscreen (own Space)* is a row in Settings › Game in every build, off by default. It writes `NativeFullscreen` for `Gw2-64.exe`, changes only while the game and Steam are closed, and turns on my Mac driver's `nativefs` channel for the session report. |
 | [0033](0033-a-release-runs-the-game-as-guild-wars-2-in-a-loader-of-mine.md) | 2026-11-30 | A release carries the engine's loader binary in a bundle of mine, "Guild Wars 2", `cz.jandrly.gw2onmac.game`, signed with my Developer ID and profile by `release.sh`. The app puts it in whenever it carries it, and Metal's cache follows it by rename from `app.mach9.loader` before any Wine starts, 0.1.x's folder of that id aside to `.0.1`. |
+| [0034](0034-a-dev-build-runs-the-metal-4-bisect-by-itself.md) | 2026-12-02 | A development build runs jdrly/dxmt#384's Metal 4 plan by itself: each Play at Metal 4 puts the step into the game's rule, and the next Play reads the session's outcome from DXMT's log (a `Device error` froze, 300 STATS lines ran clean, fewer run the step again). At the end the rule keeps `DXMT_MTL4_SERIALIZE=1`. A line of `compatdb.local` or `dev-switches.conf` wins, and Metal 3 doesn't count. |
