@@ -320,6 +320,8 @@ RULES="$APPDIR/compatdb.rules"
 RULES_LOCAL="$APPDIR/compatdb.local"
 # A development build's switches, one a line, that I take lines out of (DEV_SWITCHES)
 DEV_FILE="$APPDIR/dev-switches.conf"
+# A development build's Metal 4 bisect: its step, and the outcomes so far (BISECT_PLAN)
+BISECT_FILE="$APPDIR/bisect.conf"
 # The last Play's session (watch-session keeps it; key=value lines, SESSION_KEYS), the requests to
 # its watcher, and the lock that keeps one watcher per session (a file the watcher holds a flock on)
 SESSION="$APPDIR/session"
@@ -371,7 +373,7 @@ LAST_01=0.1.4
 LAST_01_DMG="https://github.com/jdrly/gw2-on-mac/releases/download/v$LAST_01/GW2-on-Mac-$LAST_01.dmg"
 # What uninstall removes in APPDIR (the folder itself goes too once empty; gamemode is what a build
 # of this line before the Mach9 engine made). Not .session.lock: a lock file stays, held or not.
-APP_FILES="engine bottle gamemode settings.conf state install-manifest.json dxmt.conf compatdb.rules compatdb.local dev-switches.conf engine.new bottle.new session session.req reshade-compiler 0.1-addons callsites"
+APP_FILES="engine bottle gamemode settings.conf state install-manifest.json dxmt.conf compatdb.rules compatdb.local dev-switches.conf engine.new bottle.new session session.req reshade-compiler 0.1-addons callsites bisect.conf"
 LOGFILE=/dev/null
 
 # --- Output and logging
@@ -1200,7 +1202,8 @@ cdb_value() {
 #                      DXMT_DEFAULTS while the tree names each, then the switches of my ntdll.so
 #                      and my Mac driver (heat_entries), then FEX's (fex_entries), then the addon's import
 #                      bodies (addon_imports), then, in a development build, the lines of
-#                      dev-switches.conf (dev_entries)
+#                      dev-switches.conf (dev_entries) and the Metal 4 bisect's step
+#                      (bisect_lines)
 # CefHost.exe, which the game starts for its launcher and the Trading Post, inherits the game's
 # variables: the rule takes the cache path and the switches away from it again (an empty value
 # unsets a variable), and the HUD while it is on. rundll32.exe gets the game's d3d11 and dxgi
@@ -1253,6 +1256,7 @@ $(heat_entries)
 $(fex_entries)
 $(addon_imports)
 $(dev_entries)
+$(bisect_lines | sed -n 's/^in //p')
 $(sampler_fex)
 EOF
   echo "$game;env=DXMT_SHADER_CACHE_PATH=$(cdb_value "$(dxmt_cache)")$entries"
@@ -1933,6 +1937,133 @@ dev_session_line() {
   [ -n "$DEV_ON" ] || return 0
   echo "DEV_SWITCHES=$(printf '%s\n' "$1" | sed -n 's/^in //p' | tr '\n' ' ' | sed 's/ $//')"
   echo "DEV_SWITCHES_OUT=$(printf '%s\n' "$1" | sed -n 's/^out //p' | awk '{ printf "%s%s", s, $0; s = "; " }')"
+}
+
+# --- The Metal 4 bisect: a development build's (#441, docs/adr/0034)
+#
+# jdrly/dxmt#384 needs a few sessions on a tester's Mac, whose game freezes on Metal 4, to name the
+# order between passes that Metal 4 is missing. A development build runs the plan itself, so the
+# tester only plays. At each Play at Metal 4 the step's entry goes into the game's rule, after the
+# lines of dev-switches.conf (bisect_lines, rules_text). The next Play reads that session's outcome
+# from DXMT's log (bisect_outcome) and moves to the step the plan names (bisect_play). The plan, one
+# step a row: "<step> <NAME=value> <next when clean> <next when it froze>", stop for its end. Step 8
+# is step 6's freeze: DXMT_MTL4_SERIALIZE=1 once more. Once the plan has stopped, the rule keeps
+# DXMT_MTL4_SERIALIZE=1, with which the tester's game ran clean for hours, and nothing is judged.
+BISECT_PLAN="
+1 DXMT_DEPENDENCY_COMPRESSION=0 stop 2
+2 DXMT_MTL4_SERIALIZE=barriers 3 6
+3 DXMT_MTL4_SERIALIZE=exec 4 stop
+4 DXMT_MTL4_SERIALIZE=relays stop 5
+5 DXMT_MTL4_SERIALIZE=stages stop stop
+6 DXMT_MTL4_SERIALIZE=split,present 7 8
+7 DXMT_MTL4_SERIALIZE=present stop stop
+8 DXMT_MTL4_SERIALIZE=1 stop stop
+"
+# (a clean session: this many STATS lines, which my DXMT fork writes once each 2 s of frames)
+BISECT_CLEAN=300
+# bisect.conf, one key a line: step=<1 to 8, or stop> (1 without the file), since=<the time of the
+# Play that put the step into the rule, empty when none did>, then the outcomes so far, one a
+# line: "<step> <outcome> <date> <time>"
+bisect_step() {
+  local s
+  s=$(sed -n 's/^step=//p' "$BISECT_FILE" 2>/dev/null | tail -1 || true)
+  case "$s" in [1-8]|stop) echo "$s" ;; *) echo 1 ;; esac
+}
+# bisect_row <step> <field>: the plan's 2 (the entry), 3 (the step after a clean session) or 4
+# (after a freeze)
+bisect_row() { printf '%s\n' "$BISECT_PLAN" | awk -v s="$1" -v f="$2" '$1 == s { print $f }'; }
+# bisect_entry [<step>]: the step's entry (bisect.conf's step by default), or DXMT_MTL4_SERIALIZE=1
+# once the plan has stopped
+bisect_entry() {
+  local s=${1:-$(bisect_step)}
+  if [ "$s" = stop ]; then echo DXMT_MTL4_SERIALIZE=1; else bisect_row "$s" 2; fi
+}
+# bisect_label <step>: what the log and the session report call it
+bisect_label() { if [ "$1" = stop ]; then echo "the plan's end ($(bisect_entry stop))"; else echo "step $1 ($(bisect_entry "$1"))"; fi; }
+# bisect_lines [<step>]: in a development build, "in <entry>" for the game's rule, or "out <entry>
+# (<why>)" when it stands aside: at Metal 3, without my DXMT fork or with a fork that doesn't read
+# the variable, and when a line of compatdb.local or dev-switches.conf sets the variable (that line
+# wins, as the player wrote it). Nothing in a release.
+bisect_lines() {
+  [ -n "$DEV_ON" ] || return 0
+  local e n why="" dnames
+  e=$(bisect_entry "${1:-}") && n=${e%%=*}
+  if [ "$(dxmt_in_use)" != fork ]; then why="$(dev_piece_label dxmt) isn't in the engine"
+  elif [ "$(setting metal)" != 4 ]; then why="the Metal row is at Metal 3"
+  else
+    dnames=$(dxmt_names)
+    case "$NL$dnames$NL" in
+      *"$NL$n$NL"*)
+        if [ -f "$RULES_LOCAL" ] && tr ';' '\n' <"$RULES_LOCAL" | awk -v v="env=$n=" 'index($0, v) == 1 { f = 1 } END { exit !f }'; then
+          why="compatdb.local sets $n, and its line wins"
+        elif [ -f "$DEV_FILE" ] && grep -q "^$n=" "$DEV_FILE"; then
+          why="dev-switches.conf sets $n, and its line wins"
+        fi ;;
+      *) why="$(dev_piece_label dxmt) doesn't have it" ;;
+    esac
+  fi
+  if [ -z "$why" ]; then echo "in $e"; else echo "out $e ($why)"; fi
+}
+# bisect_outcome <DXMT's log>: froze (a Device error line), clean (none, and at least BISECT_CLEAN
+# STATS lines: 10 minutes of frames), short (fewer: the step runs again), or metal3 (no line of
+# Metal 4 on: the session drew with Metal 3, which doesn't count)
+bisect_outcome() {
+  awk -v n="$BISECT_CLEAN" '
+    /Device error/ { e = 1 }
+    /^info: +Metal 4: on \(DXMT_METAL4=1/ { m = 1 }
+    /^info: +STATS / { s++ }
+    END { if (!m) print "metal3"; else if (e) print "froze"; else if (s >= n) print "clean"; else print "short" }' "$1"
+}
+# bisect_play: at Play, in a development build. First the session the last Play put a step in, if
+# the game has written DXMT's log since (the game isn't running: Play returned before this while
+# it runs; each start of the game writes the log anew, so a Play while Steam still runs judges
+# too). Clean or froze moves to the step the plan names; short and metal3 keep the step. Then this
+# Play's since=: now while the step's entry goes into the rule, empty while it stands aside (which
+# the log says) or the plan has stopped. The file is written only when it changes.
+bisect_play() {
+  [ -n "$DEV_ON" ] || return 0
+  local step since dx="$LOGS/Gw2-64_d3d11.log" o next l old outcomes
+  step=$(bisect_step)
+  since=$(sed -n 's/^since=//p' "$BISECT_FILE" 2>/dev/null | tail -1 || true)
+  old=$(cat "$BISECT_FILE" 2>/dev/null || true)
+  outcomes=$(grep -E '^[1-8] ' "$BISECT_FILE" 2>/dev/null || true)
+  case "$since" in ''|*[!0-9]*) ;; *)
+    if [ "$step" != stop ] && [ -f "$dx" ] && [ "$(stat -f %m "$dx")" -gt "$since" ]; then
+      o=$(bisect_outcome "$dx")
+      case "$o" in
+        clean) next=$(bisect_row "$step" 3) ;;
+        froze) next=$(bisect_row "$step" 4) ;;
+        *) next=$step ;;
+      esac
+      outcomes="$outcomes${outcomes:+$NL}$step $o $(date '+%F %T')"
+      log "Metal 4 bisect: $(bisect_label "$step") $o; next: $(bisect_label "$next")"
+      step=$next
+    fi ;;
+  esac
+  since=""
+  l=$(bisect_lines "$step")
+  case "$l" in
+    "in "*) [ "$step" = stop ] || since=$(date +%s) ;;
+    *) [ "$step" = stop ] || log "Metal 4 bisect: $(bisect_label "$step") stands aside, and this session doesn't count: ${l#out }" ;;
+  esac
+  l=$(printf '%s\n' "# The Metal 4 bisect of this development build of $APP_NAME (jdrly/dxmt#384), written at each Play" \
+    "step=$step" "since=$since" ${outcomes:+"$outcomes"})
+  [ "$l" = "$old" ] || printf '%s\n' "$l" | put "$BISECT_FILE" 644
+}
+# bisect_session_line <bisect_lines' output>: session.env's BISECT=, which the session report's
+# header prints, in a development build only: the step and its entry, or where the plan ended, and
+# the outcomes so far
+bisect_session_line() {
+  [ -n "$DEV_ON" ] || return 0
+  local s o
+  s=$(bisect_step)
+  o=$(grep -E '^[1-8] ' "$BISECT_FILE" 2>/dev/null | awk '{ printf "%s%s %s", c, $1, $2; c = ", " }' || true)
+  case "$s:$1" in
+    stop:"in "*) echo "BISECT=ended after ${o:-no outcome}; the game's rule keeps ${1#in }" ;;
+    stop:*) echo "BISECT=ended after ${o:-no outcome}; not in the game's rule: ${1#out }" ;;
+    *:"in "*) echo "BISECT=step $s, ${1#in }; outcomes so far: ${o:-none}" ;;
+    *) echo "BISECT=step $s, ${1#out }, so this session doesn't count; outcomes so far: ${o:-none}" ;;
+  esac
 }
 # and a rename, so a process that starts meanwhile reads the old rules or the new, never half)
 write_rules() {
@@ -5714,13 +5845,14 @@ launch() {
       echo "d3dcompiler_47=$([ -z "$GAME_DIR" ] || [ ! -f "$GAME_DIR/d3dcompiler_47.dll" ] || sha256 "$GAME_DIR/d3dcompiler_47.dll")"
       printf '%s\n' "${E[@]}"
       dev_session_line "$dev"
+      bisect_session_line "$(bisect_lines)"
       session_callsites
       sed 's/^/RULE=/' "$RULES"; } >"$LOGS/session.env"
     printf '%s\n' "${E[@]}" | shasum | cut -c1-12 >"$LOGS/session.key"
   elif [ -f "$LOGS/session.env" ] && { [ "$1" = "${GAME_EXE:-}" ] || in_list -applaunch "$*"; }; then
     # (a game start in a running session, with Steam still open: this start's rules and dev
     # switches, the rest as the session started)
-    { sed -e '/^RULE=/d' -e '/^DEV_SWITCHES=/d' -e '/^DEV_SWITCHES_OUT=/d' -e '/^CALLSITES=/d' "$LOGS/session.env"; dev_session_line "$dev"; session_callsites; sed 's/^/RULE=/' "$RULES"; } >"$LOGS/session.env.new.$$"
+    { sed -e '/^RULE=/d' -e '/^DEV_SWITCHES=/d' -e '/^DEV_SWITCHES_OUT=/d' -e '/^BISECT=/d' -e '/^CALLSITES=/d' "$LOGS/session.env"; dev_session_line "$dev"; bisect_session_line "$(bisect_lines)"; session_callsites; sed 's/^/RULE=/' "$RULES"; } >"$LOGS/session.env.new.$$"
     mv -f "$LOGS/session.env.new.$$" "$LOGS/session.env"
   fi
   loader_settled
@@ -6475,6 +6607,8 @@ cmd_play() {
         echo "@notice Steam is still running with $(kk_label "$(kk_file "$KK_PATH")"); quit Steam to switch to $(kk_label "$(kk_want)")." ;;
     esac
   fi
+  # (a development build's Metal 4 bisect: the last session's outcome, and this one's step)
+  [ -n "$DRY" ] || bisect_play
   # A running session keeps the settings it started with: Steam passes its own environment on
   if session_running && [ -f "$LOGS/session.key" ]; then
     game_env

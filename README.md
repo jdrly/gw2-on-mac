@@ -337,6 +337,16 @@ A dev build and the release share the folders, so a release that finds the `dev_
 reads those rows at their defaults, and its next write drops the line. A dev build after it turns them on
 again.
 
+A development build also runs the Metal 4 bisect for jdrly/dxmt#384 by itself, so a tester only
+plays (#441, [ADR 0034](docs/adr/0034-a-dev-build-runs-the-metal-4-bisect-by-itself.md)). Each
+Play at Metal 4 puts the plan's step into the game's rule: `DXMT_DEPENDENCY_COMPRESSION=0`, then
+`DXMT_MTL4_SERIALIZE` at `barriers`, `exec`, `relays`, `stages`, `split,present`, `present` or `1`.
+The next Play reads that session's DXMT log: a `Device error` line means it froze, 300 STATS lines
+(10 minutes of frames) without one mean clean, anything shorter runs the step again. Once the plan
+stops, the rule keeps `DXMT_MTL4_SERIALIZE=1`. The step and the outcomes so far are in
+`bisect.conf`, and the session report prints them. A line of `compatdb.local` or `dev-switches.conf`
+for the same variable wins, and that session doesn't count; neither does a session at Metal 3.
+
 Five keys have no row. Four of them: `dxmt`, `wine` and `macdrv` pick my DXMT fork, my `ntdll.so` and my
 `winemac.so` (`fork`, `mine`, `mine`) or the engine's own (`engine`), and `fex` picks my FEX
 (`mine`, the default) or the engine's own (`engine`). They are for my comparisons from Terminal,
@@ -630,7 +640,7 @@ nothing in `/Applications` besides itself.
 |---|---|---|
 | `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships, without its SDK, about 1 GB, with my DXMT fork's tree in `lib/wine/dxgi/dxmt` and my `ntdll.so` and `winemac.so` (with `win32u.so` when my driver's build has one) in `lib/wine/aarch64-unix`, my FEX's three files unless `fex` is `engine`, and in a release my loader as `lib/wine/aarch64-unix/wine.app`, the engine's own next to each | removed |
 | `…/GW2 on Mac arm64/bottle/` | the game's Wine prefix with Steam, the game's files and the game's settings. About 75 GB, or no extra space for a clone of files on the same disk or a game moved from 0.1 | removed, with the game |
-| `…/GW2 on Mac arm64/settings.conf`, `state`, `install-manifest.json`, `dxmt.conf`, `compatdb.rules`, `compatdb.local`, `dev-switches.conf`, `session`, `session.req`, `reshade-compiler` | settings, install state, what was installed, DXMT's options, the game's compatdb rules and my own, a development build's switches, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
+| `…/GW2 on Mac arm64/settings.conf`, `state`, `install-manifest.json`, `dxmt.conf`, `compatdb.rules`, `compatdb.local`, `dev-switches.conf`, `bisect.conf`, `session`, `session.req`, `reshade-compiler` | settings, install state, what was installed, DXMT's options, the game's compatdb rules and my own, a development build's switches and its Metal 4 bisect, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
 | `…/GW2 on Mac arm64/callsites/` | the call-site list the app found in an installed game build it has no list for, `<sha256>.txt`, and how many sites it found, `<sha256>.found` | removed |
 | `…/GW2 on Mac arm64/ReShade/` | ReShade's settings, log, presets, shaders, textures and screenshots | kept |
 | `…/GW2 on Mac arm64/.session.lock` | the game session's lock (a `flock`), which Play, the move and Rollback take | kept: a lock file is never removed while anyone may hold it |
