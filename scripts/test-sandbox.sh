@@ -3862,8 +3862,7 @@ section "A development build's Metal 4 bisect (bisect.conf, docs/adr/0034)"
 # Plays of a development build on this install: a copy of the app's Resources whose app.properties
 # says channel=dev (as res_copy makes them below), with its switches on. My DXMT fork's tree in the
 # engine and the app's both name the two variables (both: Play would put the app's in otherwise),
-# Metal 4, and after each Play the "game" leaves its DXMT log (dxlog), dated a minute on so it is
-# newer than the Play. Everything back at the end.
+# Metal 4, and after each Play the "game" leaves its DXMT log (dxlog). Everything back at the end.
 sessions_reset
 BR="$SANDBOX/res-bisect"
 mkdir -p "$BR"
@@ -3879,18 +3878,31 @@ g set metal 4 >/dev/null
 # bplay: a Play of the development build, its watcher done (no Steam comes, so it gives up at its
 # first look); what it printed in bplay.txt
 bplay() { : >"$STANDIN_LOG"; GW2_ON_MAC_WATCH_GRACE=0 bdev play </dev/null >"$SANDBOX/bplay.txt" 2>&1; started; watch_done; }
-# dxlog <froze|clean|short|metal3>: the session's DXMT log. froze: a Device error line, as the
-# tester's M2 Max wrote them, after 40 STATS lines; clean: 300 STATS lines, 10 minutes of frames;
-# short: 299; metal3: 300 without the line of Metal 4 on
+# dxlog <froze|clean|short|metal3> [<the plan's variables in the process>]: the session's DXMT log,
+# with Wine's CRLF. froze: a Device error line, as the tester's M2 Max wrote them, after 40 STATS
+# lines; clean: 300 STATS lines, 10 minutes of frames; short: 299; metal3: 300 without the line of
+# Metal 4 on. My fork's startup line names the variables: by default game_env's
+# DXMT_DEPENDENCY_COMPRESSION=1 and the plan's entry in the game's rule as the last Play wrote it.
+# The session took its time: the log is dated 5 s back, and bisect.conf's since= (the Play) 10.
 dxlog() {
-  local i=0 n=300
+  local i=0 n=300 set=${2-} t since
   case "$1" in froze) n=40 ;; short) n=299 ;; esac
+  if [ $# -lt 2 ]; then
+    set=$(sed -n 1p "$AD/compatdb.rules" | tr ';' '\n' | sed -n 's/^env=\(DXMT_MTL4_SERIALIZE=\)/\1/p; s/^env=\(DXMT_DEPENDENCY_COMPRESSION=\)/\1/p')
+    case "$set" in DXMT_DEPENDENCY_COMPRESSION=*) ;; *) set="DXMT_DEPENDENCY_COMPRESSION=1 $set" ;; esac
+  fi
   { echo "info:  GW2 fork v0.80-600-gda71546: DXMT_STATS=1 cpus=8 refresh=75"
+    echo "info:  GW2 fork v0.80-600-gda71546 set: WINEMSYNC=1 DXMT_LOG_PATH=~/Library/Logs/GW2 on Mac arm64 DXMT_METAL4=1 $set"
     [ "$1" = metal3 ] || echo "info:  Metal 4: on (DXMT_METAL4=1, the default): this device's chunks go to an MTL4CommandQueue"
     while [ $i -lt $n ]; do echo "info:  STATS fps=75.0 ms=13.3/14.0 cb=1.0"; i=$((i + 1)); done
     [ "$1" != froze ] || echo 'err:   Device error at frame 3091 (chunk 3098, split-off buffer 1 of 2, split error 1, 0 not logged since the last line): Error Domain=MTL4CommandQueueErrorDomain Code=1 "(null)"'
-  } >"$LOGS/Gw2-64_d3d11.log"
-  touch -t "$(date -v+1M +%Y%m%d%H%M)" "$LOGS/Gw2-64_d3d11.log"
+  } | awk '{ printf "%s\r\n", $0 }' >"$LOGS/Gw2-64_d3d11.log"
+  t=$(($(date +%s) - 5))
+  touch -t "$(date -r "$t" +%Y%m%d%H%M.%S)" "$LOGS/Gw2-64_d3d11.log"
+  since=$(bconf since)
+  case "$since" in ''|*[!0-9]*) ;; *)
+    [ "$since" -lt "$t" ] || { sed "s/^since=.*/since=$((t - 5))/" "$AD/bisect.conf" >"$AD/bisect.conf.new" && mv "$AD/bisect.conf.new" "$AD/bisect.conf"; } ;;
+  esac
 }
 bconf() { sed -n "s/^$1=//p" "$AD/bisect.conf" 2>/dev/null; }
 # brule <entry>: the game's rule as Play wrote it has the entry, the plan's only one, and
@@ -3962,18 +3974,46 @@ check "  the next Play at Metal 4 doesn't count that Metal 3 session: step 3, in
 printf 'exe=Gw2-64.exe;env=DXMT_MTL4_SERIALIZE=split\n' >"$AD/compatdb.local"
 bplay
 check "a compatdb.local line that sets DXMT_MTL4_SERIALIZE: the plan's entry out of the app's rule, that line in compatdb.rules after it, since= empty, install.log saying why" \
-  eval '[ -z "$(bconf since)" ] && ! bdev rules | sed -n 1p | grep -q DXMT_MTL4_SERIALIZE && [ "$(tail -1 "$AD/compatdb.rules")" = "exe=Gw2-64.exe;env=DXMT_MTL4_SERIALIZE=split" ] && grep -qF "this session doesn'"'"'t count: DXMT_MTL4_SERIALIZE=exec (compatdb.local sets DXMT_MTL4_SERIALIZE, and its line wins)" "$LOGS/install.log"'
+  eval '[ -z "$(bconf since)" ] && ! bdev rules | sed -n 1p | grep -q DXMT_MTL4_SERIALIZE && [ "$(tail -1 "$AD/compatdb.rules")" = "exe=Gw2-64.exe;env=DXMT_MTL4_SERIALIZE=split" ] && grep -qF "this session doesn'"'"'t count: DXMT_MTL4_SERIALIZE=exec (compatdb.local sets DXMT_MTL4_SERIALIZE or DXMT_DEPENDENCY_COMPRESSION, and its line wins)" "$LOGS/install.log"'
 rm -f "$AD/compatdb.local"
 echo DXMT_MTL4_SERIALIZE=split >>"$AD/dev-switches.conf"
 check "  a dev-switches.conf line too: that line in the rule, not the plan's" \
   eval 'bdev rules | sed -n 1p | grep -qE ";env=DXMT_MTL4_SERIALIZE=split(;|\$)" && ! bdev rules | sed -n 1p | grep -q DXMT_MTL4_SERIALIZE=exec'
 grep -vx DXMT_MTL4_SERIALIZE=split "$AD/dev-switches.conf" >"$AD/dev-switches.conf.new" && mv "$AD/dev-switches.conf.new" "$AD/dev-switches.conf"
-# Every branch of the plan: bisect.conf at the step, a log of the outcome, a Play
+# compatdb.local as compatdb reads it, at step 1 (bdev rules: the rules a Play would write)
+printf 'step=1\nsince=\n' >"$AD/bisect.conf"
+blocal() { printf '%s\n' "$1" >"$AD/compatdb.local"; bdev rules | sed -n 1p | grep -q ';env=DXMT_DEPENDENCY_COMPRESSION=0'; }
+check "  at step 1, a compatdb.local line of mine with DXMT_MTL4_SERIALIZE (it hides the freeze step 1 looks for): step 1 stands aside" \
+  eval '! blocal "exe=Gw2-64.exe;env=DXMT_MTL4_SERIALIZE=1"'
+check "  a rule in upper case, and an entry without a value, which unsets the variable: stands aside" \
+  eval '! blocal "EXE=gw2-64.exe;ENV=DXMT_MTL4_SERIALIZE=1" && ! blocal "exe=Gw2-64.exe;env=DXMT_DEPENDENCY_COMPRESSION"'
+check "  a rule for CefHost.exe only: the step goes in" blocal "exe=CefHost.exe;env=DXMT_MTL4_SERIALIZE=1"
+rm -f "$AD/compatdb.local"
+# A launch between two Plays, which rotates the session's log: a Play of a release that never
+# reaches the game, then one whose game writes its own log, without the step's entry
+printf 'step=2\nsince=\n' >"$AD/bisect.conf"
+bplay
+dxlog froze
+grep -v '^channel=' "$APP/Contents/Resources/app.properties" >"$BR/app.properties"
+bplay
+bplay
+dxlog clean
+{ grep -v '^channel=' "$APP/Contents/Resources/app.properties"; echo channel=dev; } >"$BR/app.properties"
+bplay
+check "a release's Plays between: the next Play finds step 2's frozen log among the rotated ones, not the release's clean one, and moves to step 6" \
+  eval '[ "$(bconf step)" = 6 ] && grep -qE "^2 froze " "$AD/bisect.conf" && ! grep -qE "^2 clean " "$AD/bisect.conf"'
+dxlog clean "DXMT_DEPENDENCY_COMPRESSION=1 DXMT_MTL4_SERIALIZE=1"
+bplay
+check "  a session whose startup line has another DXMT_MTL4_SERIALIZE (a line of the player's won): doesn't count, step 6 again" \
+  eval '[ "$(bconf step)" = 6 ] && [ "$(grep -cE "^[1-8] " "$AD/bisect.conf")" = 1 ]'
+# Every branch of the plan: bisect.conf at the step, a log of the outcome with the step's entry, a
+# Play
 btable() {
-  local s o n bad=""
+  local s o n e bad=""
   while read -r s o n; do
     printf 'step=%s\nsince=1\n' "$s" >"$AD/bisect.conf"
-    dxlog "$o"
+    if [ "$s" = 1 ]; then e=DXMT_DEPENDENCY_COMPRESSION=0; else e="DXMT_DEPENDENCY_COMPRESSION=1 $(bentry "$s")"; fi
+    dxlog "$o" "$e"
     bplay
     if [ "$(bconf step)" = "$n" ] && brule "$(bentry "$n")" && grep -qE "^$s $o [0-9-]+ [0-9:]+\$" "$AD/bisect.conf" &&
       { [ "$n" = stop ] || bconf since | grep -qE '^[0-9]+$'; }; then :; else bad="$bad $s-$o"; fi

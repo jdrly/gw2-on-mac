@@ -1961,6 +1961,8 @@ BISECT_PLAN="
 "
 # (a clean session: this many STATS lines, which my DXMT fork writes once each 2 s of frames)
 BISECT_CLEAN=300
+# (what a line of the player's makes the plan stand aside for, in the log's words)
+BISECT_VARS="DXMT_MTL4_SERIALIZE or DXMT_DEPENDENCY_COMPRESSION"
 # bisect.conf, one key a line: step=<1 to 8, or stop> (1 without the file), since=<the time of the
 # Play that put the step into the rule, empty when none did>, then the outcomes so far, one a
 # line: "<step> <outcome> <date> <time>"
@@ -1982,8 +1984,8 @@ bisect_entry() {
 bisect_label() { if [ "$1" = stop ]; then echo "the plan's end ($(bisect_entry stop))"; else echo "step $1 ($(bisect_entry "$1"))"; fi; }
 # bisect_lines [<step>]: in a development build, "in <entry>" for the game's rule, or "out <entry>
 # (<why>)" when it stands aside: at Metal 3, without my DXMT fork or with a fork that doesn't read
-# the variable, and when a line of compatdb.local or dev-switches.conf sets the variable (that line
-# wins, as the player wrote it). Nothing in a release.
+# the variable, and when a line of compatdb.local or dev-switches.conf sets either variable of the
+# plan (that line wins, as the player wrote it). Nothing in a release.
 bisect_lines() {
   [ -n "$DEV_ON" ] || return 0
   local e n why="" dnames
@@ -1994,15 +1996,46 @@ bisect_lines() {
     dnames=$(dxmt_names)
     case "$NL$dnames$NL" in
       *"$NL$n$NL"*)
-        if [ -f "$RULES_LOCAL" ] && tr ';' '\n' <"$RULES_LOCAL" | awk -v v="env=$n=" 'index($0, v) == 1 { f = 1 } END { exit !f }'; then
-          why="compatdb.local sets $n, and its line wins"
-        elif [ -f "$DEV_FILE" ] && grep -q "^$n=" "$DEV_FILE"; then
-          why="dev-switches.conf sets $n, and its line wins"
+        # (either variable: a player's DXMT_MTL4_SERIALIZE hides the freeze step 1 looks for. A rule
+        # for Gw2-64.exe, matched as compatdb matches it, without case, as local_hostfeatures does;
+        # an entry with a value or without one, which unsets the variable)
+        if [ -f "$RULES_LOCAL" ] && awk -F';' '
+            { exe = 0; set = 0
+              for (i = 1; i <= NF; i++) {
+                f = tolower($i)
+                if (f == "exe=gw2-64.exe") exe = 1
+                else if (f ~ /^env=(dxmt_mtl4_serialize|dxmt_dependency_compression)(=|$)/) set = 1
+              }
+              if (exe && set) found = 1 }
+            END { exit !found }' "$RULES_LOCAL"; then
+          why="compatdb.local sets $BISECT_VARS, and its line wins"
+        elif [ -f "$DEV_FILE" ] && grep -qE '^(DXMT_MTL4_SERIALIZE|DXMT_DEPENDENCY_COMPRESSION)=' "$DEV_FILE"; then
+          why="dev-switches.conf sets $BISECT_VARS, and its line wins"
         fi ;;
       *) why="$(dev_piece_label dxmt) doesn't have it" ;;
     esac
   fi
   if [ -z "$why" ]; then echo "in $e"; else echo "out $e ($why)"; fi
+}
+# bisect_ran <DXMT's log> <step>: that session ran the step as the plan has it. My fork's startup
+# line ("GW2 fork <version> set: ...") names every DXMT_* variable the game's process had, the
+# rule's included: the step's entry, and the plan's other variable at the app's own value (step 1:
+# no DXMT_MTL4_SERIALIZE; the others: DXMT_DEPENDENCY_COMPRESSION=1, game_env's). A session of a
+# release, or one where a player's line won, doesn't count.
+bisect_ran() {
+  local e want absent=""
+  e=$(bisect_entry "$2")
+  if [ "$2" = 1 ]; then want=$e absent=DXMT_MTL4_SERIALIZE=; else want="$e DXMT_DEPENDENCY_COMPRESSION=1"; fi
+  # (Wine writes the log's lines with CRLF)
+  awk -v want="$want" -v absent="$absent" '
+    { sub(/\r$/, "") }
+    !seen && / set: / && index($0, "GW2 fork ") {
+      seen = 1
+      n = split(want, w, " "); for (i = 1; i <= n; i++) need[w[i]] = 1
+      for (i = 1; i <= NF; i++) { if ($i in need) delete need[$i]; if (absent != "" && index($i, absent) == 1) bad = 1 }
+      for (k in need) bad = 1
+    }
+    END { exit !(seen && !bad) }' "$1"
 }
 # bisect_outcome <DXMT's log>: froze (a Device error line), clean (none, and at least BISECT_CLEAN
 # STATS lines: 10 minutes of frames), short (fewer: the step runs again), or metal3 (no line of
@@ -2015,9 +2048,10 @@ bisect_outcome() {
     END { if (!m) print "metal3"; else if (e) print "froze"; else if (s >= n) print "clean"; else print "short" }' "$1"
 }
 # bisect_play: at Play, in a development build. First the session the last Play put a step in, if
-# the game has written DXMT's log since (the game isn't running: Play returned before this while
-# it runs; each start of the game writes the log anew, so a Play while Steam still runs judges
-# too). Clean or froze moves to the step the plan names; short and metal3 keep the step. Then this
+# the game has written a DXMT log since that ran the step (bisect_ran; the newest, the four rotated
+# ones included). The game isn't running: Play returned before this while it runs, and each start
+# of the game writes the log anew, so a Play while Steam still runs judges too. Clean or froze
+# moves to the step the plan names; short and metal3 keep the step. Then this
 # Play's since=: now while the step's entry goes into the rule, empty while it stands aside (which
 # the log says) or the plan has stopped. The file is written only when it changes.
 bisect_play() {
@@ -2028,8 +2062,16 @@ bisect_play() {
   old=$(cat "$BISECT_FILE" 2>/dev/null || true)
   outcomes=$(grep -E '^[1-8] ' "$BISECT_FILE" 2>/dev/null || true)
   case "$since" in ''|*[!0-9]*) ;; *)
-    if [ "$step" != stop ] && [ -f "$dx" ] && [ "$(stat -f %m "$dx")" -gt "$since" ]; then
-      o=$(bisect_outcome "$dx")
+    # (the newest of DXMT's logs, rotated ones too, that the game wrote since and that ran the step:
+    # a launch in between, of a release say, rotates the session's log and writes its own)
+    l=""
+    if [ "$step" != stop ]; then
+      for dx in "$dx" "$dx.1" "$dx.2" "$dx.3" "$dx.4"; do
+        if [ -f "$dx" ] && [ "$(stat -f %m "$dx")" -gt "$since" ] && bisect_ran "$dx" "$step"; then l=$dx; break; fi
+      done
+    fi
+    if [ -n "$l" ]; then
+      o=$(bisect_outcome "$l")
       case "$o" in
         clean) next=$(bisect_row "$step" 3) ;;
         froze) next=$(bisect_row "$step" 4) ;;
