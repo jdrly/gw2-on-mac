@@ -342,11 +342,11 @@ plays (#441, [ADR 0034](docs/adr/0034-a-dev-build-runs-the-metal-4-bisect-by-its
 Play at Metal 4 puts the plan's step into the game's rule: `DXMT_DEPENDENCY_COMPRESSION=0`, then
 `DXMT_MTL4_SERIALIZE` at `barriers`, `exec`, `relays`, `stages`, `split,present`, `present` or `1`.
 The next Play reads that session's DXMT log, the newest one whose startup line shows the step's
-entry, rotated logs included: a `Device error` line means it froze, 300 STATS lines (10 minutes of
+entry and the Play's mark (`DXMT_BISECT_PLAY`), rotated logs included: a `Device error` line means it froze, 300 STATS lines (10 minutes of
 frames) without one mean clean, anything shorter runs the step again. Once the plan stops, the rule
 keeps `DXMT_MTL4_SERIALIZE=1`. The step and the outcomes so far are in `bisect.conf`, and the
-session report prints them. A `compatdb.local` rule for `Gw2-64.exe` or a `dev-switches.conf` line
-that sets either variable wins, and that session doesn't count; neither does a session at Metal 3.
+session report prints them. A `compatdb.local` rule that reaches the game (`Gw2-64.exe`, `*` or
+`steam:1284210`) or a `dev-switches.conf` line that sets either variable wins, and that session doesn't count; neither does a session at Metal 3.
 
 Five keys have no row. Four of them: `dxmt`, `wine` and `macdrv` pick my DXMT fork, my `ntdll.so` and my
 `winemac.so` (`fork`, `mine`, `mine`) or the engine's own (`engine`), and `fex` picks my FEX

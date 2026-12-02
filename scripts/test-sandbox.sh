@@ -3882,13 +3882,13 @@ bplay() { : >"$STANDIN_LOG"; GW2_ON_MAC_WATCH_GRACE=0 bdev play </dev/null >"$SA
 # with Wine's CRLF. froze: a Device error line, as the tester's M2 Max wrote them, after 40 STATS
 # lines; clean: 300 STATS lines, 10 minutes of frames; short: 299; metal3: 300 without the line of
 # Metal 4 on. My fork's startup line names the variables: by default game_env's
-# DXMT_DEPENDENCY_COMPRESSION=1 and the plan's entry in the game's rule as the last Play wrote it.
-# The session took its time: the log is dated 5 s back, and bisect.conf's since= (the Play) 10.
+# DXMT_DEPENDENCY_COMPRESSION=1, and the plan's entry and its Play's mark in the game's rule as the
+# last Play wrote it.
 dxlog() {
-  local i=0 n=300 set=${2-} t since
+  local i=0 n=300 set=${2-}
   case "$1" in froze) n=40 ;; short) n=299 ;; esac
   if [ $# -lt 2 ]; then
-    set=$(sed -n 1p "$AD/compatdb.rules" | tr ';' '\n' | sed -n 's/^env=\(DXMT_MTL4_SERIALIZE=\)/\1/p; s/^env=\(DXMT_DEPENDENCY_COMPRESSION=\)/\1/p')
+    set=$(sed -n 1p "$AD/compatdb.rules" | tr ';' '\n' | sed -n 's/^env=\(DXMT_MTL4_SERIALIZE=\)/\1/p; s/^env=\(DXMT_DEPENDENCY_COMPRESSION=\)/\1/p; s/^env=\(DXMT_BISECT_PLAY=\)/\1/p' | tr '\n' ' ')
     case "$set" in DXMT_DEPENDENCY_COMPRESSION=*) ;; *) set="DXMT_DEPENDENCY_COMPRESSION=1 $set" ;; esac
   fi
   { echo "info:  GW2 fork v0.80-600-gda71546: DXMT_STATS=1 cpus=8 refresh=75"
@@ -3897,12 +3897,6 @@ dxlog() {
     while [ $i -lt $n ]; do echo "info:  STATS fps=75.0 ms=13.3/14.0 cb=1.0"; i=$((i + 1)); done
     [ "$1" != froze ] || echo 'err:   Device error at frame 3091 (chunk 3098, split-off buffer 1 of 2, split error 1, 0 not logged since the last line): Error Domain=MTL4CommandQueueErrorDomain Code=1 "(null)"'
   } | awk '{ printf "%s\r\n", $0 }' >"$LOGS/Gw2-64_d3d11.log"
-  t=$(($(date +%s) - 5))
-  touch -t "$(date -r "$t" +%Y%m%d%H%M.%S)" "$LOGS/Gw2-64_d3d11.log"
-  since=$(bconf since)
-  case "$since" in ''|*[!0-9]*) ;; *)
-    [ "$since" -lt "$t" ] || { sed "s/^since=.*/since=$((t - 5))/" "$AD/bisect.conf" >"$AD/bisect.conf.new" && mv "$AD/bisect.conf.new" "$AD/bisect.conf"; } ;;
-  esac
 }
 bconf() { sed -n "s/^$1=//p" "$AD/bisect.conf" 2>/dev/null; }
 # brule <entry>: the game's rule as Play wrote it has the entry, the plan's only one, and
@@ -3939,8 +3933,8 @@ bentry() {
   esac
 }
 bplay
-check "the first Play at Metal 4: step 1's DXMT_DEPENDENCY_COMPRESSION=0 in the game's rule, unset for CefHost.exe; bisect.conf at step 1 with the Play's time, no outcome" \
-  eval 'brule DXMT_DEPENDENCY_COMPRESSION=0 && [ "$(bconf step)" = 1 ] && bconf since | grep -qE "^[0-9]+\$" && ! grep -qE "^[1-8] " "$AD/bisect.conf"'
+check "the first Play at Metal 4: step 1's DXMT_DEPENDENCY_COMPRESSION=0 in the game's rule, unset for CefHost.exe; bisect.conf at step 1 with the Play's time, the rule's mark, no outcome" \
+  eval 'brule DXMT_DEPENDENCY_COMPRESSION=0 && [ "$(bconf step)" = 1 ] && bconf since | grep -qE "^[0-9]+\$" && sed -n 1p "$AD/compatdb.rules" | grep -qE ";env=DXMT_BISECT_PLAY=$(bconf since)(;|\$)" && ! grep -qE "^[1-8] " "$AD/bisect.conf"'
 check "  session.env says the step, its value and the outcomes so far" grep -qxF "BISECT=step 1, DXMT_DEPENDENCY_COMPRESSION=0; outcomes so far: none" "$LOGS/session.env"
 dxlog froze
 "$APP/Contents/Resources/session-report.sh" >"$SANDBOX/breport.txt" 2>&1
@@ -3985,24 +3979,27 @@ printf 'step=1\nsince=\n' >"$AD/bisect.conf"
 blocal() { printf '%s\n' "$1" >"$AD/compatdb.local"; bdev rules | sed -n 1p | grep -q ';env=DXMT_DEPENDENCY_COMPRESSION=0'; }
 check "  at step 1, a compatdb.local line of mine with DXMT_MTL4_SERIALIZE (it hides the freeze step 1 looks for): step 1 stands aside" \
   eval '! blocal "exe=Gw2-64.exe;env=DXMT_MTL4_SERIALIZE=1"'
-check "  a rule in upper case, and an entry without a value, which unsets the variable: stands aside" \
-  eval '! blocal "EXE=gw2-64.exe;ENV=DXMT_MTL4_SERIALIZE=1" && ! blocal "exe=Gw2-64.exe;env=DXMT_DEPENDENCY_COMPRESSION"'
+check "  a rule in upper case, and an entry without a value, which unsets the variable, at the end of a CRLF line: stands aside" \
+  eval '! blocal "EXE=gw2-64.exe;ENV=DXMT_MTL4_SERIALIZE=1" && ! blocal "exe=Gw2-64.exe;env=DXMT_DEPENDENCY_COMPRESSION$(printf "\r")"'
+check "  a rule for every program (exe=*) and one for GW2's Steam app: stands aside" \
+  eval '! blocal "exe=*;env=DXMT_DEPENDENCY_COMPRESSION=0" && ! blocal "exe=steam:1284210;env=DXMT_MTL4_SERIALIZE=1"'
 check "  a rule for CefHost.exe only: the step goes in" blocal "exe=CefHost.exe;env=DXMT_MTL4_SERIALIZE=1"
 rm -f "$AD/compatdb.local"
 # A launch between two Plays, which rotates the session's log: a Play of a release that never
-# reaches the game, then one whose game writes its own log, without the step's entry
+# reaches the game, then one whose game writes its own clean log, with the step's entry from a
+# compatdb.local line but without the dev Play's mark
 printf 'step=2\nsince=\n' >"$AD/bisect.conf"
 bplay
 dxlog froze
 grep -v '^channel=' "$APP/Contents/Resources/app.properties" >"$BR/app.properties"
 bplay
 bplay
-dxlog clean
+dxlog clean "DXMT_DEPENDENCY_COMPRESSION=1 DXMT_MTL4_SERIALIZE=barriers"
 { grep -v '^channel=' "$APP/Contents/Resources/app.properties"; echo channel=dev; } >"$BR/app.properties"
 bplay
 check "a release's Plays between: the next Play finds step 2's frozen log among the rotated ones, not the release's clean one, and moves to step 6" \
   eval '[ "$(bconf step)" = 6 ] && grep -qE "^2 froze " "$AD/bisect.conf" && ! grep -qE "^2 clean " "$AD/bisect.conf"'
-dxlog clean "DXMT_DEPENDENCY_COMPRESSION=1 DXMT_MTL4_SERIALIZE=1"
+dxlog clean "DXMT_DEPENDENCY_COMPRESSION=1 DXMT_MTL4_SERIALIZE=1 DXMT_BISECT_PLAY=$(bconf since)"
 bplay
 check "  a session whose startup line has another DXMT_MTL4_SERIALIZE (a line of the player's won): doesn't count, step 6 again" \
   eval '[ "$(bconf step)" = 6 ] && [ "$(grep -cE "^[1-8] " "$AD/bisect.conf")" = 1 ]'
@@ -4013,6 +4010,7 @@ btable() {
   while read -r s o n; do
     printf 'step=%s\nsince=1\n' "$s" >"$AD/bisect.conf"
     if [ "$s" = 1 ]; then e=DXMT_DEPENDENCY_COMPRESSION=0; else e="DXMT_DEPENDENCY_COMPRESSION=1 $(bentry "$s")"; fi
+    e="$e DXMT_BISECT_PLAY=1"
     dxlog "$o" "$e"
     bplay
     if [ "$(bconf step)" = "$n" ] && brule "$(bentry "$n")" && grep -qE "^$s $o [0-9-]+ [0-9:]+\$" "$AD/bisect.conf" &&

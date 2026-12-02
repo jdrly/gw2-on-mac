@@ -15,13 +15,14 @@ writes the game's rule and can read DXMT's log, so it runs the plan itself.
 - **The plan is a table in `gw2om.sh`** (`BISECT_PLAN`), dev.3's seven steps as they are, with
   step 6's freeze as an eighth: `DXMT_MTL4_SERIALIZE=1` once more, then the end.
 - **At each Play at Metal 4** in a development build, the step's entry goes into the game's rule,
-  after the lines of `dev-switches.conf`, while my DXMT fork in the engine has the variable.
-- **The next Play judges that session** from the newest DXMT log the game wrote after the Play
-  that put the step in and whose startup line shows the step ran: my fork's `GW2 fork <version>
-  set:` line names every `DXMT_*` variable of the game's process, so it has to have the step's
-  entry, with `DXMT_DEPENDENCY_COMPRESSION=1` at steps 2 to 8 and no `DXMT_MTL4_SERIALIZE` at step
-  1. The four rotated logs count too, since any launch in between, a release's say, rotates the
-  session's log and can write its own. A `Device error` line means it froze. Without one, 300 STATS
+  after the lines of `dev-switches.conf`, while my DXMT fork in the engine has the variable. So
+  does the Play's mark, `DXMT_BISECT_PLAY=<its time>`, a variable my fork doesn't read.
+- **The next Play judges that session** from the newest DXMT log whose startup line shows that
+  Play's session ran the step: my fork's `GW2 fork <version> set:` line names every `DXMT_*`
+  variable of the game's process, so it has to have the Play's mark and the step's entry, with
+  `DXMT_DEPENDENCY_COMPRESSION=1` at steps 2 to 8 and no `DXMT_MTL4_SERIALIZE` at step 1. The four
+  rotated logs count too, since any launch in between, a release's say, rotates the session's log
+  and can write its own, even with the same entry from a line of the player's. A `Device error` line means it froze. Without one, 300 STATS
   lines mean clean: my fork writes one for each 2 s of frames, so that is 10 minutes. Fewer is
   short, and the step runs again. A log without Metal 4's startup line is a session that drew with
   Metal 3, and it doesn't count.
@@ -31,9 +32,10 @@ writes the game's rule and can read DXMT's log, so it runs the plan itself.
   it in, and each outcome with its date.
 - **The session report** prints the step and its value, or where the plan ended, with the
   outcomes so far, from `session.env`'s `BISECT=` line.
-- **Not touched.** A `compatdb.local` rule for `Gw2-64.exe` or a line of `dev-switches.conf` that
-  sets either variable of the plan wins, read as compatdb reads it: without case, with a value or
-  without one, which unsets the variable. A player's `DXMT_MTL4_SERIALIZE` hides the freeze step 1
+- **Not touched.** A `compatdb.local` rule that can reach the game (for `Gw2-64.exe`, for every
+  program with `exe=*`, or for GW2's Steam app with `exe=steam:1284210`) or a line of
+  `dev-switches.conf` that sets either variable of the plan wins, read as compatdb reads it:
+  without case, with a value or without one, which unsets the variable. A player's `DXMT_MTL4_SERIALIZE` hides the freeze step 1
   looks for, and a player's `DXMT_DEPENDENCY_COMPRESSION` the one the later steps do. The plan
   stands aside, `install.log` says so, and that session doesn't count. Neither does a session at
   Metal 3. A release build never reads or writes `bisect.conf`.
@@ -43,10 +45,11 @@ writes the game's rule and can read DXMT's log, so it runs the plan itself.
 - The outcome shows one zip late. The zip after a session names the step that ran, and the next
   one has its outcome. I read the DXMT log in each zip myself anyway.
 - Clean counts frames, not time. Loading screens and a game in the background at 30 fps count,
-  and a stall without frames doesn't. With `DXMT_STATS=0` no session is ever clean.
+  and a stall without frames doesn't. With `DXMT_STATS=0` my fork writes neither STATS lines nor
+  its startup line, so no session counts, a freeze included.
 - A freeze after 10 minutes is still a freeze.
 - A session counts only with my fork's startup line. Wine cuts a line at 1020 bytes; the tester's
-  were 614 to 699, so the step's entry at its end fits with room to spare. More than four launches
+  were 614 to 699, so the step's entry and the mark at its end fit with room to spare. More than four launches
   between two Plays rotate the session's log away, and the step runs again.
 - CefHost.exe's rule unsets every entry of the game's, so at step 1 the launcher and the Trading
   Post lose the session's `DXMT_DEPENDENCY_COMPRESSION=1` too and run at my fork's default, off.
@@ -63,8 +66,8 @@ writes the game's rule and can read DXMT's log, so it runs the plan itself.
   restarted, and the watcher with it. Every next session starts with a Play.
 - **Session length from the log file's age.** DXMT's lines have no times, and the file's age
   counts Steam, the launcher and a frozen screen.
-- **Any log newer than the Play.** A release's session, or one where a player's line won, would
-  count for the step.
+- **Any log newer than the Play, or any whose startup line has the step's entry.** A release's
+  session would count for the step, with the entry from a line of the player's in the second case.
 
 ## Evidence
 

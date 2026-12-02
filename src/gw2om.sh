@@ -1203,7 +1203,7 @@ cdb_value() {
 #                      and my Mac driver (heat_entries), then FEX's (fex_entries), then the addon's import
 #                      bodies (addon_imports), then, in a development build, the lines of
 #                      dev-switches.conf (dev_entries) and the Metal 4 bisect's step
-#                      (bisect_lines)
+#                      (bisect_lines) with its Play's mark (bisect_mark)
 # CefHost.exe, which the game starts for its launcher and the Trading Post, inherits the game's
 # variables: the rule takes the cache path and the switches away from it again (an empty value
 # unsets a variable), and the HUD while it is on. rundll32.exe gets the game's d3d11 and dxgi
@@ -1257,6 +1257,7 @@ $(fex_entries)
 $(addon_imports)
 $(dev_entries)
 $(bisect_lines | sed -n 's/^in //p')
+$(bisect_mark)
 $(sampler_fex)
 EOF
   echo "$game;env=DXMT_SHADER_CACHE_PATH=$(cdb_value "$(dxmt_cache)")$entries"
@@ -1964,8 +1965,8 @@ BISECT_CLEAN=300
 # (what a line of the player's makes the plan stand aside for, in the log's words)
 BISECT_VARS="DXMT_MTL4_SERIALIZE or DXMT_DEPENDENCY_COMPRESSION"
 # bisect.conf, one key a line: step=<1 to 8, or stop> (1 without the file), since=<the time of the
-# Play that put the step into the rule, empty when none did>, then the outcomes so far, one a
-# line: "<step> <outcome> <date> <time>"
+# Play that put the step into the rule, empty when none did; the rule's mark, bisect_mark>, then
+# the outcomes so far, one a line: "<step> <outcome> <date> <time>"
 bisect_step() {
   local s
   s=$(sed -n 's/^step=//p' "$BISECT_FILE" 2>/dev/null | tail -1 || true)
@@ -1997,13 +1998,14 @@ bisect_lines() {
     case "$NL$dnames$NL" in
       *"$NL$n$NL"*)
         # (either variable: a player's DXMT_MTL4_SERIALIZE hides the freeze step 1 looks for. A rule
-        # for Gw2-64.exe, matched as compatdb matches it, without case, as local_hostfeatures does;
-        # an entry with a value or without one, which unsets the variable)
+        # that can reach the game, matched as compatdb matches it, without case: for Gw2-64.exe, for
+        # every program (*) or for GW2's Steam app; an entry with a value or without one, which
+        # unsets the variable)
         if [ -f "$RULES_LOCAL" ] && awk -F';' '
-            { exe = 0; set = 0
+            { sub(/\r$/, ""); exe = 0; set = 0
               for (i = 1; i <= NF; i++) {
                 f = tolower($i)
-                if (f == "exe=gw2-64.exe") exe = 1
+                if (f == "exe=gw2-64.exe" || f == "exe=*" || f == "exe=steam:1284210") exe = 1
                 else if (f ~ /^env=(dxmt_mtl4_serialize|dxmt_dependency_compression)(=|$)/) set = 1
               }
               if (exe && set) found = 1 }
@@ -2017,14 +2019,24 @@ bisect_lines() {
   fi
   if [ -z "$why" ]; then echo "in $e"; else echo "out $e ($why)"; fi
 }
-# bisect_ran <DXMT's log> <step>: that session ran the step as the plan has it. My fork's startup
-# line ("GW2 fork <version> set: ...") names every DXMT_* variable the game's process had, the
-# rule's included: the step's entry, and the plan's other variable at the app's own value (step 1:
-# no DXMT_MTL4_SERIALIZE; the others: DXMT_DEPENDENCY_COMPRESSION=1, game_env's). A session of a
-# release, or one where a player's line won, doesn't count.
+# bisect_mark: DXMT_BISECT_PLAY=<since> for the game's rule while a Play has put the step in. My
+# fork reads no such variable, but its startup line names it, so the next Play knows the session's
+# log among the rotated ones (bisect_ran)
+bisect_mark() {
+  [ -n "$DEV_ON" ] || return 0
+  local s
+  s=$(sed -n 's/^since=//p' "$BISECT_FILE" 2>/dev/null | tail -1 || true)
+  case "$s" in ''|*[!0-9]*) ;; *) echo "DXMT_BISECT_PLAY=$s" ;; esac
+}
+# bisect_ran <DXMT's log> <step> <since>: the session of the Play at <since> ran the step as the
+# plan has it. My fork's startup line ("GW2 fork <version> set: ...", with DXMT_STATS on) names
+# every DXMT_* variable the game's process had, the rule's included: that Play's mark, the step's
+# entry, and the plan's other variable at the app's own value (step 1: no DXMT_MTL4_SERIALIZE; the
+# others: DXMT_DEPENDENCY_COMPRESSION=1, game_env's). A session of another Play, a release's say,
+# or one where a player's line won, doesn't count.
 bisect_ran() {
   local e want absent=""
-  e=$(bisect_entry "$2")
+  e="$(bisect_entry "$2") DXMT_BISECT_PLAY=$3"
   if [ "$2" = 1 ]; then want=$e absent=DXMT_MTL4_SERIALIZE=; else want="$e DXMT_DEPENDENCY_COMPRESSION=1"; fi
   # (Wine writes the log's lines with CRLF)
   awk -v want="$want" -v absent="$absent" '
@@ -2048,7 +2060,7 @@ bisect_outcome() {
     END { if (!m) print "metal3"; else if (e) print "froze"; else if (s >= n) print "clean"; else print "short" }' "$1"
 }
 # bisect_play: at Play, in a development build. First the session the last Play put a step in, if
-# the game has written a DXMT log since that ran the step (bisect_ran; the newest, the four rotated
+# the game has written a DXMT log in it that ran the step (bisect_ran; the newest, the four rotated
 # ones included). The game isn't running: Play returned before this while it runs, and each start
 # of the game writes the log anew, so a Play while Steam still runs judges too. Clean or froze
 # moves to the step the plan names; short and metal3 keep the step. Then this
@@ -2056,18 +2068,19 @@ bisect_outcome() {
 # the log says) or the plan has stopped. The file is written only when it changes.
 bisect_play() {
   [ -n "$DEV_ON" ] || return 0
-  local step since dx="$LOGS/Gw2-64_d3d11.log" o next l old outcomes
+  local step since dx="$LOGS/Gw2-64_d3d11.log" o next l old outcomes was=0
   step=$(bisect_step)
   since=$(sed -n 's/^since=//p' "$BISECT_FILE" 2>/dev/null | tail -1 || true)
   old=$(cat "$BISECT_FILE" 2>/dev/null || true)
   outcomes=$(grep -E '^[1-8] ' "$BISECT_FILE" 2>/dev/null || true)
   case "$since" in ''|*[!0-9]*) ;; *)
-    # (the newest of DXMT's logs, rotated ones too, that the game wrote since and that ran the step:
-    # a launch in between, of a release say, rotates the session's log and writes its own)
+    was=$since
+    # (the newest of DXMT's logs, rotated ones too, from that Play's session: a launch in between,
+    # of a release say, rotates the session's log and writes its own)
     l=""
     if [ "$step" != stop ]; then
       for dx in "$dx" "$dx.1" "$dx.2" "$dx.3" "$dx.4"; do
-        if [ -f "$dx" ] && [ "$(stat -f %m "$dx")" -gt "$since" ] && bisect_ran "$dx" "$step"; then l=$dx; break; fi
+        if [ -f "$dx" ] && bisect_ran "$dx" "$step" "$since"; then l=$dx; break; fi
       done
     fi
     if [ -n "$l" ]; then
@@ -2085,7 +2098,8 @@ bisect_play() {
   since=""
   l=$(bisect_lines "$step")
   case "$l" in
-    "in "*) [ "$step" = stop ] || since=$(date +%s) ;;
+    # (a mark the last Play didn't have, in the same second too)
+    "in "*) [ "$step" = stop ] || { since=$(date +%s); [ "$since" -gt "$was" ] || since=$((was + 1)); } ;;
     *) [ "$step" = stop ] || log "Metal 4 bisect: $(bisect_label "$step") stands aside, and this session doesn't count: ${l#out }" ;;
   esac
   l=$(printf '%s\n' "# The Metal 4 bisect of this development build of $APP_NAME (jdrly/dxmt#384), written at each Play" \
