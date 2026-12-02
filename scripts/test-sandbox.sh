@@ -3975,15 +3975,17 @@ check "  a dev-switches.conf line too: that line in the rule, not the plan's" \
   eval 'bdev rules | sed -n 1p | grep -qE ";env=DXMT_MTL4_SERIALIZE=split(;|\$)" && ! bdev rules | sed -n 1p | grep -q DXMT_MTL4_SERIALIZE=exec'
 grep -vx DXMT_MTL4_SERIALIZE=split "$AD/dev-switches.conf" >"$AD/dev-switches.conf.new" && mv "$AD/dev-switches.conf.new" "$AD/dev-switches.conf"
 # compatdb.local as compatdb reads it, at step 1 (bdev rules: the rules a Play would write)
-printf 'step=1\nsince=\n' >"$AD/bisect.conf"
+# (a Play at 5 put the step in; a rule written after the line came, Show Steam's say, loses the mark too)
+printf 'step=1\nsince=5\n' >"$AD/bisect.conf"
 blocal() { printf '%s\n' "$1" >"$AD/compatdb.local"; bdev rules | sed -n 1p | grep -q ';env=DXMT_DEPENDENCY_COMPRESSION=0'; }
-check "  at step 1, a compatdb.local line of mine with DXMT_MTL4_SERIALIZE (it hides the freeze step 1 looks for): step 1 stands aside" \
-  eval '! blocal "exe=Gw2-64.exe;env=DXMT_MTL4_SERIALIZE=1"'
+bmark() { bdev rules | sed -n 1p | grep -qE ';env=DXMT_BISECT_PLAY=5(;|$)'; }
+check "  at step 1, a compatdb.local line of mine with DXMT_MTL4_SERIALIZE (it hides the freeze step 1 looks for): step 1 stands aside, without the Play's mark" \
+  eval '! blocal "exe=Gw2-64.exe;env=DXMT_MTL4_SERIALIZE=1" && ! bmark'
 check "  a rule in upper case, and an entry without a value, which unsets the variable, at the end of a CRLF line: stands aside" \
   eval '! blocal "EXE=gw2-64.exe;ENV=DXMT_MTL4_SERIALIZE=1" && ! blocal "exe=Gw2-64.exe;env=DXMT_DEPENDENCY_COMPRESSION$(printf "\r")"'
 check "  a rule for every program (exe=*) and one for GW2's Steam app: stands aside" \
   eval '! blocal "exe=*;env=DXMT_DEPENDENCY_COMPRESSION=0" && ! blocal "exe=steam:1284210;env=DXMT_MTL4_SERIALIZE=1"'
-check "  a rule for CefHost.exe only: the step goes in" blocal "exe=CefHost.exe;env=DXMT_MTL4_SERIALIZE=1"
+check "  a rule for CefHost.exe only: the step goes in, with the Play's mark" eval 'blocal "exe=CefHost.exe;env=DXMT_MTL4_SERIALIZE=1" && bmark'
 rm -f "$AD/compatdb.local"
 # A launch between two Plays, which rotates the session's log: a Play of a release that never
 # reaches the game, then one whose game writes its own clean log, with the step's entry from a

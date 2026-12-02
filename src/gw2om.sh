@@ -2019,14 +2019,15 @@ bisect_lines() {
   fi
   if [ -z "$why" ]; then echo "in $e"; else echo "out $e ($why)"; fi
 }
-# bisect_mark: DXMT_BISECT_PLAY=<since> for the game's rule while a Play has put the step in. My
-# fork reads no such variable, but its startup line names it, so the next Play knows the session's
-# log among the rotated ones (bisect_ran)
+# bisect_mark: DXMT_BISECT_PLAY=<since> for the game's rule while a Play has put the step in and
+# it is still in (a rule written later, Show Steam's say, after a line of the player's came, has
+# neither). My fork reads no such variable, but its startup line names it, so the next Play knows
+# the session's log among the rotated ones (bisect_ran)
 bisect_mark() {
   [ -n "$DEV_ON" ] || return 0
   local s
   s=$(sed -n 's/^since=//p' "$BISECT_FILE" 2>/dev/null | tail -1 || true)
-  case "$s" in ''|*[!0-9]*) ;; *) echo "DXMT_BISECT_PLAY=$s" ;; esac
+  case "$s" in ''|*[!0-9]*) ;; *) case "$(bisect_lines)" in "in "*) echo "DXMT_BISECT_PLAY=$s" ;; esac ;; esac
 }
 # bisect_ran <DXMT's log> <step> <since>: the session of the Play at <since> ran the step as the
 # plan has it. My fork's startup line ("GW2 fork <version> set: ...", with DXMT_STATS on) names
