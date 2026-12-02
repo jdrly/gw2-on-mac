@@ -21,7 +21,8 @@
 # switches (the WINE_HEAT_* entries of the game's rule), which winemac.so ran (LIB_macdrv) and its
 # switches (WINE_MACDRV_* and WINE_WIN32U_*), and which FEX ran (LIB_fex: mine with its commit, or
 # the engine's own) and its switches (the FEX_* entries of the game's rule), and in a development
-# build which lines of dev-switches.conf the rule had (DEV_SWITCHES). With Debug logging my
+# build which lines of dev-switches.conf the rule had (DEV_SWITCHES) and the Metal 4 bisect's step
+# with the outcomes so far (BISECT, gw2om.sh's bisect_session_line). With Debug logging my
 # ntdll.so writes its counters to heat-<pid>.log in the logs folder: the report reads the newest
 # one written since the session started, and from it the game thread's row, the thread with the most semaphore releases
 # (it hands the job workers their jobs: about 49,000 a second, the workers a few thousand). Next to
@@ -694,6 +695,10 @@ report() {  # <log>
       s_dev=$(sed -n 's/^DEV_SWITCHES_OUT=//p' "$LOGS/session.env" | head -1)
       [ -z "$s_dev" ] || echo "Dev switches left out: $s_dev"
     fi
+    # (a development build's Metal 4 bisect, #441: the step and its value, or where the plan ended,
+    # and the outcomes so far)
+    s_dev=$(sed -n 's/^BISECT=//p' "$LOGS/session.env" | head -1)
+    [ -z "$s_dev" ] || echo "Metal 4 bisect (jdrly/dxmt#384): $s_dev"
     wine_report "$(get "$s" gpu_frames)"
     fex_report
     fex_tso_report
