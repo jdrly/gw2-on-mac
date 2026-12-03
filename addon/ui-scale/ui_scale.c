@@ -11,8 +11,10 @@
  * 2026-11-04) makes the story cinematics' own text use its font's pixel size. One import patch
  * (csspin=, off by default, 2026-11-11) gives the game's critical sections a spin count. Eight
  * more (imports=, off by default, 2026-11-29, docs/adr/0029) point the game's calls of eight small
- * kernel32 functions at x86 bodies in imports.S. Nothing else is written: no other code, no file
- * of the game, no pref. With enabled=0 the eight import slots are all it does (docs/adr/0030).
+ * kernel32 functions at x86 bodies in imports.S. One more code patch (launcher=, off by default,
+ * 2026-12-03, docs/adr/0035) makes the launcher's DPI function return a set scale. Nothing else is
+ * written: no other code, no file of the game, no pref. With enabled=0 the eight import slots and
+ * the launcher's scale are all it does (docs/adr/0030).
  *
  * Every check passes before anything is written, or nothing is written. The table is watched
  * for reloads (a language change) and patched again. gw2-ui-scale.ini next to the DLL sets the
@@ -25,6 +27,7 @@
 #include "sigs.h"
 #include "ui_scale.h"
 
+#define LAUNCHER_MAX  2.0    /* the largest launcher= (the app offers 1.5, 1.75 and 2) */
 #define DEFAULT_SCALE 1.75   /* Larger's target scale (my pick, 2026-10-28); the font-0 strikes give 30/18 = 1.67 */
 #define NSTEPS        3      /* size steps in the font data (measured 2026-10-28) */
 #define LARGER        2      /* the step this changes */
@@ -91,17 +94,26 @@ static uintptr_t image, image_end, ctx, get_scale, ui_w, ui_h, ui_px, getter_va;
 static const uint8_t *text_sec;
 static size_t text_len;
 
+/* The .text section of the module at `base` (NULL without one) and its length */
+static const uint8_t *text_of(uintptr_t base, size_t *len)
+{
+  const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+  const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+  const uint8_t *text = NULL;
+  *len = 0;
+  for (int i = 0; i < nt->FileHeader.NumberOfSections; i++)
+    if (!memcmp(sec[i].Name, ".text", 6)) { text = (const uint8_t *)(base + sec[i].VirtualAddress); *len = sec[i].Misc.VirtualSize; }
+  return text;
+}
+
 static int locate(void)
 {
   image = (uintptr_t)GetModuleHandleW(NULL);
   const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)image;
   const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(image + dos->e_lfanew);
   image_end = image + nt->OptionalHeader.SizeOfImage;
-  const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
-  const uint8_t *text = NULL;
-  size_t tlen = 0;
-  for (int i = 0; i < nt->FileHeader.NumberOfSections; i++)
-    if (!memcmp(sec[i].Name, ".text", 6)) { text = (const uint8_t *)(image + sec[i].VirtualAddress); tlen = sec[i].Misc.VirtualSize; }
+  size_t tlen;
+  const uint8_t *text = text_of(image, &tlen);
   ui_log("Gw2-64.exe at %p, timestamp %08lx, .text %zu bytes", (void *)image, nt->FileHeader.TimeDateStamp, tlen);
   if (!text) { ui_log("check failed: no .text section"); return 0; }
 
@@ -226,7 +238,7 @@ static uint64_t table_sig(const table_t *t)
 /* ---- the change ---- */
 
 enum { IMPORTS_OFF, IMPORTS_ON, IMPORTS_COUNT };
-static struct { int enabled, sans_keep, cinema, imports; uint32_t keep; double scale, csspin; } cfg;  /* keep: bit per font index */
+static struct { int enabled, sans_keep, cinema, imports; uint32_t keep; double scale, csspin, launcher; } cfg;  /* keep: bit per font index */
 
 static void read_config(void)
 {
@@ -264,6 +276,12 @@ static void read_config(void)
     ui_log("config: csspin=%s is not a number of microseconds; using 0 (off)", v);
     cfg.csspin = 0;
   }
+  GetPrivateProfileStringA("ui-scale", "launcher", "0", v, sizeof v, path);
+  cfg.launcher = strtod(v, &end);
+  if (end == v || !(cfg.launcher == 0 || (cfg.launcher >= 1 && cfg.launcher <= LAUNCHER_MAX))) {
+    ui_log("config: launcher=%s is not 0 or a scale from 1 to %g; using 0 (off)", v, LAUNCHER_MAX);
+    cfg.launcher = 0;
+  }
   /* imports: the ini's, unless GW2_UI_SCALE_IMPORTS is set (a development build's dev-switches.conf) */
   char env[16];
   DWORD en = GetEnvironmentVariableA("GW2_UI_SCALE_IMPORTS", env, sizeof env);
@@ -272,10 +290,10 @@ static void read_config(void)
   else GetPrivateProfileStringA("ui-scale", "imports", "0", v, sizeof v, path);
   cfg.imports = !strcmp(v, "1") ? IMPORTS_ON : !lstrcmpiA(v, "count") ? IMPORTS_COUNT : IMPORTS_OFF;
   if (cfg.imports == IMPORTS_OFF && strcmp(v, "0")) ui_log("config: imports=%s is not 0, 1 or count; using 0 (off)", v);
-  ui_log("config %s: enabled=%d scale=%.3f sans=%s keep=%s cinema=%d csspin=%g imports=%s%s", path, cfg.enabled,
-         cfg.scale, cfg.sans_keep ? "keep" : "cronos", keep, cfg.cinema, cfg.csspin,
+  ui_log("config %s: enabled=%d scale=%.3f sans=%s keep=%s cinema=%d csspin=%g imports=%s%s launcher=%g", path,
+         cfg.enabled, cfg.scale, cfg.sans_keep ? "keep" : "cronos", keep, cfg.cinema, cfg.csspin,
          cfg.imports == IMPORTS_COUNT ? "count" : cfg.imports ? "1" : "0",
-         en ? " (from GW2_UI_SCALE_IMPORTS)" : "");
+         en ? " (from GW2_UI_SCALE_IMPORTS)" : "", cfg.launcher);
 }
 
 /* The Latin font table this remap knows (family 0, from the AFNT file 154945 and its glyph
@@ -711,6 +729,133 @@ static void cine_watch(void)
   }
 }
 
+/* ---- the launcher's size (launcher=, 2026-12-03, #446, docs/adr/0035) ----
+ * With Retina mode on, Wine draws the launcher at two Wine pixels a point, so its 1120x976 window
+ * shows at 560x488 points, half its size on Windows. Its own DPI function (sigs.h,
+ * SIG_LAUNCHER_DPI) scales the window, its bitmap, the page and the mouse mapping by DPI / 96, but
+ * only with the game's DPI Scaling option on, which also stretches the game's interface at any DPI
+ * above 96. With launcher=<s> the function's first 12 bytes become a jump to launcher_scale, which
+ * returns s and never goes back into the original. The bottle stays at 96 DPI, so nothing else in
+ * the process changes. Written from DllMain, before the game's code runs and long before the
+ * launcher exists, at enabled=0 too: the addon is in every player's game folder. launcher=0, the
+ * default, leaves the function as it is. */
+#define UI_LAUNCHER "gw2-on-mac ui-scale launcher-size"
+
+static double launcher_asked;
+static uintptr_t launcher_rva;
+static volatile LONG launcher_logged;
+static float launcher_s;  /* 0 until the first call */
+
+/* The scale for a work area of w x h Wine pixels: the one asked, at most what keeps the launcher
+ * (1120x976 at scale 1) within 95% of it, never below 1. *fits is that most. */
+static float launcher_pick(double asked, long w, long h, double *fits)
+{
+  *fits = fmin(0.95 * h / 976, 0.95 * w / 1120);
+  double s = fmin(asked, *fits);
+  return (float)(s < 1 ? 1 : s);
+}
+
+/* The launcher's DPI function from now on (rcx: the launcher, unused; the scale in xmm0). The
+ * first call, in the launcher's thread, reads the work area and logs the scale once. */
+float launcher_scale(void *self)
+{
+  (void)self;
+  if (!launcher_s) {
+    RECT r = { 0, 0, 0, 0 };
+    double fits;
+    int ok = SystemParametersInfoA(SPI_GETWORKAREA, 0, &r, 0);
+    float s = launcher_pick(launcher_asked, ok ? r.right - r.left : 0, ok ? r.bottom - r.top : 0, &fits);
+    launcher_s = s;
+    if (!InterlockedExchange(&launcher_logged, 1))
+      ui_log("launcher: scale %.3g (asked %g, the work area allows %.3g) at +%llx", s, launcher_asked, fits,
+             (unsigned long long)launcher_rva);
+  }
+  return launcher_s;
+}
+
+/* The import slot of `name` in the module at `base` (the first by that name), or 0 */
+static uintptr_t import_slot(uintptr_t base, const char *name)
+{
+  const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+  const IMAGE_DATA_DIRECTORY *imp = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+  if (!imp->VirtualAddress || !imp->Size) return 0;
+  for (const IMAGE_IMPORT_DESCRIPTOR *d = (const IMAGE_IMPORT_DESCRIPTOR *)(base + imp->VirtualAddress); d->Name; d++) {
+    if (!d->OriginalFirstThunk) continue;
+    const IMAGE_THUNK_DATA64 *names = (const IMAGE_THUNK_DATA64 *)(base + d->OriginalFirstThunk);
+    for (int i = 0; names[i].u1.AddressOfData; i++) {
+      if (IMAGE_SNAP_BY_ORDINAL64(names[i].u1.Ordinal)) continue;
+      const IMAGE_IMPORT_BY_NAME *by = (const IMAGE_IMPORT_BY_NAME *)(base + (uintptr_t)names[i].u1.AddressOfData);
+      if (!strcmp((const char *)by->Name, name)) return base + d->FirstThunk + (uintptr_t)i * sizeof(IMAGE_THUNK_DATA64);
+    }
+  }
+  return 0;
+}
+
+/* The function, checked: the pattern once, its call at +0x16 goes to an 8-byte getter (lea
+ * rax,[rip+x]; ret), and +0x4b calls through MonitorFromWindow's import slot. 0 and a reason
+ * otherwise. */
+static uintptr_t launcher_find(const uint8_t *text, size_t tlen, uintptr_t tva, uintptr_t monitor_slot, char *why,
+                               size_t whylen)
+{
+  int c;
+  ptrdiff_t at = sig_scan(text, tlen, SIG_LAUNCHER_DPI, &c);
+  if (at < 0) { snprintf(why, whylen, "its pattern matched %d times, not once (game update?)", c); return 0; }
+  ptrdiff_t g = at + LAUNCHER_GETTER_CALL + 5 + sig_rel32(text + at + LAUNCHER_GETTER_CALL + 1);
+  if (g < 0 || (size_t)g + 8 > tlen || text[g] != 0x48 || text[g + 1] != 0x8d || text[g + 2] != 0x05 || text[g + 7] != 0xc3) {
+    snprintf(why, whylen, "its call at +%x does not go to a getter (lea rax,[rip+x]; ret)", LAUNCHER_GETTER_CALL);
+    return 0;
+  }
+  size_t m = at + LAUNCHER_MONITOR_CALL;
+  if (!monitor_slot || m + 6 > tlen || text[m] != 0xff || text[m + 1] != 0x15 ||
+      tva + m + 6 + sig_rel32(text + m + 2) != monitor_slot) {
+    snprintf(why, whylen, "+%x is not a call through MonitorFromWindow's import slot %p", LAUNCHER_MONITOR_CALL,
+             (void *)monitor_slot);
+    return 0;
+  }
+  return tva + at;
+}
+
+/* mov rax,<to>; jmp rax */
+static void launcher_jump(uint8_t *out, uintptr_t to)
+{
+  out[0] = 0x48;
+  out[1] = 0xb8;
+  uint64_t v = to;
+  memcpy(out + 2, &v, 8);
+  out[10] = 0xff;
+  out[11] = 0xe0;
+}
+
+static void launcher_install(uintptr_t base)
+{
+  if (!(cfg.launcher > 0)) {
+    ui_log("%s: the launcher's DPI function left as it is (launcher=0)", UI_LAUNCHER);
+    return;
+  }
+  char why[160];
+  size_t tlen;
+  const uint8_t *text = text_of(base, &tlen);
+  uintptr_t site = text ? launcher_find(text, tlen, (uintptr_t)text, import_slot(base, "MonitorFromWindow"), why, sizeof why) : 0;
+  if (!site) {
+    ui_log("%s: the launcher's DPI function: %s; leaving it as it is", UI_LAUNCHER, text ? why : "no .text section");
+    return;
+  }
+  uint8_t jmp[LAUNCHER_JUMP_LEN];
+  launcher_jump(jmp, (uintptr_t)launcher_scale);
+  launcher_asked = cfg.launcher;
+  launcher_rva = site - base;
+  DWORD old, tmp;
+  if (!VirtualProtect((void *)site, LAUNCHER_JUMP_LEN, PAGE_EXECUTE_READWRITE, &old)) {
+    ui_log("%s: cannot unprotect %p (%lu); leaving it as it is", UI_LAUNCHER, (void *)site, (unsigned long)GetLastError());
+    return;
+  }
+  memcpy((void *)site, jmp, LAUNCHER_JUMP_LEN);
+  VirtualProtect((void *)site, LAUNCHER_JUMP_LEN, old, &tmp);
+  FlushInstructionCache(GetCurrentProcess(), (void *)site, LAUNCHER_JUMP_LEN);
+  ui_log("%s: the launcher's DPI function at +%llx returns launcher=%g, at most what fits the work area", UI_LAUNCHER,
+         (unsigned long long)launcher_rva, cfg.launcher);
+}
+
 /* ---- critical sections: a spin count sized in time (csspin=, 2026-11-11) ----
  * Wine gives InitializeCriticalSection no spin count, and a critical section without one sleeps
  * (RtlWaitOnAddress, then NtWaitForAlertByThreadId) on every contended enter: dlls/ntdll/sync.c,
@@ -1030,18 +1175,21 @@ static DWORD WINAPI worker(LPVOID arg)
 }
 
 /* At load in the game, from DllMain: before the game's own code makes its first critical section.
- * The config, csspin= and imports=. 1 when the font worker (the font table, the cinema detour)
- * should start. enabled=0 (the app's, with the larger interface off: #415, docs/adr/0030) is the
- * eight import slots alone: no spin count, no worker, so nothing reads or writes the font table and
- * the cinema code stays as it is. gw2om.sh installs the addon with enabled=0 only when the DLL
+ * The config, csspin=, imports= and launcher=. 1 when the font worker (the font table, the cinema
+ * detour) should start. enabled=0 (the app's, with the larger interface off: #415, docs/adr/0030) is
+ * the eight import slots and the launcher's scale alone: no spin count, no worker, so nothing reads
+ * or writes the font table and the cinema code stays as it is. gw2om.sh installs the addon with enabled=0 only when the DLL
  * holds UI_IMPORTS_ONLY: an addon from before this would watch the font table instead. */
 #define UI_IMPORTS_ONLY "gw2-on-mac ui-scale imports-only"
 static int ui_scale_load(uintptr_t base)
 {
   read_config();
-  if (!cfg.enabled) ui_log("%s: enabled=0, so the eight import slots (imports=) and nothing else", UI_IMPORTS_ONLY);
+  if (!cfg.enabled)
+    ui_log("%s: enabled=0, so the eight import slots (imports=) and the launcher's scale (launcher=), nothing else",
+           UI_IMPORTS_ONLY);
   cs_install(base);
   imp_install(base);
+  launcher_install(base);
   return cfg.enabled;
 }
 

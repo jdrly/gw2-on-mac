@@ -410,6 +410,12 @@ package() {
          ui="$APP/Contents/Resources/components/ui-scale/version.dll"
          LC_ALL=C grep -aqF 'gw2-on-mac ui-scale imports-only' "$ui" 2>/dev/null ||
            { echo "$VERSION is a release from 0.2.2 on, whose interface addon runs the game's import bodies for every player, and the app's addon is older: build addon/ui-scale into the workspace's work/ui-scale/build (scripts/build-addon.sh), then run scripts/stage-components.sh and ./build.sh again" >&2; exit 1; }
+         # (from 0.2.3 on Settings has Launcher size, which an addon from before launcher= ignores:
+         # docs/adr/0035)
+         if [ "$(printf '%s\n' 0.2.3 "$VERSION" | sort -V | head -1)" = 0.2.3 ]; then
+           LC_ALL=C grep -aqF 'gw2-on-mac ui-scale launcher-size' "$ui" 2>/dev/null ||
+             { echo "$VERSION is a release from 0.2.3 on, whose Settings offer Launcher size, and the app's interface addon is older: build addon/ui-scale into the workspace's work/ui-scale/build (scripts/build-addon.sh), then run scripts/stage-components.sh and ./build.sh again" >&2; exit 1; }
+         fi
        fi ;;
   esac
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/kosmickrisp/VERSION" 2>/dev/null ||
