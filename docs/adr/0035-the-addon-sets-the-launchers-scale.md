@@ -42,7 +42,9 @@ has to stay at 96.
   default, in every build. It is greyed while *Retina* is off, because the launcher already shows
   at 1120×976 points then. The ini gets the row's value while both are on and `launcher=0`
   otherwise. It is written with the other addon keys, at `set`, Install, Repair and the first Play
-  after an update, and takes effect at the next game start. `set retina` writes it too.
+  after an update, and takes effect at the next game start. `set retina` writes it too, and both
+  write `compatdb.rules` again, which puts `version.dll` first while the addon is in for the
+  launcher alone. The row is also greyed when the app's addon lacks `launcher-size`.
 - **Three sizes.** 1.5× is the size I liked, 2× is the launcher's Windows size, and 1.75× sits
   between them. The work area caps each one.
 - **Launcher frames are always on, and their row is gone.** A larger layered window makes the flash
@@ -62,7 +64,9 @@ has to stay at 96.
   `gw2-ui-scale.log`. The launcher then shows at 560×488 points again until the pattern is updated.
 - The components archive in `prebuilt.lock` predates the key, so the shipped ini names `launcher=`
   in a comment only (`build.sh` refuses an ini key its `version.dll` lacks), and the app writes the
-  line itself. An app built from that archive never puts the addon in for the launcher alone.
+  line itself. An app built from that archive greys the row and never puts the addon in for the
+  launcher alone. `release.sh` refuses a release from 0.2.3 on whose addon lacks the mark, as it
+  does for `imports-only` from 0.2.2.
 - At 2× each `UpdateLayeredWindow` frame has four times the pixels. The launcher-fix benchmark's
   0.45 ms at 1120×976 suggests about 1.8 ms a frame. I'll measure the launcher's idle CPU against
   Off in the acceptance session.

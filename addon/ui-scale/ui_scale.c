@@ -27,7 +27,7 @@
 #include "sigs.h"
 #include "ui_scale.h"
 
-#define LAUNCHER_MAX  2      /* the largest launcher= (the app offers 1.5, 1.75 and 2) */
+#define LAUNCHER_MAX  2.0    /* the largest launcher= (the app offers 1.5, 1.75 and 2) */
 #define DEFAULT_SCALE 1.75   /* Larger's target scale (my pick, 2026-10-28); the font-0 strikes give 30/18 = 1.67 */
 #define NSTEPS        3      /* size steps in the font data (measured 2026-10-28) */
 #define LARGER        2      /* the step this changes */

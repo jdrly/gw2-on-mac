@@ -468,8 +468,11 @@ window don't change. At its first call the addon caps the scale to 95% of the sc
 (2× fits a 4K display, a 13" MacBook Air gets about 1.8×) and logs `launcher: scale` in
 `gw2-ui-scale.log`. It checks the function before it writes, and after a game update that changed
 it, it leaves the launcher alone and says why in that log. The row is greyed while *Retina* is off:
-the launcher already shows at its Windows size then, and the ini says `launcher=0`. With *Larger
-interface* and `imports` both off, the addon is in the game folder for this alone, at `enabled=0`.
+the launcher already shows at its Windows size then, and the ini says `launcher=0`. It is also
+greyed in a build whose addon predates `launcher=` (`release.sh` refuses such an addon from 0.2.3
+on). With *Larger interface* and `imports` both off, the addon is in the game folder for this alone,
+at `enabled=0`, and changing the row or *Retina* writes the game's rule again, so a game started
+from an open Steam loads it.
 
 ### arcdps
 

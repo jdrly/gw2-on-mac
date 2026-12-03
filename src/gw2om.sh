@@ -998,8 +998,12 @@ setting() { # <key>: its value, or the default
 setting_state() {
   local e l n
   if [ "$1" = mousespeed ] && [ "$(setting rawmouse)" != on ]; then echo "off:Needs Raw mouse-look, which is off."; return; fi
-  # (with Retina off the launcher already shows at its Windows size)
-  if [ "$1" = launcher ] && [ "$(setting retina)" != on ]; then echo "off:Needs Retina, which is off."; return; fi
+  # (an addon from before launcher= ignores it; with Retina off the launcher already shows at its
+  # Windows size)
+  if [ "$1" = launcher ]; then
+    if ! LC_ALL=C grep -aqF "$UI_LAUNCHER_MARK" "$COMP/ui-scale/version.dll" 2>/dev/null; then echo "off:This build's interface addon can't set the launcher's size."; return; fi
+    if [ "$(setting retina)" != on ]; then echo "off:Needs Retina, which is off."; return; fi
+  fi
   case "$1" in
     metal|metalfx|warm|vsync) if [ "$(setting dxmt)" = fork ]; then echo ok; else echo "off:Needs my DXMT fork, and the engine's own DXMT is chosen."; fi ;;
     wine) if lib_bundled wine; then echo ok; else echo "off:This build of the app has no Wine build of mine."; fi ;;
@@ -5613,12 +5617,14 @@ cmd_set() {
   write_settings "$key" "$value"
   case "$key" in
     fpscap) write_dxmt_conf ;;
-    uiscale|uiscale_size|uiscale_sans|uiscale_cinema|launcher) sync_uiscale ;;
+    uiscale|uiscale_size|uiscale_sans|uiscale_cinema) sync_uiscale ;;
     # (and the rules at once: a game started from an open Steam reads them, and their
     # GW2_UI_SCALE_IMPORTS would win over the ini's imports=0)
-    imports) sync_uiscale; [ ! -f "$RULES" ] || write_rules ;;
+    # (launcher and retina too: they decide whether the addon is there for the launcher alone, and
+    # so whether the game's rule puts version.dll first)
+    imports|launcher) sync_uiscale; [ ! -f "$RULES" ] || write_rules ;;
     # (and the ini's launcher=, which is 0 with Retina off)
-    retina) apply_registry; sync_uiscale ;;
+    retina) apply_registry; sync_uiscale; [ ! -f "$RULES" ] || write_rules ;;
     dxmt) apply_engine_files; [ "$(graphics_state)" != other ] || warn "The engine's DXMT is neither its own nor mine. Click Repair." ;;
   esac
   if in_list "$key" "$UNIX_LIBS"; then

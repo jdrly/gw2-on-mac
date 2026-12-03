@@ -900,6 +900,8 @@ cp "$SANDBOX/settings.lf" "$AD/settings.conf"
 # SETTING_KEYS' order)
 OFF=""
 mine || OFF="${OFF}fastlocks "
+# (the components archive's addon predates the launcher's size: docs/adr/0035)
+LC_ALL=C grep -aqF 'gw2-on-mac ui-scale launcher-size' "$COMP/ui-scale/version.dll" || OFF="${OFF}launcher "
 scale || OFF="${OFF}mousespeed "
 mine || OFF="${OFF}wine jobwakes "
 drv || OFF="${OFF}macdrv "
@@ -1398,7 +1400,7 @@ ui_launcher() { # <launcher=> <enabled=> <imports=>
   [ -f "$GD/version.dll" ] && [ "$(grep -E '^;*launcher=' "$GD/gw2-ui-scale.ini" | tr '\n' ' ')" = "launcher=$1 " ] &&
     [ "$(tail -2 "$GD/gw2-ui-scale.ini" | head -1)" = "launcher=$1" ] && ui_ini "$2" "$3"
 }
-check "Launcher size: off by default, ok with Retina on; set refuses a value it doesn't offer" \
+check "Launcher size: off by default, ok with Retina on and an addon that says so; set refuses a value it doesn't offer" \
   eval '[ "$(sett launcher launcher_state)" = off/ok ] && ! "$G" set launcher 1.8 >/dev/null 2>&1 && ! "$G" set launcher on >/dev/null 2>&1'
 check "  off: the ini says launcher=0, before imports=1" eval 'g set imports on >/dev/null && ui_launcher 0 0 1'
 for v in 1.5 1.75 2; do
@@ -1406,16 +1408,21 @@ for v in 1.5 1.75 2; do
 done
 check "  set imports off: the addon stays for the launcher alone, enabled=0, imports=0, version.dll first, no GW2_UI_SCALE_IMPORTS; uiscale_addon=off" \
   eval 'g set imports off >/dev/null && ui_launcher 2 0 0 && imp_rule yes no && [ "$(sett uiscale_addon)" = off ]'
-check "  set retina off: the row greyed, saying why, set launcher refused, launcher=2 kept in settings.conf; the addon out, and out of the game's rule" \
-  eval 'g set retina off >/dev/null && [ "$(sett launcher_state)" = "off:Needs Retina, which is off." ] && ! "$G" set launcher 1.5 >/dev/null 2>&1 && grep -qx launcher=2 "$AD/settings.conf" && [ ! -e "$GD/version.dll" ] && [ ! -e "$GD/gw2-ui-scale.ini" ] && imp_rule no no'
+g set launcher off >/dev/null
+check "  set launcher off, then 2 with imports off: the rules file written again, version.dll first, for a game started from an open Steam" \
+  eval '! grep -q version=n,b "$AD/compatdb.rules" && g set launcher 2 >/dev/null && imp_rule yes no && [ "$(cat "$AD/compatdb.rules")" = "$(cat "$SANDBOX/imp-rules.txt")" ]'
+check "  set retina off: the row greyed, saying why, set launcher refused, launcher=2 kept in settings.conf; the addon out, and out of the rules file" \
+  eval 'g set retina off >/dev/null && [ "$(sett launcher_state)" = "off:Needs Retina, which is off." ] && ! "$G" set launcher 1.5 >/dev/null 2>&1 && grep -qx launcher=2 "$AD/settings.conf" && [ ! -e "$GD/version.dll" ] && [ ! -e "$GD/gw2-ui-scale.ini" ] && imp_rule no no && [ "$(cat "$AD/compatdb.rules")" = "$(cat "$SANDBOX/imp-rules.txt")" ]'
 check "  and imports on: the addon back with launcher=0" eval 'g set imports on >/dev/null && ui_launcher 0 0 1'
 check "  set retina on: launcher=2 again" eval 'g set retina on >/dev/null && ui_launcher 2 0 1'
 check "  with the larger interface on: enabled=1, launcher=2" eval 'g set uiscale on >/dev/null && ui_launcher 2 1 1'
 g set uiscale off >/dev/null; g set imports off >/dev/null
 check "  set launcher off with the larger interface and imports off: no addon" eval 'g set launcher off >/dev/null && [ ! -e "$GD/version.dll" ] && imp_rule no no'
+g set launcher 2 >/dev/null
 printf 'x\0gw2-on-mac ui-scale imports-only\0GW2_UI_SCALE_IMPORTS\0' >"$COMP/ui-scale/version.dll"
-check "  an addon from before the launcher's size, imports off, set launcher 2: no addon" \
-  eval 'g set launcher 2 >/dev/null && [ ! -e "$GD/version.dll" ] && imp_rule no no'
+check "  an addon from before the launcher's size: the row greyed, saying so, set launcher refused; with imports off a launcher=2 left in settings.conf brings no addon" \
+  eval '[ "$(sett launcher_state)" = "off:This build'"'"'s interface addon can'"'"'t set the launcher'"'"'s size." ] && ! "$G" set launcher 1.5 >/dev/null 2>&1 && g repair >/dev/null 2>&1 && grep -qx launcher=2 "$AD/settings.conf" && [ ! -e "$GD/version.dll" ] && imp_rule no no'
+printf 'x\0gw2-on-mac ui-scale imports-only\0gw2-on-mac ui-scale launcher-size\0GW2_UI_SCALE_IMPORTS\0' >"$COMP/ui-scale/version.dll"
 g set launcher off >/dev/null; g set imports on >/dev/null
 rm -f "$GD/version.dll" "$GD/gw2-ui-scale.ini"
 mv -f "$GD/gw2-ui-scale.log" "$SANDBOX/" 2>/dev/null || true
@@ -2157,10 +2164,10 @@ else
   check "  and which ntdll.so ran: the engine's own, no switches" \
     eval 'has "$Z/session-report.txt" "^ntdll.so that ran: the engine.s own, athei/wine $ENGINE_WINE$" && has "$Z/session-report.txt" "^Its switches: none$"'
 fi
-# (the line after which winemac.so ran is its switches: launcher frames is off by default)
+# (the line after which winemac.so ran is its switches: launcher frames alone, always on since #446)
 if drv; then
-  check "  and which winemac.so ran, with its switches: none" \
-    eval '[ "$(grep -A1 "^winemac.so that ran: " "$Z/session-report.txt" | tr "\n" "|")" = "winemac.so that ran: my Mac driver, jdrly/wine ${MYDRV_COMMIT:0:11} (sha256 $(shasum -a 256 "$COMP/macdrv/winemac.so" | cut -c1-12))|Its switches: none|" ]'
+  check "  and which winemac.so ran, with its switches: launcher frames" \
+    eval '[ "$(grep -A1 "^winemac.so that ran: " "$Z/session-report.txt" | tr "\n" "|")" = "winemac.so that ran: my Mac driver, jdrly/wine ${MYDRV_COMMIT:0:11} (sha256 $(shasum -a 256 "$COMP/macdrv/winemac.so" | cut -c1-12))|Its switches: WINE_MACDRV_SURFACE=copy,skip|" ]'
   # (my Mac driver's lines in wine.log, as on 0.1.x: two windows of Gw2-64.exe, the launcher's the
   # one with the most flushes)
   cp "$LOGS/wine.log" "$SANDBOX/wine.log.keep"

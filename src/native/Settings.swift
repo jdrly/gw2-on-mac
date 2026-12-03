@@ -600,7 +600,8 @@ struct SettingsView: View {
       }
       .disabled(settings.values["uiscale"] != "on")
       // (the interface addon's launcher=, a small code patch; greyed with Retina off, where the
-      // launcher already shows at its Windows size: docs/adr/0035)
+      // launcher already shows at its Windows size, and with an addon from before launcher=:
+      // docs/adr/0035)
       SettingsGroup {
         SettingRow("Launcher size", "With Retina on the game's launcher shows at half its Windows size. Draws it larger and sharp, at most as large as your screen allows (a small code patch).", off: off("launcher")) {
           InkPopup(selection: settings.choice("launcher", "off"), options: GameSettings.launcherSizes)
