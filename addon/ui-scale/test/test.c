@@ -12,7 +12,7 @@ static float g_w, g_h, g_px;
 /* sub-font names (UTF-16, nul-terminated, an empty name is one 0) and ranges */
 static const uint16_t names[] = { 'a', 'b', 0, 0, 'c', 'd', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 static const uint32_t ranges[13][2] = { { 0x20, 0x7f }, { 0x80, 0xff }, { 0x100, 0x17f } };
-static const char *ini_scale, *ini_enabled, *ini_sans, *ini_keep, *ini_csspin, *ini_imports, *env_imports;
+static const char *ini_scale, *ini_enabled, *ini_sans, *ini_keep, *ini_csspin, *ini_imports, *env_imports, *ini_launcher;
 static int failures, screen_w, screen_h;
 
 int test_bad_ptr(const void *p, size_t n) { (void)n; return p == NULL; }
@@ -25,6 +25,7 @@ const char *test_ini(const char *key)
   if (!strcmp(key, "keep")) return ini_keep;
   if (!strcmp(key, "csspin")) return ini_csspin;
   if (!strcmp(key, "imports")) return ini_imports;
+  if (!strcmp(key, "launcher")) return ini_launcher;
   return NULL;
 }
 const char *test_env(const char *name) { return !strcmp(name, "GW2_UI_SCALE_IMPORTS") ? env_imports : NULL; }
@@ -122,8 +123,9 @@ static int targets(const uint8_t *c, uintptr_t va, int off, int end, uintptr_t w
 }
 
 /* The real Gw2-64.exe's .text, read-only, when GW2_EXE names it (scripts/build-ui-scale.zsh
- * passes the bottle's copy): the patterns must find the cinema site found by the analysis. */
-static uint8_t *load_text(const char *path, size_t *len, uintptr_t *va)
+ * passes the bottle's copy): the patterns must find the cinema site found by the analysis. *stamp
+ * is the exe's TimeDateStamp, which names the build. */
+static uint8_t *load_text(const char *path, size_t *len, uintptr_t *va, uint32_t *stamp)
 {
   FILE *f = path ? fopen(path, "rb") : NULL;
   if (!f) return NULL;
@@ -137,6 +139,7 @@ static uint8_t *load_text(const char *path, size_t *len, uintptr_t *va)
   memcpy(&nsec, h + pe + 6, 2);
   memcpy(&optsz, h + pe + 20, 2);
   memcpy(&base, h + pe + 24 + 24, 8);
+  memcpy(stamp, h + pe + 8, 4);
   uint8_t *out = NULL;
   for (int i = 0; i < nsec && pe + 24 + optsz + 40 * (i + 1) <= sizeof h; i++) {
     const uint8_t *s = h + pe + 24 + optsz + 40 * i;
@@ -197,7 +200,8 @@ static void test_cinema(void)
   /* the game's own .text, when there */
   size_t len = 0;
   uintptr_t xva = 0;
-  uint8_t *x = load_text(getenv("GW2_EXE"), &len, &xva);
+  uint32_t stamp = 0;
+  uint8_t *x = load_text(getenv("GW2_EXE"), &len, &xva, &stamp);
   if (!x) { printf("(GW2_EXE not set or unreadable: the real .text is not checked)\n"); return; }
   int cnt;
   ptrdiff_t w = sig_scan(x, len, SIG_FONT_SET_SIZE, &cnt);
@@ -207,7 +211,7 @@ static void test_cinema(void)
     uintptr_t site = cine_find(x, len, xva, g, why, sizeof why);
     printf("real .text: getter %#lx, cinema site %#lx%s%s\n", (unsigned long)g, (unsigned long)site, site ? "" : ": ", site ? "" : why);
     CHECK(site, "cinema site not found in the real .text: %s", why);
-    if (xva == 0x140001000) CHECK(g == 0x140a64c20 && site == 0x140a5e44c, "not the analysed addresses (build 6ad7acf4)");
+    if (stamp == 0x6ad7acf4) CHECK(g == 0x140a64c20 && site == 0x140a5e44c, "not the analysed addresses (build 6ad7acf4)");
     if (site) CHECK(!memcmp(x + (site - xva), lea, CINE_SITE_LEN), "the site is not lea r14,[rsi+0x2fc]");
   }
   free(x);
@@ -488,6 +492,210 @@ static void test_imports(void)
   CHECK(imp_guard(&e) == EXCEPTION_CONTINUE_SEARCH && c.Rip == (uintptr_t)imp_slist_pop_load, "took another exception");
 }
 
+/* ---- the launcher's size (launcher=) ---- */
+
+static long wa_w, wa_h;  /* the work area; 0 for none */
+BOOL test_workarea(RECT *r)
+{
+  if (!wa_w) return 0;
+  *r = (RECT){ 0, 25, wa_w, 25 + wa_h };
+  return 1;
+}
+/* launcher_scale's first call at a work area of w x h, asking for `asked` */
+static float scale_at(double asked, long w, long h)
+{
+  launcher_asked = asked;
+  launcher_s = 0;
+  launcher_logged = 0;
+  wa_w = w;
+  wa_h = h;
+  return launcher_scale(NULL);
+}
+
+/* A made-up exe: .text (0x400-0x800) has the launcher's DPI function at 0x440, the getter its call
+ * goes to at 0x700, and USER32.dll's imports GetDC (slot 0x2c0) and MonitorFromWindow (0x2c8) */
+static _Alignas(16) uint8_t li[0x1000];
+#define LI_FN 0x440
+#define LI_GETTER 0x700
+static void put_rel(int at, int end, int to) { put32(li + at, (uint32_t)(to - end)); }
+static void build_launcher_exe(void)
+{
+  memset(li, 0, sizeof li);
+  ((IMAGE_DOS_HEADER *)li)->e_lfanew = 0x40;
+  IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(li + 0x40);
+  nt->FileHeader.NumberOfSections = 1;
+  nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT] = (IMAGE_DATA_DIRECTORY){ 0x200, 2 * sizeof(IMAGE_IMPORT_DESCRIPTOR) };
+  IMAGE_SECTION_HEADER *sec = (IMAGE_SECTION_HEADER *)(nt + 1);
+  memcpy(sec->Name, ".text", 6);
+  sec->VirtualAddress = 0x400;
+  sec->Misc.VirtualSize = 0x400;
+  *(IMAGE_IMPORT_DESCRIPTOR *)(li + 0x200) = (IMAGE_IMPORT_DESCRIPTOR){ .OriginalFirstThunk = 0x280, .Name = 0x2f0, .FirstThunk = 0x2c0 };
+  uint64_t n0 = 0x300, n1 = 0x320;
+  memcpy(li + 0x280, &n0, 8);
+  memcpy(li + 0x288, &n1, 8);
+  memcpy(li + 0x2f0, "USER32.dll", 11);
+  memcpy(li + 0x302, "GetDC", 6);
+  memcpy(li + 0x322, "MonitorFromWindow", 18);
+  memset(li + 0x400, 0xcc, 0x400);
+  uint8_t b[256], m[256];
+  int n = sig_parse(SIG_LAUNCHER_DPI, b, m, 256);
+  memcpy(li + LI_FN, b, n);
+  put_rel(LI_FN + LAUNCHER_GETTER_CALL + 1, LI_FN + LAUNCHER_GETTER_CALL + 5, LI_GETTER);
+  memcpy(li + LI_GETTER, "\x48\x8d\x05\x00\x01\x00\x00\xc3", 8);
+  memcpy(li + LI_FN + LAUNCHER_MONITOR_CALL, "\xff\x15", 2);
+  put_rel(LI_FN + LAUNCHER_MONITOR_CALL + 2, LI_FN + LAUNCHER_MONITOR_CALL + 6, 0x2c8);
+}
+
+/* Builds the exe, sets the ini, runs the load (ui_scale_load); 1 when the exe is unchanged */
+static int launcher_run(const char *name, const char *enabled, const char *launcher)
+{
+  static uint8_t before[sizeof li];
+  printf("--- %s\n", name);
+  build_launcher_exe();
+  memcpy(before, li, sizeof li);
+  ini_scale = ini_sans = ini_keep = ini_csspin = ini_imports = env_imports = NULL;
+  ini_enabled = enabled;
+  ini_launcher = launcher;
+  protects = 0;
+  launcher_asked = 0;
+  ui_scale_load((uintptr_t)li);
+  protect_ok = 1;
+  return !memcmp(li, before, sizeof li);
+}
+
+/* The real exe's import slot of `name`, as a VA, read from the file (0 when not found) */
+static uintptr_t exe_import(const char *path, const char *name)
+{
+  FILE *f = path ? fopen(path, "rb") : NULL;
+  if (!f) return 0;
+  fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  uint8_t *d = malloc(size);
+  int ok = d && !fseek(f, 0, SEEK_SET) && fread(d, 1, size, f) == (size_t)size;
+  fclose(f);
+  uintptr_t slot = 0;
+  if (ok) {
+    uint32_t pe, imp;
+    uint16_t nsec, optsz;
+    uint64_t base;
+    memcpy(&pe, d + 0x3c, 4);
+    memcpy(&nsec, d + pe + 6, 2);
+    memcpy(&optsz, d + pe + 20, 2);
+    memcpy(&base, d + pe + 24 + 24, 8);
+    memcpy(&imp, d + pe + 24 + 120, 4);
+    /* RVA to file offset */
+#define OFF(rva) ({ uint32_t r_ = (rva), o_ = 0; for (int i_ = 0; i_ < nsec; i_++) { uint32_t va_, vs_, raw_; \
+      memcpy(&vs_, d + pe + 24 + optsz + 40 * i_ + 8, 4); memcpy(&va_, d + pe + 24 + optsz + 40 * i_ + 12, 4); \
+      memcpy(&raw_, d + pe + 24 + optsz + 40 * i_ + 20, 4); if (r_ >= va_ && r_ < va_ + vs_) o_ = raw_ + r_ - va_; } o_; })
+    for (uint32_t o = OFF(imp); o && !slot; o += 20) {
+      uint32_t oft, nm, ft;
+      memcpy(&oft, d + o, 4); memcpy(&nm, d + o + 12, 4); memcpy(&ft, d + o + 16, 4);
+      if (!nm) break;
+      for (uint32_t i = 0; oft; i++) {
+        uint64_t t;
+        memcpy(&t, d + OFF(oft) + 8 * i, 8);
+        if (!t) break;
+        if (!(t >> 63) && !strcmp((const char *)d + OFF((uint32_t)t) + 2, name)) { slot = base + ft + 8 * i; break; }
+      }
+    }
+#undef OFF
+  }
+  free(d);
+  return slot;
+}
+
+static void test_launcher(void)
+{
+  printf("--- launcher_scale\n");
+  /* 4K at Retina: 3840x2160 Wine pixels, the menu bar and the Dock off; the cap is 2.04 */
+  CHECK(scale_at(1.5, 3840, 2110) == 1.5f && scale_at(1.75, 3840, 2110) == 1.75f && scale_at(2, 3840, 2110) == 2.0f,
+        "the three values on a 4K work area: %g %g %g", scale_at(1.5, 3840, 2110), scale_at(1.75, 3840, 2110), scale_at(2, 3840, 2110));
+  /* a 13" MacBook Air at Retina (1470x956 points, 1838 high without the menu bar): 2 is capped */
+  float s = scale_at(2, 2940, 1838);
+  CHECK(fabsf(s - 0.95f * 1838 / 976) < 1e-5f, "2 on a 13\" work area: %g, want %g", s, 0.95 * 1838 / 976);
+  CHECK(scale_at(1.5, 2940, 1838) == 1.5f, "1.5 fits a 13\" work area");
+  s = scale_at(2, 2240, 2110);
+  CHECK(fabsf(s - 0.95f * 2240 / 1120) < 1e-5f, "a narrow work area caps by its width: %g", s);
+  CHECK(scale_at(2, 1280, 720) == 1.0f, "never below 1");
+  CHECK(scale_at(2, 0, 0) == 1.0f, "no work area: 1");
+  scale_at(2, 3840, 2110);
+  wa_w = 1280; wa_h = 720;
+  CHECK(launcher_scale(NULL) == 2.0f && launcher_logged == 1, "the scale is the first call's, logged once");
+  launcher_s = 0;
+
+  /* the 12 bytes */
+  uint8_t j[LAUNCHER_JUMP_LEN];
+  launcher_jump(j, 0x123456789abcdef0ull);
+  CHECK(!memcmp(j, "\x48\xb8\xf0\xde\xbc\x9a\x78\x56\x34\x12\xff\xe0", LAUNCHER_JUMP_LEN), "not mov rax,imm64; jmp rax");
+
+  /* the function's checks, on the made-up exe */
+  char why[160];
+  size_t tlen;
+  build_launcher_exe();
+  const uint8_t *text = text_of((uintptr_t)li, &tlen);
+  uintptr_t tva = (uintptr_t)text, slot = import_slot((uintptr_t)li, "MonitorFromWindow");
+  CHECK(text == li + 0x400 && tlen == 0x400 && slot == (uintptr_t)li + 0x2c8, "the made-up exe's .text or slot not found");
+  CHECK(import_slot((uintptr_t)li, "GetDC") == (uintptr_t)li + 0x2c0 && !import_slot((uintptr_t)li, "GetDpiForWindow"), "import_slot");
+  CHECK(launcher_find(text, tlen, tva, slot, why, sizeof why) == (uintptr_t)li + LI_FN, "the made-up function not found: %s", why);
+  memcpy(li + 0x600, li + LI_FN, 0x60);
+  CHECK(!launcher_find(text, tlen, tva, slot, why, sizeof why) && strstr(why, "matched 2 times"), "two matches must be refused: %s", why);
+  build_launcher_exe();
+  li[LI_GETTER + 7] = 0x90;
+  CHECK(!launcher_find(text, tlen, tva, slot, why, sizeof why) && strstr(why, "getter"), "a wrong getter must be refused: %s", why);
+  build_launcher_exe();
+  li[LI_FN + LAUNCHER_MONITOR_CALL + 1] = 0x25;  /* jmp [rip+x], not call */
+  CHECK(!launcher_find(text, tlen, tva, slot, why, sizeof why) && strstr(why, "MonitorFromWindow"), "a missing call must be refused: %s", why);
+  build_launcher_exe();
+  CHECK(!launcher_find(text, tlen, tva, slot - 8, why, sizeof why) && !launcher_find(text, tlen, tva, 0, why, sizeof why),
+        "a call through another slot, or no MonitorFromWindow import, must be refused");
+
+  /* the load: off writes nothing; launcher=2 the 12 bytes at the function and nothing else, at
+   * enabled=0 too */
+  const char *off[][3] = { { "launcher not set", NULL, NULL }, { "launcher=0", NULL, "0" }, { "launcher=abc", NULL, "abc" },
+                           { "launcher=3: above 2", NULL, "3" }, { "launcher=0.5: below 1", "0", "0.5" } };
+  for (int i = 0; i < 5; i++)
+    CHECK(launcher_run(off[i][0], off[i][1], off[i][2]) && !protects && !launcher_asked, "%s: the exe changed", off[i][0]);
+  uint8_t want[LAUNCHER_JUMP_LEN];
+  launcher_jump(want, (uintptr_t)launcher_scale);
+  for (int e = 0; e < 2; e++) {
+    CHECK(!launcher_run(e ? "launcher=2" : "launcher=2 at enabled=0", e ? NULL : "0", "2"), "nothing written");
+    CHECK(!memcmp(li + LI_FN, want, LAUNCHER_JUMP_LEN) && protects == 2 && launcher_asked == 2 && launcher_rva == LI_FN,
+          "not the jump to launcher_scale at the function");
+    uint8_t now[sizeof li];
+    memcpy(now, li, sizeof li);
+    build_launcher_exe();
+    memcpy(now + LI_FN, li + LI_FN, LAUNCHER_JUMP_LEN);
+    CHECK(!memcmp(now, li, sizeof li), "something besides the function's first 12 bytes changed");
+  }
+  build_launcher_exe();
+  printf("--- launcher=1.75, a second match\n");
+  uint8_t before[sizeof li];
+  memcpy(li + 0x600, li + LI_FN, 0x60);
+  memcpy(before, li, sizeof li);
+  ini_launcher = "1.75";
+  read_config();
+  launcher_install((uintptr_t)li);
+  CHECK(!memcmp(before, li, sizeof li), "wrote with two matches");
+  protect_ok = 0;
+  CHECK(launcher_run("launcher=2, VirtualProtect fails", NULL, "2"), "wrote the function it could not unprotect");
+
+  /* the game's own exe, when there: the function at 0x1413d4b60 in the 2026-11-26 build */
+  size_t len = 0;
+  uintptr_t xva = 0;
+  uint32_t stamp = 0;
+  uint8_t *x = load_text(getenv("GW2_EXE"), &len, &xva, &stamp);
+  uintptr_t xslot = exe_import(getenv("GW2_EXE"), "MonitorFromWindow");
+  if (!x) { printf("(GW2_EXE not set or unreadable: the real launcher function is not checked)\n"); ini_launcher = NULL; return; }
+  uintptr_t site = launcher_find(x, len, xva, xslot, why, sizeof why);
+  printf("real .text: MonitorFromWindow's slot %#lx, the launcher's DPI function %#lx%s%s\n", (unsigned long)xslot,
+         (unsigned long)site, site ? "" : ": ", site ? "" : why);
+  CHECK(site, "the launcher's DPI function not found in the real .text: %s", why);
+  /* the builds of 2026-11-17 (6afcb045) and 2026-11-26 (6b060d3a, the research's) */
+  if (stamp == 0x6afcb045 || stamp == 0x6b060d3a) CHECK(site == 0x1413d4b60, "not +13d4b60 (build %08x)", stamp);
+  free(x);
+  ini_launcher = NULL;
+}
+
 int main(void)
 {
   const float larger = 18.0f / 22.0f;
@@ -591,6 +799,7 @@ int main(void)
   test_cinema();
   test_csspin();
   test_imports();
+  test_launcher();
 
   printf("%s (%d failure%s)\n", failures ? "FAILED" : "ok", failures, failures == 1 ? "" : "s");
   return failures != 0;

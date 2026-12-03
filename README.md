@@ -30,7 +30,8 @@ Website: [gw2onmac.com](https://gw2onmac.com). Download: the
 > exception. It is in the game folder for every player and points eight of the game's imports of
 > kernel32 at its own code, so those calls stay in the translated code (`gw2om.sh set imports off`
 > takes it out). *Larger interface* also lets it change the game's memory for a sharper interface
-> at 4K. That part is off by default and asks before it goes on. The *arcdps* switch downloads deltaconnected's arcdps from
+> at 4K. That part is off by default and asks before it goes on. *Launcher size*, also off by
+> default, has it patch one function of the launcher so the launcher shows larger with Retina on. The *arcdps* switch downloads deltaconnected's arcdps from
 > deltaconnected.com. It is also off by default and asks first, and I don't host or change arcdps.
 > The *ReShade* switch works the same way with crosire's ReShade from reshade.me.
 >
@@ -327,7 +328,7 @@ at the next write.
 
 A development build starts with every switch on, since I debug from everything on backwards. Once,
 by a line `dev_version=` in `settings.conf` (`DEV_ROWS` in `gw2om.sh`, read the way
-`SETTINGS_RESETS` is), it turns on *Job wakes*, *Event pool*, *Faster locks*, *Launcher frames*,
+`SETTINGS_RESETS` is), it turns on *Job wakes*, *Event pool*, *Faster locks*,
 *Shader warming*, *MetalFX for Subsample* and *Raw mouse-look*. Row 1 had `fex=mine` too until
 `mine` became the default, so a release now keeps a `fex=engine` I set in a development build. Version 2 turns on *Debug logging*, also over a `settings.conf` that
 says off; a release from before that row, such as 0.2.0, keeps it on. A row I turn off afterwards
@@ -364,7 +365,6 @@ chosen, and the main window's *Engine* and *Graphics* checks name the files in p
 | | Metal | `metal` | 4 | new | Metal 3 or Metal 4 for my DXMT fork (`DXMT_METAL4=0` or `=1` in the game's rule; at Metal 4 with `DXMT_MTL4_PRESENT=mtl3` too, see [The game's environment](#the-games-environment)). Metal 4 is the newer path. Switch to Metal 3 for better backwards compatibility. A `settings.conf` without the key reads 4, and one with `metal=3` keeps it: Install and Repair wrote the key into every file while Metal 3 was the default. Greyed while the engine's own DXMT is chosen |
 | | MetalFX for Subsample | `metalfx` | off | kept | MetalFX upscales the 3D scene and the interface stays sharp. It works only with the game's Render Sampling set to Subsample, and does nothing at Native. Greyed while the engine's own DXMT is chosen |
 | | Metal HUD | `hud` | off | kept | Apple's overlay with frame rate and frame times, over the game only and not over Steam's windows |
-| | Launcher frames | `launcherframes` | off | new | the launcher's window gets a copy of each frame, and a frame equal to the last is skipped (`WINE_MACDRV_SURFACE=copy,skip`). Against a launcher that flickers. Experimental. It stays off until I've looked at the launcher on three starts (#105). Greyed while the engine's own `winemac.so` is chosen |
 | Performance | Shader warming | `warm` | on | kept | builds the pipelines the last sessions used before the game asks for them. Experimental, as my DXMT fork's table calls `DXMT_WARM`. Greyed while the engine's own DXMT is chosen |
 | | CPUs the game sees | `ncpu` | 8 | kept | from 2 up to your Mac's logical CPUs, or all. The game starts one job worker per CPU, minus one |
 | | Job wakes | `jobwakes` | on | new | a job the game hands out wakes one sleeping worker, and none when no worker sleeps (`WINE_HEAT_WAKE=one,skip`). Greyed while the engine's own `ntdll.so` is chosen |
@@ -374,6 +374,7 @@ chosen, and the main window's *Engine* and *Graphics* checks name the files in p
 | | Interface Size "Larger" | `uiscale_size` | 1.75 | kept | the addon's scale: 1.5, 1.75, 1.8 or 2.0 |
 | | Small text in Cronos | `uiscale_sans` | on | kept | chat, the tracker and labels have no larger font, so the addon draws them in Cronos at the larger size |
 | | Cinematic dialogue | `uiscale_cinema` | off | kept | story cinematics size their dialogue apart from the interface. This draws it at the same size, with a small code patch |
+| | Launcher size | `launcher` | off | new | Off, 1.5×, 1.75× or 2×: the addon makes the launcher's own DPI function return that scale, at most what fits the screen, so the launcher shows larger and sharp with Retina on. Greyed while *Retina* is off, see [Larger interface](#larger-interface) |
 | | arcdps | `arcdps` | off | as it was | downloads or removes arcdps, see below |
 | | ReShade | `reshade` | off | kept | downloads or removes ReShade, see below |
 | Game | Start Steam in the background | `steambg` | on | kept | Steam starts without a window once it remembers your login |
@@ -442,8 +443,8 @@ starts the pop again.
 Since 0.2.2 the import bodies are on for every player, with or without *Larger interface* (#415,
 [ADR 0030](docs/adr/0030-0.2.2-is-the-build-i-played-on-dev.8.md)). With *Larger interface* off the
 addon is in the game folder all the same, with `enabled=0` and `imports=1` in its ini. At
-`enabled=0` the eight import slots are the only memory of the game it writes: no spin count, no
-font table, no cinema patch. It still writes `gw2-ui-scale.log`, adds the SList pop's fault guard
+`enabled=0` the eight import slots and the launcher's function (*Launcher size*, below) are the only
+memory of the game it writes: no spin count, no font table, no cinema patch. It still writes `gw2-ui-scale.log`, adds the SList pop's fault guard
 with the bodies, and starts the counting thread for `imports=count`. The game's rule also has `GW2_UI_SCALE_IMPORTS=1` while the addon in the game folder
 names it. `gw2om.sh set imports off`, a key with no row in Settings, takes the bodies out: with
 *Larger interface* off the addon leaves the game folder, and with it on the ini says `imports=0`.
@@ -454,6 +455,21 @@ brings it at the next Play that finds no Wine of the bottle running. With Steam 
 leaves the addon and the manifest as they are, and the first one after Steam has quit puts the
 addon in. A `version.dll` of mine that a player deletes comes back at the next
 Repair.
+
+*Launcher size* (Settings › Interface, Off by default, #446, [ADR
+0035](docs/adr/0035-the-addon-sets-the-launchers-scale.md)) is the addon's `launcher=`. With Retina
+on, Wine draws the launcher's 1120×976 window at 560×488 points, half its Windows size. GW2's own
+launcher function returns the display's DPI / 96, and the launcher sizes its window, its page and
+its mouse mapping from that one number, but only while the game's *DPI Scaling* option is on, which
+also blurs the game's interface above 96 DPI. At 1.5×, 1.75× or 2× the addon replaces that
+function's first 12 bytes with a jump to its own, which returns the scale. The bottle stays at 96
+DPI and *DPI Scaling* stays as you set it, so the game's interface, the in-game browser and Steam's
+window don't change. At its first call the addon caps the scale to 95% of the screen's work area
+(2× fits a 4K display, a 13" MacBook Air gets about 1.8×) and logs `launcher: scale` in
+`gw2-ui-scale.log`. It checks the function before it writes, and after a game update that changed
+it, it leaves the launcher alone and says why in that log. The row is greyed while *Retina* is off:
+the launcher already shows at its Windows size then, and the ini says `launcher=0`. With *Larger
+interface* and `imports` both off, the addon is in the game folder for this alone, at `enabled=0`.
 
 ### arcdps
 
@@ -658,7 +674,8 @@ nothing in `/Applications` besides itself.
 | `~/Library/Application Support/GW2 on Mac/`, `~/Library/Caches/GW2 on Mac/`, `~/Library/Logs/GW2 on Mac/` | GW2 on Mac 0.1.x's folders, not this app's. The move renames their Steam or game folder into this app's bottle and writes nothing else of them, and *Rollback* renames it back. They are the way back ([Going back to 0.1.x](#going-back-to-01x)) | kept |
 
 In the game folder, `version.dll` and `gw2-ui-scale.ini` exist while *Larger interface* is on, or
-`imports` is on (the default) for the addon's import bodies alone,
+`imports` is on (the default) for the addon's import bodies alone, or *Launcher size* isn't Off with
+*Retina* on,
 arcdps's `d3d11.dll`, or `addons\arcdps\chain\d3d11.dll` next to ReShade, only while *arcdps* is
 on, and ReShade's
 `d3d11.dll`, `ReShade.ini` and the `d3dcompiler_47.dll` the app put there only while *ReShade* is
@@ -902,10 +919,15 @@ other way round. The engine's own goes aside as `winemac.so.engine`, and the pin
 Its switches are `WINE_MACDRV_*` entries of the game's rule. My driver reads them once in each
 process, and the engine's own ignores them. They reach `Gw2-64.exe` only, which is the launcher too,
 so Steam's windows run my file with every switch unset. With `macdrv` at `engine` the app writes
-none of them and greys the rows that need them. Today that is *Launcher frames*.
+none of them and greys the rows that need them. Today that is *Mouse-look speed*. Launcher frames
+(`WINE_MACDRV_SURFACE=copy,skip`: the launcher's window gets a copy of each frame, and a frame equal
+to the last is skipped, against a launcher that flashes) have had no row since #446 ([ADR
+0035](docs/adr/0035-the-addon-sets-the-launchers-scale.md)). They are in the game's rule whenever my
+driver is in place and has the switch. They touch only windows drawn through GDI, such as the
+launcher, and the game draws through Metal.
 
 A build of the app without my file has no `components/macdrv`. It leaves the engine's own in place,
-and greys *Launcher frames*.
+and greys *Mouse-look speed*.
 
 My Wine fork's archive for the driver also holds my `win32u.so` when that commit changed a function
 of it. `win32u.so` is the layer every process that draws or handles input calls, and it calls into
@@ -1146,9 +1168,9 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   so one session with Debug logging shows it.
   `CefHost.exe`'s rule unsets each of them again with an empty value.
 - The `WINE_MACDRV_*` entries are my `winemac.so`'s, rows of the same table. Each goes in only
-  while my driver is in place, whatever `wine` says, and `CefHost.exe`'s rule unsets it. *Launcher
-  frames* writes `WINE_MACDRV_SURFACE=copy,skip`, after the `WINE_HEAT_*` switches and before the
-  counters. The comma needs no escape. *Mouse-look speed* writes `WINE_MACDRV_MOUSE_SCALE` with
+  while my driver is in place, whatever `wine` says, and `CefHost.exe`'s rule unsets it. Launcher
+  frames, `WINE_MACDRV_SURFACE=copy,skip`, have no row and are always in, after the `WINE_HEAT_*`
+  switches and before the counters. The comma needs no escape. *Mouse-look speed* writes `WINE_MACDRV_MOUSE_SCALE` with
   its value after that, and nothing at 1 or while *Raw mouse-look* is off. An entry whose variable
   the driver's `VERSION` doesn't list on its `switches:` line stays out, as for my `ntdll.so`.
 - The `FEX_*` entries are rows of `FEX_SWITCHES` ([My FEX](#my-fex)), after all of the above, and
@@ -1389,9 +1411,10 @@ The other settings:
 | `retina` | `RetinaMode` in the bottle's `user.reg` |
 | `fpscap` | `d3d11.preferredMaxFrameRate` in `dxmt.conf` |
 | `ncpu` | `WINENCPU`, bounded by `sysctl hw.logicalcpu` |
-| `uiscale` | the addon files in the game folder, and its ini's `enabled=1`, or `enabled=0` while the addon is there for its import bodies alone |
+| `uiscale` | the addon files in the game folder, and its ini's `enabled=1`, or `enabled=0` while the addon is there for its import bodies or the launcher's size alone |
 | `uiscale_size`, `uiscale_sans`, `uiscale_cinema` | the addon's ini: `scale`, `sans=cronos` or `keep`, `cinema=1` |
 | `imports` | on (the default): the addon's ini says `imports=1`, and the addon is in the game folder with *Larger interface* off too. Off: `imports=0`, and with *Larger interface* off no addon. No row in Settings ([Larger interface](#larger-interface)) |
+| `launcher` | the addon's ini: `launcher=1.5`, `1.75` or `2` while *Retina* is on, else `launcher=0`, and the addon in the game folder for it alone with *Larger interface* and `imports` off. `set retina` writes it too |
 | `reshade` | ReShade's files in the game folder; the game's compatdb rule gives `d3dcompiler_47` as `n,b` while a ReShade is there |
 
 The script writes registry settings straight into the bottle's `user.reg`, as SWTOR on Mac does.
@@ -1807,10 +1830,11 @@ into `work/ui-scale/build` and runs its native test. Staging takes the workspace
 same source, which differs only in link timestamps, or this repository's with
 `UISCALE_BUILD="$PWD/work/ui-scale/build"`. `build.sh` refuses an addon older than its source:
 each setting in `addon/ui-scale/gw2-ui-scale.ini` has to be a `key=` line in the bundled ini and a
-string in the bundled `version.dll`. `imports` is read but not yet a line of the shipped ini, since
-the components archive's `version.dll` predates it. gw2om.sh writes the line into the game
-folder's ini. That archive's addon also predates the import bodies alone at `enabled=0`, so an app
-built from it puts the addon in only for *Larger interface*. `release.sh` refuses a release from
+string in the bundled `version.dll`. `imports` and `launcher` are read but not yet lines of the
+shipped ini, since the components archive's `version.dll` predates them. gw2om.sh writes both lines
+into the game folder's ini. That archive's addon also predates the import bodies alone at
+`enabled=0` and the launcher's size, so an app built from it puts the addon in only for *Larger
+interface*. `release.sh` refuses a release from
 0.2.2 on with such an addon. The script also builds `imports-stress.exe`,
 the stress test of the import bodies (`addon/ui-scale/test/stress.c`), which Checks runs under the
 arm64 engine.

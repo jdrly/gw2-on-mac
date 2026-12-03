@@ -813,8 +813,9 @@ apply_registry() {
 # The keys are 0.1.x's, so settings.conf reads the same on both lines, and dxmt (fork: my DXMT
 # fork; engine: the engine's own, to compare), wine (mine: my ntdll.so; engine: the engine's own),
 # macdrv (mine: my winemac.so, and my win32u.so when its build has one; engine: the engine's own),
-# fex (mine: my FEX, the default; engine: the engine's own), and jobwakes, launcherframes and
-# eventpool (rows of HEAT_SWITCHES, as fastlocks is), and metal (3 or 4: the Metal my DXMT fork
+# fex (mine: my FEX, the default; engine: the engine's own), and jobwakes and eventpool (rows of
+# HEAT_SWITCHES, as fastlocks is), and launcher (Launcher size: off, 1.5, 1.75 or 2, the interface
+# addon's launcher= while Retina is on, launcher_ini; docs/adr/0035), and metal (3 or 4: the Metal my DXMT fork
 # draws with, DXMT_METAL4 in the game's rule; 4 by default, and in a file without the key, with its
 # frames presented through a Metal 3 command buffer, metal_present), and vsync (on: my DXMT fork's
 # display sync, its default; off: DXMT_DISPLAY_SYNC=0 in the game's rule). A file that has metal=
@@ -834,7 +835,7 @@ apply_registry() {
 # of the keys need pieces of mine that come in later steps: setting_state says so, the Settings
 # window greys them with the reason, set refuses them, and they keep what settings.conf says without
 # an effect.
-SETTING_KEYS="retina fpscap vsync metal metalfx hud warm fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema imports launchopts rawmouse mousespeed updates debug steambg quitsteam dxmt wine jobwakes macdrv launcherframes eventpool fex reshade nativefs"
+SETTING_KEYS="retina fpscap vsync metal metalfx hud warm fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema launcher imports launchopts rawmouse mousespeed updates debug steambg quitsteam dxmt wine jobwakes macdrv eventpool fex reshade nativefs"
 # settings.conf's version, its line settings_version=. Install and Repair write every key with its
 # value, so a file holds the defaults it was written with, as if I had chosen them. A default that
 # changes for the files that exist gets a row here, "<version> <keys>": in a file older than
@@ -902,7 +903,7 @@ reshade kept off ReShade
 # without a row are in dev-switches.conf (DEV_SWITCHES). Row 2: Debug logging, whose default is
 # already on in a development build, also over a file that says off (a diagnostic build).
 DEV_ROWS="
-1 jobwakes=on eventpool=on fastlocks=on launcherframes=on warm=on metalfx=on rawmouse=on
+1 jobwakes=on eventpool=on fastlocks=on warm=on metalfx=on rawmouse=on
 2 debug=on
 "
 DEV_ROWS_VERSION=$(printf '%s\n' "$DEV_ROWS" | awk 'NF { v = $1 } END { print v + 0 }')
@@ -935,10 +936,12 @@ MOUSE_SPEEDS="0.5 0.75 1 1.25 1.5 1.75 2 2.5 3"
 # CPUs the game sees (ncpu): 2 up to this Mac's logical CPUs, or all
 CPU_MAX="$(sysctl -n hw.logicalcpu 2>/dev/null || echo 8)"
 UI_SCALES="1.5 1.75 1.8 2.0"
+# Launcher size (launcher): the scale the interface addon gives the launcher, or off
+LAUNCHER_SCALES="off 1.5 1.75 2"
 setting_default() {
   case "$1" in
     retina|vsync|warm|uiscale_sans|imports|rawmouse|updates|steambg|quitsteam|jobwakes|eventpool|fastlocks) echo on ;;
-    metalfx|hud|uiscale|uiscale_cinema|launcherframes|reshade|nativefs) echo off ;;
+    metalfx|hud|uiscale|uiscale_cinema|launcher|reshade|nativefs) echo off ;;
     mousespeed) echo 1 ;;
     debug) if [ "$CHANNEL" = dev ]; then echo on; else echo off; fi ;;
     fpscap) echo off ;;
@@ -953,12 +956,13 @@ setting_default() {
 }
 setting_valid() { # <key> <value>
   case "$1" in
-    retina|vsync|metalfx|hud|warm|fastlocks|uiscale|uiscale_sans|uiscale_cinema|imports|rawmouse|updates|debug|steambg|quitsteam|jobwakes|launcherframes|eventpool|reshade|nativefs)
+    retina|vsync|metalfx|hud|warm|fastlocks|uiscale|uiscale_sans|uiscale_cinema|imports|rawmouse|updates|debug|steambg|quitsteam|jobwakes|eventpool|reshade|nativefs)
       [ "$2" = on ] || [ "$2" = off ] ;;
     mousespeed) in_list "$2" "$MOUSE_SPEEDS" ;;
     fpscap) in_list "$2" "$FPS_CAPS" ;;
     ncpu) [ "$2" = all ] || { case "$2" in ''|*[!0-9]*) false ;; *) [ "$2" -ge 2 ] && [ "$2" -le "$CPU_MAX" ] ;; esac; } ;;
     uiscale_size) in_list "$2" "$UI_SCALES" ;;
+    launcher) in_list "$2" "$LAUNCHER_SCALES" ;;
     # Gw2-64.exe's arguments: words of letters, digits and -_.:=,/+ only (nothing a shell or Wine
     # would take for something else)
     launchopts) case "$2" in *[!A-Za-z0-9\ _.:=,/+-]*) false ;; *) [ ${#2} -le 200 ] ;; esac ;;
@@ -994,6 +998,8 @@ setting() { # <key>: its value, or the default
 setting_state() {
   local e l n
   if [ "$1" = mousespeed ] && [ "$(setting rawmouse)" != on ]; then echo "off:Needs Raw mouse-look, which is off."; return; fi
+  # (with Retina off the launcher already shows at its Windows size)
+  if [ "$1" = launcher ] && [ "$(setting retina)" != on ]; then echo "off:Needs Retina, which is off."; return; fi
   case "$1" in
     metal|metalfx|warm|vsync) if [ "$(setting dxmt)" = fork ]; then echo ok; else echo "off:Needs my DXMT fork, and the engine's own DXMT is chosen."; fi ;;
     wine) if lib_bundled wine; then echo ok; else echo "off:This build of the app has no Wine build of mine."; fi ;;
@@ -1191,7 +1197,8 @@ cdb_value() {
 #                      (Microsoft's compiler next to Gw2-64.exe: ReShade loads it by name, and
 #                      Wine's own can't compile ReShade's effects), version while the larger
 #                      interface is on, or the interface addon is there for its import bodies
-#                      alone (addon_want). With no such file Wine loads its own (n,b).
+#                      or the launcher's size alone (addon_want). With no such file Wine loads
+#                      its own (n,b).
 #   env                DXMT's shader cache in the app's cache folder (dxmt_cache: my fork's, or
 #                      the engine's DXMT's own), with my fork in place the Metal it draws with
 #                      (DXMT_METAL4=0 for Metal 3, =1 for Metal 4: the Metal row; the engine's
@@ -1228,7 +1235,7 @@ rules_text() {
   # (the import bodies alone never put another program's version.dll first: uiscale_state foreign)
   case "$(addon_want)" in
     full) game="$game;dll_overrides=version=n,b" ;;
-    imports) [ "$(uiscale_state)" = foreign ] || game="$game;dll_overrides=version=n,b" ;;
+    imports|launcher) [ "$(uiscale_state)" = foreign ] || game="$game;dll_overrides=version=n,b" ;;
   esac
   # (the tree read once for this run: dxmt_cache asks again)
   dxmt_look "$DXGI/dxmt"
@@ -1301,9 +1308,12 @@ DXMT_DEFAULTS="DXMT_WARM_JOBS=2 DXMT_SKIP_SAME_SRV=1 DXMT_COMPILE_DEMAND=1 DXMT_
 # while the setting isn't off and the file that reads it is mine (heat_entries): WINE_HEAT_* my
 # ntdll.so (wine), WINE_MACDRV_* and WINE_WIN32U_* my Mac driver (macdrv; switch_lib). The entry
 # also needs that file to have the switch (switch_in_file). An entry ending in = takes the
-# setting's value, and stays out at the setting's default. A new switch is a new row.
-#   launcherframes  my winemac.so hands Cocoa a copy of each frame of a window it draws with GDI,
-#                   such as the launcher's, and skips a frame equal to the last (#57)
+# setting's value, and stays out at the setting's default. A row whose setting is - has none: its
+# entry is always in. A new switch is a new row.
+#   -               launcher frames: my winemac.so hands Cocoa a copy of each frame of a window it
+#                   draws with GDI, such as the launcher's, and skips a frame equal to the last
+#                   (#57). Its row left Settings in #446 (docs/adr/0035): the game draws through
+#                   Metal, so only the launcher's frames change, and every dev build ran with it
 #   mousespeed      my winemac.so multiplies GameController's mouse counts by the factor before
 #                   the game gets them; only while Raw mouse-look is on, as with it off the game
 #                   doesn't get those counts
@@ -1318,7 +1328,7 @@ jobwakes WINE_HEAT_WAKE=one,skip
 eventpool WINE_HEAT_EVPOOL=1
 fastlocks WINE_HEAT_SPIN=lock=20:game,event=30:game
 fex WINE_HEAT_PROF_FEX=
-launcherframes WINE_MACDRV_SURFACE=copy,skip
+- WINE_MACDRV_SURFACE=copy,skip
 mousespeed WINE_MACDRV_MOUSE_SCALE=
 "
 # switch_entry <setting>: its row's entry, or nothing; switch_lib <entry>: the unix_lib key whose
@@ -1351,7 +1361,8 @@ heat_entries() {
   local k e v wine macdrv fex
   wine=$(lib_in_use wine) macdrv=$(lib_in_use macdrv) fex=$(fex_in_use)
   printf '%s\n' "$HEAT_SWITCHES" | while read -r k e; do
-    [ -n "$k" ] && v=$(setting "$k") && [ "$v" != off ] || continue
+    [ -n "$k" ] || continue
+    if [ "$k" = - ]; then v=on; else v=$(setting "$k") && [ "$v" != off ] || continue; fi
     if [ "$k" = fex ]; then
       [ "$fex" = mine ] && v=$(fex_prof_id) && [ -n "$v" ] || continue
       grep -q '^switches:' "$COMP/ntdll/VERSION" 2>/dev/null || continue
@@ -3049,16 +3060,27 @@ game_state() {
 # functions the game calls 33,000 times a frame run as x86 code in the addon instead of leaving FEX
 # (docs/adr/0029, docs/adr/0030). imports=off takes the bodies out, and with the larger interface
 # off the addon too. That form needs an addon that does nothing else at enabled=0, which says so
-# with UI_IMPORTS_MARK; an older one goes in only for the larger interface, as before.
+# with UI_IMPORTS_MARK; an older one goes in only for the larger interface, as before. Since #446
+# it also sets the launcher's size (launcher=, at enabled=0 too: docs/adr/0035), and with the
+# larger interface and imports off it goes in for that alone, as an addon that says so with
+# UI_LAUNCHER_MARK.
 UI_MARK='gw2-on-mac ui-scale'
 UI_IMPORTS_MARK='gw2-on-mac ui-scale imports-only'
+UI_LAUNCHER_MARK='gw2-on-mac ui-scale launcher-size'
 # addon_want: what the game folder should have: full (the larger interface), imports (the import
-# bodies alone) or none
+# bodies alone, and the launcher's size), launcher (the launcher's size alone) or none
 addon_want() {
   if [ "$(setting uiscale)" = on ]; then echo full
   elif [ "$(setting imports)" = on ] && LC_ALL=C grep -aqF "$UI_IMPORTS_MARK" "$COMP/ui-scale/version.dll" 2>/dev/null; then echo imports
+  elif [ "$(launcher_ini)" != 0 ] && LC_ALL=C grep -aqF "$UI_LAUNCHER_MARK" "$COMP/ui-scale/version.dll" 2>/dev/null; then echo launcher
   else echo none
   fi
+}
+# launcher_ini: the ini's launcher=, the Launcher size row while Retina is on, else 0
+launcher_ini() {
+  local v
+  v=$(setting launcher)
+  if [ "$v" = off ] || [ "$(setting retina)" != on ]; then echo 0; else echo "$v"; fi
 }
 # addon_imports: GW2_UI_SCALE_IMPORTS=1 for the game's rule while imports is on and the game folder's
 # version.dll is the addon and names the variable (an addon from before #404 doesn't), else nothing.
@@ -3079,15 +3101,18 @@ uiscale_state() {
   if [ "$(setting uiscale)" != on ]; then echo off; return; fi
   if [ -f "$dll" ]; then echo on; else echo missing; fi
 }
-# write_uiscale_ini <path> <full|imports>: the ini, enabled=0 for the import bodies alone, and
-# imports= last as the setting says (an ini of the addon from before #404 has no such line)
+# write_uiscale_ini <path> <full|imports|launcher>: the ini, enabled=0 for the import bodies or the
+# launcher's size alone, then launcher= (launcher_ini) and imports= last as the settings say (an ini
+# of the addon from before #404 has no such line)
 write_uiscale_ini() {
   { sed -e "s/^enabled=.*/enabled=$([ "$2" = full ] && echo 1 || echo 0)/" \
     -e '/^;*imports=/d' \
+    -e '/^;*launcher=/d' \
     -e "s/^scale=.*/scale=$(setting uiscale_size)/" \
     -e "s/^sans=.*/sans=$([ "$(setting uiscale_sans)" = on ] && echo cronos || echo keep)/" \
     -e "s/^cinema=.*/cinema=$([ "$(setting uiscale_cinema)" = on ] && echo 1 || echo 0)/" \
     "$COMP/ui-scale/gw2-ui-scale.ini"
+    echo "launcher=$(launcher_ini)"
     echo "imports=$([ "$(setting imports)" = on ] && echo 1 || echo 0)"; } | put "$1" 644
 }
 # The addon in or out of the game folder, as the settings say (addon_want; another program's
@@ -3104,9 +3129,11 @@ sync_uiscale() {
   fi
   want=$(addon_want)
   if [ "$want" != none ]; then
-    if [ "$want" = full ]; then say "The larger interface: version.dll and gw2-ui-scale.ini in the game folder"
-    else say "The game's import bodies: the interface addon's version.dll and gw2-ui-scale.ini in the game folder, the interface as the game draws it"
-    fi
+    case "$want" in
+      full) say "The larger interface: version.dll and gw2-ui-scale.ini in the game folder" ;;
+      imports) say "The game's import bodies: the interface addon's version.dll and gw2-ui-scale.ini in the game folder, the interface as the game draws it" ;;
+      launcher) say "The launcher's size: the interface addon's version.dll and gw2-ui-scale.ini in the game folder, the interface as the game draws it" ;;
+    esac
     # (the ini first: a version.dll without it would read enabled=1 and draw the larger interface)
     write_uiscale_ini "$GAME_DIR/gw2-ui-scale.ini" "$want"
     run install -m 644 "$COMP/ui-scale/version.dll" "$dll"
@@ -5586,11 +5613,12 @@ cmd_set() {
   write_settings "$key" "$value"
   case "$key" in
     fpscap) write_dxmt_conf ;;
-    uiscale|uiscale_size|uiscale_sans|uiscale_cinema) sync_uiscale ;;
+    uiscale|uiscale_size|uiscale_sans|uiscale_cinema|launcher) sync_uiscale ;;
     # (and the rules at once: a game started from an open Steam reads them, and their
     # GW2_UI_SCALE_IMPORTS would win over the ini's imports=0)
     imports) sync_uiscale; [ ! -f "$RULES" ] || write_rules ;;
-    retina) apply_registry ;;
+    # (and the ini's launcher=, which is 0 with Retina off)
+    retina) apply_registry; sync_uiscale ;;
     dxmt) apply_engine_files; [ "$(graphics_state)" != other ] || warn "The engine's DXMT is neither its own nor mine. Click Repair." ;;
   esac
   if in_list "$key" "$UNIX_LIBS"; then

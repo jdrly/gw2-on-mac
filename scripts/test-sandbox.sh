@@ -889,13 +889,20 @@ check "  settings.conf of a fresh install: settings_version=4, fastlocks on, dxm
 check "default: Steam in the background on" [ "$(sett steambg)" = on ]
 check "default: Quit Steam when the game quits on" [ "$(sett quitsteam)" = on ]
 check "settings: a state for each of the 29 keys" [ "$(g settings | grep -cE '^[a-z_]+_state=(ok|off:.+)$')" = 29 ]
+# Launcher frames left Settings in #446 (docs/adr/0035): a settings.conf with its key reads as
+# before, and the next write drops the line
+cp "$AD/settings.conf" "$SANDBOX/settings.lf"
+echo launcherframes=off >>"$AD/settings.conf"
+check "  a settings.conf with launcherframes=off: read without error, no such setting, the line gone at the next write" \
+  eval 'g settings >"$SANDBOX/lf-settings.txt" && ! grep -q "^launcherframes" "$SANDBOX/lf-settings.txt" && ! "$G" set launcherframes on >/dev/null 2>&1 && g set hud off >/dev/null && ! grep -q "^launcherframes=" "$AD/settings.conf"'
+cp "$SANDBOX/settings.lf" "$AD/settings.conf"
 # (greyed: the ones a later step brings, and those that need a file of mine this app hasn't, in
 # SETTING_KEYS' order)
 OFF=""
 mine || OFF="${OFF}fastlocks "
 scale || OFF="${OFF}mousespeed "
 mine || OFF="${OFF}wine jobwakes "
-drv || OFF="${OFF}macdrv launcherframes "
+drv || OFF="${OFF}macdrv "
 mine || OFF="${OFF}eventpool "
 fexb || OFF="${OFF}fex "
 check "  off: ${OFF:-none}" \
@@ -908,7 +915,7 @@ else
     eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" wine_state)" = "off:This build of the app has no Wine build of mine." ] && [ "$(kv "$SET_OUT" jobwakes_state)" = "off:Needs my Wine build, which this build of the app doesn'"'"'t have." ] && [ "$(kv "$SET_OUT" eventpool_state)" = "$(kv "$SET_OUT" jobwakes_state)" ] && [ "$(kv "$SET_OUT" fastlocks_state)" = "$(kv "$SET_OUT" jobwakes_state)" ] && ! "$G" set wine engine >/dev/null 2>&1 && ! "$G" set jobwakes off >/dev/null 2>&1 && ! "$G" set eventpool off >/dev/null 2>&1 && ! "$G" set fastlocks on >/dev/null 2>&1'
 fi
 if drv; then
-  check "  macdrv=mine and launcherframes=off by default, both ok; mousespeed=1" [ "$(sett macdrv macdrv_state launcherframes launcherframes_state mousespeed)" = mine/ok/off/ok/1 ]
+  check "  macdrv=mine by default, ok; mousespeed=1" [ "$(sett macdrv macdrv_state mousespeed)" = mine/ok/1 ]
   if scale; then
     check "  mousespeed ok" [ "$(sett mousespeed_state)" = ok ]
   else
@@ -916,8 +923,8 @@ if drv; then
       [ "$(sett mousespeed_state)" = "off:My Mac driver in this app (jdrly/wine ${MYDRV_COMMIT:0:11}) doesn't have this switch." ]
   fi
 else
-  check "  with their reasons; set macdrv engine, set launcherframes on and set mousespeed 1.5 refused" \
-    eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" macdrv_state)" = "off:This build of the app has no Mac driver of mine." ] && [ "$(kv "$SET_OUT" launcherframes_state)" = "off:Needs my Mac driver, which this build of the app doesn'"'"'t have." ] && [ "$(kv "$SET_OUT" mousespeed_state)" = "$(kv "$SET_OUT" launcherframes_state)" ] && ! "$G" set macdrv engine >/dev/null 2>&1 && ! "$G" set launcherframes on >/dev/null 2>&1 && ! "$G" set mousespeed 1.5 >/dev/null 2>&1'
+  check "  with their reasons; set macdrv engine and set mousespeed 1.5 refused" \
+    eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" macdrv_state)" = "off:This build of the app has no Mac driver of mine." ] && [ "$(kv "$SET_OUT" mousespeed_state)" = "off:Needs my Mac driver, which this build of the app doesn'"'"'t have." ] && ! "$G" set macdrv engine >/dev/null 2>&1 && ! "$G" set mousespeed 1.5 >/dev/null 2>&1'
 fi
 # fex: mine by default, ok with my FEX in the app. The checks after these start from the engine's
 # own FEX (set fex engine here, and in fixture_install), as they did before mine was the default;
@@ -1017,12 +1024,12 @@ check "  it says which" has <(echo "$out") "^DXMT: the engine's own DXMT (athei/
 check "  warming, MetalFX, Metal and Vsync greyed with the reason; set warm, set metal and set vsync refused" \
   eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" warm_state)" = "off:Needs my DXMT fork, and the engine'"'"'s own DXMT is chosen." ] && [ "$(kv "$SET_OUT" metalfx_state)" = "$(kv "$SET_OUT" warm_state)" ] && [ "$(kv "$SET_OUT" metal_state)" = "$(kv "$SET_OUT" warm_state)" ] && [ "$(kv "$SET_OUT" vsync_state)" = "$(kv "$SET_OUT" warm_state)" ] && ! "$G" set warm off >/dev/null 2>&1 && ! "$G" set metal 4 >/dev/null 2>&1 && ! "$G" set vsync off >/dev/null 2>&1'
 check "  none of the fork's variables in the environment" sh -c "! '$G' env | grep -qE 'DXMT_(CACHE_DIR|WARM|DEPENDENCY_COMPRESSION|SUBSAMPLE|STATS)'"
-# (after the heat entries exactly FEX's that Debug logging adds: FEX_SILENTLOG with either
+# (after the heat entries, my ntdll.so's and my Mac driver's, exactly FEX's that Debug logging adds: FEX_SILENTLOG with either
 # ntdll.so, nothing with Debug logging off. The engine's own FEX is in place here, so never
 # FEX_PROFILESTATS, #344)
 fex_tail=""
 [ "$(sett debug)" != on ] || fex_tail=";env=FEX_SILENTLOG=0"
-check "  the game's shader cache: the engine's DXMT's own" has <(g rules) "^exe=Gw2-64.exe;env=DXMT_SHADER_CACHE_PATH=$DXMT_CACHE_ENGINE\(;env=WINE_HEAT_[^;]*\)*$fex_tail$"
+check "  the game's shader cache: the engine's DXMT's own" has <(g rules) "^exe=Gw2-64.exe;env=DXMT_SHADER_CACHE_PATH=$DXMT_CACHE_ENGINE\(;env=WINE_[^;]*\)*$fex_tail$"
 check "  wine.app untouched" [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]
 out=$(g set dxmt fork 2>&1) && rc=0 || rc=$?
 check "set dxmt fork: mine again, the engine's own kept as it ships" eval '[ "$rc" = 0 ] && dxgi_is fork && [ "$(st graphics dxmt_tree)" = yes/fork ] && ! echo "$out" | grep -q Repair'
@@ -1096,11 +1103,11 @@ if drv; then
   check "set macdrv engine: the engine's own winemac.so in place, nothing next to it, ntdll.so as it was" \
     eval '[ "$rc" = 0 ] && winemac_is engine && ntdll_is $MYWINE && [ "$(st macdrv_ready macdrv_file macdrv_commit wine_file)" = "yes/engine/$ENGINE_WINE/$MYWINE" ] && ! echo "$out" | grep -q Repair'
   check "  it says which" eval 'echo "$out" | grep -qxF "$(drvsays engine)" && win32u_is engine'
-  check "  launcher frames greyed with the reason; set launcherframes refused" \
-    eval '[ "$(sett launcherframes_state)" = "off:Needs my Mac driver, and the engine'"'"'s own winemac.so is chosen." ] && ! "$G" set launcherframes on >/dev/null 2>&1'
+  check "  mouse-look speed greyed with the reason; set mousespeed refused" \
+    eval '[ "$(sett mousespeed_state)" = "off:Needs my Mac driver, and the engine'"'"'s own winemac.so is chosen." ] && ! "$G" set mousespeed 1.5 >/dev/null 2>&1'
   out=$(g set macdrv mine 2>&1) && rc=0 || rc=$?
   check "set macdrv mine: mine again, the engine's own next to it as it ships, ntdll.so as it was" \
-    eval '[ "$rc" = 0 ] && winemac_is mine && ntdll_is $MYWINE && [ "$(st macdrv_ready macdrv_file macdrv_commit)" = "yes/mine/$MYDRV_COMMIT" ] && [ "$(sett launcherframes_state)" = ok ]'
+    eval '[ "$rc" = 0 ] && winemac_is mine && ntdll_is $MYWINE && [ "$(st macdrv_ready macdrv_file macdrv_commit)" = "yes/mine/$MYDRV_COMMIT" ] && { ! scale || [ "$(sett mousespeed_state)" = ok ]; }'
   if mine; then
     check "set wine engine and back: my winemac.so stays through both" \
       eval 'g set wine engine >/dev/null && ntdll_is engine && winemac_is mine && g set wine mine >/dev/null && ntdll_is mine && winemac_is mine'
@@ -1383,6 +1390,35 @@ echo "another addon" >"$GD/version.dll"
 check "  another version.dll: left alone, not first in the game's load order, no GW2_UI_SCALE_IMPORTS" \
   eval 'g set imports on >/dev/null && has "$GD/version.dll" "another addon" && [ ! -e "$GD/gw2-ui-scale.ini" ] && imp_rule no no'
 rm -f "$GD/version.dll"
+# The launcher's size (#446, docs/adr/0035): the ini's launcher= is the row's value while Retina is
+# on and 0 otherwise, right before imports=, and with the larger interface and imports off the addon
+# goes in for it alone (enabled=0), when it says so (UI_LAUNCHER_MARK)
+printf 'x\0gw2-on-mac ui-scale imports-only\0gw2-on-mac ui-scale launcher-size\0GW2_UI_SCALE_IMPORTS\0' >"$COMP/ui-scale/version.dll"
+ui_launcher() { # <launcher=> <enabled=> <imports=>
+  [ -f "$GD/version.dll" ] && [ "$(grep -E '^;*launcher=' "$GD/gw2-ui-scale.ini" | tr '\n' ' ')" = "launcher=$1 " ] &&
+    [ "$(tail -2 "$GD/gw2-ui-scale.ini" | head -1)" = "launcher=$1" ] && ui_ini "$2" "$3"
+}
+check "Launcher size: off by default, ok with Retina on; set refuses a value it doesn't offer" \
+  eval '[ "$(sett launcher launcher_state)" = off/ok ] && ! "$G" set launcher 1.8 >/dev/null 2>&1 && ! "$G" set launcher on >/dev/null 2>&1'
+check "  off: the ini says launcher=0, before imports=1" eval 'g set imports on >/dev/null && ui_launcher 0 0 1'
+for v in 1.5 1.75 2; do
+  check "  set launcher $v: launcher=$v in the ini, the addon first in the game's rule" eval 'g set launcher '"$v"' >/dev/null && ui_launcher '"$v"' 0 1 && imp_rule yes yes'
+done
+check "  set imports off: the addon stays for the launcher alone, enabled=0, imports=0, version.dll first, no GW2_UI_SCALE_IMPORTS; uiscale_addon=off" \
+  eval 'g set imports off >/dev/null && ui_launcher 2 0 0 && imp_rule yes no && [ "$(sett uiscale_addon)" = off ]'
+check "  set retina off: the row greyed, saying why, set launcher refused, launcher=2 kept in settings.conf; the addon out, and out of the game's rule" \
+  eval 'g set retina off >/dev/null && [ "$(sett launcher_state)" = "off:Needs Retina, which is off." ] && ! "$G" set launcher 1.5 >/dev/null 2>&1 && grep -qx launcher=2 "$AD/settings.conf" && [ ! -e "$GD/version.dll" ] && [ ! -e "$GD/gw2-ui-scale.ini" ] && imp_rule no no'
+check "  and imports on: the addon back with launcher=0" eval 'g set imports on >/dev/null && ui_launcher 0 0 1'
+check "  set retina on: launcher=2 again" eval 'g set retina on >/dev/null && ui_launcher 2 0 1'
+check "  with the larger interface on: enabled=1, launcher=2" eval 'g set uiscale on >/dev/null && ui_launcher 2 1 1'
+g set uiscale off >/dev/null; g set imports off >/dev/null
+check "  set launcher off with the larger interface and imports off: no addon" eval 'g set launcher off >/dev/null && [ ! -e "$GD/version.dll" ] && imp_rule no no'
+printf 'x\0gw2-on-mac ui-scale imports-only\0GW2_UI_SCALE_IMPORTS\0' >"$COMP/ui-scale/version.dll"
+check "  an addon from before the launcher's size, imports off, set launcher 2: no addon" \
+  eval 'g set launcher 2 >/dev/null && [ ! -e "$GD/version.dll" ] && imp_rule no no'
+g set launcher off >/dev/null; g set imports on >/dev/null
+rm -f "$GD/version.dll" "$GD/gw2-ui-scale.ini"
+mv -f "$GD/gw2-ui-scale.log" "$SANDBOX/" 2>/dev/null || true
 cp "$SANDBOX/ui-dll.keep" "$COMP/ui-scale/version.dll"
 check "  the components archive's addon, from before the bodies alone: none with the larger interface off" \
   eval 'g set imports on >/dev/null && [ ! -e "$GD/version.dll" ] && imp_rule no no'
@@ -1469,8 +1505,11 @@ rules_are() { g rules | sed "s|$H|/Users/me|g" | cmp -s - "$FIX/$1.rules"; }
 # rules_l1 <name>: the pinned text with my FEX's FEX_DYNAMICL1CACHE=0 last in the game's rule and
 # unset last for CefHost.exe (fex_entries: FEX's own option, in with my FEX in place, #418)
 rules_l1() { [ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/$1.rules");env=FEX_DYNAMICL1CACHE=0|$(sed -n 2p "$FIX/$1.rules");env=FEX_DYNAMICL1CACHE=|" ]; }
-# (the engine's own ntdll.so, so no WINE_HEAT_* entry, until the checks of my ntdll.so's switches below)
+# (the engine's own ntdll.so and winemac.so, so no WINE_HEAT_* or WINE_MACDRV_* entry, until the
+# checks of my ntdll.so's and my Mac driver's switches below: launcher frames are in the rule
+# whenever my driver is)
 ! mine || g set wine engine >/dev/null
+! drv || g set macdrv engine >/dev/null
 check "everything off: the cache path and Metal 3 (DXMT_METAL4=0) for the game, both taken away from CefHost.exe" rules_are off
 g set metal 4 >/dev/null
 # (Metal 4's present, DXMT_MTL4_PRESENT=mtl3: in the rule only while my fork's tree in the engine
@@ -1719,12 +1758,13 @@ else
   check "no ntdll.so of mine, job wakes on by default: no WINE_HEAT_* in the rules or in a dry run of Play" \
     eval 'rules_are off && ! echo "$out" | grep -q WINE_HEAT_'
 fi
-# My Mac driver's switch (a row of HEAT_SWITCHES too): the same place, by its own file (with the
-# engine's own ntdll.so, but where a check needs mine)
+# My Mac driver's switches (rows of HEAT_SWITCHES too): the same place, by its own file (with the
+# engine's own ntdll.so, but where a check needs mine). Launcher frames have no row since #446
+# (docs/adr/0035): their entry is in whenever my driver is and has the switch
 ! mine || g set wine engine >/dev/null
 if drv; then
-  g set launcherframes on >/dev/null
-  check "launcher frames on: WINE_MACDRV_SURFACE=copy,skip for the game, unset for CefHost.exe" rules_are launcherframes
+  g set macdrv mine >/dev/null
+  check "my Mac driver: launcher frames, WINE_MACDRV_SURFACE=copy,skip, for the game, unset for CefHost.exe" rules_are launcherframes
   out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
   check "  a dry run of Play prints the game's rule with it" eval 'echo "$out" | grep -qxF "[dry-run] rule $(g rules | head -1)" && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;.*;env=WINE_MACDRV_SURFACE=copy,skip$"'
   if mine; then
@@ -1732,65 +1772,66 @@ if drv; then
     check "  with my ntdll.so, job wakes and Debug logging: both files' switches in the table's order, then the counters (not FEX's, with the engine's own FEX)" rules_are launcherframes-jobwakes-debug
     g set debug off >/dev/null; g set jobwakes off >/dev/null; g set wine engine >/dev/null
   fi
-  g set launcherframes off >/dev/null
-  out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-  check "launcher frames off: no WINE_MACDRV_* in the rules or in a dry run of Play" eval 'rules_are off && ! echo "$out" | grep -q WINE_MACDRV_'
   # Mouse-look speed: a factor other than 1 is an entry with the value, after launcher frames'. With
   # a VERSION whose switches: line names it (switch_in_file), as the staged driver may be a build from
   # before it; the staged VERSION back at the end
   cp "$COMP/macdrv/VERSION" "$SANDBOX/macdrv-VERSION.keep"
   drv_switches() { { grep -v '^switches:' "$SANDBOX/macdrv-VERSION.keep"; echo "switches: $*"; } >"$COMP/macdrv/VERSION"; }
+  drv_switches WINE_MACDRV_MOUSE_SCALE
+  out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
+  check "a VERSION that doesn't list WINE_MACDRV_SURFACE: launcher frames out, no WINE_MACDRV_* in the rules or in a dry run of Play" \
+    eval 'rules_are off && ! echo "$out" | grep -q WINE_MACDRV_'
   drv_switches WINE_MACDRV_MOUSE_SCALE WINE_MACDRV_SURFACE
   g set mousespeed 1.5 >/dev/null
-  check "mouse-look speed 1.5: WINE_MACDRV_MOUSE_SCALE=1.5 for the game, unset for CefHost.exe" rules_are mousespeed
+  check "mouse-look speed 1.5: WINE_MACDRV_MOUSE_SCALE=1.5 for the game after WINE_MACDRV_SURFACE, in the table's order, unset for CefHost.exe" rules_are mousespeed
   out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-  check "  a dry run of Play prints the game's rule with it" eval 'echo "$out" | grep -qxF "[dry-run] rule $(g rules | head -1)" && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;.*;env=WINE_MACDRV_MOUSE_SCALE=1.5$"'
-  g set launcherframes on >/dev/null
-  check "  with launcher frames on: after WINE_MACDRV_SURFACE, in the table's order" eval 'g rules | head -1 | grep -q ";env=WINE_MACDRV_SURFACE=copy,skip;env=WINE_MACDRV_MOUSE_SCALE=1.5$"'
-  g set launcherframes off >/dev/null; g set rawmouse off >/dev/null
+  check "  a dry run of Play prints the game's rule with it" eval 'echo "$out" | grep -qxF "[dry-run] rule $(g rules | head -1)" && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;.*;env=WINE_MACDRV_SURFACE=copy,skip;env=WINE_MACDRV_MOUSE_SCALE=1.5$"'
+  g set rawmouse off >/dev/null
   out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-  check "  raw mouse-look off: no WINE_MACDRV_* in the rules or in a dry run of Play" eval '! g rules | grep -q WINE_MACDRV_ && ! echo "$out" | grep -q WINE_MACDRV_'
+  check "  raw mouse-look off: no WINE_MACDRV_MOUSE_SCALE in the rules or in a dry run of Play, launcher frames stay" \
+    eval '! g rules | grep -q WINE_MACDRV_MOUSE && ! echo "$out" | grep -q WINE_MACDRV_MOUSE && g rules | head -1 | grep -q ";env=WINE_MACDRV_SURFACE=copy,skip$"'
   g set rawmouse on >/dev/null
   # A build from before the factor names WINE_MACDRV_SURFACE alone
   drv_switches WINE_MACDRV_SURFACE
   check "a VERSION that lists WINE_MACDRV_SURFACE only: mouse-look speed greyed, saying so, set refused, its entry out" \
-    eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" mousespeed_state)" = "off:My Mac driver in this app (jdrly/wine ${MYDRV_COMMIT:0:11}) doesn'"'"'t have this switch." ] && [ "$(kv "$SET_OUT" launcherframes_state)" = ok ] && ! "$G" set mousespeed 2 >/dev/null 2>&1 && rules_are off'
+    eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" mousespeed_state)" = "off:My Mac driver in this app (jdrly/wine ${MYDRV_COMMIT:0:11}) doesn'"'"'t have this switch." ] && ! "$G" set mousespeed 2 >/dev/null 2>&1 && rules_are launcherframes'
   drv_switches WINE_MACDRV_MOUSE_SCALE WINE_MACDRV_SURFACE
   check "  one that lists WINE_MACDRV_MOUSE_SCALE too: ok, and the entry back" eval '[ "$(sett mousespeed_state)" = ok ] && rules_are mousespeed'
   g set mousespeed 1 >/dev/null
   out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-  check "mouse-look speed 1: no WINE_MACDRV_* in the rules or in a dry run of Play" \
-    eval 'rules_are off && ! echo "$out" | grep -q WINE_MACDRV_ && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;env=DXMT_SHADER_CACHE_PATH=[^;]*;env=DXMT_METAL4=0$"'
-  g set launcherframes on >/dev/null; g set mousespeed 1.5 >/dev/null; g set macdrv engine >/dev/null
+  check "mouse-look speed 1: launcher frames alone in the rules and in a dry run of Play" \
+    eval 'rules_are launcherframes && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;env=DXMT_SHADER_CACHE_PATH=[^;]*;env=DXMT_METAL4=0;env=WINE_MACDRV_SURFACE=copy,skip$"'
+  g set mousespeed 1.5 >/dev/null; g set macdrv engine >/dev/null
   out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-  check "macdrv engine with launcher frames on and mouse-look speed 1.5: no WINE_MACDRV_* in the rules or in a dry run of Play" \
+  check "macdrv engine with mouse-look speed 1.5: no WINE_MACDRV_* in the rules or in a dry run of Play" \
     eval 'rules_are off && ! echo "$out" | grep -q WINE_MACDRV_ && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;env=DXMT_SHADER_CACHE_PATH=[^;]*;env=DXMT_METAL4=0$"'
-  check "  mouse-look speed greyed with launcher frames' reason" eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" mousespeed_state)" = "off:Needs my Mac driver, and the engine'"'"'s own winemac.so is chosen." ] && [ "$(kv "$SET_OUT" launcherframes_state)" = "$(kv "$SET_OUT" mousespeed_state)" ]'
+  check "  mouse-look speed greyed, saying why" eval '[ "$(sett mousespeed_state)" = "off:Needs my Mac driver, and the engine'"'"'s own winemac.so is chosen." ]'
   if mine; then
     g set wine mine >/dev/null; g set jobwakes on >/dev/null
     check "  and my ntdll.so's switches stay, apart from it" rules_are jobwakes
     g set jobwakes off >/dev/null; g set wine engine >/dev/null
   fi
-  g set macdrv mine >/dev/null; g set launcherframes off >/dev/null; g set mousespeed 1 >/dev/null
+  g set macdrv mine >/dev/null; g set mousespeed 1 >/dev/null
   cp "$SANDBOX/macdrv-VERSION.keep" "$COMP/macdrv/VERSION"
 else
-  sed -i '' -e 's/^launcherframes=.*/launcherframes=on/' -e 's/^mousespeed=.*/mousespeed=1.5/' "$AD/settings.conf"
+  sed -i '' -e 's/^mousespeed=.*/mousespeed=1.5/' "$AD/settings.conf"
   out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-  check "no winemac.so of mine, launcher frames on and mouse-look speed 1.5 in settings.conf: no WINE_MACDRV_* in the rules or in a dry run of Play" \
+  check "no winemac.so of mine, mouse-look speed 1.5 in settings.conf: no WINE_MACDRV_* in the rules or in a dry run of Play" \
     eval 'rules_are off && ! echo "$out" | grep -q WINE_MACDRV_'
-  sed -i '' -e 's/^launcherframes=.*/launcherframes=off/' -e 's/^mousespeed=.*/mousespeed=1/' "$AD/settings.conf"
+  sed -i '' -e 's/^mousespeed=.*/mousespeed=1/' "$AD/settings.conf"
 fi
 ! mine || g set wine mine >/dev/null
-# A home with odd characters, in a fresh root: its settings.conf (the engine's ntdll.so and FEX, Debug
-# logging off, at settings_version 4 so neither is reset, and Metal 3, so no tree's names count) is all there is in it
+# A home with odd characters, in a fresh root: its settings.conf (the engine's ntdll.so, winemac.so and
+# FEX, Debug logging off, at settings_version 4 so neither is reset, and Metal 3, so no tree's names
+# count) is all there is in it
 ODD="$SANDBOX/a%b;c$(printf '\t')d é"
 ODD_CONF="$ODD/home/Library/Application Support/$APP_FOLDER/settings.conf"
-mkdir -p "${ODD_CONF%/*}" && printf 'settings_version=4\nwine=engine\nfex=engine\ndebug=off\nmetal=3\n' >"$ODD_CONF"
+mkdir -p "${ODD_CONF%/*}" && printf 'settings_version=4\nwine=engine\nmacdrv=engine\nfex=engine\ndebug=off\nmetal=3\n' >"$ODD_CONF"
 odd_rules_are() { GW2_ON_MAC_ROOT="$ODD" "$G" rules | sed "s|$SANDBOX/a%25b%3Bc%09d é/home|/Users/a%25b%3Bc%09d é|g" | cmp -s - "$FIX/$1.rules"; }
 odd_only_conf() { [ "$(cd "$ODD" && find . | LC_ALL=C sort | tr '\n' '|')" = ".|./home|./home/Library|./home/Library/Application Support|./home/Library/Application Support/$APP_FOLDER|./home/Library/Application Support/$APP_FOLDER/settings.conf|" ]; }
 check "a home with %, ; and a tab: escaped as %XX, the é as it is" eval 'odd_rules_are escaped && odd_only_conf'
 if mine; then
-  printf 'settings_version=4\nfex=engine\njobwakes=on\neventpool=off\nfastlocks=off\ndebug=on\nmetal=3\n' >"$ODD_CONF"
+  printf 'settings_version=4\nmacdrv=engine\nfex=engine\njobwakes=on\neventpool=off\nfastlocks=off\ndebug=on\nmetal=3\n' >"$ODD_CONF"
   check "  with job wakes and Debug logging on: the logs folder escaped the same way" eval 'odd_rules_are escaped-heat && odd_only_conf'
 fi
 rm -rf "$ODD"
@@ -1822,16 +1863,19 @@ check "  session.env records the engine, its commits, the settings, the environm
   eval 'has "$LOGS/session.env" "^ENGINE=mach9-v0.4.0$" && has "$LOGS/session.env" "^ENGINE_FEX=" && has "$LOGS/session.env" "^SETTING_hud=off$" && has "$LOGS/session.env" "^SETTING_metal=3$" && has "$LOGS/session.env" "^WINE_COMPATDB_FILE=" && [ "$(sed -n "s/^RULE=//p" "$LOGS/session.env")" = "$(cat "$AD/compatdb.rules")" ]'
 check "  and which DXMT the session loads: my fork, its build" \
   eval 'has "$LOGS/session.env" "^DXMT_TREE=fork$" && [ "$(sed -n "s/^DXMT_FORK=//p" "$LOGS/session.env")" = "$(head -1 "$COMP/dxmt/VERSION")" ] && has "$LOGS/session.env" "^SETTING_dxmt=fork$"'
+# (launcher frames after them, with my Mac driver: no row since #446)
+drv_tail=""
+! drv || drv_tail=";env=WINE_MACDRV_SURFACE=copy,skip"
 if mine; then
   check "  and which ntdll.so: mine, its commit and the sha256 of the file in the engine; its switches in the game's rule" \
-    eval '[ "$(sed -n "s/^LIB_wine=//p" "$LOGS/session.env")" = "ntdll.so mine $MYWINE_COMMIT $(shasum -a 256 "$COMP/ntdll/ntdll.so" | cut -d" " -f1)" ] && grep -q "^RULE=exe=Gw2-64.exe;.*;env=WINE_HEAT_WAKE=one,skip;env=WINE_HEAT_EVPOOL=1$" "$LOGS/session.env"'
+    eval '[ "$(sed -n "s/^LIB_wine=//p" "$LOGS/session.env")" = "ntdll.so mine $MYWINE_COMMIT $(shasum -a 256 "$COMP/ntdll/ntdll.so" | cut -d" " -f1)" ] && grep -q "^RULE=exe=Gw2-64.exe;.*;env=WINE_HEAT_WAKE=one,skip;env=WINE_HEAT_EVPOOL=1$drv_tail$" "$LOGS/session.env"'
 else
   check "  and which ntdll.so: the engine's own, no WINE_HEAT_* in the rules" \
     eval '[ "$(sed -n "s/^LIB_wine=//p" "$LOGS/session.env")" = "ntdll.so engine $ENGINE_WINE $GW2_ON_MAC_ENGINE_NTDLL_SHA256" ] && ! grep -q WINE_HEAT_ "$LOGS/session.env"'
 fi
 if drv; then
-  check "  and which winemac.so: mine, its commit and the sha256 of the file in the engine" \
-    eval '[ "$(sed -n "s/^LIB_macdrv=//p" "$LOGS/session.env")" = "winemac.so mine $MYDRV_COMMIT $(shasum -a 256 "$COMP/macdrv/winemac.so" | cut -d" " -f1)" ]'
+  check "  and which winemac.so: mine, its commit and the sha256 of the file in the engine; launcher frames in the game's rule" \
+    eval '[ "$(sed -n "s/^LIB_macdrv=//p" "$LOGS/session.env")" = "winemac.so mine $MYDRV_COMMIT $(shasum -a 256 "$COMP/macdrv/winemac.so" | cut -d" " -f1)" ] && grep -qE "^RULE=exe=Gw2-64.exe;.*;env=WINE_MACDRV_SURFACE=copy,skip(;|$)" "$LOGS/session.env"'
 else
   check "  and which winemac.so: the engine's own, no WINE_MACDRV_* in the rules" \
     eval '[ "$(sed -n "s/^LIB_macdrv=//p" "$LOGS/session.env")" = "winemac.so engine $ENGINE_WINE $GW2_ON_MAC_ENGINE_WINEMAC_SHA256" ] && ! grep -q WINE_MACDRV_ "$LOGS/session.env"'
@@ -5130,7 +5174,7 @@ OUTCOMMENT="# my FEX (#118), unplayed: a line of mine the sandbox writes before 
 if fexb; then OUTWHY="my FEX doesn't have it"; else OUTWHY="my FEX isn't in the engine"; fi
 rows_on() { # <settings.conf>: the rows of a development build on, once (dev_version=2)
   local k
-  for k in dev_version=2 debug=on jobwakes=on eventpool=on fastlocks=on launcherframes=on warm=on metalfx=on rawmouse=on; do
+  for k in dev_version=2 debug=on jobwakes=on eventpool=on fastlocks=on warm=on metalfx=on rawmouse=on; do
     grep -qx "$k" "$1" || return 1
   done
 }
@@ -6028,7 +6072,7 @@ cp "$SANDBOX/devf.now24" "$DEVF"
 # A release: no file, its defaults; a file there anyway changes nothing
 out=$(rg install steam 2>&1) && rc=0 || rc=$?
 check "a release's install: no dev-switches.conf, the rows at their defaults (fex mine), no dev_version" \
-  eval '[ "$rc" = 0 ] && [ ! -e "$RDEVF" ] && grep -qx fastlocks=on "$RAD/settings.conf" && grep -qx launcherframes=off "$RAD/settings.conf" && grep -qx fex=mine "$RAD/settings.conf" && ! grep -q "^dev_version=" "$RAD/settings.conf"'
+  eval '[ "$rc" = 0 ] && [ ! -e "$RDEVF" ] && grep -qx fastlocks=on "$RAD/settings.conf" && ! grep -q "^launcherframes=" "$RAD/settings.conf" && grep -qx fex=mine "$RAD/settings.conf" && ! grep -q "^dev_version=" "$RAD/settings.conf"'
 check "  Native fullscreen off: nativefs=off, NativeFullscreen=n for Gw2-64.exe" \
   eval 'grep -qx nativefs=off "$RAD/settings.conf" && BOTTLE="$RAD/bottle" reg "$GW2_MAC" NativeFullscreen n'
 # (from 0.2.2 on a release starts on my FEX when it carries it, and keeps the engine's own once I

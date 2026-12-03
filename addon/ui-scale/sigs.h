@@ -1,4 +1,4 @@
-/* Code patterns that locate GW2's interface scale, shared by the probe and the addon.
+/* Code patterns that locate GW2's interface scale and its launcher's, shared by the probe and the addon.
  * Each one is unique in Gw2-64.exe's .text (build of 2026-10-27); "??" bytes are rel32
  * displacements or struct offsets that move between builds. The research is in
  * docs/research/ui-scale-2026-10-28.md. */
@@ -42,6 +42,17 @@
 #define CINE_USE_RANGE 0x200
 #define CINE_HEIGHT    0x2d8 /* cinema text: font height in UI units (GetFont's out) */
 #define CINE_SCREEN    0x2e8 /* then the cinema screen's +0x4c, +0x48, the DPI factor x/y, the cinema scale (+0x50) */
+
+/* The launcher's DPI function (LauncherCoherent.cpp, 0x1413d4b60 in the 2026-11-26 build): 1.0,
+ * or with the game's DPI Scaling option on (the graphics settings' getter, vtable slot 0xb8, bit 3)
+ * the launcher's monitor DPI / 96. The window, its bitmap, the page's `scale` and the mouse mapping
+ * all follow its result. The research is docs/research/launcher-retina-2026-12-03.md. */
+#define SIG_LAUNCHER_DPI \
+  "40 53 48 83 EC 30 0F 29 74 24 20 48 8B D9 F3 0F 10 35 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B C8 48 8B 10 " \
+  "4C 8B 82 B8 00 00 00 BA 03 00 00 00 41 FF D0 85 C0 0F 84 ?? ?? ?? ?? 48 83 BB 50 01 00 00 00"
+#define LAUNCHER_GETTER_CALL 0x16 /* call the graphics settings' getter: lea rax,[rip+x]; ret */
+#define LAUNCHER_MONITOR_CALL 0x4b /* call [rip+x]: MonitorFromWindow's import slot */
+#define LAUNCHER_JUMP_LEN 12      /* mov rax,imm64; jmp rax */
 
 /* FontContext layout (FontContext.cpp, read from GetScale, GetFont and the AFNT loader). */
 #define FC_VTABLE     0x00

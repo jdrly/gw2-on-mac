@@ -126,6 +126,12 @@ static inline FARPROC GetProcAddress(HMODULE m, const char *n) { return (FARPROC
 static inline void *AddVectoredExceptionHandler(ULONG first, PVECTORED_EXCEPTION_HANDLER h) { return test_add_veh(first, (void *)h); }
 static inline DWORD GetCurrentThreadId(void) { return 0x640; }
 static inline LONG InterlockedIncrement(volatile LONG *p) { return ++*p; }
+/* launcher=: the work area the test sets (0 when there is none) */
+typedef struct { LONG left, top, right, bottom; } RECT;
+#define SPI_GETWORKAREA 0x30
+BOOL test_workarea(RECT *r);
+static inline BOOL SystemParametersInfoA(UINT a, UINT p, void *v, UINT w)
+{ (void)p; (void)w; return a == SPI_GETWORKAREA && test_workarea((RECT *)v); }
 static inline DWORD GetPrivateProfileStringA(const char *sec, const char *key, const char *def, char *out, DWORD n,
                                              const char *file)
 {

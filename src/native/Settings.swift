@@ -259,6 +259,8 @@ final class GameSettings {
   static let interfaceScales: [(String, String)] = [
     ("1.5", "1.5×"), ("1.75", "1.67×"), ("1.8", "1.83×"), ("2.0", "2.06×"),
   ]
+  // Launcher size: the scale the interface addon gives the game's launcher (gw2om.sh LAUNCHER_SCALES)
+  static let launcherSizes: [(String, String)] = [("off", "Off"), ("1.5", "1.5×"), ("1.75", "1.75×"), ("2", "2×")]
   // Mouse-look speed: a factor on the mouse's own counts from GameController (gw2om.sh MOUSE_SPEEDS)
   static let mouseSpeeds: [(String, String)] = ["0.5", "0.75", "1", "1.25", "1.5", "1.75", "2", "2.5", "3"]
     .map { ($0, $0 == "1" ? "1× (the mouse's own counts)" : "\($0)×") }
@@ -515,10 +517,6 @@ struct SettingsView: View {
         SettingRow("Metal HUD", "Apple's overlay with the frame rate and frame times, over the game.") {
           InkSwitch(isOn: settings.toggle("hud"))
         }
-        // (a switch of my Mac driver)
-        SettingRow("Launcher frames", "The launcher's window gets a copy of each frame, and a frame equal to the last is skipped. Against a launcher that flickers. Experimental.", off: off("launcherframes")) {
-          InkSwitch(isOn: settings.toggle("launcherframes"))
-        }
       }
 
     case .performance:
@@ -601,6 +599,13 @@ struct SettingsView: View {
         }
       }
       .disabled(settings.values["uiscale"] != "on")
+      // (the interface addon's launcher=, a small code patch; greyed with Retina off, where the
+      // launcher already shows at its Windows size: docs/adr/0035)
+      SettingsGroup {
+        SettingRow("Launcher size", "With Retina on the game's launcher shows at half its Windows size. Draws it larger and sharp, at most as large as your screen allows (a small code patch).", off: off("launcher")) {
+          InkPopup(selection: settings.choice("launcher", "off"), options: GameSettings.launcherSizes)
+        }
+      }
 
     case .game:
       SettingsGroup {
