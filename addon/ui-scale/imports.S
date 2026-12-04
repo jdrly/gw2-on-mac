@@ -107,16 +107,17 @@ imp_LeaveCriticalSection:
 
 /* Barging 3-state critical section bodies (barge_cs=1, #451; docs/adr/0037).
  * LockCount encoding: -1 unlocked, 0 locked (no known waiters), 1 locked (waiters may be
- * sleeping on &cs->LockCount via RtlWaitOnAddress). Compatible with InitializeCriticalSection*
- * and DeleteCriticalSection; ui_scale.c switches all three slots together so Enter and Leave
- * never mix protocols. */
+ * sleeping on &cs->LockCount via RtlWaitOnAddress). Bit 63 of SpinCount (+39, 0x80) tags a
+ * section claimed into the barging protocol from LockCount == -1; any untagged locked section
+ * stays on Wine through every handoff. Compatible with InitializeCriticalSection* and
+ * DeleteCriticalSection; ui_scale.c switches all three slots together. */
 
-/* TryEnterCriticalSection(cs): -1 -> 0 takes it. Recursive enter increments RecursionCount with
- * no atomic RMW. Otherwise FALSE. When a legacy Wine section has been recorded (imp_legacy_n != 0),
- * delegate to barge_cs_legacy_try_enter so legacy sections stay on Wine. */
+/* TryEnterCriticalSection(cs): tagged sections take -1 -> 0 or increment RecursionCount with no
+ * atomic RMW. Untagged sections tail-call barge_cs_untagged_try_enter(cs, tid) to claim from -1
+ * or delegate a Wine-locked section untouched. */
 imp_barge_TryEnterCriticalSection:
-  cmp dword ptr [rip + imp_legacy_n], 0
-  jne 3f
+  test byte ptr [rcx + 39], 0x80
+  jz 3f
   mov r8d, dword ptr gs:[0x48]
   xor edx, edx
   mov eax, -1
@@ -133,13 +134,15 @@ imp_barge_TryEnterCriticalSection:
   ret
 2:xor eax, eax
   ret
-3:jmp barge_cs_legacy_try_enter
+3:mov edx, dword ptr gs:[0x48]
+  jmp barge_cs_untagged_try_enter
 
-/* EnterCriticalSection(cs): -1 -> 0 takes it. Recursive enter increments RecursionCount with no
- * atomic RMW. Contended calls pass tid in edx and tail-call barge_cs_enter_slow(cs, tid). */
+/* EnterCriticalSection(cs): tagged sections take -1 -> 0 or increment RecursionCount with no
+ * atomic RMW; contended calls tail-call barge_cs_enter_slow(cs, tid). Untagged sections tail-call
+ * barge_cs_untagged_enter(cs, tid). */
 imp_barge_EnterCriticalSection:
-  cmp dword ptr [rip + imp_legacy_n], 0
-  jne 3f
+  test byte ptr [rcx + 39], 0x80
+  jz 3f
   mov r8d, dword ptr gs:[0x48]
   xor edx, edx
   mov eax, -1
@@ -156,16 +159,16 @@ imp_barge_EnterCriticalSection:
   ret
 2:mov edx, r8d
   jmp barge_cs_enter_slow
-3:jmp barge_cs_legacy_enter
+3:mov edx, dword ptr gs:[0x48]
+  jmp barge_cs_untagged_enter
 
-/* LeaveCriticalSection(cs): nested leave decrements RecursionCount with no atomic RMW.
- * RecursionCount <= 0 falls back to imp_old[Leave] untouched. LockCount > 1, LockSemaphore != 0,
- * or imp_legacy_n != 0 routes through barge_cs_legacy_leave so any legacy Wine section is marked
- * sticky and stays on Wine through every handoff. Final release clears RecursionCount and
- * OwningThread, then tries cmpxchg(0 -> -1) (done), else cmpxchg(1 -> -1) (contended wake). */
+/* LeaveCriticalSection(cs): untagged sections or RecursionCount <= 0 delegate untouched to
+ * imp_old[Leave]. Tagged nested leave decrements RecursionCount with no atomic RMW. Tagged final
+ * release clears RecursionCount and OwningThread, then xchg(&LockCount, -1): prev == 1 wakes one
+ * waiter on &cs->LockCount via barge_cs_leave_wake(cs). */
 imp_barge_LeaveCriticalSection:
-  cmp dword ptr [rip + imp_legacy_n], 0
-  jne 5f
+  test byte ptr [rcx + 39], 0x80
+  jz 3f
   mov eax, dword ptr [rcx + 12]
   cmp eax, 1
   jl 3f
@@ -174,25 +177,16 @@ imp_barge_LeaveCriticalSection:
   mov dword ptr [rcx + 12], eax
   xor eax, eax
   ret
-1:cmp dword ptr [rcx + 8], 1
-  jg 5f
-  cmp qword ptr [rcx + 24], 0
-  jne 5f
-  mov dword ptr [rcx + 12], 0
+1:mov dword ptr [rcx + 12], 0
   mov qword ptr [rcx + 16], 0
-  xor eax, eax
-  mov edx, -1
-  lock cmpxchg dword ptr [rcx + 8], edx
-  je 4f
+  mov eax, -1
+  xchg dword ptr [rcx + 8], eax
   cmp eax, 1
-  jne 2f
-  lock cmpxchg dword ptr [rcx + 8], edx
-2:mov edx, eax
-  jmp barge_cs_leave_wake
-3:jmp qword ptr [rip + imp_old + 32]
-4:xor eax, eax
+  je 2f
+  xor eax, eax
   ret
-5:jmp barge_cs_legacy_leave
+2:jmp barge_cs_leave_wake
+3:jmp qword ptr [rip + imp_old + 32]
 
 /* InterlockedPopEntrySList(list): the first entry, its Next the new first, Depth - 1, Sequence
  * + 1, in one cmpxchg16b. The load of the entry's Next faults when another thread popped the entry

@@ -1045,66 +1045,29 @@ static wake_addr_fn imp_wake_single;
 
 #define BARGE_SPIN_MAIN   2048  /* longer spin bound for the game thread (imp_main_tid) */
 #define BARGE_SPIN_WORKER 128   /* brief spin for workers: catches ~150 ns holds without starving the game thread */
-#define LEGACY_CS_CAP     64    /* sticky set of legacy Wine sections (LockCount > 1 or LockSemaphore != 0) */
+#define BARGE_TAG         ((uintptr_t)1 << 63)  /* SpinCount bit 63: section uses the barging 3-state protocol */
 
-static CRITICAL_SECTION *volatile legacy_cs[LEGACY_CS_CAP];
-static volatile LONG legacy_overflow;
-volatile LONG imp_legacy_n;  /* read by imports.S: 0 on the fast path until a legacy Wine section is seen */
-
-static int barge_cs_is_legacy(const CRITICAL_SECTION *cs)
-{
-  if (legacy_overflow) return 1;
-  LONG n = imp_legacy_n;
-  if (n > LEGACY_CS_CAP) n = LEGACY_CS_CAP;
-  for (LONG i = 0; i < n; i++)
-    if (legacy_cs[i] == cs) return 1;
-  return 0;
-}
-
-static void barge_cs_mark_legacy(CRITICAL_SECTION *cs)
-{
-  for (int i = 0; i < LEGACY_CS_CAP; i++) {
-    CRITICAL_SECTION *cur = legacy_cs[i];
-    if (cur == cs || (!cur && InterlockedCompareExchangePointer((void *volatile *)&legacy_cs[i], cs, NULL) == NULL)) {
-      LONG n = imp_legacy_n;
-      while (n <= i && InterlockedCompareExchange(&imp_legacy_n, i + 1, n) != n) n = imp_legacy_n;
-      return;
-    }
-  }
-  InterlockedExchange(&legacy_overflow, 1);
-  InterlockedExchange(&imp_legacy_n, LEGACY_CS_CAP);
-}
+_Static_assert(offsetof(CRITICAL_SECTION, LockCount) == 8, "LockCount offset");
+_Static_assert(offsetof(CRITICAL_SECTION, RecursionCount) == 12, "RecursionCount offset");
+_Static_assert(offsetof(CRITICAL_SECTION, OwningThread) == 16, "OwningThread offset");
+_Static_assert(offsetof(CRITICAL_SECTION, SpinCount) == 32 && sizeof(((CRITICAL_SECTION *)0)->SpinCount) == 8,
+               "SpinCount layout");
 
 LONG WINAPI barge_cs_enter_slow(CRITICAL_SECTION *cs, DWORD tid)
 {
   volatile LONG *lock = &cs->LockCount;
   int spins = tid == imp_main_tid ? BARGE_SPIN_MAIN : BARGE_SPIN_WORKER;
   for (int i = 0; i < spins; i++) {
-    LONG v = *lock;
-    if (v == -1) {
-      /* Preserve contended state (1) so sleeping waiters are still woken on release. */
-      if (InterlockedCompareExchange(lock, 1, -1) == -1) goto acquired;
-    } else if ((v > 1 || cs->LockSemaphore) && imp_old[IMP_ENTER]) {
-      barge_cs_mark_legacy(cs);
-      ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_ENTER])(cs);
-      return 0;
-    }
+    /* Preserve contended state (1) so sleeping waiters are still woken on release. */
+    if (*lock == -1 && InterlockedCompareExchange(lock, 1, -1) == -1) goto acquired;
     YieldProcessor();
   }
+  LONG c = *lock;
+  if (c != 1) c = InterlockedExchange(lock, 1);
   LONG expected = 1;
-  for (;;) {
-    LONG c = *lock;
-    if ((c > 1 || cs->LockSemaphore) && imp_old[IMP_ENTER]) {
-      barge_cs_mark_legacy(cs);
-      ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_ENTER])(cs);
-      return 0;
-    }
-    if (c == -1) {
-      if (InterlockedCompareExchange(lock, 1, -1) == -1) goto acquired;
-      continue;
-    }
-    if (c == 0 && InterlockedCompareExchange(lock, 1, 0) != 0) continue;
+  while (c != -1) {
     imp_wait_addr(lock, &expected, sizeof(LONG), NULL);
+    c = InterlockedExchange(lock, 1);
   }
 acquired:
   cs->OwningThread = (HANDLE)(uintptr_t)tid;
@@ -1112,31 +1075,44 @@ acquired:
   return 0;
 }
 
-LONG WINAPI barge_cs_leave_wake(CRITICAL_SECTION *cs, LONG prev)
+LONG WINAPI barge_cs_leave_wake(CRITICAL_SECTION *cs)
 {
-  if (prev == 1) {
-    imp_wake_single(&cs->LockCount);
-    return 0;
-  }
-  /* Impossible under the 3-state protocol; safety fallback if a Wine section's LockCount grew
-   * past 1 between the fast-path check and cmpxchg. Mark it sticky legacy before waking so every
-   * subsequent handoff stays on Wine, and decrement without ever exposing -1. */
-  if (prev > 1) {
-    barge_cs_mark_legacy(cs);
-    if (InterlockedExchangeAdd(&cs->LockCount, -1) - 1 >= 0) {
-      if (imp_unwait) ((void (WINAPI *)(CRITICAL_SECTION *))imp_unwait)(cs);
-      else imp_wake_single(&cs->LockCount);
-    }
-  }
+  imp_wake_single(&cs->LockCount);
   return 0;
 }
 
-BOOL WINAPI barge_cs_legacy_try_enter(CRITICAL_SECTION *cs)
+/* Claims an untagged CS into the barging protocol atomically from LockCount == -1 using transient
+ * state -2, setting BARGE_TAG before publishing LockCount = 0 so no thread ever sees a barging
+ * section with LockCount >= 0 and BARGE_TAG == 0. Returns 1 if acquired, 0 if another barging
+ * thread tagged it first, or -1 if Wine already owns it (LockCount >= 0 with BARGE_TAG == 0). */
+static int barge_cs_claim(CRITICAL_SECTION *cs, DWORD tid)
 {
-  if (*(volatile LONG *)&cs->LockCount > 1 || cs->LockSemaphore) barge_cs_mark_legacy(cs);
-  if (barge_cs_is_legacy(cs))
-    return imp_old[IMP_CS_FIRST] ? ((BOOL (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_CS_FIRST])(cs) : 0;
-  DWORD tid = GetCurrentThreadId();
+  volatile LONG *lock = &cs->LockCount;
+  volatile uintptr_t *spin = (volatile uintptr_t *)&cs->SpinCount;
+  for (;;) {
+    if (*spin & BARGE_TAG) return 0;
+    LONG prev = InterlockedCompareExchange(lock, -2, -1);
+    if (prev == -1) {
+      *spin |= BARGE_TAG;
+      cs->OwningThread = (HANDLE)(uintptr_t)tid;
+      cs->RecursionCount = 1;
+      InterlockedExchange(lock, 0);
+      return 1;
+    }
+    if (prev == -2) {
+      YieldProcessor();
+      continue;
+    }
+    if (*spin & BARGE_TAG) return 0;
+    return -1;
+  }
+}
+
+BOOL WINAPI barge_cs_untagged_try_enter(CRITICAL_SECTION *cs, DWORD tid)
+{
+  int r = barge_cs_claim(cs, tid);
+  if (r > 0) return 1;
+  if (r < 0) return imp_old[IMP_CS_FIRST] ? ((BOOL (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_CS_FIRST])(cs) : 0;
   if (InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
     cs->OwningThread = (HANDLE)(uintptr_t)tid;
     cs->RecursionCount = 1;
@@ -1149,14 +1125,14 @@ BOOL WINAPI barge_cs_legacy_try_enter(CRITICAL_SECTION *cs)
   return 0;
 }
 
-LONG WINAPI barge_cs_legacy_enter(CRITICAL_SECTION *cs)
+LONG WINAPI barge_cs_untagged_enter(CRITICAL_SECTION *cs, DWORD tid)
 {
-  if (*(volatile LONG *)&cs->LockCount > 1 || cs->LockSemaphore) barge_cs_mark_legacy(cs);
-  if (barge_cs_is_legacy(cs)) {
+  int r = barge_cs_claim(cs, tid);
+  if (r > 0) return 0;
+  if (r < 0) {
     if (imp_old[IMP_ENTER]) ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_ENTER])(cs);
     return 0;
   }
-  DWORD tid = GetCurrentThreadId();
   if (InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
     cs->OwningThread = (HANDLE)(uintptr_t)tid;
     cs->RecursionCount = 1;
@@ -1167,30 +1143,6 @@ LONG WINAPI barge_cs_legacy_enter(CRITICAL_SECTION *cs)
     return 0;
   }
   return barge_cs_enter_slow(cs, tid);
-}
-
-LONG WINAPI barge_cs_legacy_leave(CRITICAL_SECTION *cs)
-{
-  LONG r = cs->RecursionCount;
-  if (r < 1) {
-    if (imp_old[IMP_LEAVE]) ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_LEAVE])(cs);
-    return 0;
-  }
-  if (*(volatile LONG *)&cs->LockCount > 1 || cs->LockSemaphore) barge_cs_mark_legacy(cs);
-  if (barge_cs_is_legacy(cs)) {
-    if (imp_old[IMP_LEAVE]) ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_LEAVE])(cs);
-    return 0;
-  }
-  if (r > 1) {
-    cs->RecursionCount = r - 1;
-    return 0;
-  }
-  cs->RecursionCount = 0;
-  cs->OwningThread = NULL;
-  LONG prev = InterlockedCompareExchange(&cs->LockCount, -1, 0);
-  if (prev == 0) return 0;
-  if (prev == 1) prev = InterlockedCompareExchange(&cs->LockCount, -1, 1);
-  return barge_cs_leave_wake(cs, prev);
 }
 
 /* Gathers every IAT slot of TryEnter, Enter and Leave in `base`, verifying all three exist and
