@@ -5181,7 +5181,7 @@ dev_expect() {
     echo "$e"
   done
 }
-# game_tail, cef_tail: the end the game's rule and CefHost.exe's have for dev_expect's lines
+# game_tail, cef_tail: the end the game's rule and CefHost.exe's have for dev_expect's lines (before #442's bisect tail)
 game_tail() { dev_expect | sed 's/^/;env=/' | tr -d '\n'; }
 cef_tail() { dev_expect | sed 's/=.*/=/; s/^/;env=/' | tr -d '\n'; }
 # OUTEX, OUTWHY: a line that stays out, and why: my FEX's narrowed record doesn't name it, or my FEX
@@ -5198,6 +5198,8 @@ rows_on() { # <settings.conf>: the rows of a development build on, once (dev_ver
   done
 }
 ends_with() { case "$1" in *"$2") return 0 ;; esac; return 1; }
+# no_bisect_tail: strip #442's optional trailing Metal 4 bisect entry (and Play mark) from a rule line
+no_bisect_tail() { sed -E 's/;env=(DXMT_DEPENDENCY_COMPRESSION|DXMT_MTL4_SERIALIZE)=[^;]*(;env=DXMT_BISECT_PLAY=[0-9]*)?$//'; }
 # comments_ok <file>: each switch line under a comment that names its piece and its issue and says
 # played or unplayed
 comments_ok() {
@@ -5279,7 +5281,7 @@ if fexb; then
     eval 'dg rules | head -1 | grep -q ";env=FEX_INITIALCODEBUFFERMB=128;" && [ -z "$(dg status | sed -n "/^dev_switches=.*FEX_INITIALCODEBUFFERMB/p")" ]'
 fi
 check "the game's rule: the lines whose file has the switch, after the rows' entries; unset for CefHost.exe" \
-  eval 'ends_with "$(dg rules | head -1)" "$(game_tail)" && ends_with "$(dg rules | sed -n 2p)" "$(cef_tail)"'
+  eval 'ends_with "$(dg rules | sed -n 1p | no_bisect_tail)" "$(game_tail)" && ends_with "$(dg rules | sed -n 2p | no_bisect_tail)" "$(cef_tail)"'
 if mine; then
   check "  the rows' WINE_HEAT_SPIN first, then the file's" eval 'dg rules | head -1 | grep -q ";env=WINE_HEAT_SPIN=lock=20:game,event=30:game;.*;env=WINE_HEAT_SPIN=lock=20:game,event=30:game"'
 fi
@@ -5617,8 +5619,9 @@ rm -rf "$DGD" "$DSTEAM/steamapps/appmanifest_1284210.acf"
 rm -f "$DLOGS"/gw2-ui-scale-*.log
 echo "#MY_OFF_SWITCH=1" >>"$DEVF"
 echo "MY_OWN_SWITCH=1" >>"$DEVF"
+dev_files
 check "a line commented out is gone from the rule and status; a line I added is in, after the others" \
-  eval '! dg rules | grep -q MY_OFF_SWITCH && ! dg status | grep "^dev_switches=" | grep -q MY_OFF_SWITCH && dg rules | head -1 | grep -q ";env=MY_OWN_SWITCH=1\$"'
+  eval '! grep -q MY_OFF_SWITCH "$SANDBOX/dev-rules.txt" && ! grep -q "^dev_switches=.*MY_OFF_SWITCH" "$SANDBOX/dev-status.txt" && ends_with "$(sed -n 1p "$SANDBOX/dev-rules.txt" | no_bisect_tail)" "$(game_tail);env=MY_OWN_SWITCH=1" && ends_with "$(sed -n 2p "$SANDBOX/dev-rules.txt" | no_bisect_tail)" "$(cef_tail);env=MY_OWN_SWITCH=" && grep -qE "^dev_switches=(.* )?MY_OWN_SWITCH=1\$" "$SANDBOX/dev-status.txt"'
 # My DXMT fork's switches the game's rule has in every build since version 24 (DXMT_DEFAULTS, #418,
 # docs/adr/0031), each while my fork's tree in the engine names it, as the table's DXMT lines did.
 # That tree is what's read, not this app's build: it can be an earlier build while Steam runs with
@@ -5681,6 +5684,18 @@ dg status >"$SANDBOX/dev-status.txt" 2>&1; dg rules >"$SANDBOX/dev-rules.txt" 2>
 check "  at Metal 3: no DXMT_MTL4_PRESENT and no DXMT_MTL4_PRESENT_FENCES, status says why; DXMT_DRAIN_SPLITS=1 still in, right after DXMT_METAL4=0" \
   eval 'sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=DXMT_METAL4=0;env=DXMT_DRAIN_SPLITS=1(;|\$)" && ! grep -q -e DXMT_MTL4_PRESENT= -e DXMT_MTL4_PRESENT_FENCES "$SANDBOX/dev-rules.txt" && grep -qxF "metal_present_out=DXMT_MTL4_PRESENT=mtl3 (the Metal row is at Metal 3)" "$SANDBOX/dev-status.txt"'
 dg set metal 4 >/dev/null
+# (with a DXMT DLL naming #442's Metal 4 bisect switches, bisect entries follow dev_entries on both
+# lines; the dev-switches tail checks still hold at step 1 alone and at step 2 with a Play mark)
+printf 'x\0DXMT_DEPENDENCY_COMPRESSION\0DXMT_MTL4_SERIALIZE\0' >"$DTREE/d3d11.dll"
+rm -f "$DAD/bisect.conf"
+dev_files
+check "  with a DXMT DLL naming the Metal 4 bisect switches: MY_OWN_SWITCH=1 stays last before the bisect tail on both lines, and last in status" \
+  eval 'sed -n 1p "$SANDBOX/dev-rules.txt" | grep -q ";env=MY_OWN_SWITCH=1;env=DXMT_DEPENDENCY_COMPRESSION=0\$" && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -q ";env=MY_OWN_SWITCH=;env=DXMT_DEPENDENCY_COMPRESSION=\$" && ends_with "$(sed -n 1p "$SANDBOX/dev-rules.txt" | no_bisect_tail)" ";env=MY_OWN_SWITCH=1" && ends_with "$(sed -n 2p "$SANDBOX/dev-rules.txt" | no_bisect_tail)" ";env=MY_OWN_SWITCH=" && grep -qE "^dev_switches=(.* )?MY_OWN_SWITCH=1\$" "$SANDBOX/dev-status.txt"'
+printf 'step=2\nsince=1700000001\n' >"$DAD/bisect.conf"
+dev_files
+check "  and at bisect step 2 with a Play mark (DXMT_MTL4_SERIALIZE=barriers, DXMT_BISECT_PLAY): the same" \
+  eval 'sed -n 1p "$SANDBOX/dev-rules.txt" | grep -q ";env=MY_OWN_SWITCH=1;env=DXMT_MTL4_SERIALIZE=barriers;env=DXMT_BISECT_PLAY=1700000001\$" && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -q ";env=MY_OWN_SWITCH=;env=DXMT_MTL4_SERIALIZE=;env=DXMT_BISECT_PLAY=\$" && ends_with "$(sed -n 1p "$SANDBOX/dev-rules.txt" | no_bisect_tail)" ";env=MY_OWN_SWITCH=1" && ends_with "$(sed -n 2p "$SANDBOX/dev-rules.txt" | no_bisect_tail)" ";env=MY_OWN_SWITCH=" && grep -qE "^dev_switches=(.* )?MY_OWN_SWITCH=1\$" "$SANDBOX/dev-status.txt"'
+rm -f "$DAD/bisect.conf"
 rm -rf "$DTREE" && cp -Rp "$SANDBOX/dtree.keep" "$DTREE"
 if mine; then
   # (a VERSION without a switches: line names nothing for a development build's lines)
