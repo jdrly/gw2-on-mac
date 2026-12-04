@@ -112,6 +112,8 @@ static inline LONG InterlockedCompareExchange(volatile LONG *p, LONG v, LONG cmp
 { __atomic_compare_exchange_n(p, &cmp, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return cmp; }
 static inline LONG InterlockedExchangeAdd(volatile LONG *p, LONG v)
 { return __atomic_fetch_add(p, v, __ATOMIC_SEQ_CST); }
+static inline void *InterlockedCompareExchangePointer(void *volatile *p, void *v, void *cmp)
+{ __atomic_compare_exchange_n(p, &cmp, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return cmp; }
 static inline BOOL InitializeCriticalSectionAndSpinCount(CRITICAL_SECTION *c, DWORD n) { return test_cs_init(c, n); }
 static inline HANDLE GetCurrentProcess(void) { return NULL; }
 static inline BOOL FlushInstructionCache(HANDLE h, const void *a, size_t n) { (void)h; (void)a; (void)n; return 1; }

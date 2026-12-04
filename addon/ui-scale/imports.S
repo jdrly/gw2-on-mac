@@ -112,8 +112,11 @@ imp_LeaveCriticalSection:
  * never mix protocols. */
 
 /* TryEnterCriticalSection(cs): -1 -> 0 takes it. Recursive enter increments RecursionCount with
- * no atomic RMW. Otherwise FALSE. */
+ * no atomic RMW. Otherwise FALSE. When a legacy Wine section has been recorded (imp_legacy_n != 0),
+ * delegate to barge_cs_legacy_try_enter so legacy sections stay on Wine. */
 imp_barge_TryEnterCriticalSection:
+  cmp dword ptr [rip + imp_legacy_n], 0
+  jne 3f
   mov r8d, dword ptr gs:[0x48]
   xor edx, edx
   mov eax, -1
@@ -130,10 +133,13 @@ imp_barge_TryEnterCriticalSection:
   ret
 2:xor eax, eax
   ret
+3:jmp barge_cs_legacy_try_enter
 
 /* EnterCriticalSection(cs): -1 -> 0 takes it. Recursive enter increments RecursionCount with no
  * atomic RMW. Contended calls pass tid in edx and tail-call barge_cs_enter_slow(cs, tid). */
 imp_barge_EnterCriticalSection:
+  cmp dword ptr [rip + imp_legacy_n], 0
+  jne 3f
   mov r8d, dword ptr gs:[0x48]
   xor edx, edx
   mov eax, -1
@@ -150,13 +156,16 @@ imp_barge_EnterCriticalSection:
   ret
 2:mov edx, r8d
   jmp barge_cs_enter_slow
+3:jmp barge_cs_legacy_enter
 
 /* LeaveCriticalSection(cs): nested leave decrements RecursionCount with no atomic RMW.
- * RecursionCount <= 0, LockCount > 1 or LockSemaphore != 0 (pre-hook Wine section) falls back
- * to imp_old[Leave] untouched. Final release clears RecursionCount and OwningThread, then tries
- * cmpxchg(0 -> -1) (uncontended done), else cmpxchg(1 -> -1) (contended wake). Never writes -1
- * over a LockCount > 1; any unexpected state >= 1 tail-calls barge_cs_leave_wake(cs, prev). */
+ * RecursionCount <= 0 falls back to imp_old[Leave] untouched. LockCount > 1, LockSemaphore != 0,
+ * or imp_legacy_n != 0 routes through barge_cs_legacy_leave so any legacy Wine section is marked
+ * sticky and stays on Wine through every handoff. Final release clears RecursionCount and
+ * OwningThread, then tries cmpxchg(0 -> -1) (done), else cmpxchg(1 -> -1) (contended wake). */
 imp_barge_LeaveCriticalSection:
+  cmp dword ptr [rip + imp_legacy_n], 0
+  jne 5f
   mov eax, dword ptr [rcx + 12]
   cmp eax, 1
   jl 3f
@@ -166,9 +175,9 @@ imp_barge_LeaveCriticalSection:
   xor eax, eax
   ret
 1:cmp dword ptr [rcx + 8], 1
-  jg 3f
+  jg 5f
   cmp qword ptr [rcx + 24], 0
-  jne 3f
+  jne 5f
   mov dword ptr [rcx + 12], 0
   mov qword ptr [rcx + 16], 0
   xor eax, eax
@@ -183,6 +192,7 @@ imp_barge_LeaveCriticalSection:
 3:jmp qword ptr [rip + imp_old + 32]
 4:xor eax, eax
   ret
+5:jmp barge_cs_legacy_leave
 
 /* InterlockedPopEntrySList(list): the first entry, its Next the new first, Depth - 1, Sequence
  * + 1, in one cmpxchg16b. The load of the entry's Next faults when another thread popped the entry

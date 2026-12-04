@@ -667,7 +667,8 @@ static void WINAPI mock_wake_single(const volatile void *addr)
   pthread_mutex_unlock(&futex_mu);
 }
 
-static int fallback_enter_calls, fallback_leave_calls, fallback_unwait_calls;
+static int fallback_try_calls, fallback_enter_calls, fallback_leave_calls, fallback_unwait_calls;
+static BOOL WINAPI mock_old_try_enter(CRITICAL_SECTION *cs) { (void)cs; fallback_try_calls++; return 1; }
 static void WINAPI mock_old_enter(CRITICAL_SECTION *cs) { (void)cs; fallback_enter_calls++; }
 static void WINAPI mock_old_leave(CRITICAL_SECTION *cs) { (void)cs; fallback_leave_calls++; }
 static void WINAPI mock_old_unwait(CRITICAL_SECTION *cs) { (void)cs; fallback_unwait_calls++; }
@@ -675,6 +676,7 @@ static void WINAPI mock_old_unwait(CRITICAL_SECTION *cs) { (void)cs; fallback_un
 /* C mirrors of imports.S's three barging fast paths calling ui_scale.c's real slow paths */
 static BOOL barge_try_enter(CRITICAL_SECTION *cs, DWORD tid)
 {
+  if (imp_legacy_n) return barge_cs_legacy_try_enter(cs);
   if (InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
     cs->OwningThread = (HANDLE)(uintptr_t)tid;
     cs->RecursionCount = 1;
@@ -689,6 +691,7 @@ static BOOL barge_try_enter(CRITICAL_SECTION *cs, DWORD tid)
 
 static void barge_enter(CRITICAL_SECTION *cs, DWORD tid)
 {
+  if (imp_legacy_n) { barge_cs_legacy_enter(cs); return; }
   if (InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
     cs->OwningThread = (HANDLE)(uintptr_t)tid;
     cs->RecursionCount = 1;
@@ -703,13 +706,11 @@ static void barge_enter(CRITICAL_SECTION *cs, DWORD tid)
 
 static void barge_leave(CRITICAL_SECTION *cs)
 {
+  if (imp_legacy_n) { barge_cs_legacy_leave(cs); return; }
   LONG r = cs->RecursionCount;
   if (r < 1) { ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_LEAVE])(cs); return; }
   if (r > 1) { cs->RecursionCount = r - 1; return; }
-  if (*(volatile LONG *)&cs->LockCount > 1 || cs->LockSemaphore) {
-    ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_LEAVE])(cs);
-    return;
-  }
+  if (*(volatile LONG *)&cs->LockCount > 1 || cs->LockSemaphore) { barge_cs_legacy_leave(cs); return; }
   cs->RecursionCount = 0;
   cs->OwningThread = NULL;
   LONG prev = InterlockedCompareExchange(&cs->LockCount, -1, 0);
@@ -797,6 +798,13 @@ static void *barge_worker_thread(void *arg)
   return NULL;
 }
 
+static void barge_reset_legacy(void)
+{
+  imp_legacy_n = 0;
+  legacy_overflow = 0;
+  for (int i = 0; i < LEGACY_CS_CAP; i++) legacy_cs[i] = NULL;
+}
+
 static void test_barge_cs(void)
 {
   printf("--- barging 3-state critical section\n");
@@ -804,11 +812,13 @@ static void test_barge_cs(void)
   imp_main_tid = 0x640;
   imp_wait_addr = mock_wait_addr;
   imp_wake_single = mock_wake_single;
+  imp_old[IMP_CS_FIRST] = (uintptr_t)mock_old_try_enter;
   imp_old[IMP_ENTER] = (uintptr_t)mock_old_enter;
   imp_old[IMP_LEAVE] = (uintptr_t)mock_old_leave;
   imp_unwait = (uintptr_t)mock_old_unwait;
+  barge_reset_legacy();
   mock_waits = mock_wakes = 0;
-  fallback_enter_calls = fallback_leave_calls = fallback_unwait_calls = 0;
+  fallback_try_calls = fallback_enter_calls = fallback_leave_calls = fallback_unwait_calls = 0;
 
   /* 1. Pre-initialized LockCount == -1 and uncontended enter/leave */
   CRITICAL_SECTION cs;
@@ -860,50 +870,80 @@ static void test_barge_cs(void)
   CHECK(try_other_cs.LockCount == -1 && barge_try_enter(&try_other_cs, imp_main_tid), "TryEnter after other released");
   barge_leave(&try_other_cs);
 
-  /* 4. Safety fallbacks: RecursionCount <= 0, LockSemaphore != 0, and pre-hook Wine LockCount > 1 */
+  /* 4. Safety fallbacks: RecursionCount <= 0, LockSemaphore != 0, and sticky legacy handoff */
   barge_init_cs(&cs);
   barge_leave(&cs);
-  CHECK(fallback_leave_calls == 1 && cs.LockCount == -1, "RecursionCount <= 0 did not fall back to imp_old[Leave]");
+  CHECK(fallback_leave_calls == 1 && cs.LockCount == -1 && imp_legacy_n == 0,
+        "RecursionCount <= 0 did not fall back to imp_old[Leave]");
 
-  barge_init_cs(&cs);
-  cs.LockCount = 2;
-  cs.RecursionCount = 1;
-  cs.OwningThread = (HANDLE)(uintptr_t)imp_main_tid;
-  barge_leave(&cs);
-  CHECK(fallback_leave_calls == 2 && cs.LockCount == 2 && cs.RecursionCount == 1,
-        "pre-hook LockCount > 1 did not fall back untouched");
+  /* Two-waiter legacy Wine handoff: first release sees LockCount == 2 and marks cs sticky legacy;
+   * after waiter 1 consumes LockSemaphore (leaving LockCount == 1, LockSemaphore == 0 while waiter 2
+   * still sleeps on LockSemaphore), waiter 1's release MUST still route to Wine, never LockCount. */
+  CRITICAL_SECTION leg_cs, other_cs;
+  barge_init_cs(&leg_cs);
+  leg_cs.LockCount = 2;
+  leg_cs.RecursionCount = 1;
+  leg_cs.OwningThread = (HANDLE)(uintptr_t)imp_main_tid;
+  barge_leave(&leg_cs);
+  CHECK(fallback_leave_calls == 2 && leg_cs.LockCount == 2 && imp_legacy_n == 1,
+        "pre-hook LockCount > 1 did not mark legacy and fall back untouched");
+  /* Simulate Wine waking waiter 1 and waiter 1 consuming LockSemaphore (1 -> 0) with LockCount == 1 */
+  leg_cs.LockCount = 1;
+  leg_cs.LockSemaphore = NULL;
+  leg_cs.RecursionCount = 1;
+  leg_cs.OwningThread = (HANDLE)(uintptr_t)0x7777;
+  barge_leave(&leg_cs);
+  CHECK(fallback_leave_calls == 3 && mock_wakes == 0 && leg_cs.LockCount == 1,
+        "second handoff on legacy Wine CS leaked into barging wake");
+  /* TryEnter and Enter on the sticky legacy CS also stay on Wine; an unrelated CS still barges */
+  CHECK(barge_try_enter(&leg_cs, imp_main_tid) && fallback_try_calls == 1,
+        "TryEnter on legacy CS did not delegate to Wine");
+  barge_enter(&leg_cs, imp_main_tid);
+  CHECK(fallback_enter_calls == 1, "Enter on legacy CS did not delegate to Wine");
+  barge_init_cs(&other_cs);
+  barge_enter(&other_cs, imp_main_tid);
+  CHECK(other_cs.LockCount == 0 && other_cs.RecursionCount == 1 && fallback_enter_calls == 1,
+        "unrelated CS failed to use barging path while imp_legacy_n > 0");
+  barge_leave(&other_cs);
+  CHECK(other_cs.LockCount == -1 && fallback_leave_calls == 3,
+        "unrelated CS Leave failed while imp_legacy_n > 0");
 
+  barge_reset_legacy();
   barge_init_cs(&cs);
   cs.LockCount = 1;
   cs.RecursionCount = 1;
   cs.OwningThread = (HANDLE)(uintptr_t)imp_main_tid;
   cs.LockSemaphore = (HANDLE)(uintptr_t)1;
   barge_leave(&cs);
-  CHECK(fallback_leave_calls == 3 && cs.LockCount == 1 && cs.RecursionCount == 1,
-        "LockSemaphore != 0 did not fall back untouched");
+  CHECK(fallback_leave_calls == 4 && cs.LockCount == 1 && cs.RecursionCount == 1 && imp_legacy_n == 1,
+        "LockSemaphore != 0 did not mark legacy and fall back untouched");
 
+  barge_reset_legacy();
   barge_init_cs(&cs);
   cs.LockCount = 2;
   barge_cs_leave_wake(&cs, 2);
-  CHECK(cs.LockCount == 1 && fallback_unwait_calls == 1,
-        "barge_cs_leave_wake(prev > 1) did not decrement LockCount without exposing -1 and call imp_unwait");
+  CHECK(cs.LockCount == 1 && fallback_unwait_calls == 1 && imp_legacy_n == 1,
+        "barge_cs_leave_wake(prev > 1) did not mark legacy, decrement LockCount and call imp_unwait");
 
+  barge_reset_legacy();
   barge_init_cs(&cs);
   cs.LockCount = 2;
   cs.RecursionCount = 1;
   cs.OwningThread = (HANDLE)(uintptr_t)0x9999;
   barge_cs_enter_slow(&cs, imp_main_tid);
-  CHECK(fallback_enter_calls == 1 && cs.LockCount == 2,
-        "barge_cs_enter_slow(LockCount > 1) did not fall back to imp_old[Enter]");
+  CHECK(fallback_enter_calls == 2 && cs.LockCount == 2 && imp_legacy_n == 1,
+        "barge_cs_enter_slow(LockCount > 1) did not mark legacy and fall back to imp_old[Enter]");
 
+  barge_reset_legacy();
   barge_init_cs(&cs);
   cs.LockCount = 1;
   cs.LockSemaphore = (HANDLE)(uintptr_t)1;
   barge_cs_enter_slow(&cs, imp_main_tid);
-  CHECK(fallback_enter_calls == 2 && cs.LockCount == 1,
-        "barge_cs_enter_slow(LockSemaphore != 0) did not fall back to imp_old[Enter]");
+  CHECK(fallback_enter_calls == 3 && cs.LockCount == 1 && imp_legacy_n == 1,
+        "barge_cs_enter_slow(LockSemaphore != 0) did not mark legacy and fall back to imp_old[Enter]");
 
-  /* 5. Multi-threaded stress test: 17 workers + 1 main thread hammering one shared CS */
+  /* 5. Multi-threaded stress test: 17 workers + 1 main thread hammering one shared CS (fast path) */
+  barge_reset_legacy();
   barge_init_cs(&stress_cs);
   stress_holder = 0;
   stress_shared = 0;

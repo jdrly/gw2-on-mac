@@ -228,6 +228,24 @@ static DWORD WINAPI barge_holder_thread(LPVOID arg)
   return 0;
 }
 
+static wait_addr_fn probe_real_wait_addr;
+static const volatile void *probe_wait_target;
+static HANDLE probe_wait_entered_ev;
+static volatile LONG probe_wait_entered, probe_wait_returned;
+
+static LONG WINAPI probe_wait_addr(const volatile void *addr, const void *cmp, SIZE_T size,
+                                   const LARGE_INTEGER *timeout)
+{
+  int hit = addr == probe_wait_target;
+  if (hit) {
+    InterlockedIncrement(&probe_wait_entered);
+    if (probe_wait_entered_ev) SetEvent(probe_wait_entered_ev);
+  }
+  LONG r = probe_real_wait_addr(addr, cmp, size, timeout);
+  if (hit) InterlockedIncrement(&probe_wait_returned);
+  return r;
+}
+
 static DWORD WINAPI barge_waiter_thread(LPVOID arg)
 {
   holder_ctx_t *h = (holder_ctx_t *)arg;
@@ -324,43 +342,71 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
   if (c.LockCount != -1 || !try_fn(&c)) fail("%s: TryEnter after other thread left failed", label);
   leave_fn(&c);
 
-  /* Deterministic park-and-wake handoff: hold CS while a waiter exhausts its spin, transitions
-   * LockCount 0 -> 1 and parks in RtlWaitOnAddress, then verify Leave wakes it cleanly. */
+  /* Deterministic park-and-wake handoff: wrap imp_wait_addr to confirm the waiter actually enters
+   * RtlWaitOnAddress and stays parked (probe_wait_returned == 0) while main holds c, and wakes
+   * only after Leave calls RtlWakeAddressSingle. */
   enter_fn(&c);
   holder_ctx_t wctx = { &c, enter_fn, leave_fn, CreateEventA(NULL, TRUE, FALSE, NULL),
                         CreateEventA(NULL, TRUE, FALSE, NULL), 0 };
-  if (!wctx.held_ev || !wctx.release_ev) {
+  probe_wait_entered_ev = CreateEventA(NULL, TRUE, FALSE, NULL);
+  if (!wctx.held_ev || !wctx.release_ev || !probe_wait_entered_ev) {
     fail("%s: CreateEvent for waiter failed (%lu)", label, (unsigned long)GetLastError());
     if (wctx.held_ev) CloseHandle(wctx.held_ev);
     if (wctx.release_ev) CloseHandle(wctx.release_ev);
+    if (probe_wait_entered_ev) CloseHandle(probe_wait_entered_ev);
+    probe_wait_entered_ev = NULL;
     leave_fn(&c);
     DeleteCriticalSection(&c);
     return;
   }
+  probe_wait_target = &c.LockCount;
+  probe_wait_entered = 0;
+  probe_wait_returned = 0;
+  probe_real_wait_addr = imp_wait_addr;
+  imp_wait_addr = probe_wait_addr;
+
   HANDLE wth = CreateThread(NULL, 0, barge_waiter_thread, &wctx, 0, NULL);
   if (!wth) {
+    imp_wait_addr = probe_real_wait_addr;
+    probe_wait_target = NULL;
     fail("%s: CreateThread for waiter failed (%lu)", label, (unsigned long)GetLastError());
     CloseHandle(wctx.held_ev);
     CloseHandle(wctx.release_ev);
+    CloseHandle(probe_wait_entered_ev);
+    probe_wait_entered_ev = NULL;
     leave_fn(&c);
     DeleteCriticalSection(&c);
     return;
   }
-  WaitForSingleObject(wctx.held_ev, INFINITE);
-  for (int i = 0; i < 5000 && *(volatile LONG *)&c.LockCount != 1; i++) Sleep(1);
-  if (*(volatile LONG *)&c.LockCount != 1)
-    fail("%s: waiter did not transition LockCount to 1 (got %ld)", label, (long)c.LockCount);
-  Sleep(10);
-  if (WaitForSingleObject(wctx.release_ev, 0) != WAIT_TIMEOUT)
-    fail("%s: waiter acquired CS while main still held it", label);
+  if (WaitForSingleObject(probe_wait_entered_ev, 5000) != WAIT_OBJECT_0) {
+    printf("FAIL %s: waiter did not enter RtlWaitOnAddress (LockCount=%ld)\n", label, (long)c.LockCount);
+    fflush(stdout);
+    ExitProcess(2);
+  }
+  /* Wait briefly after entering RtlWaitOnAddress so the kernel park completes, then confirm
+   * RtlWaitOnAddress has not returned early and the waiter has not acquired c. */
+  Sleep(20);
+  if (*(volatile LONG *)&c.LockCount != 1 || probe_wait_entered < 1 || probe_wait_returned != 0 ||
+      WaitForSingleObject(wctx.release_ev, 0) != WAIT_TIMEOUT)
+    fail("%s: waiter did not stay parked before Leave (LockCount=%ld entered=%ld returned=%ld)", label,
+         (long)c.LockCount, (long)probe_wait_entered, (long)probe_wait_returned);
   leave_fn(&c);
-  if (WaitForSingleObject(wctx.release_ev, 5000) != WAIT_OBJECT_0)
-    fail("%s: Leave did not wake parked waiter", label);
-  else if (WaitForSingleObject(wth, 5000) != WAIT_OBJECT_0)
-    fail("%s: parked waiter thread did not exit", label);
+  if (WaitForSingleObject(wctx.release_ev, 5000) != WAIT_OBJECT_0 ||
+      WaitForSingleObject(wth, 5000) != WAIT_OBJECT_0) {
+    printf("FAIL %s: Leave did not wake parked waiter or thread hung (entered=%ld returned=%ld)\n",
+           label, (long)probe_wait_entered, (long)probe_wait_returned);
+    fflush(stdout);
+    ExitProcess(2);
+  }
+  imp_wait_addr = probe_real_wait_addr;
+  probe_wait_target = NULL;
+  if (probe_wait_returned < 1)
+    fail("%s: RtlWaitOnAddress never returned after Leave", label);
   CloseHandle(wth);
   CloseHandle(wctx.held_ev);
   CloseHandle(wctx.release_ev);
+  CloseHandle(probe_wait_entered_ev);
+  probe_wait_entered_ev = NULL;
   if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL)
     fail("%s: CS not free after parked waiter left: LockCount=%ld rec=%ld", label,
          (long)c.LockCount, (long)c.RecursionCount);

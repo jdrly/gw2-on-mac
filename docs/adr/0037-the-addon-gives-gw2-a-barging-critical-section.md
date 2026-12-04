@@ -50,8 +50,8 @@ a lock convoy. On my M5 Max, a native 17-worker plus 1-game-thread convoy benchm
   all three switch together or none of them switch, and `Enter` and `Leave` never mix protocols.
 - Because `imp_install` runs from `DllMain` before `Gw2-64.exe`'s entry point starts, every
   critical section GW2 creates stays on the barging protocol from first use through final release.
-  Any critical section shared with code calling Wine's `RtlEnterCriticalSection` directly would not
-  match; `LockCount > 1` and `LockSemaphore != 0` fall back to Wine without exposing `-1`.
+  Any critical section observed with `LockCount > 1` or `LockSemaphore != 0` is recorded in a
+  sticky legacy set and kept on Wine through every subsequent handoff without exposing `-1`.
 - `barge_cs=0` stays commented in the shipped `addon/ui-scale/gw2-ui-scale.ini` until the next
   components archive carries the rebuilt `version.dll`, as `build.sh` requires every active ini key
   to exist in the bundled DLL.
