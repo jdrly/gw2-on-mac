@@ -5566,23 +5566,23 @@ mkdir -p "$DGD"
 printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"4"\n}\n' >"$DSTEAM/steamapps/appmanifest_1284210.acf"
 echo "stand-in game" >"$DGD/Gw2-64.exe"
 # (uiscale off, imports on: the default since 0.2.2, where sync_uiscale installs version.dll at
-# enabled=0. Use the bundled addon as is when it already advertises imports-only and both v25
+# enabled=0. Stage the real bundled DLL UIREAL when it already advertises imports-only and both v25
 # switches, as on devbuild.yml; otherwise stage a stand-in bundled DLL for the install check and
-# restore the archive's DLL right after)
-DEV_UI_SWAPPED=""
-if ! (LC_ALL=C grep -aqF 'gw2-on-mac ui-scale imports-only' "$COMP/ui-scale/version.dll" &&
-  LC_ALL=C grep -aqF GW2_UI_SCALE_IMPORTS "$COMP/ui-scale/version.dll" &&
-  LC_ALL=C grep -aqF GW2_UI_SCALE_BARGE_CS "$COMP/ui-scale/version.dll" &&
-  LC_ALL=C grep -aqF GW2_UI_SCALE_FAST_QPC "$COMP/ui-scale/version.dll"); then
-  cp "$COMP/ui-scale/version.dll" "$SANDBOX/dev-ui-dll.keep"
+# restore the sandbox's pre-#404 stand-in right after)
+cp "$COMP/ui-scale/version.dll" "$SANDBOX/dev-ui-dll.keep"
+if LC_ALL=C grep -aqF 'gw2-on-mac ui-scale imports-only' "$UIREAL" &&
+  LC_ALL=C grep -aqF GW2_UI_SCALE_IMPORTS "$UIREAL" &&
+  LC_ALL=C grep -aqF GW2_UI_SCALE_BARGE_CS "$UIREAL" &&
+  LC_ALL=C grep -aqF GW2_UI_SCALE_FAST_QPC "$UIREAL"; then
+  cp "$UIREAL" "$COMP/ui-scale/version.dll"
+else
   printf 'x\0gw2-on-mac ui-scale imports-only\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0' >"$COMP/ui-scale/version.dll"
-  DEV_UI_SWAPPED=yes
 fi
 dg set imports on >/dev/null 2>&1
 dev_files
 check "  uiscale off with imports-only addon installed via sync_uiscale: version=n,b, GW2_UI_SCALE_IMPORTS and both version 25 switches in, unset for CefHost.exe" \
   eval '[ -f "$DGD/version.dll" ] && sed -n 1p "$SANDBOX/dev-rules.txt" | grep -q ";dll_overrides=version=n,b" && addon_line in && addon_dev "$V25ADDON" in'
-if [ -n "$DEV_UI_SWAPPED" ]; then cp "$SANDBOX/dev-ui-dll.keep" "$COMP/ui-scale/version.dll"; fi
+cp "$SANDBOX/dev-ui-dll.keep" "$COMP/ui-scale/version.dll"
 printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0' >"$DGD/version.dll"
 dev_files
 check "  an addon naming only GW2_UI_SCALE_BARGE_CS: that one in, GW2_UI_SCALE_FAST_QPC out, saying so" \
