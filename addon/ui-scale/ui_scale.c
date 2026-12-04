@@ -238,7 +238,7 @@ static uint64_t table_sig(const table_t *t)
 /* ---- the change ---- */
 
 enum { IMPORTS_OFF, IMPORTS_ON, IMPORTS_COUNT };
-static struct { int enabled, sans_keep, cinema, imports, barge_cs; uint32_t keep; double scale, csspin, launcher; } cfg;  /* keep: bit per font index */
+static struct { int enabled, sans_keep, cinema, imports, barge_cs, fast_qpc; uint32_t keep; double scale, csspin, launcher; } cfg;  /* keep: bit per font index */
 
 static void read_config(void)
 {
@@ -298,11 +298,20 @@ static void read_config(void)
   else GetPrivateProfileStringA("ui-scale", "barge_cs", "0", v, sizeof v, path);
   cfg.barge_cs = !strcmp(v, "1");
   if (!cfg.barge_cs && strcmp(v, "0")) ui_log("config: barge_cs=%s is not 0 or 1; using 0 (off)", v);
-  ui_log("config %s: enabled=%d scale=%.3f sans=%s keep=%s cinema=%d csspin=%g imports=%s%s barge_cs=%d%s launcher=%g", path,
+  /* fast_qpc: off by default; GW2_UI_SCALE_FAST_QPC wins over the ini, active only with imports= */
+  char qenv[16];
+  DWORD qen = GetEnvironmentVariableA("GW2_UI_SCALE_FAST_QPC", qenv, sizeof qenv);
+  if (qen >= sizeof qenv) snprintf(v, sizeof v, "(%lu characters)", (unsigned long)qen);
+  else if (qen) snprintf(v, sizeof v, "%s", qenv);
+  else GetPrivateProfileStringA("ui-scale", "fast_qpc", "0", v, sizeof v, path);
+  cfg.fast_qpc = !strcmp(v, "1");
+  if (!cfg.fast_qpc && strcmp(v, "0")) ui_log("config: fast_qpc=%s is not 0 or 1; using 0 (off)", v);
+  ui_log("config %s: enabled=%d scale=%.3f sans=%s keep=%s cinema=%d csspin=%g imports=%s%s barge_cs=%d%s fast_qpc=%d%s launcher=%g", path,
          cfg.enabled, cfg.scale, cfg.sans_keep ? "keep" : "cronos", keep, cfg.cinema, cfg.csspin,
          cfg.imports == IMPORTS_COUNT ? "count" : cfg.imports ? "1" : "0",
          en ? " (from GW2_UI_SCALE_IMPORTS)" : "", cfg.barge_cs,
-         ben ? " (from GW2_UI_SCALE_BARGE_CS)" : "", cfg.launcher);
+         ben ? " (from GW2_UI_SCALE_BARGE_CS)" : "", cfg.fast_qpc,
+         qen ? " (from GW2_UI_SCALE_FAST_QPC)" : "", cfg.launcher);
 }
 
 /* The Latin font table this remap knows (family 0, from the AFNT file 154945 and its glyph
@@ -1018,10 +1027,10 @@ static void cs_install(uintptr_t base)
  * exe's slots change: Wine's own code and every other DLL call kernel32 as before, and the bodies
  * work on the same memory as Wine's functions. Patched from DllMain like csspin=, before the
  * game's code runs. imports=0, the default, leaves the eight slots as they are. */
-enum { IMP_N = 8, IMP_CS_FIRST = 2, IMP_ENTER = 3, IMP_LEAVE = 4, IMP_POP = 5, IMP_SLIST = 5 };  /* imp_names' order is imports.S's; 2-4 are CS, 5-7 are SLists */
+enum { IMP_BASE_N = 8, IMP_N = 9, IMP_CS_FIRST = 2, IMP_ENTER = 3, IMP_LEAVE = 4, IMP_POP = 5, IMP_SLIST = 5, IMP_QPC = 8 };  /* imp_names' order is imports.S's; 2-4 are CS, 5-7 are SLists, 8 is QPC (fast_qpc=1) */
 static const char *const imp_names[IMP_N] = { "GetCurrentThreadId", "TlsGetValue", "TryEnterCriticalSection",
                                               "EnterCriticalSection", "LeaveCriticalSection", "InterlockedPopEntrySList",
-                                              "InterlockedPushEntrySList", "QueryDepthSList" };
+                                              "InterlockedPushEntrySList", "QueryDepthSList", "QueryPerformanceCounter" };
 extern const uintptr_t imp_bodies[IMP_N], imp_counted[IMP_N];  /* imports.S */
 extern const uintptr_t imp_barge_cs[3], imp_barge_cs_counted[3];  /* imports.S: barging CS bodies for indices 2..4 */
 extern char imp_slist_pop_load[], imp_slist_pop_retry[];
@@ -1032,6 +1041,227 @@ volatile LONG64 imp_calls[IMP_N];
 LONG64 imp_main_calls[IMP_N];
 DWORD imp_main_tid;
 static volatile LONG imp_restarts;
+
+/* ---- user-space QueryPerformanceCounter via rdtsc (fast_qpc=1, #452, docs/adr/0038) ----
+ * Read by imports.S's imp_QueryPerformanceCounter. Anchored at (qpc_base_tsc, qpc_base_qpc) with
+ * fixed-point 128-bit scale (qpc_mul, qpc_shift) where qpc_shift is in [0, 63]. */
+uint64_t qpc_base_tsc;
+int64_t qpc_base_qpc;
+uint64_t qpc_mul;
+uint32_t qpc_shift;
+
+_Static_assert(IMP_QPC * sizeof(imp_old[0]) == 64, "imp_old[IMP_QPC] offset for imports.S");
+
+#define QPC_MIN_FREQ    100000ull        /* 100 kHz */
+#define QPC_MAX_FREQ    10000000000ull   /* 10 GHz */
+#define QPC_MIN_TSC_HZ  1000000ull       /* 1 MHz */
+#define QPC_MAX_TSC_HZ  100000000000ull  /* 100 GHz */
+#define QPC_VERIFY_US   2000ull          /* 2 ms sanity cross-check against real QPC for CPUID 0x15 */
+#define QPC_CAL_HALF_US 10000ull         /* two 10 ms halves (20 ms total) when calibrating without CPUID 0x15 */
+#define QPC_POLL_MAX    (1u << 21)       /* hard cap on spin polls so a stalled clock cannot hang DllMain */
+
+#ifdef UI_SCALE_NATIVE_TEST
+static void qpc_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx)
+{
+  test_cpuid(leaf, subleaf, eax, ebx, ecx, edx);
+}
+static uint64_t qpc_rdtsc(void) { return test_rdtsc(); }
+#else
+static void qpc_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx)
+{
+  __asm__ volatile ("cpuid" : "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx) : "a"(leaf), "c"(subleaf));
+}
+static uint64_t qpc_rdtsc(void)
+{
+  uint32_t lo, hi;
+  __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi));
+  return ((uint64_t)hi << 32) | lo;
+}
+#endif
+
+/* Computes (mul, shift) with shift in [0, 63] so ((delta_tsc * mul) >> shift) approximates
+ * delta_tsc * qpf / tsc_hz with up to 64 bits of mantissa precision and zero division on the hot
+ * path. Returns 1 on success, 0 if frequencies are out of sanity bounds. */
+static int qpc_compute_scale(uint64_t qpf, uint64_t tsc_hz, uint64_t *mul_out, uint32_t *shift_out)
+{
+  if (qpf < QPC_MIN_FREQ || qpf > QPC_MAX_FREQ) return 0;
+  if (tsc_hz < QPC_MIN_TSC_HZ || tsc_hz > QPC_MAX_TSC_HZ) return 0;
+  for (int s = 63; s >= 0; s--) {
+    unsigned __int128 num = ((unsigned __int128)qpf << s) + (tsc_hz >> 1);
+    unsigned __int128 q = num / tsc_hz;
+    if (q <= UINT64_MAX) {
+      if (q == 0) return 0;
+      *mul_out = (uint64_t)q;
+      *shift_out = (uint32_t)s;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/* C equivalent of imports.S's imp_QueryPerformanceCounter math (for tests). */
+static __attribute__((unused)) int64_t qpc_from_tsc(uint64_t tsc, uint64_t base_tsc, int64_t base_qpc, uint64_t mul,
+                                                    uint32_t shift)
+{
+  uint64_t delta = tsc >= base_tsc ? tsc - base_tsc : 0;
+  uint64_t scaled = (uint64_t)(((unsigned __int128)delta * mul) >> shift);
+  return base_qpc + (int64_t)scaled;
+}
+
+/* Brackets one real QueryPerformanceCounter read between two rdtsc reads, keeping the tightest
+ * pair out of 8 tries to discard preemption or first-call JIT jitter. */
+static int qpc_bracket(uint64_t *tsc_out, int64_t *qpc_out)
+{
+  uint64_t best_gap = UINT64_MAX, best_tsc = 0;
+  int64_t best_qpc = 0;
+  int ok = 0;
+  for (int i = 0; i < 8; i++) {
+    uint64_t t0 = qpc_rdtsc();
+    LARGE_INTEGER q;
+    if (!QueryPerformanceCounter(&q)) return 0;
+    uint64_t t1 = qpc_rdtsc();
+    if (t1 >= t0 && (!ok || (t1 - t0) < best_gap)) {
+      best_gap = t1 - t0;
+      best_tsc = t0 + ((t1 - t0) >> 1);
+      best_qpc = q.QuadPart;
+      ok = 1;
+    }
+  }
+  if (!ok) return 0;
+  *tsc_out = best_tsc;
+  *qpc_out = best_qpc;
+  return 1;
+}
+
+static int qpc_spin_wait(int64_t start_qpc, int64_t target_ticks)
+{
+  for (unsigned iter = 0; iter < QPC_POLL_MAX; iter++) {
+    for (int j = 0; j < 64; j++) YieldProcessor();
+    LARGE_INTEGER q;
+    if (!QueryPerformanceCounter(&q)) return 0;
+    if (q.QuadPart < start_qpc) return 0;
+    if ((uint64_t)(q.QuadPart - start_qpc) >= (uint64_t)target_ticks) return 1;
+  }
+  return 0;
+}
+
+static int qpc_measure_hz(uint64_t qpf, uint64_t tsc_a, int64_t qpc_a, uint64_t tsc_b, int64_t qpc_b,
+                          uint64_t *hz_out)
+{
+  if (tsc_b <= tsc_a || qpc_b <= qpc_a) return 0;
+  uint64_t dtsc = tsc_b - tsc_a;
+  uint64_t dqpc = (uint64_t)(qpc_b - qpc_a);
+  unsigned __int128 hz = ((unsigned __int128)dtsc * qpf + (dqpc >> 1)) / dqpc;
+  if (hz < QPC_MIN_TSC_HZ || hz > QPC_MAX_TSC_HZ) return 0;
+  *hz_out = (uint64_t)hz;
+  return 1;
+}
+
+static int qpc_within_pct(uint64_t a, uint64_t b, uint64_t pct)
+{
+  uint64_t diff = a >= b ? a - b : b - a;
+  return (unsigned __int128)diff * 100 <= (unsigned __int128)b * pct;
+}
+
+/* Verifies invariant TSC via CPUID, determines TSC frequency from CPUID leaf 0x15 (cross-checked
+ * against real QPC over 2 ms) or a two-half 20 ms bounded calibration fallback, and populates
+ * qpc_base_tsc, qpc_base_qpc, qpc_mul and qpc_shift. Leaves globals untouched and returns 0 with
+ * a reason on any check failure. */
+static int qpc_calibrate(char *why, size_t whylen, const char **src_out, uint64_t *tsc_hz_out, uint64_t *qpf_out)
+{
+  uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
+  qpc_cpuid(0, 0, &eax, &ebx, &ecx, &edx);
+  uint32_t max_basic = eax;
+  if (max_basic < 1) { snprintf(why, whylen, "CPUID max basic leaf %u < 1", max_basic); return 0; }
+  qpc_cpuid(1, 0, &eax, &ebx, &ecx, &edx);
+  if (!(edx & (1u << 4))) { snprintf(why, whylen, "CPUID reports no RDTSC"); return 0; }
+  qpc_cpuid(0x80000000u, 0, &eax, &ebx, &ecx, &edx);
+  if (eax < 0x80000007u) { snprintf(why, whylen, "CPUID lacks leaf 0x80000007"); return 0; }
+  qpc_cpuid(0x80000007u, 0, &eax, &ebx, &ecx, &edx);
+  if (!(edx & (1u << 8))) { snprintf(why, whylen, "CPUID reports no invariant TSC"); return 0; }
+
+  LARGE_INTEGER f;
+  if (!QueryPerformanceFrequency(&f) || f.QuadPart < (int64_t)QPC_MIN_FREQ || f.QuadPart > (int64_t)QPC_MAX_FREQ) {
+    snprintf(why, whylen, "QueryPerformanceFrequency unavailable or out of bounds");
+    return 0;
+  }
+  uint64_t qpf = (uint64_t)f.QuadPart;
+
+  uint64_t cpuid_hz = 0;
+  if (max_basic >= 0x15u) {
+    qpc_cpuid(0x15u, 0, &eax, &ebx, &ecx, &edx);
+    if (eax != 0 && ebx != 0 && ecx != 0) {
+      unsigned __int128 hz = ((unsigned __int128)ecx * ebx + (eax >> 1)) / eax;
+      if (hz < QPC_MIN_TSC_HZ || hz > QPC_MAX_TSC_HZ) {
+        snprintf(why, whylen, "CPUID leaf 0x15 TSC frequency out of bounds");
+        return 0;
+      }
+      cpuid_hz = (uint64_t)hz;
+    }
+  }
+
+  uint64_t tsc_a = 0, tsc_b = 0, tsc_hz = 0;
+  int64_t qpc_a = 0, qpc_b = 0;
+  if (!qpc_bracket(&tsc_a, &qpc_a)) {
+    snprintf(why, whylen, "failed to read initial QPC/RDTSC bracket");
+    return 0;
+  }
+
+  const char *src;
+  if (cpuid_hz) {
+    int64_t target = (int64_t)((qpf * QPC_VERIFY_US + 999999ull) / 1000000ull);
+    if (target < 1) target = 1;
+    uint64_t measured_hz = 0;
+    if (!qpc_spin_wait(qpc_a, target) || !qpc_bracket(&tsc_b, &qpc_b) ||
+        !qpc_measure_hz(qpf, tsc_a, qpc_a, tsc_b, qpc_b, &measured_hz)) {
+      snprintf(why, whylen, "QPC or TSC did not advance during CPUID 0x15 verification");
+      return 0;
+    }
+    if (!qpc_within_pct(measured_hz, cpuid_hz, 5)) {
+      snprintf(why, whylen, "CPUID 0x15 (%llu Hz) disagrees with QPC (%llu Hz)",
+               (unsigned long long)cpuid_hz, (unsigned long long)measured_hz);
+      return 0;
+    }
+    tsc_hz = cpuid_hz;
+    src = "CPUID 0x15";
+  } else {
+    int64_t half = (int64_t)((qpf * QPC_CAL_HALF_US + 999999ull) / 1000000ull);
+    if (half < 1) half = 1;
+    uint64_t tsc_m = 0, hz1 = 0, hz2 = 0;
+    int64_t qpc_m = 0;
+    if (!qpc_spin_wait(qpc_a, half) || !qpc_bracket(&tsc_m, &qpc_m) ||
+        !qpc_spin_wait(qpc_m, half) || !qpc_bracket(&tsc_b, &qpc_b) ||
+        !qpc_measure_hz(qpf, tsc_a, qpc_a, tsc_m, qpc_m, &hz1) ||
+        !qpc_measure_hz(qpf, tsc_m, qpc_m, tsc_b, qpc_b, &hz2) ||
+        !qpc_measure_hz(qpf, tsc_a, qpc_a, tsc_b, qpc_b, &tsc_hz)) {
+      snprintf(why, whylen, "fallback TSC calibration failed to advance within bounds");
+      return 0;
+    }
+    if (!qpc_within_pct(hz1, hz2, 2)) {
+      snprintf(why, whylen, "fallback TSC calibration unstable (%llu Hz vs %llu Hz)",
+               (unsigned long long)hz1, (unsigned long long)hz2);
+      return 0;
+    }
+    src = "calibrated";
+  }
+
+  if (qpc_b < 0) { snprintf(why, whylen, "negative base QPC"); return 0; }
+  uint64_t mul = 0;
+  uint32_t shift = 0;
+  if (!qpc_compute_scale(qpf, tsc_hz, &mul, &shift)) {
+    snprintf(why, whylen, "could not compute fixed-point scale");
+    return 0;
+  }
+
+  qpc_base_tsc = tsc_b;
+  qpc_base_qpc = qpc_b;
+  qpc_mul = mul;
+  qpc_shift = shift;
+  *src_out = src;
+  *tsc_hz_out = tsc_hz;
+  *qpf_out = qpf;
+  return 1;
+}
 
 /* ---- barging 3-state critical section slow paths (barge_cs=1, #451, docs/adr/0037) ----
  * LockCount holds -1 (unlocked), 0 (locked, no waiters) or 1 (locked, waiters may sleep on
@@ -1265,6 +1495,7 @@ static DWORD WINAPI imp_count_log(LPVOID arg)
     char line[768];
     int n = snprintf(line, sizeof line, "imports, calls in 5 s, all threads / thread %04lx:", (unsigned long)imp_main_tid);
     for (int i = 0; i < IMP_N && n < (int)sizeof line; i++) {
+      if (i == IMP_QPC && !imp_old[IMP_QPC]) continue;
       LONG64 c = imp_calls[i], m = imp_main_calls[i];
       n += snprintf(line + n, sizeof line - n, " %s %lld/%lld", imp_names[i], (long long)(c - last[i]),
                     (long long)(m - last_main[i]));
@@ -1288,7 +1519,7 @@ static void image_range(const char *dll, int i)
 static void imp_install(uintptr_t base)
 {
   if (!cfg.imports) {
-    ui_log("imports: the eight left as they are (imports=0, barge_cs=off)");
+    ui_log("imports: the eight left as they are (imports=0, barge_cs=off, fast_qpc=off)");
     return;
   }
   image_range("kernel32.dll", 0);
@@ -1297,7 +1528,7 @@ static void imp_install(uintptr_t base)
   imp_unwait = (uintptr_t)GetProcAddress(ntdll, "RtlpUnWaitCriticalSection");
   imp_wait_addr = NULL;
   imp_wake_single = NULL;
-  int barge = 0, cs_nslots = 0;
+  int barge = 0, fast_qpc = 0, cs_nslots = 0;
   cs_slot_t cs_slots[MAX_CS_SLOTS];
   if (cfg.barge_cs) {
     char why[160];
@@ -1319,7 +1550,7 @@ static void imp_install(uintptr_t base)
     if (patched) total += patched;
     else barge = 0;
   }
-  for (int i = 0; i < IMP_N; i++) {
+  for (int i = 0; i < IMP_BASE_N; i++) {
     if (barge && i >= IMP_CS_FIRST && i <= IMP_LEAVE) continue;
     if (i == IMP_LEAVE && !imp_unwait) {
       ui_log("imports: ntdll has no RtlpUnWaitCriticalSection; leaving %s", imp_names[i]);
@@ -1330,8 +1561,26 @@ static void imp_install(uintptr_t base)
     if (!n) ui_log("imports: no import of %s changed", imp_names[i]);
     total += n;
   }
-  ui_log("imports: %d of the game's imports now run in the addon's x86 code%s, barge_cs=%s", total,
-         cfg.imports == IMPORTS_COUNT ? ", each call counted" : "", barge ? "on" : "off");
+  if (cfg.fast_qpc) {
+    char why[160];
+    const char *src = NULL;
+    uint64_t tsc_hz = 0, qpf = 0;
+    if (!qpc_calibrate(why, sizeof why, &src, &tsc_hz, &qpf)) {
+      ui_log("imports: fast_qpc=off (%s)", why);
+    } else {
+      int n = redirect(base, imp_names[IMP_QPC], to[IMP_QPC], &imp_old[IMP_QPC]);
+      if (n) {
+        fast_qpc = 1;
+        total += n;
+        ui_log("imports: fast_qpc=on (%s, tsc=%llu Hz, qpf=%llu Hz, mul=%llu, shift=%u)", src,
+               (unsigned long long)tsc_hz, (unsigned long long)qpf, (unsigned long long)qpc_mul, qpc_shift);
+      } else {
+        ui_log("imports: fast_qpc=off (no import of %s changed)", imp_names[IMP_QPC]);
+      }
+    }
+  }
+  ui_log("imports: %d of the game's imports now run in the addon's x86 code%s, barge_cs=%s, fast_qpc=%s", total,
+         cfg.imports == IMPORTS_COUNT ? ", each call counted" : "", barge ? "on" : "off", fast_qpc ? "on" : "off");
   if (cfg.imports == IMPORTS_COUNT && total) {
     HANDLE h = CreateThread(NULL, 0, imp_count_log, NULL, 0, NULL);
     if (h) CloseHandle(h);

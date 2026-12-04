@@ -263,6 +263,30 @@ imp_QueryDepthSList:
   movzx eax, word ptr [rcx]
   ret
 
+/* QueryPerformanceCounter(lpPerformanceCount): user-space body behind fast_qpc=1 (#452;
+ * docs/adr/0038). Reads guest rdtsc (mrs cntvct_el0 + shift under FEX), subtracts qpc_base_tsc
+ * with a branchless clamp at 0, scales by 64x64->128-bit mul + right shift (qpc_shift in 0..63),
+ * adds qpc_base_qpc, stores to [rcx], and returns TRUE (1). A NULL pointer delegates to
+ * imp_old[8] (imp_old + 64) so exception/error behavior matches kernel32/ntdll. */
+imp_QueryPerformanceCounter:
+  test rcx, rcx
+  jz 1f
+  mov r9, rcx
+  rdtsc
+  shl rdx, 32
+  or rax, rdx
+  xor r8d, r8d
+  sub rax, qword ptr [rip + qpc_base_tsc]
+  cmovb rax, r8
+  mul qword ptr [rip + qpc_mul]
+  mov ecx, dword ptr [rip + qpc_shift]
+  shrd rax, rdx, cl
+  add rax, qword ptr [rip + qpc_base_qpc]
+  mov qword ptr [r9], rax
+  mov eax, 1
+  ret
+1:jmp qword ptr [rip + imp_old + 64]
+
 /* imports=count: each call counted, then the body. imp_calls counts every thread's calls,
  * imp_main_calls the calls of the thread that loaded the addon (the game thread), which only that
  * thread writes. */
@@ -283,6 +307,7 @@ imp_count_\body:
   counted 5, InterlockedPopEntrySList
   counted 6, InterlockedPushEntrySList
   counted 7, QueryDepthSList
+  counted 8, QueryPerformanceCounter
   counted 2, barge_TryEnterCriticalSection
   counted 3, barge_EnterCriticalSection
   counted 4, barge_LeaveCriticalSection
@@ -293,10 +318,11 @@ imp_count_\body:
 imp_bodies:
   .quad imp_GetCurrentThreadId, imp_TlsGetValue, imp_TryEnterCriticalSection, imp_EnterCriticalSection
   .quad imp_LeaveCriticalSection, imp_InterlockedPopEntrySList, imp_InterlockedPushEntrySList, imp_QueryDepthSList
+  .quad imp_QueryPerformanceCounter
 imp_counted:
   .quad imp_count_GetCurrentThreadId, imp_count_TlsGetValue, imp_count_TryEnterCriticalSection
   .quad imp_count_EnterCriticalSection, imp_count_LeaveCriticalSection, imp_count_InterlockedPopEntrySList
-  .quad imp_count_InterlockedPushEntrySList, imp_count_QueryDepthSList
+  .quad imp_count_InterlockedPushEntrySList, imp_count_QueryDepthSList, imp_count_QueryPerformanceCounter
 imp_barge_cs:
   .quad imp_barge_TryEnterCriticalSection, imp_barge_EnterCriticalSection, imp_barge_LeaveCriticalSection
 imp_barge_cs_counted:

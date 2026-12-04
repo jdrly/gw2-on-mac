@@ -204,6 +204,7 @@ static LONG CALLBACK unhandled(EXCEPTION_POINTERS *e)
 #define IMP(name) extern void *__imp_##name;
 IMP(GetCurrentThreadId) IMP(TlsGetValue) IMP(TryEnterCriticalSection) IMP(EnterCriticalSection)
 IMP(LeaveCriticalSection) IMP(InterlockedPopEntrySList) IMP(InterlockedPushEntrySList) IMP(QueryDepthSList)
+IMP(QueryPerformanceCounter)
 
 /* ---- barging 3-state critical section tests (`imports-stress.exe barge`, #451) ---- */
 #define BARGE_WORKERS 17
@@ -486,19 +487,23 @@ static int run_barge_stress(LONG64 rounds, DWORD seconds)
 {
   setvbuf(stdout, NULL, _IONBF, 0);
   InitializeCriticalSection(&log_lock);
+  void *orig_qpc = __imp_QueryPerformanceCounter;
   SetEnvironmentVariableA("GW2_UI_SCALE_IMPORTS", "count");
   SetEnvironmentVariableA("GW2_UI_SCALE_BARGE_CS", "1");
+  SetEnvironmentVariableA("GW2_UI_SCALE_FAST_QPC", NULL);
   read_config();
   imp_install((uintptr_t)GetModuleHandleW(NULL));
 
-  void *const slots[IMP_N] = { __imp_GetCurrentThreadId, __imp_TlsGetValue, __imp_TryEnterCriticalSection,
-                               __imp_EnterCriticalSection, __imp_LeaveCriticalSection, __imp_InterlockedPopEntrySList,
-                               __imp_InterlockedPushEntrySList, __imp_QueryDepthSList };
-  for (int i = 0; i < IMP_N; i++) {
+  void *const slots[IMP_BASE_N] = { __imp_GetCurrentThreadId, __imp_TlsGetValue, __imp_TryEnterCriticalSection,
+                                    __imp_EnterCriticalSection, __imp_LeaveCriticalSection, __imp_InterlockedPopEntrySList,
+                                    __imp_InterlockedPushEntrySList, __imp_QueryDepthSList };
+  for (int i = 0; i < IMP_BASE_N; i++) {
     uintptr_t want = i >= IMP_CS_FIRST && i <= IMP_LEAVE ? imp_barge_cs_counted[i - IMP_CS_FIRST] : imp_counted[i];
     if ((uintptr_t)slots[i] != want)
       fail("barge: import slot %s is %p, want %p", imp_names[i], slots[i], (void *)want);
   }
+  if (__imp_QueryPerformanceCounter != orig_qpc || imp_old[IMP_QPC])
+    fail("barge: QueryPerformanceCounter was touched while GW2_UI_SCALE_FAST_QPC was unset");
   if (!imp_wait_addr || !imp_wake_single) fail("barge: RtlWaitOnAddress or RtlWakeAddressSingle not resolved");
   if (failed) return 1;
 
@@ -563,12 +568,231 @@ static int run_barge_stress(LONG64 rounds, DWORD seconds)
   return 0;
 }
 
+/* ---- fast user-space QueryPerformanceCounter tests (`imports-stress.exe qpc`, #452) ---- */
+#define QPC_THREADS 8
+
+static volatile LONG qpc_null_spy_calls;
+static BOOL WINAPI qpc_null_spy(LARGE_INTEGER *p)
+{
+  if (p != NULL) fail("qpc_null_spy received non-NULL pointer %p", (void *)p);
+  InterlockedIncrement(&qpc_null_spy_calls);
+  return 0;
+}
+
+static int qpc_bracket_pair(BOOL (WINAPI *real_qpc)(LARGE_INTEGER *), int64_t *real_out, int64_t *fast_out)
+{
+  int64_t best_gap = INT64_MAX, best_real = 0, best_fast = 0;
+  int ok = 0;
+  for (int i = 0; i < 8; i++) {
+    LARGE_INTEGER r0, f, r1;
+    if (!real_qpc(&r0) || !QueryPerformanceCounter(&f) || !real_qpc(&r1)) return 0;
+    if (r1.QuadPart >= r0.QuadPart && (!ok || (r1.QuadPart - r0.QuadPart) < best_gap)) {
+      best_gap = r1.QuadPart - r0.QuadPart;
+      best_real = r0.QuadPart + ((r1.QuadPart - r0.QuadPart) >> 1);
+      best_fast = f.QuadPart;
+      ok = 1;
+    }
+  }
+  if (!ok) return 0;
+  *real_out = best_real;
+  *fast_out = best_fast;
+  return 1;
+}
+
+static LONG64 qpc_mt_rounds;
+static CRITICAL_SECTION qpc_handoff_cs;
+static int64_t qpc_handoff_last;
+static HANDLE qpc_done_ev;
+static DWORD qpc_timeout_sec;
+
+static DWORD WINAPI qpc_watchdog(LPVOID arg)
+{
+  (void)arg;
+  if (WaitForSingleObject(qpc_done_ev, qpc_timeout_sec * 1000) == WAIT_TIMEOUT) {
+    printf("FAIL a hang: fast qpc stress not done after %lu s\n", (unsigned long)qpc_timeout_sec);
+    fflush(stdout);
+    ExitProcess(2);
+  }
+  return 0;
+}
+
+static DWORD WINAPI qpc_stress_worker(LPVOID arg)
+{
+  int t = (int)(intptr_t)arg;
+  LARGE_INTEGER prev, cur;
+  if (!QueryPerformanceCounter(&prev)) { fail("qpc thread %d: initial call returned FALSE", t); return 0; }
+  for (LONG64 r = 0; r < qpc_mt_rounds && !failed; r++) {
+    if (!QueryPerformanceCounter(&cur)) { fail("qpc thread %d round %lld: returned FALSE", t, (long long)r); break; }
+    if (cur.QuadPart < prev.QuadPart)
+      fail("qpc thread %d round %lld: went backwards (%lld -> %lld)", t, (long long)r,
+           (long long)prev.QuadPart, (long long)cur.QuadPart);
+    prev = cur;
+    if ((r & 4095) == 0) {
+      EnterCriticalSection(&qpc_handoff_cs);
+      LARGE_INTEGER now;
+      if (!QueryPerformanceCounter(&now)) fail("qpc thread %d: handoff QPC returned FALSE", t);
+      else if (now.QuadPart < qpc_handoff_last)
+        fail("qpc thread %d: cross-thread handoff went backwards (%lld -> %lld)", t,
+             (long long)qpc_handoff_last, (long long)now.QuadPart);
+      else qpc_handoff_last = now.QuadPart;
+      LeaveCriticalSection(&qpc_handoff_cs);
+    }
+  }
+  return 0;
+}
+
+static int run_qpc_stress(LONG64 rounds, DWORD seconds)
+{
+  setvbuf(stdout, NULL, _IONBF, 0);
+  InitializeCriticalSection(&log_lock);
+  void *orig_qpc = __imp_QueryPerformanceCounter;
+
+  SetEnvironmentVariableA("GW2_UI_SCALE_IMPORTS", "count");
+  SetEnvironmentVariableA("GW2_UI_SCALE_BARGE_CS", NULL);
+  SetEnvironmentVariableA("GW2_UI_SCALE_FAST_QPC", "1");
+  read_config();
+  imp_install((uintptr_t)GetModuleHandleW(NULL));
+
+  void *const slots[IMP_N] = { __imp_GetCurrentThreadId, __imp_TlsGetValue, __imp_TryEnterCriticalSection,
+                               __imp_EnterCriticalSection, __imp_LeaveCriticalSection, __imp_InterlockedPopEntrySList,
+                               __imp_InterlockedPushEntrySList, __imp_QueryDepthSList, __imp_QueryPerformanceCounter };
+  for (int i = 0; i < IMP_N; i++)
+    if ((uintptr_t)slots[i] != imp_counted[i])
+      fail("fast qpc: import slot %s is %p, want %p", imp_names[i], slots[i], (void *)imp_counted[i]);
+  if ((void *)imp_old[IMP_QPC] != orig_qpc)
+    fail("fast qpc: imp_old[IMP_QPC] is %p, want %p", (void *)imp_old[IMP_QPC], orig_qpc);
+  if (!qpc_mul || qpc_shift > 63)
+    fail("fast qpc: invalid scale mul=%llu shift=%u", (unsigned long long)qpc_mul, qpc_shift);
+  if (failed) return 1;
+
+  BOOL (WINAPI *real_qpc)(LARGE_INTEGER *) = (BOOL (WINAPI *)(LARGE_INTEGER *))imp_old[IMP_QPC];
+  BOOL (WINAPI *fast_uncounted)(LARGE_INTEGER *) = (BOOL (WINAPI *)(LARGE_INTEGER *))imp_bodies[IMP_QPC];
+  LARGE_INTEGER freq;
+  if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0) {
+    fail("fast qpc: QueryPerformanceFrequency failed");
+    return 1;
+  }
+
+  /* 1. Calibration accuracy against real QPC over a 200 ms Sleep interval */
+  int64_t r0 = 0, f0 = 0, r1 = 0, f1 = 0;
+  if (!qpc_bracket_pair(real_qpc, &r0, &f0)) fail("fast qpc: initial bracket failed");
+  Sleep(200);
+  if (!qpc_bracket_pair(real_qpc, &r1, &f1)) fail("fast qpc: final bracket failed");
+  int64_t rdelta = r1 - r0, fdelta = f1 - f0;
+  int64_t drift = fdelta >= rdelta ? fdelta - rdelta : rdelta - fdelta;
+  int64_t offset0 = f0 >= r0 ? f0 - r0 : r0 - f0;
+  printf("fast qpc drift over 200 ms: real=%lld fast=%lld drift=%lld ticks offset=%lld ticks (mul=%llu shift=%u)\n",
+         (long long)rdelta, (long long)fdelta, (long long)drift, (long long)offset0,
+         (unsigned long long)qpc_mul, qpc_shift);
+  if (rdelta <= 0 || fdelta <= 0 || drift * 1000 > rdelta * 5)
+    fail("fast qpc: drift %lld ticks exceeds 0.5%% of %lld", (long long)drift, (long long)rdelta);
+  if (offset0 > freq.QuadPart / 20)
+    fail("fast qpc: initial offset %lld ticks exceeds 50 ms", (long long)offset0);
+
+  /* 2. Strict monotonicity across tight loops (counted IAT + uncounted body) */
+  LARGE_INTEGER prev, cur;
+  if (!QueryPerformanceCounter(&prev)) fail("fast qpc: tight loop start returned FALSE");
+  int64_t start_ts = prev.QuadPart;
+  for (LONG64 r = 0; r < rounds && !failed; r++) {
+    if (!QueryPerformanceCounter(&cur)) { fail("fast qpc: tight loop returned FALSE"); break; }
+    if (cur.QuadPart < prev.QuadPart)
+      fail("fast qpc: tight loop went backwards at %lld (%lld -> %lld)", (long long)r,
+           (long long)prev.QuadPart, (long long)cur.QuadPart);
+    prev = cur;
+  }
+  if (prev.QuadPart <= start_ts) fail("fast qpc: tight loop did not advance (%lld)", (long long)start_ts);
+
+  if (!fast_uncounted(&prev)) fail("fast qpc: uncounted start returned FALSE");
+  for (int r = 0; r < 100000 && !failed; r++) {
+    if (!fast_uncounted(&cur)) { fail("fast qpc: uncounted returned FALSE"); break; }
+    if (cur.QuadPart < prev.QuadPart)
+      fail("fast qpc: uncounted went backwards (%lld -> %lld)", (long long)prev.QuadPart, (long long)cur.QuadPart);
+    prev = cur;
+  }
+
+  /* 3. Multi-threaded monotonicity (8 threads + CS-ordered handoff) */
+  qpc_mt_rounds = rounds / QPC_THREADS;
+  if (qpc_mt_rounds < 1000) qpc_mt_rounds = 1000;
+  qpc_timeout_sec = seconds;
+  InitializeCriticalSection(&qpc_handoff_cs);
+  qpc_handoff_last = 0;
+  qpc_done_ev = CreateEventA(NULL, TRUE, FALSE, NULL);
+  HANDLE wd = qpc_done_ev ? CreateThread(NULL, 0, qpc_watchdog, NULL, 0, NULL) : NULL;
+  if (!qpc_done_ev || !wd) { fail("fast qpc: watchdog setup failed"); return 1; }
+  HANDLE th[QPC_THREADS - 1];
+  for (int i = 0; i < QPC_THREADS - 1; i++) {
+    th[i] = CreateThread(NULL, 0, qpc_stress_worker, (LPVOID)(intptr_t)(i + 1), 0, NULL);
+    if (!th[i]) { fail("fast qpc: CreateThread %d failed", i); return 1; }
+  }
+  qpc_stress_worker(0);
+  WaitForMultipleObjects(QPC_THREADS - 1, th, TRUE, INFINITE);
+  SetEvent(qpc_done_ev);
+  WaitForSingleObject(wd, INFINITE);
+  for (int i = 0; i < QPC_THREADS - 1; i++) CloseHandle(th[i]);
+  CloseHandle(wd);
+  CloseHandle(qpc_done_ev);
+  DeleteCriticalSection(&qpc_handoff_cs);
+
+  /* 4. Negative-delta clamp on the real imports.S bodies */
+  uint64_t saved_base_tsc = qpc_base_tsc;
+  qpc_base_tsc = qpc_rdtsc() + 10000000000ull;
+  LARGE_INTEGER clamped = { .QuadPart = -1 };
+  if (!QueryPerformanceCounter(&clamped) || clamped.QuadPart != qpc_base_qpc)
+    fail("fast qpc: negative delta clamp (counted) gave %lld, want %lld",
+         (long long)clamped.QuadPart, (long long)qpc_base_qpc);
+  clamped.QuadPart = -1;
+  if (!fast_uncounted(&clamped) || clamped.QuadPart != qpc_base_qpc)
+    fail("fast qpc: negative delta clamp (uncounted) gave %lld, want %lld",
+         (long long)clamped.QuadPart, (long long)qpc_base_qpc);
+  qpc_base_tsc = saved_base_tsc;
+
+  /* 5. 128-bit scaling overflow safety for large deltas (days / years / UINT64_MAX) */
+  uint64_t test_mul = 0;
+  uint32_t test_shift = 0;
+  if (!qpc_compute_scale(10000000ull, 1536000000ull, &test_mul, &test_shift))
+    fail("fast qpc: qpc_compute_scale(10M, 1.536G) failed");
+  const uint64_t secs[] = { 86400ull, 365ull * 86400ull, 3650ull * 86400ull };
+  for (size_t i = 0; i < sizeof secs / sizeof *secs; i++) {
+    int64_t got = qpc_from_tsc(secs[i] * 1536000000ull, 0, 0, test_mul, test_shift);
+    int64_t want = (int64_t)(secs[i] * 10000000ull);
+    int64_t err = got >= want ? got - want : want - got;
+    if (err > 1) fail("fast qpc: %llus scaling error %lld ticks", (unsigned long long)secs[i], (long long)err);
+  }
+  int64_t max_scaled = qpc_from_tsc(UINT64_MAX, 0, 0, test_mul, test_shift);
+  if (max_scaled <= 0) fail("fast qpc: UINT64_MAX delta overflowed (%lld)", (long long)max_scaled);
+
+  /* 6. NULL pointer delegation on both counted and uncounted imports.S bodies */
+  uintptr_t saved_old = imp_old[IMP_QPC];
+  qpc_null_spy_calls = 0;
+  imp_old[IMP_QPC] = (uintptr_t)qpc_null_spy;
+  if (QueryPerformanceCounter(NULL) != 0 || qpc_null_spy_calls != 1)
+    fail("fast qpc: counted QueryPerformanceCounter(NULL) did not delegate (calls=%ld)", (long)qpc_null_spy_calls);
+  if (fast_uncounted(NULL) != 0 || qpc_null_spy_calls != 2)
+    fail("fast qpc: uncounted QueryPerformanceCounter(NULL) did not delegate (calls=%ld)", (long)qpc_null_spy_calls);
+  imp_old[IMP_QPC] = saved_old;
+
+  /* 7. imports=count accounting */
+  if (imp_calls[IMP_QPC] < rounds + qpc_mt_rounds * QPC_THREADS || imp_main_calls[IMP_QPC] < rounds)
+    fail("fast qpc: call counts too low (all=%lld main=%lld)",
+         (long long)imp_calls[IMP_QPC], (long long)imp_main_calls[IMP_QPC]);
+
+  printf("fast qpc: calls all=%lld main=%lld\n", (long long)imp_calls[IMP_QPC], (long long)imp_main_calls[IMP_QPC]);
+  if (failed) { printf("fast qpc stress: FAILED (%ld)\n", (long)failed); return 1; }
+  printf("fast qpc stress: passed\n");
+  return 0;
+}
+
 int main(int argc, char **argv)
 {
   if (argc > 1 && !strcmp(argv[1], "barge")) {
     LONG64 rounds = argc > 2 ? _atoi64(argv[2]) : 540000;
     DWORD seconds = argc > 3 ? (DWORD)atoi(argv[3]) : 480;
     return run_barge_stress(rounds, seconds);
+  }
+  if (argc > 1 && !strcmp(argv[1], "qpc")) {
+    LONG64 rounds = argc > 2 ? _atoi64(argv[2]) : 1000000;
+    DWORD seconds = argc > 3 ? (DWORD)atoi(argv[3]) : 480;
+    return run_qpc_stress(rounds, seconds);
   }
   LONG64 rounds = argc > 1 ? _atoi64(argv[1]) : 10000000;
   DWORD seconds = argc > 2 ? (DWORD)atoi(argv[2]) : 600;
@@ -584,15 +808,19 @@ int main(int argc, char **argv)
                  (void *)GetProcAddress(k, "InterlockedPushEntrySList"), (void *)GetProcAddress(k, "QueryDepthSList") };
 
   /* the addon's install, on this program's own imports; its log goes to stdout's folder */
+  void *orig_qpc = __imp_QueryPerformanceCounter;
   SetEnvironmentVariableA("GW2_UI_SCALE_IMPORTS", "count");
   SetEnvironmentVariableA("GW2_UI_SCALE_BARGE_CS", NULL);
+  SetEnvironmentVariableA("GW2_UI_SCALE_FAST_QPC", NULL);
   read_config();
   imp_install((uintptr_t)GetModuleHandleW(NULL));
-  void *const slots[IMP_N] = { __imp_GetCurrentThreadId, __imp_TlsGetValue, __imp_TryEnterCriticalSection,
-                               __imp_EnterCriticalSection, __imp_LeaveCriticalSection, __imp_InterlockedPopEntrySList,
-                               __imp_InterlockedPushEntrySList, __imp_QueryDepthSList };
-  for (int i = 0; i < IMP_N; i++)
+  void *const slots[IMP_BASE_N] = { __imp_GetCurrentThreadId, __imp_TlsGetValue, __imp_TryEnterCriticalSection,
+                                    __imp_EnterCriticalSection, __imp_LeaveCriticalSection, __imp_InterlockedPopEntrySList,
+                                    __imp_InterlockedPushEntrySList, __imp_QueryDepthSList };
+  for (int i = 0; i < IMP_BASE_N; i++)
     if ((uintptr_t)slots[i] != imp_counted[i]) fail("the import of %s is %p, not the addon's", imp_names[i], slots[i]);
+  if (__imp_QueryPerformanceCounter != orig_qpc || imp_old[IMP_QPC])
+    fail("QueryPerformanceCounter was touched while GW2_UI_SCALE_FAST_QPC was unset");
   if (failed) return 1;
   /* (each read of a function's name reads its import slot: now the counting entries) */
   bodies = (way_t){ GetCurrentThreadId, TlsGetValue, TryEnterCriticalSection, EnterCriticalSection, LeaveCriticalSection,
@@ -677,7 +905,7 @@ int main(int argc, char **argv)
          "the pop restarted after a fault %ld times in all\n", (long long)pops, (long long)fpops, (long long)reaped,
          (long)imp_restarts);
   printf("calls through the bodies:");
-  for (int i = 0; i < IMP_N; i++) {
+  for (int i = 0; i < IMP_BASE_N; i++) {
     printf(" %s %lld", imp_names[i], (long long)imp_calls[i]);
     if (!imp_calls[i]) fail("no call reached the body of %s", imp_names[i]);
   }
