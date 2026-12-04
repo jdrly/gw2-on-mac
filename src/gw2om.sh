@@ -1533,15 +1533,15 @@ hf_local_out() {
 # out, saying what to write there instead.
 DEV_SWITCHES="
 1 wine #14,#45,#370 unplayed WINE_HEAT_SPIN=lock=20:game,event=30:game the Faster locks row's two spins, on the game thread only. The job workers stay out of the lock spin (docs/adr/0026). While this line is here, its value replaces the row's.
-25 wine #453 unplayed WINE_HEAT_GAME_PRIO=1 raises the game thread's Mach precedence to importance 9 (Wine's HIGHEST, above ABOVE_NORMAL's 5) at start and keeps it at least there across in-process priority and boost changes, without changing any job worker
-25 fex #393 unplayed FEX_MEMCPYTAIL=1 a non-overlapping rep movsb finishes the 1 to 31 bytes after its 32-byte loop with a 16, 8, 4, 2 and 1 byte tbz ladder in both directions instead of a byte loop. Overlapping copies keep the byte loop.
-25 fex #454 unplayed FEX_BITTESTFOLD=1 a single-bit test with jz or jnz, and a constant-bit bt or btc with jc or jnc, fold into one tbz or tbnz when the flags are dead after the jump
-25 fex #455 unplayed FEX_COPYPROP=1 intra-block copy propagation drops dead copy stores before full-width overwrites and collapses one-source shufps broadcasts into one VDup
-25 fex #456 unplayed FEX_INLINERETELIDE=1 single-site safe read-only inlined leaf calls keep the return-address push for faults and SEH unwind and jump straight back to the return site without popping or checking the return address
-25 fex #394 unplayed FEX_INDIRECTCALLCACHE=1 an indirect call or non-indexed memory jump arms once on its first x86 target into a guarded direct call or jump, falling back to the out-of-line L1 lookup on a miss. ARM64EC targets stay unarmed.
-25 fex #410 unplayed FEX_SUSPENDWITHOUTPOLL=1 omits the suspend doorbell poll at JIT block entries and backward jumps. FEXUnixLib wraps Wine's SIGUSR1 handler and steps an interrupted JIT thread out of line to the next guest block boundary.
-25 addon #451 unplayed GW2_UI_SCALE_BARGE_CS=1 replaces the addon's Wine-compatible critical section import bodies with a barging 3-state futex on LockCount through RtlWaitOnAddress and RtlWakeAddressSingle, with a short pause spin (longer on the game thread). Acts only while imports is on.
-25 addon #452 unplayed GW2_UI_SCALE_FAST_QPC=1 runs the game's QueryPerformanceCounter import in x86 code from rdtsc scaled to QPC ticks, instead of leaving FEX for Wine's syscall. Acts only while imports is on.
+25 wine #453 unplayed WINE_HEAT_GAME_PRIO=1 my ntdll.so raises the game thread's Mach precedence to importance 9 (Wine's HIGHEST, above ABOVE_NORMAL's 5) at start and keeps it at least there across priority and boost changes, leaving the job workers alone
+25 fex #393 unplayed FEX_MEMCPYTAIL=1 my FEX finishes a rep movsb's 1 to 31 trailing bytes after its 32-byte loop with a 16, 8, 4, 2 and 1 byte tbz ladder in both directions when dst and src are at least 32 bytes apart. Copies closer than 32 bytes keep the byte loop.
+25 fex #454 unplayed FEX_BITTESTFOLD=1 my FEX folds a single-bit test with jz or jnz, and a constant-bit bt or btc with jc or jnc, into one tbz or tbnz when the flags are dead after the jump
+25 fex #455 unplayed FEX_COPYPROP=1 my FEX runs intra-block copy propagation to drop dead copy stores before full-width overwrites and collapses one-source shufps broadcasts into one VDup
+25 fex #456 unplayed FEX_INLINERETELIDE=1 my FEX keeps the return-address push on single-site safe read-only inlined leaf calls for faults and SEH unwind, then jumps straight back to the return site without popping or checking the return address
+25 fex #394 unplayed FEX_INDIRECTCALLCACHE=1 my FEX arms each indirect call or non-indexed memory jump once on its first x86 target into a guarded direct call or jump, falling back to the out-of-line L1 lookup on a miss. ARM64EC targets stay unarmed.
+25 fex #410 unplayed FEX_SUSPENDWITHOUTPOLL=1 my FEX leaves the suspend doorbell poll out of JIT block entries and backward jumps, and FEXUnixLib wraps Wine's SIGUSR1 handler to step an interrupted JIT thread out of line to the next guest block boundary. If the game hangs in SuspendThread, I take this line out first.
+25 addon #451 unplayed GW2_UI_SCALE_BARGE_CS=1 my addon replaces its Wine-compatible critical section import bodies with a barging 3-state futex on LockCount through RtlWaitOnAddress and RtlWakeAddressSingle, with a short pause spin (longer on the game thread). Acts only while imports is on.
+25 addon #452 unplayed GW2_UI_SCALE_FAST_QPC=1 my addon runs the game's QueryPerformanceCounter import in x86 code from rdtsc scaled to QPC ticks, so I avoid leaving FEX for Wine's syscall. Acts only while imports is on.
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and

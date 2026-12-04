@@ -1361,7 +1361,8 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   Version 25 adds the nine switches of 0.2.3-dev.6 (#458), each going in only while its piece is in
   place and names it: my `ntdll.so`'s `WINE_HEAT_GAME_PRIO=1` (#453: keeps the game thread's Mach
   precedence at importance 9, above `ABOVE_NORMAL` job workers); my FEX's `FEX_MEMCPYTAIL=1` (#393:
-  non-overlapping `rep movsb` finishes its tail with a 16/8/4/2/1 `tbz` ladder), `FEX_BITTESTFOLD=1`
+  `rep movsb` finishes its 1 to 31 trailing bytes with a 16/8/4/2/1 `tbz` ladder when `dst` and
+  `src` are at least 32 bytes apart; closer copies keep the byte loop), `FEX_BITTESTFOLD=1`
   (#454: folds single-bit tests and constant-bit `bt`/`btc` branches into `tbz`/`tbnz`),
   `FEX_COPYPROP=1` (#455: intra-block copy propagation and one-source `shufps` collapse),
   `FEX_INLINERETELIDE=1` (#456: single-site safe read-only inlined leaves skip the return-address
