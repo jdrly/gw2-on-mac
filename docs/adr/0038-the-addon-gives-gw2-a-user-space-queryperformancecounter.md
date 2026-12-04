@@ -23,25 +23,30 @@ takes 0.88 ns without leaving JIT code.
   into `kernel32.dll` or `ntdll.dll`. Otherwise the addon logs why and leaves the import untouched.
   `dev-switches.conf` and `src/gw2om.sh` are unchanged in this ticket.
 - **Calibration and sanity checks at addon init.** Before touching the IAT, `qpc_calibrate` checks
-  CPUID for RDTSC (`0x1` EDX bit 4) and invariant TSC (`0x80000007` EDX bit 8), and checks that
-  `QueryPerformanceFrequency` is within 100 kHz to 10 GHz. When CPUID leaf `0x15` reports non-zero
-  denominator, numerator and crystal frequency (FEX returns `1`, `1 << TSCScale` and `CNTFRQ_EL0`),
-  it takes the exact integer `tsc_hz = ecx * ebx / eax` and cross-checks it over a 2 ms bounded
-  spin against real `QueryPerformanceCounter` (must agree within 5%). When leaf `0x15` is absent or
-  zero, it runs a two-half 20 ms bounded calibration against real `QueryPerformanceCounter` and
-  requires the two 10 ms halves to agree within 2%. Any missing feature, stalled clock, frequency
-  outside 1 MHz to 100 GHz, or disagreement refuses to enable `fast_qpc`.
-- **128-bit fixed-point scaling in `imports.S`.** Calibration picks the largest `qpc_shift` in
-  `0..63` such that `qpc_mul = round((qpf << qpc_shift) / tsc_hz)` fits in 64 bits. On Apple
-  Silicon under FEX (`qpf = 10 MHz`, `tsc_hz = 1.536 GHz`), `qpc_shift = 63` and `qpc_mul =
-  60,047,995,031,606,613`, leaving less than 2 ns of rounding drift over 10 years and no 128-bit
-  overflow even at `UINT64_MAX` TSC delta. The hot path in `imports.S` checks `rcx == NULL` (tail
-  jumping to `imp_old[8]` to keep kernel32/ntdll error and exception behaviour), executes `rdtsc`,
-  subtracts `qpc_base_tsc` with a branchless `cmovb` clamp at 0, runs `mul [rip + qpc_mul]` and
-  `shrd rax, rdx, cl`, adds `qpc_base_qpc`, stores to `[rcx]`, and returns `1` (`TRUE`) with zero
-  divisions and zero native exits.
+  CPUID for RDTSC (`0x1` EDX bit 4), invariant TSC (`0x80000007` EDX bit 8), and an ordered
+  counter-read instruction: `rdtscp` (`0x80000001` EDX bit 27, used on x86_64) or `serialize`
+  (`0x7` EDX bit 14, always advertised by FEX, which lowers `serialize` to `isb` + `dmb st`). It
+  also checks that `QueryPerformanceFrequency` is within 100 kHz to 10 GHz. When CPUID leaf `0x15`
+  reports non-zero denominator, numerator and crystal frequency (FEX returns `1`, `1 << TSCScale`
+  and `CNTFRQ_EL0`), it takes the exact integer `tsc_hz = ecx * ebx / eax` and verifies the
+  resulting `(mul, shift)` over a 10 ms bounded spin against real `QueryPerformanceCounter` (must
+  stay within 0.4%). When leaf `0x15` is absent or zero, it runs a two-half 20 ms bounded
+  calibration (halves must agree within 0.4%) followed by a 10 ms end-to-end drift verification
+  (must stay within 0.4%). Any missing feature, stalled clock, frequency outside 1 MHz to 100 GHz,
+  or drift above 0.4% refuses to enable `fast_qpc`.
+- **Ordered counter read and 128-bit fixed-point scaling in `imports.S`.** Calibration picks the
+  largest `qpc_shift` in `0..63` such that `qpc_mul = round((qpf << qpc_shift) / tsc_hz)` fits in
+  64 bits. On Apple Silicon under FEX (`qpf = 10 MHz`, `tsc_hz = 1.536 GHz`), `qpc_shift = 63` and
+  `qpc_mul = 60,047,995,031,606,613`, leaving less than 2 ns of rounding drift over 10 years and no
+  128-bit overflow even at `UINT64_MAX` TSC delta. The hot path in `imports.S` uses `serialize` +
+  `rdtsc` under FEX (or `rdtscp` on x86_64) so `CNTVCT_EL0` cannot speculate ahead of a lock
+  acquire on a cross-thread handoff. It checks `rcx == NULL` and checks `tsc < qpc_base_tsc` (e.g.
+  after a hardware counter reset on hibernation), tail-jumping to `imp_old[8]` in both cases so
+  Wine handles error behaviour and hibernation offsets without freezing QPC. Otherwise it runs
+  `mul [rip + qpc_mul]` and `shrd rax, rdx, cl`, adds `qpc_base_qpc`, stores to `[rcx]`, and
+  returns `1` (`TRUE`) with zero divisions and zero native exits.
 - **Call counting.** `imports=count` includes `QueryPerformanceCounter` at index 8 alongside the
-  original eight imports whenever `fast_qpc` is installed.
+  original eight imports only when the QPC IAT slot actually patched (`imp_fast_qpc_active`).
 
 ## Consequences
 
@@ -51,10 +56,12 @@ takes 0.88 ns without leaving JIT code.
   components archive carries the rebuilt `version.dll`, as `build.sh` requires every active ini key
   to exist in the bundled DLL.
 - `addon/ui-scale/test/test.c` covers config parsing, CPUID leaf `0x15` and fallback calibration,
-  every refusal path, 128-bit overflow safety across days and years, negative-delta clamping, host
-  drift bounds, multi-threaded monotonicity and `NULL` delegation. `addon/ui-scale/test/stress.c`
-  adds a `qpc` mode that `Checks`'s `addon` job runs under Mach9 0.4.0 and FEX alongside the
-  default and `barge` modes.
+  every refusal path (including 2.5% CPUID mismatch, 0.89% fallback drift, missing ordering
+  instructions and partial `VirtualProtect` failure), 128-bit overflow safety across days and
+  years, counter-reset delegation, host drift bounds, multi-threaded monotonicity and `NULL`
+  delegation. `addon/ui-scale/test/stress.c` adds a `qpc` mode that `Checks`'s `addon` job runs
+  under Mach9 0.4.0 and FEX alongside the default and `barge` modes, exercising the assembly path
+  directly for multi-year deltas, acquire/release handoffs, `NULL` and counter-reset delegation.
 - Wiring `GW2_UI_SCALE_FAST_QPC=1` into `dev-switches.conf` waits for the 0.2.3-dev.6 integration
   PR, and play verifies that `qpc` in `heat-*.log` drops from about 443k/s to near zero with normal
   frame pacing.
@@ -63,6 +70,7 @@ takes 0.88 ns without leaving JIT code.
 
 - **Patching `NtQueryPerformanceCounter` in my Wine fork.** Every call from `Gw2-64.exe` would
   still pay the ARM64EC FEX-to-native exit into `kernel32` and `ntdll.dll`.
-- **Using `rdtscp` instead of `rdtsc`.** FEX rejects `rdtscp` as an unimplemented opcode on Win32
-  when `SupportsCPUIndexInTPIDRRO` is false. `rdtsc` is always available and matches what Windows
-  ARM64EC's own user-space QPC emits (`_CycleCounter(false)`).
+- **Bare `rdtsc` without `serialize` under FEX.** Pinned FEX lowers bare `rdtsc` to an
+  unsynchronized `mrs cntvct_el0`, which ARM64 can speculate before a lock acquire completes and
+  return an older timestamp than the previous owner. Using `serialize` + `rdtsc` under FEX (and
+  `rdtscp` where CPUID advertises it) keeps the counter strictly ordered after acquires.

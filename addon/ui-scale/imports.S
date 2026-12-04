@@ -23,7 +23,8 @@
   .intel_syntax noprefix
   .text
 
-  .globl imp_bodies, imp_counted, imp_barge_cs, imp_barge_cs_counted, imp_slist_pop_load, imp_slist_pop_retry
+  .globl imp_bodies, imp_counted, imp_barge_cs, imp_barge_cs_counted, imp_fast_qpc, imp_fast_qpc_counted
+  .globl imp_slist_pop_load, imp_slist_pop_retry, imp_qpc_scale
 
 /* GetCurrentThreadId: the TEB's ClientId.UniqueThread */
 imp_GetCurrentThreadId:
@@ -264,20 +265,33 @@ imp_QueryDepthSList:
   ret
 
 /* QueryPerformanceCounter(lpPerformanceCount): user-space body behind fast_qpc=1 (#452;
- * docs/adr/0038). Reads guest rdtsc (mrs cntvct_el0 + shift under FEX), subtracts qpc_base_tsc
- * with a branchless clamp at 0, scales by 64x64->128-bit mul + right shift (qpc_shift in 0..63),
- * adds qpc_base_qpc, stores to [rcx], and returns TRUE (1). A NULL pointer delegates to
- * imp_old[8] (imp_old + 64) so exception/error behavior matches kernel32/ntdll. */
-imp_QueryPerformanceCounter:
+ * docs/adr/0038). Two ordered counter-read entries, chosen by CPUID at calibration:
+ *   - imp_QueryPerformanceCounter_serialize (CPUID 0x7 EDX bit 14): FEX lowers serialize to
+ *     isb + dmb st, ordering CNTVCT_EL0 after any preceding lock acquire so cross-thread handoffs
+ *     never go backward.
+ *   - imp_QueryPerformanceCounter_rdtscp (CPUID 0x80000001 EDX bit 27): ordered counter read on
+ *     x86_64 (and ARM64 if TPIDRRO is available).
+ * Scales delta_tsc by 64x64->128-bit mul + right shift (qpc_shift in 0..63), adds qpc_base_qpc,
+ * stores to [rcx], and returns TRUE (1). If rcx == NULL, or if tsc < qpc_base_tsc (e.g. after
+ * a counter reset on hibernation), delegates to imp_old[8] (imp_old + 64). */
+imp_QueryPerformanceCounter_rdtscp:
   test rcx, rcx
-  jz 1f
+  jz imp_qpc_null
   mov r9, rcx
+  rdtscp
+  jmp imp_qpc_scale
+
+imp_QueryPerformanceCounter_serialize:
+  test rcx, rcx
+  jz imp_qpc_null
+  mov r9, rcx
+  .byte 0x0f, 0x01, 0xe8  /* serialize */
   rdtsc
+imp_qpc_scale:
   shl rdx, 32
   or rax, rdx
-  xor r8d, r8d
   sub rax, qword ptr [rip + qpc_base_tsc]
-  cmovb rax, r8
+  jb imp_qpc_fallback
   mul qword ptr [rip + qpc_mul]
   mov ecx, dword ptr [rip + qpc_shift]
   shrd rax, rdx, cl
@@ -285,7 +299,10 @@ imp_QueryPerformanceCounter:
   mov qword ptr [r9], rax
   mov eax, 1
   ret
-1:jmp qword ptr [rip + imp_old + 64]
+imp_qpc_fallback:
+  mov rcx, r9
+imp_qpc_null:
+  jmp qword ptr [rip + imp_old + 64]
 
 /* imports=count: each call counted, then the body. imp_calls counts every thread's calls,
  * imp_main_calls the calls of the thread that loaded the addon (the game thread), which only that
@@ -307,7 +324,8 @@ imp_count_\body:
   counted 5, InterlockedPopEntrySList
   counted 6, InterlockedPushEntrySList
   counted 7, QueryDepthSList
-  counted 8, QueryPerformanceCounter
+  counted 8, QueryPerformanceCounter_serialize
+  counted 8, QueryPerformanceCounter_rdtscp
   counted 2, barge_TryEnterCriticalSection
   counted 3, barge_EnterCriticalSection
   counted 4, barge_LeaveCriticalSection
@@ -318,12 +336,15 @@ imp_count_\body:
 imp_bodies:
   .quad imp_GetCurrentThreadId, imp_TlsGetValue, imp_TryEnterCriticalSection, imp_EnterCriticalSection
   .quad imp_LeaveCriticalSection, imp_InterlockedPopEntrySList, imp_InterlockedPushEntrySList, imp_QueryDepthSList
-  .quad imp_QueryPerformanceCounter
 imp_counted:
   .quad imp_count_GetCurrentThreadId, imp_count_TlsGetValue, imp_count_TryEnterCriticalSection
   .quad imp_count_EnterCriticalSection, imp_count_LeaveCriticalSection, imp_count_InterlockedPopEntrySList
-  .quad imp_count_InterlockedPushEntrySList, imp_count_QueryDepthSList, imp_count_QueryPerformanceCounter
+  .quad imp_count_InterlockedPushEntrySList, imp_count_QueryDepthSList
 imp_barge_cs:
   .quad imp_barge_TryEnterCriticalSection, imp_barge_EnterCriticalSection, imp_barge_LeaveCriticalSection
 imp_barge_cs_counted:
   .quad imp_count_barge_TryEnterCriticalSection, imp_count_barge_EnterCriticalSection, imp_count_barge_LeaveCriticalSection
+imp_fast_qpc:
+  .quad imp_QueryPerformanceCounter_serialize, imp_QueryPerformanceCounter_rdtscp
+imp_fast_qpc_counted:
+  .quad imp_count_QueryPerformanceCounter_serialize, imp_count_QueryPerformanceCounter_rdtscp

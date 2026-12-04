@@ -1031,8 +1031,10 @@ enum { IMP_BASE_N = 8, IMP_N = 9, IMP_CS_FIRST = 2, IMP_ENTER = 3, IMP_LEAVE = 4
 static const char *const imp_names[IMP_N] = { "GetCurrentThreadId", "TlsGetValue", "TryEnterCriticalSection",
                                               "EnterCriticalSection", "LeaveCriticalSection", "InterlockedPopEntrySList",
                                               "InterlockedPushEntrySList", "QueryDepthSList", "QueryPerformanceCounter" };
-extern const uintptr_t imp_bodies[IMP_N], imp_counted[IMP_N];  /* imports.S */
+enum { QPC_MODE_SERIALIZE = 0, QPC_MODE_RDTSCP = 1 };
+extern const uintptr_t imp_bodies[IMP_BASE_N], imp_counted[IMP_BASE_N];  /* imports.S */
 extern const uintptr_t imp_barge_cs[3], imp_barge_cs_counted[3];  /* imports.S: barging CS bodies for indices 2..4 */
+extern const uintptr_t imp_fast_qpc[2], imp_fast_qpc_counted[2];  /* imports.S: [0]=serialize+rdtsc, [1]=rdtscp */
 extern char imp_slist_pop_load[], imp_slist_pop_retry[];
 /* read by imports.S: the pointer each slot held (a body's way back), ntdll's
  * RtlpUnWaitCriticalSection, the counts and the loading thread's id */
@@ -1041,10 +1043,11 @@ volatile LONG64 imp_calls[IMP_N];
 LONG64 imp_main_calls[IMP_N];
 DWORD imp_main_tid;
 static volatile LONG imp_restarts;
+static int imp_fast_qpc_active;
 
-/* ---- user-space QueryPerformanceCounter via rdtsc (fast_qpc=1, #452, docs/adr/0038) ----
- * Read by imports.S's imp_QueryPerformanceCounter. Anchored at (qpc_base_tsc, qpc_base_qpc) with
- * fixed-point 128-bit scale (qpc_mul, qpc_shift) where qpc_shift is in [0, 63]. */
+/* ---- user-space QueryPerformanceCounter via ordered TSC (fast_qpc=1, #452, docs/adr/0038) ----
+ * Read by imports.S's imp_QueryPerformanceCounter_*. Anchored at (qpc_base_tsc, qpc_base_qpc)
+ * with fixed-point 128-bit scale (qpc_mul, qpc_shift) where qpc_shift is in [0, 63]. */
 uint64_t qpc_base_tsc;
 int64_t qpc_base_qpc;
 uint64_t qpc_mul;
@@ -1052,29 +1055,33 @@ uint32_t qpc_shift;
 
 _Static_assert(IMP_QPC * sizeof(imp_old[0]) == 64, "imp_old[IMP_QPC] offset for imports.S");
 
-#define QPC_MIN_FREQ    100000ull        /* 100 kHz */
-#define QPC_MAX_FREQ    10000000000ull   /* 10 GHz */
-#define QPC_MIN_TSC_HZ  1000000ull       /* 1 MHz */
-#define QPC_MAX_TSC_HZ  100000000000ull  /* 100 GHz */
-#define QPC_VERIFY_US   2000ull          /* 2 ms sanity cross-check against real QPC for CPUID 0x15 */
-#define QPC_CAL_HALF_US 10000ull         /* two 10 ms halves (20 ms total) when calibrating without CPUID 0x15 */
-#define QPC_POLL_MAX    (1u << 21)       /* hard cap on spin polls so a stalled clock cannot hang DllMain */
+#define QPC_MIN_FREQ      100000ull        /* 100 kHz */
+#define QPC_MAX_FREQ      10000000000ull   /* 10 GHz */
+#define QPC_MIN_TSC_HZ    1000000ull       /* 1 MHz */
+#define QPC_MAX_TSC_HZ    100000000000ull  /* 100 GHz */
+#define QPC_VERIFY_US     10000ull         /* 10 ms drift verification against real QPC */
+#define QPC_CAL_HALF_US   10000ull         /* two 10 ms halves (20 ms total) when calibrating without CPUID 0x15 */
+#define QPC_MAX_DRIFT_PM  4ull             /* 0.4% (4 per 1000), strictly tighter than stress test's 0.5% */
+#define QPC_POLL_MAX      (1u << 21)       /* hard cap on spin polls so a stalled clock cannot hang DllMain */
 
 #ifdef UI_SCALE_NATIVE_TEST
 static void qpc_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx)
 {
   test_cpuid(leaf, subleaf, eax, ebx, ecx, edx);
 }
-static uint64_t qpc_rdtsc(void) { return test_rdtsc(); }
+static uint64_t qpc_rdtsc_ordered(int mode) { (void)mode; return test_rdtsc(); }
 #else
 static void qpc_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx)
 {
   __asm__ volatile ("cpuid" : "=a"(*eax), "=b"(*ebx), "=c"(*ecx), "=d"(*edx) : "a"(leaf), "c"(subleaf));
 }
-static uint64_t qpc_rdtsc(void)
+static uint64_t qpc_rdtsc_ordered(int mode)
 {
   uint32_t lo, hi;
-  __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi));
+  if (mode == QPC_MODE_RDTSCP)
+    __asm__ volatile ("rdtscp" : "=a"(lo), "=d"(hi) : : "rcx");
+  else
+    __asm__ volatile (".byte 0x0f, 0x01, 0xe8\n\trdtsc" : "=a"(lo), "=d"(hi));
   return ((uint64_t)hi << 32) | lo;
 }
 #endif
@@ -1099,7 +1106,7 @@ static int qpc_compute_scale(uint64_t qpf, uint64_t tsc_hz, uint64_t *mul_out, u
   return 0;
 }
 
-/* C equivalent of imports.S's imp_QueryPerformanceCounter math (for tests). */
+/* C equivalent of imports.S's imp_qpc_scale math for delta >= 0 (used in verification and tests). */
 static __attribute__((unused)) int64_t qpc_from_tsc(uint64_t tsc, uint64_t base_tsc, int64_t base_qpc, uint64_t mul,
                                                     uint32_t shift)
 {
@@ -1108,18 +1115,18 @@ static __attribute__((unused)) int64_t qpc_from_tsc(uint64_t tsc, uint64_t base_
   return base_qpc + (int64_t)scaled;
 }
 
-/* Brackets one real QueryPerformanceCounter read between two rdtsc reads, keeping the tightest
- * pair out of 8 tries to discard preemption or first-call JIT jitter. */
-static int qpc_bracket(uint64_t *tsc_out, int64_t *qpc_out)
+/* Brackets one real QueryPerformanceCounter read between two ordered counter reads, keeping the
+ * tightest pair out of 8 tries to discard preemption or first-call JIT jitter. */
+static int qpc_bracket(int mode, uint64_t *tsc_out, int64_t *qpc_out)
 {
   uint64_t best_gap = UINT64_MAX, best_tsc = 0;
   int64_t best_qpc = 0;
   int ok = 0;
   for (int i = 0; i < 8; i++) {
-    uint64_t t0 = qpc_rdtsc();
+    uint64_t t0 = qpc_rdtsc_ordered(mode);
     LARGE_INTEGER q;
     if (!QueryPerformanceCounter(&q)) return 0;
-    uint64_t t1 = qpc_rdtsc();
+    uint64_t t1 = qpc_rdtsc_ordered(mode);
     if (t1 >= t0 && (!ok || (t1 - t0) < best_gap)) {
       best_gap = t1 - t0;
       best_tsc = t0 + ((t1 - t0) >> 1);
@@ -1157,17 +1164,18 @@ static int qpc_measure_hz(uint64_t qpf, uint64_t tsc_a, int64_t qpc_a, uint64_t 
   return 1;
 }
 
-static int qpc_within_pct(uint64_t a, uint64_t b, uint64_t pct)
+static int qpc_within_permille(uint64_t a, uint64_t b, uint64_t pm)
 {
   uint64_t diff = a >= b ? a - b : b - a;
-  return (unsigned __int128)diff * 100 <= (unsigned __int128)b * pct;
+  return (unsigned __int128)diff * 1000 <= (unsigned __int128)b * pm;
 }
 
-/* Verifies invariant TSC via CPUID, determines TSC frequency from CPUID leaf 0x15 (cross-checked
- * against real QPC over 2 ms) or a two-half 20 ms bounded calibration fallback, and populates
- * qpc_base_tsc, qpc_base_qpc, qpc_mul and qpc_shift. Leaves globals untouched and returns 0 with
- * a reason on any check failure. */
-static int qpc_calibrate(char *why, size_t whylen, const char **src_out, uint64_t *tsc_hz_out, uint64_t *qpf_out)
+/* Verifies invariant TSC and an ordered counter-read instruction (RDTSCP or SERIALIZE+RDTSC) via
+ * CPUID, determines TSC frequency from CPUID leaf 0x15 or a two-half 20 ms bounded calibration
+ * fallback, and verifies the resulting (mul, shift) stays within 0.4% (QPC_MAX_DRIFT_PM) of real
+ * QPC over a 10 ms interval before populating qpc_base_tsc, qpc_base_qpc, qpc_mul and qpc_shift. */
+static int qpc_calibrate(char *why, size_t whylen, const char **src_out, int *mode_out, uint64_t *tsc_hz_out,
+                         uint64_t *qpf_out)
 {
   uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
   qpc_cpuid(0, 0, &eax, &ebx, &ecx, &edx);
@@ -1176,9 +1184,25 @@ static int qpc_calibrate(char *why, size_t whylen, const char **src_out, uint64_
   qpc_cpuid(1, 0, &eax, &ebx, &ecx, &edx);
   if (!(edx & (1u << 4))) { snprintf(why, whylen, "CPUID reports no RDTSC"); return 0; }
   qpc_cpuid(0x80000000u, 0, &eax, &ebx, &ecx, &edx);
-  if (eax < 0x80000007u) { snprintf(why, whylen, "CPUID lacks leaf 0x80000007"); return 0; }
+  uint32_t max_ext = eax;
+  if (max_ext < 0x80000007u) { snprintf(why, whylen, "CPUID lacks leaf 0x80000007"); return 0; }
   qpc_cpuid(0x80000007u, 0, &eax, &ebx, &ecx, &edx);
   if (!(edx & (1u << 8))) { snprintf(why, whylen, "CPUID reports no invariant TSC"); return 0; }
+
+  int has_rdtscp = 0, has_serialize = 0;
+  qpc_cpuid(0x80000001u, 0, &eax, &ebx, &ecx, &edx);
+  has_rdtscp = (edx & (1u << 27)) != 0;
+  if (max_basic >= 7u) {
+    qpc_cpuid(7u, 0, &eax, &ebx, &ecx, &edx);
+    has_serialize = (edx & (1u << 14)) != 0;
+  }
+  int mode;
+  if (has_rdtscp) mode = QPC_MODE_RDTSCP;
+  else if (has_serialize) mode = QPC_MODE_SERIALIZE;
+  else {
+    snprintf(why, whylen, "CPUID reports neither RDTSCP nor SERIALIZE for ordered counter reads");
+    return 0;
+  }
 
   LARGE_INTEGER f;
   if (!QueryPerformanceFrequency(&f) || f.QuadPart < (int64_t)QPC_MIN_FREQ || f.QuadPart > (int64_t)QPC_MAX_FREQ) {
@@ -1200,25 +1224,32 @@ static int qpc_calibrate(char *why, size_t whylen, const char **src_out, uint64_
     }
   }
 
-  uint64_t tsc_a = 0, tsc_b = 0, tsc_hz = 0;
+  uint64_t tsc_a = 0, tsc_b = 0, tsc_hz = 0, mul = 0;
   int64_t qpc_a = 0, qpc_b = 0;
-  if (!qpc_bracket(&tsc_a, &qpc_a)) {
-    snprintf(why, whylen, "failed to read initial QPC/RDTSC bracket");
+  uint32_t shift = 0;
+  if (!qpc_bracket(mode, &tsc_a, &qpc_a)) {
+    snprintf(why, whylen, "failed to read initial QPC/TSC bracket");
     return 0;
   }
 
+  int64_t verify_ticks = (int64_t)((qpf * QPC_VERIFY_US + 999999ull) / 1000000ull);
+  if (verify_ticks < 1) verify_ticks = 1;
   const char *src;
   if (cpuid_hz) {
-    int64_t target = (int64_t)((qpf * QPC_VERIFY_US + 999999ull) / 1000000ull);
-    if (target < 1) target = 1;
+    if (!qpc_compute_scale(qpf, cpuid_hz, &mul, &shift)) {
+      snprintf(why, whylen, "could not compute fixed-point scale");
+      return 0;
+    }
     uint64_t measured_hz = 0;
-    if (!qpc_spin_wait(qpc_a, target) || !qpc_bracket(&tsc_b, &qpc_b) ||
+    if (!qpc_spin_wait(qpc_a, verify_ticks) || !qpc_bracket(mode, &tsc_b, &qpc_b) ||
         !qpc_measure_hz(qpf, tsc_a, qpc_a, tsc_b, qpc_b, &measured_hz)) {
       snprintf(why, whylen, "QPC or TSC did not advance during CPUID 0x15 verification");
       return 0;
     }
-    if (!qpc_within_pct(measured_hz, cpuid_hz, 5)) {
-      snprintf(why, whylen, "CPUID 0x15 (%llu Hz) disagrees with QPC (%llu Hz)",
+    uint64_t fast_delta = (uint64_t)qpc_from_tsc(tsc_b, tsc_a, 0, mul, shift);
+    uint64_t real_delta = (uint64_t)(qpc_b - qpc_a);
+    if (!qpc_within_permille(fast_delta, real_delta, QPC_MAX_DRIFT_PM)) {
+      snprintf(why, whylen, "CPUID 0x15 (%llu Hz) disagrees with QPC (%llu Hz, drift > 0.4%%)",
                (unsigned long long)cpuid_hz, (unsigned long long)measured_hz);
       return 0;
     }
@@ -1227,37 +1258,51 @@ static int qpc_calibrate(char *why, size_t whylen, const char **src_out, uint64_
   } else {
     int64_t half = (int64_t)((qpf * QPC_CAL_HALF_US + 999999ull) / 1000000ull);
     if (half < 1) half = 1;
-    uint64_t tsc_m = 0, hz1 = 0, hz2 = 0;
-    int64_t qpc_m = 0;
-    if (!qpc_spin_wait(qpc_a, half) || !qpc_bracket(&tsc_m, &qpc_m) ||
-        !qpc_spin_wait(qpc_m, half) || !qpc_bracket(&tsc_b, &qpc_b) ||
+    uint64_t tsc_m = 0, tsc_c = 0, hz1 = 0, hz2 = 0;
+    int64_t qpc_m = 0, qpc_c = 0;
+    if (!qpc_spin_wait(qpc_a, half) || !qpc_bracket(mode, &tsc_m, &qpc_m) ||
+        !qpc_spin_wait(qpc_m, half) || !qpc_bracket(mode, &tsc_b, &qpc_b) ||
         !qpc_measure_hz(qpf, tsc_a, qpc_a, tsc_m, qpc_m, &hz1) ||
         !qpc_measure_hz(qpf, tsc_m, qpc_m, tsc_b, qpc_b, &hz2) ||
         !qpc_measure_hz(qpf, tsc_a, qpc_a, tsc_b, qpc_b, &tsc_hz)) {
       snprintf(why, whylen, "fallback TSC calibration failed to advance within bounds");
       return 0;
     }
-    if (!qpc_within_pct(hz1, hz2, 2)) {
+    if (!qpc_within_permille(hz1, hz2, QPC_MAX_DRIFT_PM)) {
       snprintf(why, whylen, "fallback TSC calibration unstable (%llu Hz vs %llu Hz)",
                (unsigned long long)hz1, (unsigned long long)hz2);
       return 0;
     }
+    if (!qpc_compute_scale(qpf, tsc_hz, &mul, &shift)) {
+      snprintf(why, whylen, "could not compute fixed-point scale");
+      return 0;
+    }
+    /* End-to-end 10 ms drift check with the computed (mul, shift) before writing the IAT */
+    if (!qpc_spin_wait(qpc_b, verify_ticks) || !qpc_bracket(mode, &tsc_c, &qpc_c) ||
+        tsc_c <= tsc_b || qpc_c <= qpc_b) {
+      snprintf(why, whylen, "QPC or TSC did not advance during fallback verification");
+      return 0;
+    }
+    uint64_t fast_delta = (uint64_t)qpc_from_tsc(tsc_c, tsc_b, 0, mul, shift);
+    uint64_t real_delta = (uint64_t)(qpc_c - qpc_b);
+    if (!qpc_within_permille(fast_delta, real_delta, QPC_MAX_DRIFT_PM)) {
+      snprintf(why, whylen, "fallback calibration drift exceeds 0.4%% (%llu vs %llu ticks)",
+               (unsigned long long)fast_delta, (unsigned long long)real_delta);
+      return 0;
+    }
+    tsc_b = tsc_c;
+    qpc_b = qpc_c;
     src = "calibrated";
   }
 
   if (qpc_b < 0) { snprintf(why, whylen, "negative base QPC"); return 0; }
-  uint64_t mul = 0;
-  uint32_t shift = 0;
-  if (!qpc_compute_scale(qpf, tsc_hz, &mul, &shift)) {
-    snprintf(why, whylen, "could not compute fixed-point scale");
-    return 0;
-  }
 
   qpc_base_tsc = tsc_b;
   qpc_base_qpc = qpc_b;
   qpc_mul = mul;
   qpc_shift = shift;
   *src_out = src;
+  *mode_out = mode;
   *tsc_hz_out = tsc_hz;
   *qpf_out = qpf;
   return 1;
@@ -1495,7 +1540,7 @@ static DWORD WINAPI imp_count_log(LPVOID arg)
     char line[768];
     int n = snprintf(line, sizeof line, "imports, calls in 5 s, all threads / thread %04lx:", (unsigned long)imp_main_tid);
     for (int i = 0; i < IMP_N && n < (int)sizeof line; i++) {
-      if (i == IMP_QPC && !imp_old[IMP_QPC]) continue;
+      if (i == IMP_QPC && !imp_fast_qpc_active) continue;
       LONG64 c = imp_calls[i], m = imp_main_calls[i];
       n += snprintf(line + n, sizeof line - n, " %s %lld/%lld", imp_names[i], (long long)(c - last[i]),
                     (long long)(m - last_main[i]));
@@ -1528,6 +1573,7 @@ static void imp_install(uintptr_t base)
   imp_unwait = (uintptr_t)GetProcAddress(ntdll, "RtlpUnWaitCriticalSection");
   imp_wait_addr = NULL;
   imp_wake_single = NULL;
+  imp_fast_qpc_active = 0;
   int barge = 0, fast_qpc = 0, cs_nslots = 0;
   cs_slot_t cs_slots[MAX_CS_SLOTS];
   if (cfg.barge_cs) {
@@ -1564,17 +1610,22 @@ static void imp_install(uintptr_t base)
   if (cfg.fast_qpc) {
     char why[160];
     const char *src = NULL;
+    int qpc_mode = QPC_MODE_SERIALIZE;
     uint64_t tsc_hz = 0, qpf = 0;
-    if (!qpc_calibrate(why, sizeof why, &src, &tsc_hz, &qpf)) {
+    if (!qpc_calibrate(why, sizeof why, &src, &qpc_mode, &tsc_hz, &qpf)) {
       ui_log("imports: fast_qpc=off (%s)", why);
     } else {
-      int n = redirect(base, imp_names[IMP_QPC], to[IMP_QPC], &imp_old[IMP_QPC]);
+      uintptr_t qpc_to = (cfg.imports == IMPORTS_COUNT ? imp_fast_qpc_counted : imp_fast_qpc)[qpc_mode];
+      int n = redirect(base, imp_names[IMP_QPC], qpc_to, &imp_old[IMP_QPC]);
       if (n) {
         fast_qpc = 1;
+        imp_fast_qpc_active = 1;
         total += n;
-        ui_log("imports: fast_qpc=on (%s, tsc=%llu Hz, qpf=%llu Hz, mul=%llu, shift=%u)", src,
+        ui_log("imports: fast_qpc=on (%s, %s, tsc=%llu Hz, qpf=%llu Hz, mul=%llu, shift=%u)", src,
+               qpc_mode == QPC_MODE_RDTSCP ? "rdtscp" : "serialize+rdtsc",
                (unsigned long long)tsc_hz, (unsigned long long)qpf, (unsigned long long)qpc_mul, qpc_shift);
       } else {
+        imp_old[IMP_QPC] = 0;
         ui_log("imports: fast_qpc=off (no import of %s changed)", imp_names[IMP_QPC]);
       }
     }

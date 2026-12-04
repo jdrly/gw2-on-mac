@@ -571,12 +571,33 @@ static int run_barge_stress(LONG64 rounds, DWORD seconds)
 /* ---- fast user-space QueryPerformanceCounter tests (`imports-stress.exe qpc`, #452) ---- */
 #define QPC_THREADS 8
 
-static volatile LONG qpc_null_spy_calls;
-static BOOL WINAPI qpc_null_spy(LARGE_INTEGER *p)
+extern void imp_qpc_scale(void);
+
+/* Drives a synthetic 64-bit TSC value directly through imports.S's imp_qpc_scale assembly body
+ * (shl + or + sub + jb fallback + 128-bit mul + shrd + add + store) with zero C mirroring. */
+static BOOL call_asm_qpc_scale(uint64_t synthetic_tsc, LARGE_INTEGER *out)
 {
-  if (p != NULL) fail("qpc_null_spy received non-NULL pointer %p", (void *)p);
-  InterlockedIncrement(&qpc_null_spy_calls);
-  return 0;
+  uint64_t rax = (uint32_t)synthetic_tsc;
+  uint64_t rdx = (uint32_t)(synthetic_tsc >> 32);
+  register LARGE_INTEGER *r9 __asm__("r9") = out;
+  __asm__ volatile ("call imp_qpc_scale"
+                    : "+a"(rax), "+d"(rdx), "+r"(r9)
+                    :
+                    : "rcx", "r8", "cc", "memory");
+  return (BOOL)rax;
+}
+
+static volatile LONG qpc_null_spy_calls, qpc_reset_spy_calls;
+static int64_t qpc_reset_spy_val = 0x123456789abcdefll;
+static BOOL WINAPI qpc_spy_old(LARGE_INTEGER *p)
+{
+  if (p == NULL) {
+    InterlockedIncrement(&qpc_null_spy_calls);
+    return 0;
+  }
+  InterlockedIncrement(&qpc_reset_spy_calls);
+  p->QuadPart = qpc_reset_spy_val;
+  return 1;
 }
 
 static int qpc_bracket_pair(BOOL (WINAPI *real_qpc)(LARGE_INTEGER *), int64_t *real_out, int64_t *fast_out)
@@ -602,6 +623,7 @@ static int qpc_bracket_pair(BOOL (WINAPI *real_qpc)(LARGE_INTEGER *), int64_t *r
 static LONG64 qpc_mt_rounds;
 static CRITICAL_SECTION qpc_handoff_cs;
 static int64_t qpc_handoff_last;
+static volatile LONG64 qpc_atomic_ts;
 static HANDLE qpc_done_ev;
 static DWORD qpc_timeout_sec;
 
@@ -627,6 +649,19 @@ static DWORD WINAPI qpc_stress_worker(LPVOID arg)
       fail("qpc thread %d round %lld: went backwards (%lld -> %lld)", t, (long long)r,
            (long long)prev.QuadPart, (long long)cur.QuadPart);
     prev = cur;
+    /* Lock-free acquire/release handoff: verifies ordered counter read after acquire */
+    if ((r & 63) == 0) {
+      LONG64 seen = __atomic_load_n(&qpc_atomic_ts, __ATOMIC_ACQUIRE);
+      LARGE_INTEGER after;
+      if (!QueryPerformanceCounter(&after)) fail("qpc thread %d: atomic handoff QPC returned FALSE", t);
+      else {
+        if (after.QuadPart < seen)
+          fail("qpc thread %d: acquire/release handoff went backwards (%lld -> %lld)", t,
+               (long long)seen, (long long)after.QuadPart);
+        if (after.QuadPart > seen)
+          __atomic_store_n(&qpc_atomic_ts, after.QuadPart, __ATOMIC_RELEASE);
+      }
+    }
     if ((r & 4095) == 0) {
       EnterCriticalSection(&qpc_handoff_cs);
       LARGE_INTEGER now;
@@ -653,20 +688,25 @@ static int run_qpc_stress(LONG64 rounds, DWORD seconds)
   read_config();
   imp_install((uintptr_t)GetModuleHandleW(NULL));
 
-  void *const slots[IMP_N] = { __imp_GetCurrentThreadId, __imp_TlsGetValue, __imp_TryEnterCriticalSection,
-                               __imp_EnterCriticalSection, __imp_LeaveCriticalSection, __imp_InterlockedPopEntrySList,
-                               __imp_InterlockedPushEntrySList, __imp_QueryDepthSList, __imp_QueryPerformanceCounter };
-  for (int i = 0; i < IMP_N; i++)
+  void *const slots[IMP_BASE_N] = { __imp_GetCurrentThreadId, __imp_TlsGetValue, __imp_TryEnterCriticalSection,
+                                    __imp_EnterCriticalSection, __imp_LeaveCriticalSection, __imp_InterlockedPopEntrySList,
+                                    __imp_InterlockedPushEntrySList, __imp_QueryDepthSList };
+  for (int i = 0; i < IMP_BASE_N; i++)
     if ((uintptr_t)slots[i] != imp_counted[i])
       fail("fast qpc: import slot %s is %p, want %p", imp_names[i], slots[i], (void *)imp_counted[i]);
+  int qpc_mode = -1;
+  if ((uintptr_t)__imp_QueryPerformanceCounter == imp_fast_qpc_counted[QPC_MODE_SERIALIZE]) qpc_mode = QPC_MODE_SERIALIZE;
+  else if ((uintptr_t)__imp_QueryPerformanceCounter == imp_fast_qpc_counted[QPC_MODE_RDTSCP]) qpc_mode = QPC_MODE_RDTSCP;
+  else fail("fast qpc: import slot QueryPerformanceCounter is %p, not a fast_qpc counted body", __imp_QueryPerformanceCounter);
   if ((void *)imp_old[IMP_QPC] != orig_qpc)
     fail("fast qpc: imp_old[IMP_QPC] is %p, want %p", (void *)imp_old[IMP_QPC], orig_qpc);
-  if (!qpc_mul || qpc_shift > 63)
-    fail("fast qpc: invalid scale mul=%llu shift=%u", (unsigned long long)qpc_mul, qpc_shift);
+  if (!imp_fast_qpc_active || !qpc_mul || qpc_shift > 63)
+    fail("fast qpc: invalid state active=%d mul=%llu shift=%u", imp_fast_qpc_active,
+         (unsigned long long)qpc_mul, qpc_shift);
   if (failed) return 1;
 
   BOOL (WINAPI *real_qpc)(LARGE_INTEGER *) = (BOOL (WINAPI *)(LARGE_INTEGER *))imp_old[IMP_QPC];
-  BOOL (WINAPI *fast_uncounted)(LARGE_INTEGER *) = (BOOL (WINAPI *)(LARGE_INTEGER *))imp_bodies[IMP_QPC];
+  BOOL (WINAPI *fast_uncounted)(LARGE_INTEGER *) = (BOOL (WINAPI *)(LARGE_INTEGER *))imp_fast_qpc[qpc_mode];
   LARGE_INTEGER freq;
   if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0) {
     fail("fast qpc: QueryPerformanceFrequency failed");
@@ -681,7 +721,8 @@ static int run_qpc_stress(LONG64 rounds, DWORD seconds)
   int64_t rdelta = r1 - r0, fdelta = f1 - f0;
   int64_t drift = fdelta >= rdelta ? fdelta - rdelta : rdelta - fdelta;
   int64_t offset0 = f0 >= r0 ? f0 - r0 : r0 - f0;
-  printf("fast qpc drift over 200 ms: real=%lld fast=%lld drift=%lld ticks offset=%lld ticks (mul=%llu shift=%u)\n",
+  printf("fast qpc (%s) drift over 200 ms: real=%lld fast=%lld drift=%lld ticks offset=%lld ticks (mul=%llu shift=%u)\n",
+         qpc_mode == QPC_MODE_RDTSCP ? "rdtscp" : "serialize+rdtsc",
          (long long)rdelta, (long long)fdelta, (long long)drift, (long long)offset0,
          (unsigned long long)qpc_mul, qpc_shift);
   if (rdelta <= 0 || fdelta <= 0 || drift * 1000 > rdelta * 5)
@@ -710,12 +751,13 @@ static int run_qpc_stress(LONG64 rounds, DWORD seconds)
     prev = cur;
   }
 
-  /* 3. Multi-threaded monotonicity (8 threads + CS-ordered handoff) */
+  /* 3. Multi-threaded monotonicity (8 threads, lock-free acquire/release + CS-ordered handoffs) */
   qpc_mt_rounds = rounds / QPC_THREADS;
   if (qpc_mt_rounds < 1000) qpc_mt_rounds = 1000;
   qpc_timeout_sec = seconds;
   InitializeCriticalSection(&qpc_handoff_cs);
   qpc_handoff_last = 0;
+  qpc_atomic_ts = 0;
   qpc_done_ev = CreateEventA(NULL, TRUE, FALSE, NULL);
   HANDLE wd = qpc_done_ev ? CreateThread(NULL, 0, qpc_watchdog, NULL, 0, NULL) : NULL;
   if (!qpc_done_ev || !wd) { fail("fast qpc: watchdog setup failed"); return 1; }
@@ -733,45 +775,61 @@ static int run_qpc_stress(LONG64 rounds, DWORD seconds)
   CloseHandle(qpc_done_ev);
   DeleteCriticalSection(&qpc_handoff_cs);
 
-  /* 4. Negative-delta clamp on the real imports.S bodies */
-  uint64_t saved_base_tsc = qpc_base_tsc;
-  qpc_base_tsc = qpc_rdtsc() + 10000000000ull;
-  LARGE_INTEGER clamped = { .QuadPart = -1 };
-  if (!QueryPerformanceCounter(&clamped) || clamped.QuadPart != qpc_base_qpc)
-    fail("fast qpc: negative delta clamp (counted) gave %lld, want %lld",
-         (long long)clamped.QuadPart, (long long)qpc_base_qpc);
-  clamped.QuadPart = -1;
-  if (!fast_uncounted(&clamped) || clamped.QuadPart != qpc_base_qpc)
-    fail("fast qpc: negative delta clamp (uncounted) gave %lld, want %lld",
-         (long long)clamped.QuadPart, (long long)qpc_base_qpc);
-  qpc_base_tsc = saved_base_tsc;
-
-  /* 5. 128-bit scaling overflow safety for large deltas (days / years / UINT64_MAX) */
+  /* 4. 128-bit scaling overflow safety for large deltas (days / years / UINT64_MAX) directly
+   * through imports.S's imp_qpc_scale assembly body */
+  uint64_t saved_base_tsc = qpc_base_tsc, saved_mul = qpc_mul;
+  int64_t saved_base_qpc = qpc_base_qpc;
+  uint32_t saved_shift = qpc_shift;
   uint64_t test_mul = 0;
   uint32_t test_shift = 0;
   if (!qpc_compute_scale(10000000ull, 1536000000ull, &test_mul, &test_shift))
     fail("fast qpc: qpc_compute_scale(10M, 1.536G) failed");
-  const uint64_t secs[] = { 86400ull, 365ull * 86400ull, 3650ull * 86400ull };
+  qpc_base_tsc = 0x1000000000000ull;
+  qpc_base_qpc = 987654321000ll;
+  qpc_mul = test_mul;
+  qpc_shift = test_shift;
+  const uint64_t secs[] = { 86400ull, 365ull * 86400ull, 3650ull * 86400ull, 36500ull * 86400ull };
   for (size_t i = 0; i < sizeof secs / sizeof *secs; i++) {
-    int64_t got = qpc_from_tsc(secs[i] * 1536000000ull, 0, 0, test_mul, test_shift);
-    int64_t want = (int64_t)(secs[i] * 10000000ull);
-    int64_t err = got >= want ? got - want : want - got;
-    if (err > 1) fail("fast qpc: %llus scaling error %lld ticks", (unsigned long long)secs[i], (long long)err);
+    LARGE_INTEGER out = { .QuadPart = -1 };
+    uint64_t syn_tsc = qpc_base_tsc + secs[i] * 1536000000ull;
+    int64_t want = qpc_base_qpc + (int64_t)(secs[i] * 10000000ull);
+    if (call_asm_qpc_scale(syn_tsc, &out) != 1)
+      fail("fast qpc: asm imp_qpc_scale returned != 1 for %llus", (unsigned long long)secs[i]);
+    int64_t err = out.QuadPart >= want ? out.QuadPart - want : want - out.QuadPart;
+    if (err > 1)
+      fail("fast qpc: asm %llus scaling error %lld ticks (got=%lld want=%lld)",
+           (unsigned long long)secs[i], (long long)err, (long long)out.QuadPart, (long long)want);
   }
-  int64_t max_scaled = qpc_from_tsc(UINT64_MAX, 0, 0, test_mul, test_shift);
-  if (max_scaled <= 0) fail("fast qpc: UINT64_MAX delta overflowed (%lld)", (long long)max_scaled);
+  qpc_base_tsc = 0;
+  qpc_base_qpc = 0;
+  LARGE_INTEGER max_out = { .QuadPart = -1 };
+  if (call_asm_qpc_scale(UINT64_MAX, &max_out) != 1 || max_out.QuadPart <= 0)
+    fail("fast qpc: asm UINT64_MAX delta overflowed (%lld)", (long long)max_out.QuadPart);
+  qpc_base_tsc = saved_base_tsc;
+  qpc_base_qpc = saved_base_qpc;
+  qpc_mul = saved_mul;
+  qpc_shift = saved_shift;
 
-  /* 6. NULL pointer delegation on both counted and uncounted imports.S bodies */
+  /* 5. NULL pointer & counter-reset (hibernation) delegation on both real imports.S bodies */
   uintptr_t saved_old = imp_old[IMP_QPC];
-  qpc_null_spy_calls = 0;
-  imp_old[IMP_QPC] = (uintptr_t)qpc_null_spy;
+  qpc_null_spy_calls = qpc_reset_spy_calls = 0;
+  imp_old[IMP_QPC] = (uintptr_t)qpc_spy_old;
   if (QueryPerformanceCounter(NULL) != 0 || qpc_null_spy_calls != 1)
     fail("fast qpc: counted QueryPerformanceCounter(NULL) did not delegate (calls=%ld)", (long)qpc_null_spy_calls);
   if (fast_uncounted(NULL) != 0 || qpc_null_spy_calls != 2)
     fail("fast qpc: uncounted QueryPerformanceCounter(NULL) did not delegate (calls=%ld)", (long)qpc_null_spy_calls);
+
+  qpc_base_tsc = qpc_rdtsc_ordered(qpc_mode) + 10000000000ull;
+  LARGE_INTEGER reset_out = { .QuadPart = -1 };
+  if (!QueryPerformanceCounter(&reset_out) || reset_out.QuadPart != qpc_reset_spy_val || qpc_reset_spy_calls != 1)
+    fail("fast qpc: counter reset (counted) did not delegate to imp_old[IMP_QPC]");
+  reset_out.QuadPart = -1;
+  if (!fast_uncounted(&reset_out) || reset_out.QuadPart != qpc_reset_spy_val || qpc_reset_spy_calls != 2)
+    fail("fast qpc: counter reset (uncounted) did not delegate to imp_old[IMP_QPC]");
+  qpc_base_tsc = saved_base_tsc;
   imp_old[IMP_QPC] = saved_old;
 
-  /* 7. imports=count accounting */
+  /* 6. imports=count accounting */
   if (imp_calls[IMP_QPC] < rounds + qpc_mt_rounds * QPC_THREADS || imp_main_calls[IMP_QPC] < rounds)
     fail("fast qpc: call counts too low (all=%lld main=%lld)",
          (long long)imp_calls[IMP_QPC], (long long)imp_main_calls[IMP_QPC]);

@@ -47,7 +47,8 @@ const char *test_env(const char *name)
  * preemption). The counter ticks at 10 MHz, as Wine's does, so a short run measures badly. */
 static int64_t clock_ps, ps_per_turn, jump_ps, qpf_freq;
 static int qpc_calls, jump_at, qpf_ok, qpc_ok = 1, qpc_realtime, protect_ok, protects, protect_fail_at;
-static uint32_t mock_max_basic = 0x16, mock_rdtsc_bit = 1, mock_max_ext = 0x8000001fu, mock_inv_tsc_bit = 1;
+static uint32_t mock_max_basic = 0x16, mock_rdtsc_bit = 1, mock_serialize_bit = 1, mock_max_ext = 0x8000001fu,
+  mock_inv_tsc_bit = 1, mock_rdtscp_bit = 0;
 static uint32_t mock_c15_eax = 1, mock_c15_ebx = 64, mock_c15_ecx = 24000000u;
 static uint64_t mock_tsc_hz = 1536000000ull, mock_tsc_hz_2, mock_tsc_switch_ps, mock_tsc_base = 1000000000ull;
 static int mock_tsc_backwards, mock_tsc_step;
@@ -88,8 +89,10 @@ void test_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uint32_t *ebx, u
   *eax = *ebx = *ecx = *edx = 0;
   if (leaf == 0) *eax = mock_max_basic;
   else if (leaf == 1) *edx = mock_rdtsc_bit ? (1u << 4) : 0;
+  else if (leaf == 7u && subleaf == 0) *edx = mock_serialize_bit ? (1u << 14) : 0;
   else if (leaf == 0x15u) { *eax = mock_c15_eax; *ebx = mock_c15_ebx; *ecx = mock_c15_ecx; }
   else if (leaf == 0x80000000u) *eax = mock_max_ext;
+  else if (leaf == 0x80000001u) *edx = mock_rdtscp_bit ? (1u << 27) : 0;
   else if (leaf == 0x80000007u) *edx = mock_inv_tsc_bit ? (1u << 8) : 0;
 }
 uint64_t test_rdtsc(void)
@@ -390,10 +393,12 @@ static void test_csspin(void)
 /* ---- the eight imports in x86 code (imports=) ---- */
 
 /* imports.S's tables, here made-up addresses */
-const uintptr_t imp_bodies[IMP_N] = { 0xb000, 0xb001, 0xb002, 0xb003, 0xb004, 0xb005, 0xb006, 0xb007, 0xb008 };
-const uintptr_t imp_counted[IMP_N] = { 0xc000, 0xc001, 0xc002, 0xc003, 0xc004, 0xc005, 0xc006, 0xc007, 0xc008 };
+const uintptr_t imp_bodies[IMP_BASE_N] = { 0xb000, 0xb001, 0xb002, 0xb003, 0xb004, 0xb005, 0xb006, 0xb007 };
+const uintptr_t imp_counted[IMP_BASE_N] = { 0xc000, 0xc001, 0xc002, 0xc003, 0xc004, 0xc005, 0xc006, 0xc007 };
 const uintptr_t imp_barge_cs[3] = { 0xd002, 0xd003, 0xd004 };
 const uintptr_t imp_barge_cs_counted[3] = { 0xe002, 0xe003, 0xe004 };
+const uintptr_t imp_fast_qpc[2] = { 0xf000, 0xf001 };
+const uintptr_t imp_fast_qpc_counted[2] = { 0xf100, 0xf101 };
 char imp_slist_pop_load[1], imp_slist_pop_retry[1];
 
 /* Two made-up DLL images, kernel32 and ntdll, 0x1000 bytes each, and whether ntdll exports
@@ -503,17 +508,26 @@ static int imp_barge_run(const char *name, const char *enabled, const char *ini,
 /* every slot i in `bits` points at to[i] (or barge_to[i-2] when barge_to != NULL and 2<=i<=4)
  * and kept its old pointer in imp_old; every other one as built; the API set's and CloseHandle's
  * slots as built */
-static int imp_slots_barge(const uintptr_t *to, const uintptr_t *barge_to, unsigned bits)
+static int imp_slots_all(const uintptr_t *to, const uintptr_t *barge_to, uintptr_t qpc_to, unsigned bits)
 {
   for (int i = 0; i < IMP_N; i++) {
-    uintptr_t want = barge_to && i >= IMP_CS_FIRST && i <= IMP_LEAVE ? barge_to[i - IMP_CS_FIRST] : to[i];
+    uintptr_t want = i == IMP_QPC ? qpc_to
+                   : (barge_to && i >= IMP_CS_FIRST && i <= IMP_LEAVE ? barge_to[i - IMP_CS_FIRST] : to[i]);
     if (bits >> i & 1) { if (xslot(0x300 + 8 * i) != want || imp_old[i] != xi_want[i]) return 0; }
     else if (xslot(0x300 + 8 * i) != xi_want[i]) return 0;
   }
   return xslot(0x380) == (uintptr_t)k32 + 0x900 && xslot(0x300 + 8 * IMP_N) == (uintptr_t)k32 + 0x500;
 }
 
-static int imp_slots(const uintptr_t *to, unsigned bits) { return imp_slots_barge(to, NULL, bits); }
+static int imp_slots_barge(const uintptr_t *to, const uintptr_t *barge_to, unsigned bits)
+{
+  return imp_slots_all(to, barge_to, imp_fast_qpc[QPC_MODE_SERIALIZE], bits);
+}
+
+static int imp_slots(const uintptr_t *to, unsigned bits)
+{
+  return imp_slots_all(to, NULL, to == imp_counted ? imp_fast_qpc_counted[QPC_MODE_SERIALIZE] : imp_fast_qpc[QPC_MODE_SERIALIZE], bits);
+}
 
 static void test_imports(void)
 {
@@ -1017,8 +1031,10 @@ static void reset_qpc_mocks(void)
   qpc_calls = 0;
   mock_max_basic = 0x16;
   mock_rdtsc_bit = 1;
+  mock_serialize_bit = 1;
   mock_max_ext = 0x8000001fu;
   mock_inv_tsc_bit = 1;
+  mock_rdtscp_bit = 0;
   mock_c15_eax = 1;
   mock_c15_ebx = 64;
   mock_c15_ecx = 24000000u;
@@ -1055,17 +1071,20 @@ static int imp_qpc_run(const char *name, const char *enabled, const char *ini, c
   return !memcmp(xi, before, sizeof xi);
 }
 
-/* C mirror of imports.S's imp_QueryPerformanceCounter (NULL delegation + clamp + 128-bit scale) */
-static int mock_qpc_null_calls;
+/* C mirror of imports.S's imp_QueryPerformanceCounter_* (NULL & counter-reset delegation + 128-bit scale) */
+static int mock_qpc_null_calls, mock_qpc_fallback_calls;
 static BOOL WINAPI mock_old_qpc(LARGE_INTEGER *out)
 {
   if (out == NULL) { mock_qpc_null_calls++; return 0; }
+  mock_qpc_fallback_calls++;
   return test_qpc(out);
 }
 static BOOL fast_qpc_mirror(LARGE_INTEGER *out)
 {
   if (!out) return ((BOOL (WINAPI *)(LARGE_INTEGER *))imp_old[IMP_QPC])(NULL);
-  out->QuadPart = qpc_from_tsc(qpc_rdtsc(), qpc_base_tsc, qpc_base_qpc, qpc_mul, qpc_shift);
+  uint64_t tsc = qpc_rdtsc_ordered(QPC_MODE_SERIALIZE);
+  if (tsc < qpc_base_tsc) return ((BOOL (WINAPI *)(LARGE_INTEGER *))imp_old[IMP_QPC])(out);
+  out->QuadPart = qpc_from_tsc(tsc, qpc_base_tsc, qpc_base_qpc, qpc_mul, qpc_shift);
   return 1;
 }
 
@@ -1114,14 +1133,27 @@ static void test_fast_qpc(void)
         imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC] && !qpc_calls,
         "overlong GW2_UI_SCALE_FAST_QPC enabled fast QPC");
 
-  /* 2. CPUID 0x15 Apple Silicon exact calibration (24 MHz << 6 = 1.536 GHz) */
+  /* 2. CPUID 0x15 Apple Silicon exact calibration (24 MHz << 6 = 1.536 GHz, serialize+rdtsc) */
   reset_qpc_mocks();
-  CHECK(!imp_qpc_run("imports=1, fast_qpc=1 (CPUID 0x15 1.536 GHz)", NULL, "1", NULL, "1", NULL, NULL) &&
-        imp_slots(imp_bodies, 0x1ff),
-        "fast_qpc=1 did not install QPC body");
+  CHECK(!imp_qpc_run("imports=1, fast_qpc=1 (CPUID 0x15 1.536 GHz, serialize+rdtsc)", NULL, "1", NULL, "1", NULL, NULL) &&
+        imp_slots_all(imp_bodies, NULL, imp_fast_qpc[QPC_MODE_SERIALIZE], 0x1ff) && imp_fast_qpc_active,
+        "fast_qpc=1 did not install serialize+rdtsc QPC body");
   CHECK(qpc_mul == 60047995031606613ull && qpc_shift == 63,
         "expected exact 1.536 GHz scale (mul=60047995031606613, shift=63), got mul=%llu shift=%u",
         (unsigned long long)qpc_mul, qpc_shift);
+
+  /* RDTSCP mode preferred when CPUID 0x80000001 EDX bit 27 is set */
+  reset_qpc_mocks();
+  mock_rdtscp_bit = 1;
+  mock_serialize_bit = 0;
+  CHECK(!imp_qpc_run("imports=1, fast_qpc=1 (rdtscp mode)", NULL, "1", NULL, "1", NULL, NULL) &&
+        imp_slots_all(imp_bodies, NULL, imp_fast_qpc[QPC_MODE_RDTSCP], 0x1ff) && imp_fast_qpc_active,
+        "fast_qpc=1 did not select rdtscp body");
+  reset_qpc_mocks();
+  mock_rdtscp_bit = 1;
+  CHECK(!imp_qpc_run("imports=count, fast_qpc=1 (rdtscp counted)", NULL, "count", NULL, "1", NULL, NULL) &&
+        imp_slots_all(imp_counted, NULL, imp_fast_qpc_counted[QPC_MODE_RDTSCP], 0x1ff) && imp_fast_qpc_active,
+        "imports=count with rdtscp did not install counted rdtscp QPC body");
 
   reset_qpc_mocks();
   CHECK(!imp_qpc_run("imports=1, GW2_UI_SCALE_FAST_QPC=1 over fast_qpc=0", NULL, "1", NULL, "0", "1", NULL) &&
@@ -1146,7 +1178,7 @@ static void test_fast_qpc(void)
   CHECK(!ui_scale_load((uintptr_t)xi) && imp_slots(imp_bodies, 0x1ff),
         "enabled=0 with fast_qpc=1 did not install all 9 slots without starting worker");
 
-  /* 3. CPUID 0x15 absent / zero -> bounded two-half fallback calibration */
+  /* 3. CPUID 0x15 absent / zero -> bounded two-half fallback calibration + 10 ms verification */
   reset_qpc_mocks();
   mock_max_basic = 0x0du;
   mock_tsc_hz = 3600000000ull;  /* 3.6 GHz x86 */
@@ -1155,7 +1187,7 @@ static void test_fast_qpc(void)
         "fallback calibration failed for max_basic=0x0d");
   uint64_t want_mul_36 = 0; uint32_t want_shift_36 = 0;
   CHECK(qpc_compute_scale(10000000ull, 3600000000ull, &want_mul_36, &want_shift_36), "compute scale 3.6 GHz");
-  CHECK(qpc_within_pct(qpc_mul, want_mul_36, 1), "fallback mul %llu too far from %llu",
+  CHECK(qpc_within_permille(qpc_mul, want_mul_36, 4), "fallback mul %llu too far from %llu",
         (unsigned long long)qpc_mul, (unsigned long long)want_mul_36);
 
   reset_qpc_mocks();
@@ -1178,6 +1210,10 @@ static void test_fast_qpc(void)
   reset_qpc_mocks(); mock_inv_tsc_bit = 0;
   CHECK(!imp_qpc_run("fast_qpc refused: no invariant TSC", NULL, "1", NULL, "1", NULL, NULL) && imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC],
         "enabled without invariant TSC");
+  reset_qpc_mocks(); mock_serialize_bit = 0; mock_rdtscp_bit = 0;
+  CHECK(!imp_qpc_run("fast_qpc refused: neither RDTSCP nor SERIALIZE", NULL, "1", NULL, "1", NULL, NULL) &&
+        imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC],
+        "enabled without RDTSCP or SERIALIZE");
   reset_qpc_mocks(); qpf_ok = 0;
   CHECK(!imp_qpc_run("fast_qpc refused: QPF fails", NULL, "1", NULL, "1", NULL, NULL) && imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC],
         "enabled when QPF failed");
@@ -1190,13 +1226,21 @@ static void test_fast_qpc(void)
   reset_qpc_mocks(); mock_c15_ecx = 500000u; mock_c15_ebx = 1; mock_tsc_hz = 500000ull;
   CHECK(!imp_qpc_run("fast_qpc refused: CPUID 0x15 TSC < 1 MHz", NULL, "1", NULL, "1", NULL, NULL) && imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC],
         "enabled with CPUID 0x15 TSC < 1 MHz");
-  reset_qpc_mocks(); mock_tsc_hz = 3000000000ull;  /* CPUID claims 1.536 GHz, actual TSC runs at 3 GHz */
-  CHECK(!imp_qpc_run("fast_qpc refused: CPUID 0x15 disagrees with QPC", NULL, "1", NULL, "1", NULL, NULL) && imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC],
-        "enabled when CPUID 0x15 disagreed with QPC");
-  reset_qpc_mocks(); mock_max_basic = 0x0du; mock_tsc_hz = 2000000000ull; mock_tsc_hz_2 = 3000000000ull;
-  mock_tsc_switch_ps = clock_ps + 10000000000ll;  /* switch rate halfway through 20 ms fallback */
-  CHECK(!imp_qpc_run("fast_qpc refused: unstable fallback TSC", NULL, "1", NULL, "1", NULL, NULL) && imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC],
-        "enabled with unstable fallback TSC");
+  /* Regression: CPUID 0x15 off by 2.5% (must be rejected under 0.4% drift limit) */
+  reset_qpc_mocks(); mock_tsc_hz = 1574400000ull;  /* +2.5% above 1.536 GHz */
+  CHECK(!imp_qpc_run("fast_qpc refused: CPUID 0x15 off by 2.5%", NULL, "1", NULL, "1", NULL, NULL) && imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC],
+        "enabled when CPUID 0x15 had 2.5%% error");
+  /* Regression: fallback calibration rate shifts by 0.89% between halves (must be rejected) */
+  reset_qpc_mocks(); mock_max_basic = 0x0du; mock_tsc_hz = 2000000000ull; mock_tsc_hz_2 = 2017800000ull;  /* +0.89% */
+  mock_tsc_switch_ps = clock_ps + 10000000000ll;
+  CHECK(!imp_qpc_run("fast_qpc refused: fallback 0.89% rate shift", NULL, "1", NULL, "1", NULL, NULL) && imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC],
+        "enabled with 0.89%% fallback rate shift");
+  /* Regression: fallback calibration shifts by 0.89% during verification interval */
+  reset_qpc_mocks(); mock_max_basic = 0x0du; mock_tsc_hz = 2000000000ull; mock_tsc_hz_2 = 2017800000ull;
+  mock_tsc_switch_ps = clock_ps + 20000000000ll;
+  CHECK(!imp_qpc_run("fast_qpc refused: fallback 0.89% drift in verification", NULL, "1", NULL, "1", NULL, NULL) &&
+        imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC],
+        "enabled when fallback verification drifted 0.89%%");
   reset_qpc_mocks(); ps_per_turn = 0;  /* stalled QPC clock */
   CHECK(!imp_qpc_run("fast_qpc refused: stalled QPC clock", NULL, "1", NULL, "1", NULL, NULL) && imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC],
         "enabled with stalled QPC clock");
@@ -1206,7 +1250,7 @@ static void test_fast_qpc(void)
   reset_qpc_mocks(); mock_tsc_backwards = 1;
   CHECK(!imp_qpc_run("fast_qpc refused: backwards TSC", NULL, "1", NULL, "1", NULL, NULL) && imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC],
         "enabled with backwards TSC");
-  reset_qpc_mocks(); clock_ps = -100000000000ll; mock_tsc_base = 1000000000000ull;  /* -100 ms advancing to -98 ms */
+  reset_qpc_mocks(); clock_ps = -100000000000ll; mock_tsc_base = 1000000000000ull;  /* -100 ms advancing to -90 ms */
   CHECK(!imp_qpc_run("fast_qpc refused: negative base QPC", NULL, "1", NULL, "1", NULL, NULL) && imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC],
         "enabled with negative base QPC");
   /* QPC IAT slot outside kernel32/ntdll */
@@ -1220,8 +1264,14 @@ static void test_fast_qpc(void)
   read_config();
   imp_install((uintptr_t)xi);
   xi_want[IMP_QPC] = 0x1111;
-  CHECK(imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC], "patched QPC slot outside kernel32/ntdll");
-  /* VirtualProtect fails */
+  CHECK(imp_slots(imp_bodies, 0xff) && !imp_old[IMP_QPC] && !imp_fast_qpc_active, "patched QPC slot outside kernel32/ntdll");
+  /* VirtualProtect fails ONLY on QPC slot (17th protect call after 8 base slots = 16 calls):
+   * imp_old[IMP_QPC] and imp_fast_qpc_active must both stay 0 so imp_count_log skips QPC. */
+  reset_qpc_mocks(); protect_fail_at = 17;
+  CHECK(!imp_qpc_run("imports=count, fast_qpc=1, VirtualProtect fails on QPC slot only", NULL, "count", NULL, "1", NULL, NULL) &&
+        imp_slots(imp_counted, 0xff) && !imp_old[IMP_QPC] && !imp_fast_qpc_active,
+        "failed QPC VirtualProtect left imp_old[IMP_QPC] or imp_fast_qpc_active set");
+  /* VirtualProtect fails on all slots */
   reset_qpc_mocks(); protect_ok = 0;
   CHECK(imp_qpc_run("imports=1, fast_qpc=1, VirtualProtect fails", NULL, "1", NULL, "1", NULL, NULL),
         "wrote imports when VirtualProtect failed");
@@ -1270,12 +1320,16 @@ static void test_fast_qpc(void)
     }
   }
 
-  /* 6. NULL pointer delegation */
+  /* 6. NULL pointer & counter-reset delegation */
   reset_qpc_mocks();
   imp_old[IMP_QPC] = (uintptr_t)mock_old_qpc;
-  mock_qpc_null_calls = 0;
+  mock_qpc_null_calls = mock_qpc_fallback_calls = 0;
   CHECK(!fast_qpc_mirror(NULL) && mock_qpc_null_calls == 1,
         "NULL pointer was not delegated to imp_old[IMP_QPC]");
+  qpc_base_tsc = test_rdtsc() + 1000000000ull;
+  LARGE_INTEGER reset_q = { 0 };
+  CHECK(fast_qpc_mirror(&reset_q) && mock_qpc_fallback_calls == 1 && reset_q.QuadPart == 10000000,
+        "counter reset (tsc < base_tsc) did not delegate to imp_old[IMP_QPC]");
 
   /* 7. Real host monotonic clock: calibration accuracy over usleep(50 ms) + multi-threaded monotonicity */
   for (int mode = 0; mode < 2; mode++) {
@@ -1285,8 +1339,9 @@ static void test_fast_qpc(void)
     if (mode == 1) mock_max_basic = 0x0du;  /* exercise fallback calibration against real host clock */
     char why[160];
     const char *src = NULL;
+    int qpc_mode = -1;
     uint64_t tsc_hz = 0, qpf = 0;
-    CHECK(qpc_calibrate(why, sizeof why, &src, &tsc_hz, &qpf),
+    CHECK(qpc_calibrate(why, sizeof why, &src, &qpc_mode, &tsc_hz, &qpf),
           "realtime calibrate mode %d failed: %s", mode, why);
     LARGE_INTEGER r0, f0, r1, f1;
     CHECK(test_qpc(&r0) && fast_qpc_mirror(&f0), "initial realtime read");
