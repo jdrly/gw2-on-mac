@@ -77,8 +77,8 @@
 # names src/gw2om.sh's engine, as gw2om.sh asks of my files before they go into it), for the
 # checks and the sandbox until prebuilt.lock pins the real ones. build.sh takes them;
 # scripts/release.sh refuses them.
-# Their VERSIONs' switches: lines are the real builds' (jdrly/wine 472d7774368, jdrly/FEX
-# a4aa2cd5a59), so a pull request's sandbox reads the switches a dev build's does: when a build
+# Their VERSIONs' switches: lines are the real builds' (jdrly/wine 07a65af30af, jdrly/FEX
+# dc66ec4a38e), so a pull request's sandbox reads the switches a dev build's does: when a build
 # drops or adds one, these lines change with it.
 #
 #   scripts/stage-components.sh [--fetch | --pack <tag> | --standin]
@@ -286,7 +286,7 @@ if [ "${1:-}" = --standin ]; then
       echo "commit: 0000000000000000000000000000000000000000"
       echo "$engine_line"
       case "$k" in
-        ntdll) echo "switches: WINE_HEAT_COUNT WINE_HEAT_EVPOOL WINE_HEAT_EXE WINE_HEAT_LOG WINE_HEAT_PROF WINE_HEAT_PROF_FEX WINE_HEAT_PROF_HZ WINE_HEAT_PROF_THREADS WINE_HEAT_SPIN WINE_HEAT_SPIN_PAUSE WINE_HEAT_WAKE" ;;
+        ntdll) echo "switches: WINE_HEAT_COUNT WINE_HEAT_DUMP_MS WINE_HEAT_EVPOOL WINE_HEAT_EXE WINE_HEAT_GAME_PRIO WINE_HEAT_LOG WINE_HEAT_PROF WINE_HEAT_PROF_FEX WINE_HEAT_PROF_HZ WINE_HEAT_PROF_THREADS WINE_HEAT_SPIN WINE_HEAT_SPIN_PAUSE WINE_HEAT_WAKE" ;;
         macdrv) echo "switches: WINE_MACDRV_CALL WINE_MACDRV_CLIP WINE_MACDRV_DRAIN WINE_MACDRV_MOUSE_SCALE WINE_MACDRV_SURFACE WINE_MACDRV_VIEW WINE_WIN32U_PEEK_YIELD WINE_WIN32U_SETCURSOR" ;;
       esac
       echo "$WK_FILE: sha256 $(sha "$P/$k.new/$WK_FILE")"; } >"$P/$k.new/VERSION"
@@ -300,7 +300,7 @@ if [ "${1:-}" = --standin ]; then
     { echo "stand-in FEX-2610-0-g0000000 (not a build: scripts/stage-components.sh --standin)"
       echo "commit: 0000000000000000000000000000000000000000"
       echo "$engine_line"
-      echo "switches: FEX_CONDBACKEDGESUSPEND FEX_DISPATCHERL1LOOKUP FEX_ENTRYCOMPILELOCK FEX_ENTRYHEADERLOOKUP FEX_HARDWARETSOSYSCALLS FEX_INITIALCODEBUFFERMB FEX_LEA32BITADDS FEX_RETURNLOOKUPOUTOFLINE FEX_SIGNEXTENDINGLOADS FEX_TRAPFLAGINDIRECTBRANCHES FEX_HOSTFEATURES=disableavx"
+      echo "switches: FEX_ABIFLAGS FEX_BITTESTFOLD FEX_COPYPROP FEX_DISPATCHERL1LOOKUP FEX_ENTRYHEADERLOOKUP FEX_EXITDOORBELLFROMFRAME FEX_EXITFPCRCHECK FEX_FOLDBRANCHPASTMARKERS FEX_GUESTADDRESSLITERALS FEX_HARDWARETSOSYSCALLS FEX_INDIRECTCALLCACHE FEX_INITIALCODEBUFFERMB FEX_INLINECALLS FEX_INLINECALLSITES FEX_INLINERETELIDE FEX_LOOKUPCACHEUNMARKFIRST FEX_MEMCPYTAIL FEX_RETURNLOOKUPOUTOFLINE FEX_SKIPRETURNSITESUSPENDCHECK FEX_SUSPENDWITHOUTPOLL FEX_HOSTFEATURES=disableavx"
       for f in $FEX_FILES; do echo "$f: sha256 $(sha "$P/fex.new/$f")"; done
       echo "libarm64ecfex.dll: build id 0123456789abcdef0123456789abcdef age 1, SizeOfImage 0x426000"; } >"$P/fex.new/VERSION"
     record "$P/fex.new"
