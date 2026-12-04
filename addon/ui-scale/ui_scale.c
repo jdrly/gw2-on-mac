@@ -1045,7 +1045,13 @@ static wake_addr_fn imp_wake_single;
 
 #define BARGE_SPIN_MAIN   2048  /* longer spin bound for the game thread (imp_main_tid) */
 #define BARGE_SPIN_WORKER 128   /* brief spin for workers: catches ~150 ns holds without starving the game thread */
-#define BARGE_TAG         ((uintptr_t)1 << 63)  /* SpinCount bit 63: section uses the barging 3-state protocol */
+/* Protocol bits in SpinCount[63:62] (byte +39, mask 0xc0): 00 undecided, 11 claiming (transient),
+ * 10 barging (permanent), 01 Wine (permanent). Wine's InitializeCriticalSectionEx masks SpinCount
+ * to 31 bits (so 00 on init) and DeleteCriticalSection ignores SpinCount. */
+#define WINE_TAG          ((uintptr_t)1 << 62)
+#define BARGE_TAG         ((uintptr_t)2 << 62)
+#define CLAIM_TAG         ((uintptr_t)3 << 62)
+#define PROTO_MASK        ((uintptr_t)3 << 62)
 
 _Static_assert(offsetof(CRITICAL_SECTION, LockCount) == 8, "LockCount offset");
 _Static_assert(offsetof(CRITICAL_SECTION, RecursionCount) == 12, "RecursionCount offset");
@@ -1081,38 +1087,45 @@ LONG WINAPI barge_cs_leave_wake(CRITICAL_SECTION *cs)
   return 0;
 }
 
-/* Claims an untagged CS into the barging protocol atomically from LockCount == -1 using transient
- * state -2, setting BARGE_TAG before publishing LockCount = 0 so no thread ever sees a barging
- * section with LockCount >= 0 and BARGE_TAG == 0. Returns 1 if acquired, 0 if another barging
- * thread tagged it first, or -1 if Wine already owns it (LockCount >= 0 with BARGE_TAG == 0). */
-static int barge_cs_claim(CRITICAL_SECTION *cs, DWORD tid)
+/* Fixes an undecided CS's permanent protocol via 00 -> 11 (CLAIM_TAG) before any thread can take
+ * the barging path or delegate to Wine:
+ *   1  acquired and published BARGE_TAG (10) with LockCount = 0, OwningThread = tid, RecursionCount = 1;
+ *   0  already BARGE_TAG (10) (caller proceeds on the barging path);
+ *  -1  permanently WINE_TAG (01) (caller delegates to Wine);
+ *  -2  claim in progress and is_try != 0 (TryEnter returns FALSE promptly without spinning). */
+static int barge_cs_decide(CRITICAL_SECTION *cs, int is_try, DWORD tid)
 {
+  volatile LONG64 *spin = (volatile LONG64 *)&cs->SpinCount;
   volatile LONG *lock = &cs->LockCount;
-  volatile uintptr_t *spin = (volatile uintptr_t *)&cs->SpinCount;
   for (;;) {
-    if (*spin & BARGE_TAG) return 0;
-    LONG prev = InterlockedCompareExchange(lock, -2, -1);
-    if (prev == -1) {
-      *spin |= BARGE_TAG;
-      cs->OwningThread = (HANDLE)(uintptr_t)tid;
-      cs->RecursionCount = 1;
-      InterlockedExchange(lock, 0);
-      return 1;
-    }
-    if (prev == -2) {
+    uintptr_t s = (uintptr_t)*spin;
+    uintptr_t p = s & PROTO_MASK;
+    if (p == BARGE_TAG) return 0;
+    if (p == WINE_TAG) return -1;
+    if (p == CLAIM_TAG) {
+      if (is_try) return -2;
       YieldProcessor();
       continue;
     }
-    if (*spin & BARGE_TAG) return 0;
+    uintptr_t claiming = s | CLAIM_TAG;
+    if ((uintptr_t)InterlockedCompareExchange64(spin, (LONG64)claiming, (LONG64)s) != s) continue;
+    if (InterlockedCompareExchange(lock, 0, -1) == -1) {
+      cs->OwningThread = (HANDLE)(uintptr_t)tid;
+      cs->RecursionCount = 1;
+      InterlockedExchange64(spin, (LONG64)(s | BARGE_TAG));
+      return 1;
+    }
+    InterlockedExchange64(spin, (LONG64)(s | WINE_TAG));
     return -1;
   }
 }
 
 BOOL WINAPI barge_cs_untagged_try_enter(CRITICAL_SECTION *cs, DWORD tid)
 {
-  int r = barge_cs_claim(cs, tid);
+  int r = barge_cs_decide(cs, 1, tid);
   if (r > 0) return 1;
-  if (r < 0) return imp_old[IMP_CS_FIRST] ? ((BOOL (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_CS_FIRST])(cs) : 0;
+  if (r == -2) return 0;
+  if (r == -1) return imp_old[IMP_CS_FIRST] ? ((BOOL (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_CS_FIRST])(cs) : 0;
   if (InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
     cs->OwningThread = (HANDLE)(uintptr_t)tid;
     cs->RecursionCount = 1;
@@ -1127,9 +1140,9 @@ BOOL WINAPI barge_cs_untagged_try_enter(CRITICAL_SECTION *cs, DWORD tid)
 
 LONG WINAPI barge_cs_untagged_enter(CRITICAL_SECTION *cs, DWORD tid)
 {
-  int r = barge_cs_claim(cs, tid);
+  int r = barge_cs_decide(cs, 0, tid);
   if (r > 0) return 0;
-  if (r < 0) {
+  if (r == -1) {
     if (imp_old[IMP_ENTER]) ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_ENTER])(cs);
     return 0;
   }
@@ -1143,6 +1156,25 @@ LONG WINAPI barge_cs_untagged_enter(CRITICAL_SECTION *cs, DWORD tid)
     return 0;
   }
   return barge_cs_enter_slow(cs, tid);
+}
+
+LONG WINAPI barge_cs_untagged_leave(CRITICAL_SECTION *cs)
+{
+  volatile LONG64 *spin = (volatile LONG64 *)&cs->SpinCount;
+  for (;;) {
+    uintptr_t s = (uintptr_t)*spin;
+    uintptr_t p = s & PROTO_MASK;
+    if (p == CLAIM_TAG) {
+      YieldProcessor();
+      continue;
+    }
+    if (p == 0 && cs->RecursionCount >= 1) {
+      if ((uintptr_t)InterlockedCompareExchange64(spin, (LONG64)(s | WINE_TAG), (LONG64)s) != s) continue;
+    }
+    break;
+  }
+  if (imp_old[IMP_LEAVE]) ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_LEAVE])(cs);
+  return 0;
 }
 
 /* Gathers every IAT slot of TryEnter, Enter and Leave in `base`, verifying all three exist and

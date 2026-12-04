@@ -671,7 +671,7 @@ static void WINAPI mock_old_leave(CRITICAL_SECTION *cs) { (void)cs; fallback_lea
 /* C mirrors of imports.S's three barging fast paths calling ui_scale.c's real helpers */
 static BOOL barge_try_enter(CRITICAL_SECTION *cs, DWORD tid)
 {
-  if (!(*(volatile uintptr_t *)&cs->SpinCount & BARGE_TAG)) return barge_cs_untagged_try_enter(cs, tid);
+  if ((*(volatile uintptr_t *)&cs->SpinCount & PROTO_MASK) != BARGE_TAG) return barge_cs_untagged_try_enter(cs, tid);
   if (InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
     cs->OwningThread = (HANDLE)(uintptr_t)tid;
     cs->RecursionCount = 1;
@@ -686,7 +686,7 @@ static BOOL barge_try_enter(CRITICAL_SECTION *cs, DWORD tid)
 
 static void barge_enter(CRITICAL_SECTION *cs, DWORD tid)
 {
-  if (!(*(volatile uintptr_t *)&cs->SpinCount & BARGE_TAG)) { barge_cs_untagged_enter(cs, tid); return; }
+  if ((*(volatile uintptr_t *)&cs->SpinCount & PROTO_MASK) != BARGE_TAG) { barge_cs_untagged_enter(cs, tid); return; }
   if (InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
     cs->OwningThread = (HANDLE)(uintptr_t)tid;
     cs->RecursionCount = 1;
@@ -701,10 +701,7 @@ static void barge_enter(CRITICAL_SECTION *cs, DWORD tid)
 
 static void barge_leave(CRITICAL_SECTION *cs)
 {
-  if (!(*(volatile uintptr_t *)&cs->SpinCount & BARGE_TAG)) {
-    ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_LEAVE])(cs);
-    return;
-  }
+  if ((*(volatile uintptr_t *)&cs->SpinCount & PROTO_MASK) != BARGE_TAG) { barge_cs_untagged_leave(cs); return; }
   LONG r = cs->RecursionCount;
   if (r < 1) { ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_LEAVE])(cs); return; }
   if (r > 1) { cs->RecursionCount = r - 1; return; }
@@ -809,7 +806,7 @@ static void test_barge_cs(void)
   CHECK(cs.LockCount == -1 && cs.RecursionCount == 0 && cs.OwningThread == NULL, "pre-initialized state");
   barge_enter(&cs, imp_main_tid);
   CHECK(cs.LockCount == 0 && cs.RecursionCount == 1 && cs.OwningThread == (HANDLE)(uintptr_t)imp_main_tid &&
-        (cs.SpinCount & BARGE_TAG) && (cs.SpinCount & 0xffffffffu) == 4000,
+        (cs.SpinCount & PROTO_MASK) == BARGE_TAG && (cs.SpinCount & 0xffffffffu) == 4000,
         "uncontended enter state or SpinCount tag");
   barge_leave(&cs);
   CHECK(cs.LockCount == -1 && cs.RecursionCount == 0 && cs.OwningThread == NULL, "uncontended leave state");
@@ -861,24 +858,39 @@ static void test_barge_cs(void)
   barge_leave(&cs);  /* tagged CS, RecursionCount == 0 -> imp_old[Leave] */
   CHECK(fallback_leave_calls == 1 && cs.LockCount == -1, "RecursionCount <= 0 did not fall back to imp_old[Leave]");
 
-  /* Untagged Wine section with 1 Wine waiter (LockCount == 1, LockSemaphore == 0): every
-   * TryEnter, Enter and Leave stays on Wine untouched, never waking LockCount. */
+  /* Untagged Wine section with 1 Wine waiter (LockCount == 1, LockSemaphore == 0): permanently
+   * marked WINE_TAG on first hooked call; even after legacy owner releases to LockCount == -1,
+   * a delayed or subsequent Enter/TryEnter stays on Wine and never switches to barging. */
   CRITICAL_SECTION w1;
   barge_init_cs(&w1);
   w1.LockCount = 1;
   w1.RecursionCount = 1;
   w1.OwningThread = (HANDLE)(uintptr_t)imp_main_tid;
-  CHECK(barge_try_enter(&w1, imp_main_tid) && fallback_try_calls == 1 && !(w1.SpinCount & BARGE_TAG),
-        "TryEnter on 1-waiter Wine section did not stay on Wine");
+  CHECK(barge_try_enter(&w1, imp_main_tid) && fallback_try_calls == 1 && (w1.SpinCount & PROTO_MASK) == WINE_TAG,
+        "TryEnter on 1-waiter Wine section did not permanently mark WINE_TAG");
   barge_enter(&w1, imp_main_tid);
-  CHECK(fallback_enter_calls == 1 && w1.LockCount == 1 && !(w1.SpinCount & BARGE_TAG),
+  CHECK(fallback_enter_calls == 1 && w1.LockCount == 1 && (w1.SpinCount & PROTO_MASK) == WINE_TAG,
         "Enter on 1-waiter Wine section did not stay on Wine");
   barge_leave(&w1);
-  CHECK(fallback_leave_calls == 2 && mock_wakes == 0 && w1.LockCount == 1 && !(w1.SpinCount & BARGE_TAG),
+  CHECK(fallback_leave_calls == 2 && mock_wakes == 0 && w1.LockCount == 1 && (w1.SpinCount & PROTO_MASK) == WINE_TAG,
         "Leave on 1-waiter Wine section woke LockCount instead of delegating to Wine");
+  /* Simulate legacy owner releasing to -1 while a delayed Wine Enter is still in flight */
+  w1.LockCount = -1;
+  w1.RecursionCount = 0;
+  w1.OwningThread = NULL;
+  barge_enter(&w1, 0x7777);
+  CHECK(fallback_enter_calls == 2 && (w1.SpinCount & PROTO_MASK) == WINE_TAG && w1.LockCount == -1,
+        "WINE_TAG section switched to barging after draining to -1");
 
-  /* 100 distinct untagged Wine sections (2-waiter -> 1-waiter handoff): no cap, no overflow,
-   * and unrelated barging sections remain unaffected. */
+  /* CLAIM_TAG in flight: TryEnter returns FALSE immediately without blocking or mutating state */
+  CRITICAL_SECTION cl;
+  barge_init_cs(&cl);
+  cl.SpinCount = CLAIM_TAG;
+  cl.LockCount = 0;
+  CHECK(!barge_try_enter(&cl, imp_main_tid) && cl.LockCount == 0 && (cl.SpinCount & PROTO_MASK) == CLAIM_TAG,
+        "TryEnter did not return FALSE promptly during CLAIM_TAG");
+
+  /* 100 distinct untagged Wine sections (first hooked call is Leave -> marks WINE_TAG permanently) */
   CRITICAL_SECTION many[100];
   for (int i = 0; i < 100; i++) {
     barge_init_cs(&many[i]);
@@ -886,6 +898,7 @@ static void test_barge_cs(void)
     many[i].RecursionCount = 1;
     many[i].OwningThread = (HANDLE)(uintptr_t)imp_main_tid;
     barge_leave(&many[i]);
+    CHECK((many[i].SpinCount & PROTO_MASK) == WINE_TAG, "Leave on undecided Wine section %d did not set WINE_TAG", i);
     many[i].LockCount = 1;
     many[i].LockSemaphore = NULL;
     barge_leave(&many[i]);

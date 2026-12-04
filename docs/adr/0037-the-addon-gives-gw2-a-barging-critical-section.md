@@ -30,17 +30,21 @@ a lock convoy. On my M5 Max, a native 17-worker plus 1-game-thread convoy benchm
   `TryEnterCriticalSection`, `EnterCriticalSection` and `LeaveCriticalSection` in `Gw2-64.exe`
   points consistently into `kernel32.dll` or `ntdll.dll`. Otherwise the addon logs why and keeps
   the standard Wine-compatible bodies. `dev-switches.conf` is unchanged in this ticket.
-- **Fast paths in `imports.S`.** Bit 63 of `cs->SpinCount` (`BARGE_TAG`, always 0 after Wine's
-  `InitializeCriticalSection*` and ignored by `DeleteCriticalSection`) marks a section claimed into
-  the barging protocol from `LockCount == -1` through transient state `-2` before publishing
-  `LockCount = 0`. Any section locked by Wine before first barging use stays untagged and delegates
-  untouched to `imp_old` through every handoff (whether it has one Wine waiter or many). Tagged
-  `TryEnterCriticalSection` and `EnterCriticalSection` take `-1 -> 0` with `lock cmpxchg`, or
-  increment `RecursionCount` with no atomic RMW when `OwningThread` already equals the current
-  thread id. Tagged `LeaveCriticalSection` decrements `RecursionCount` with no atomic RMW while
-  above 1, hands `RecursionCount <= 0` untouched to `imp_old[Leave]`, and on final release clears
-  `RecursionCount` and `OwningThread` then runs `xchg(&LockCount, -1)`, calling
-  `RtlWakeAddressSingle(&cs->LockCount)` when the previous value was `1`.
+- **Fast paths in `imports.S`.** Bits 63..62 of `cs->SpinCount` (byte `+39`, mask `0xc0`, always
+  `00` after Wine's `InitializeCriticalSection*` and ignored by `DeleteCriticalSection`) hold a
+  section's permanent protocol: `00` undecided, `11` transient claim (`CLAIM_TAG`), `10` barging
+  (`BARGE_TAG`), `01` Wine (`WINE_TAG`). On first use an undecided section transitions exclusively
+  `00 -> 11`: if `LockCount` takes `-1 -> 0`, the claimant sets `OwningThread` and `RecursionCount`
+  and publishes `BARGE_TAG` (`10`); if `LockCount` is already `>= 0` (or first call is a legacy
+  `Leave`), it publishes `WINE_TAG` (`01`) permanently so no delayed caller or waiter handoff can
+  cross protocols. Only `BARGE_TAG` (`10`) enters the fast paths; `TryEnterCriticalSection` returns
+  `FALSE` promptly during `CLAIM_TAG` (`11`). Tagged `TryEnterCriticalSection` and
+  `EnterCriticalSection` take `-1 -> 0` with `lock cmpxchg`, or increment `RecursionCount` with no
+  atomic RMW when `OwningThread` already equals the current thread id. Tagged `LeaveCriticalSection`
+  decrements `RecursionCount` with no atomic RMW while above 1, hands `RecursionCount <= 0`
+  untouched to `imp_old[Leave]`, and on final release clears `RecursionCount` and `OwningThread`
+  then runs `xchg(&LockCount, -1)`, calling `RtlWakeAddressSingle(&cs->LockCount)` when the
+  previous value was `1`.
 - **Contended barging slow path in `ui_scale.c`.** A contended `EnterCriticalSection` passes the
   thread id from `gs:[0x48]` and tail-calls `barge_cs_enter_slow`, keeping spin-acquires inside
   FEX with no native exit. It runs a bounded `pause` spin (2,048 turns for `imp_main_tid`, 128 for
@@ -52,9 +56,9 @@ a lock convoy. On my M5 Max, a native 17-worker plus 1-game-thread convoy benchm
 
 - All three critical section slots are gathered and made writable before any pointer changes, so
   all three switch together or none of them switch, and `Enter` and `Leave` never mix protocols.
-- Because a section enters the barging protocol only when unlocked (`LockCount == -1`) and carries
-  its protocol tag on `SpinCount` bit 63, any pre-hook Wine section stays on Wine through every
-  waiter handoff with no table or capacity limit. Low 32 bits of `SpinCount` stay untouched.
+- A section's protocol is fixed once via `SpinCount[63:62]` before any barging wait or Wine
+  delegation can proceed, with no table, no capacity limit and no transient `LockCount` value
+  outside `-1`/`0`/`1`. Low 32 bits of `SpinCount` stay untouched.
 - `barge_cs=0` stays commented in the shipped `addon/ui-scale/gw2-ui-scale.ini` until the next
   components archive carries the rebuilt `version.dll`, as `build.sh` requires every active ini key
   to exist in the bundled DLL.

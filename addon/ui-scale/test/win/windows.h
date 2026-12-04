@@ -110,6 +110,10 @@ static inline BOOL QueryPerformanceCounter(LARGE_INTEGER *c) { return test_qpc(c
 static inline void YieldProcessor(void) { test_yield(); }
 static inline LONG InterlockedCompareExchange(volatile LONG *p, LONG v, LONG cmp)
 { __atomic_compare_exchange_n(p, &cmp, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return cmp; }
+static inline LONG64 InterlockedExchange64(volatile LONG64 *p, LONG64 v)
+{ return __atomic_exchange_n(p, v, __ATOMIC_SEQ_CST); }
+static inline LONG64 InterlockedCompareExchange64(volatile LONG64 *p, LONG64 v, LONG64 cmp)
+{ __atomic_compare_exchange_n(p, &cmp, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return cmp; }
 static inline BOOL InitializeCriticalSectionAndSpinCount(CRITICAL_SECTION *c, DWORD n) { return test_cs_init(c, n); }
 static inline HANDLE GetCurrentProcess(void) { return NULL; }
 static inline BOOL FlushInstructionCache(HANDLE h, const void *a, size_t n) { (void)h; (void)a; (void)n; return 1; }
