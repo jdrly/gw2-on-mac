@@ -1,6 +1,7 @@
 /* Just enough of windows.h to build ui_scale.c natively for test.c. The Win32 calls are
  * stubs; IsBadReadPtr/IsBadWritePtr and the ini come from the test. */
 #pragma once
+#define UI_SCALE_NATIVE_TEST 1
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
@@ -62,6 +63,8 @@ const char *test_ini(const char *key);
  * the spin count InitializeCriticalSectionAndSpinCount got */
 BOOL test_qpf(LARGE_INTEGER *f);
 BOOL test_qpc(LARGE_INTEGER *c);
+void test_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx);
+uint64_t test_rdtsc(void);
 void test_yield(void);
 BOOL test_protect(void *a, size_t n);
 BOOL test_cs_init(void *cs, DWORD spin);

@@ -686,9 +686,13 @@ jobs:
           brc=0
           "$e/bin/wine" imports-stress.exe barge 540000 480 >barge-stress.txt 2>&1 || brc=$?
           { grep -v '^compatdb' barge-stress.txt || true; } | tee -a "$GITHUB_STEP_SUMMARY"
+          qrc=0
+          "$e/bin/wine" imports-stress.exe qpc 1000000 480 >qpc-stress.txt 2>&1 || qrc=$?
+          { grep -v '^compatdb' qpc-stress.txt || true; } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "--- gw2-ui-scale.log"
           cat gw2-ui-scale.log || true
           "$e/bin/wineserver" -k || true
-          echo "exit $rc (barge $brc)"
+          echo "exit $rc (barge $brc, qpc $qrc)"
           [ "$rc" = 0 ] && grep -q '^imports stress: passed' stress.txt &&
-            [ "$brc" = 0 ] && grep -q '^barge cs stress: passed' barge-stress.txt
+            [ "$brc" = 0 ] && grep -q '^barge cs stress: passed' barge-stress.txt &&
+            [ "$qrc" = 0 ] && grep -q '^fast qpc stress: passed' qpc-stress.txt
