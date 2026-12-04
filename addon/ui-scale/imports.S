@@ -23,7 +23,7 @@
   .intel_syntax noprefix
   .text
 
-  .globl imp_bodies, imp_counted, imp_slist_pop_load, imp_slist_pop_retry
+  .globl imp_bodies, imp_counted, imp_barge_cs, imp_barge_cs_counted, imp_slist_pop_load, imp_slist_pop_retry
 
 /* GetCurrentThreadId: the TEB's ClientId.UniqueThread */
 imp_GetCurrentThreadId:
@@ -103,6 +103,79 @@ imp_LeaveCriticalSection:
   jmp qword ptr [rip + imp_unwait]
 2:xor eax, eax
   ret
+3:jmp qword ptr [rip + imp_old + 32]
+
+/* Barging 3-state critical section bodies (barge_cs=1, #451; docs/adr/0037).
+ * LockCount encoding: -1 unlocked, 0 locked (no known waiters), 1 locked (waiters may be
+ * sleeping on &cs->LockCount via RtlWaitOnAddress). Compatible with InitializeCriticalSection*
+ * and DeleteCriticalSection; ui_scale.c switches all three slots together so Enter and Leave
+ * never mix protocols. */
+
+/* TryEnterCriticalSection(cs): -1 -> 0 takes it. Recursive enter increments RecursionCount with
+ * no atomic RMW. Otherwise FALSE. */
+imp_barge_TryEnterCriticalSection:
+  mov r8d, dword ptr gs:[0x48]
+  xor edx, edx
+  mov eax, -1
+  lock cmpxchg dword ptr [rcx + 8], edx
+  jne 1f
+  mov qword ptr [rcx + 16], r8
+  mov dword ptr [rcx + 12], 1
+  mov eax, 1
+  ret
+1:cmp qword ptr [rcx + 16], r8
+  jne 2f
+  inc dword ptr [rcx + 12]
+  mov eax, 1
+  ret
+2:xor eax, eax
+  ret
+
+/* EnterCriticalSection(cs): -1 -> 0 takes it. Recursive enter increments RecursionCount with no
+ * atomic RMW. Contended calls pass tid in edx and tail-call barge_cs_enter_slow(cs, tid). */
+imp_barge_EnterCriticalSection:
+  mov r8d, dword ptr gs:[0x48]
+  xor edx, edx
+  mov eax, -1
+  lock cmpxchg dword ptr [rcx + 8], edx
+  jne 1f
+  mov qword ptr [rcx + 16], r8
+  mov dword ptr [rcx + 12], 1
+  xor eax, eax
+  ret
+1:cmp qword ptr [rcx + 16], r8
+  jne 2f
+  inc dword ptr [rcx + 12]
+  xor eax, eax
+  ret
+2:mov edx, r8d
+  jmp barge_cs_enter_slow
+
+/* LeaveCriticalSection(cs): nested leave decrements RecursionCount with no atomic RMW.
+ * RecursionCount <= 0 or LockCount > 1 (pre-hook Wine section) falls back to imp_old[Leave]
+ * untouched. Final release clears RecursionCount and OwningThread, then xchg(&LockCount, -1):
+ * prev <= 0 is done, prev >= 1 tail-calls barge_cs_leave_wake(cs, prev). */
+imp_barge_LeaveCriticalSection:
+  mov eax, dword ptr [rcx + 12]
+  cmp eax, 1
+  jl 3f
+  je 1f
+  dec eax
+  mov dword ptr [rcx + 12], eax
+  xor eax, eax
+  ret
+1:cmp dword ptr [rcx + 8], 1
+  jg 3f
+  mov dword ptr [rcx + 12], 0
+  mov qword ptr [rcx + 16], 0
+  mov eax, -1
+  xchg dword ptr [rcx + 8], eax
+  cmp eax, 1
+  jge 2f
+  xor eax, eax
+  ret
+2:mov edx, eax
+  jmp barge_cs_leave_wake
 3:jmp qword ptr [rip + imp_old + 32]
 
 /* InterlockedPopEntrySList(list): the first entry, its Next the new first, Depth - 1, Sequence
@@ -193,6 +266,9 @@ imp_count_\body:
   counted 5, InterlockedPopEntrySList
   counted 6, InterlockedPushEntrySList
   counted 7, QueryDepthSList
+  counted 2, barge_TryEnterCriticalSection
+  counted 3, barge_EnterCriticalSection
+  counted 4, barge_LeaveCriticalSection
 
   .section .rdata, "dr"
   .p2align 3
@@ -204,3 +280,7 @@ imp_counted:
   .quad imp_count_GetCurrentThreadId, imp_count_TlsGetValue, imp_count_TryEnterCriticalSection
   .quad imp_count_EnterCriticalSection, imp_count_LeaveCriticalSection, imp_count_InterlockedPopEntrySList
   .quad imp_count_InterlockedPushEntrySList, imp_count_QueryDepthSList
+imp_barge_cs:
+  .quad imp_barge_TryEnterCriticalSection, imp_barge_EnterCriticalSection, imp_barge_LeaveCriticalSection
+imp_barge_cs_counted:
+  .quad imp_count_barge_TryEnterCriticalSection, imp_count_barge_EnterCriticalSection, imp_count_barge_LeaveCriticalSection

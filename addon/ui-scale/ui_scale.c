@@ -238,7 +238,7 @@ static uint64_t table_sig(const table_t *t)
 /* ---- the change ---- */
 
 enum { IMPORTS_OFF, IMPORTS_ON, IMPORTS_COUNT };
-static struct { int enabled, sans_keep, cinema, imports; uint32_t keep; double scale, csspin, launcher; } cfg;  /* keep: bit per font index */
+static struct { int enabled, sans_keep, cinema, imports, barge_cs; uint32_t keep; double scale, csspin, launcher; } cfg;  /* keep: bit per font index */
 
 static void read_config(void)
 {
@@ -290,10 +290,19 @@ static void read_config(void)
   else GetPrivateProfileStringA("ui-scale", "imports", "0", v, sizeof v, path);
   cfg.imports = !strcmp(v, "1") ? IMPORTS_ON : !lstrcmpiA(v, "count") ? IMPORTS_COUNT : IMPORTS_OFF;
   if (cfg.imports == IMPORTS_OFF && strcmp(v, "0")) ui_log("config: imports=%s is not 0, 1 or count; using 0 (off)", v);
-  ui_log("config %s: enabled=%d scale=%.3f sans=%s keep=%s cinema=%d csspin=%g imports=%s%s launcher=%g", path,
+  /* barge_cs: off by default; GW2_UI_SCALE_BARGE_CS wins over the ini, active only with imports= */
+  char benv[16];
+  DWORD ben = GetEnvironmentVariableA("GW2_UI_SCALE_BARGE_CS", benv, sizeof benv);
+  if (ben >= sizeof benv) snprintf(v, sizeof v, "(%lu characters)", (unsigned long)ben);
+  else if (ben) snprintf(v, sizeof v, "%s", benv);
+  else GetPrivateProfileStringA("ui-scale", "barge_cs", "0", v, sizeof v, path);
+  cfg.barge_cs = !strcmp(v, "1");
+  if (!cfg.barge_cs && strcmp(v, "0")) ui_log("config: barge_cs=%s is not 0 or 1; using 0 (off)", v);
+  ui_log("config %s: enabled=%d scale=%.3f sans=%s keep=%s cinema=%d csspin=%g imports=%s%s barge_cs=%d%s launcher=%g", path,
          cfg.enabled, cfg.scale, cfg.sans_keep ? "keep" : "cronos", keep, cfg.cinema, cfg.csspin,
          cfg.imports == IMPORTS_COUNT ? "count" : cfg.imports ? "1" : "0",
-         en ? " (from GW2_UI_SCALE_IMPORTS)" : "", cfg.launcher);
+         en ? " (from GW2_UI_SCALE_IMPORTS)" : "", cfg.barge_cs,
+         ben ? " (from GW2_UI_SCALE_BARGE_CS)" : "", cfg.launcher);
 }
 
 /* The Latin font table this remap knows (family 0, from the AFNT file 154945 and its glyph
@@ -1009,11 +1018,12 @@ static void cs_install(uintptr_t base)
  * exe's slots change: Wine's own code and every other DLL call kernel32 as before, and the bodies
  * work on the same memory as Wine's functions. Patched from DllMain like csspin=, before the
  * game's code runs. imports=0, the default, leaves the eight slots as they are. */
-enum { IMP_N = 8, IMP_POP = 5, IMP_SLIST = 5 };  /* imp_names' order is imports.S's; 5 to 7 are the SLists */
+enum { IMP_N = 8, IMP_CS_FIRST = 2, IMP_ENTER = 3, IMP_LEAVE = 4, IMP_POP = 5, IMP_SLIST = 5 };  /* imp_names' order is imports.S's; 2-4 are CS, 5-7 are SLists */
 static const char *const imp_names[IMP_N] = { "GetCurrentThreadId", "TlsGetValue", "TryEnterCriticalSection",
                                               "EnterCriticalSection", "LeaveCriticalSection", "InterlockedPopEntrySList",
                                               "InterlockedPushEntrySList", "QueryDepthSList" };
 extern const uintptr_t imp_bodies[IMP_N], imp_counted[IMP_N];  /* imports.S */
+extern const uintptr_t imp_barge_cs[3], imp_barge_cs_counted[3];  /* imports.S: barging CS bodies for indices 2..4 */
 extern char imp_slist_pop_load[], imp_slist_pop_retry[];
 /* read by imports.S: the pointer each slot held (a body's way back), ntdll's
  * RtlpUnWaitCriticalSection, the counts and the loading thread's id */
@@ -1022,6 +1032,99 @@ volatile LONG64 imp_calls[IMP_N];
 LONG64 imp_main_calls[IMP_N];
 DWORD imp_main_tid;
 static volatile LONG imp_restarts;
+
+/* ---- barging 3-state critical section slow paths (barge_cs=1, #451, docs/adr/0037) ----
+ * LockCount holds -1 (unlocked), 0 (locked, no waiters) or 1 (locked, waiters may sleep on
+ * &cs->LockCount via RtlWaitOnAddress). imports.S runs the uncontended and recursive fast paths
+ * inline and tail-calls these two helpers on contention or wake. */
+typedef LONG (WINAPI *wait_addr_fn)(const volatile void *addr, const void *cmp, SIZE_T size,
+                                    const LARGE_INTEGER *timeout);
+typedef void (WINAPI *wake_addr_fn)(const volatile void *addr);
+static wait_addr_fn imp_wait_addr;
+static wake_addr_fn imp_wake_single;
+
+#define BARGE_SPIN_MAIN   2048  /* longer spin bound for the game thread (imp_main_tid) */
+#define BARGE_SPIN_WORKER 128   /* brief spin for workers: catches ~150 ns holds without starving the game thread */
+
+LONG WINAPI barge_cs_enter_slow(CRITICAL_SECTION *cs, DWORD tid)
+{
+  volatile LONG *lock = &cs->LockCount;
+  int spins = tid == imp_main_tid ? BARGE_SPIN_MAIN : BARGE_SPIN_WORKER;
+  for (int i = 0; i < spins; i++) {
+    LONG v = *lock;
+    if (v == -1) {
+      /* Preserve contended state (1) so sleeping waiters are still woken on release. */
+      if (InterlockedCompareExchange(lock, 1, -1) == -1) goto acquired;
+    } else if (v > 1 && imp_old[IMP_ENTER]) {
+      ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_ENTER])(cs);
+      return 0;
+    }
+    YieldProcessor();
+  }
+  LONG c = *lock;
+  if (c > 1 && imp_old[IMP_ENTER]) {
+    ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_ENTER])(cs);
+    return 0;
+  }
+  if (c != 1) c = InterlockedExchange(lock, 1);
+  LONG expected = 1;
+  while (c != -1) {
+    imp_wait_addr(lock, &expected, sizeof(LONG), NULL);
+    c = InterlockedExchange(lock, 1);
+  }
+acquired:
+  cs->OwningThread = (HANDLE)(uintptr_t)tid;
+  cs->RecursionCount = 1;
+  return 0;
+}
+
+LONG WINAPI barge_cs_leave_wake(CRITICAL_SECTION *cs, LONG prev)
+{
+  if (prev == 1) {
+    imp_wake_single(&cs->LockCount);
+    return 0;
+  }
+  /* Impossible under the 3-state protocol; safety fallback if a pre-hook Wine section's LockCount
+   * grew past 1 between the fast-path check and xchg(-1). Restore -1 + prev = prev - 1 and wake. */
+  InterlockedExchangeAdd(&cs->LockCount, prev);
+  if (imp_unwait) ((void (WINAPI *)(CRITICAL_SECTION *))imp_unwait)(cs);
+  else imp_wake_single(&cs->LockCount);
+  return 0;
+}
+
+/* Verifies that all three CS imports (TryEnter, Enter, Leave) exist in `base` and every slot of
+ * each points consistently into kernel32 or ntdll, so barge_cs never leaves Enter and Leave on
+ * different protocols. Records each name's slot count in `want`. */
+static int cs_imports_ok(uintptr_t base, int want[3], char *why, size_t whylen)
+{
+  const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
+  const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(base + dos->e_lfanew);
+  const IMAGE_DATA_DIRECTORY *imp = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+  if (!imp->VirtualAddress || !imp->Size) { snprintf(why, whylen, "no import table"); return 0; }
+  for (int k = 0; k < 3; k++) {
+    const char *name = imp_names[IMP_CS_FIRST + k];
+    int seen = 0;
+    uintptr_t first = 0;
+    for (const IMAGE_IMPORT_DESCRIPTOR *d = (const IMAGE_IMPORT_DESCRIPTOR *)(base + imp->VirtualAddress); d->Name; d++) {
+      if (!d->OriginalFirstThunk) continue;
+      const IMAGE_THUNK_DATA64 *names = (const IMAGE_THUNK_DATA64 *)(base + d->OriginalFirstThunk);
+      const IMAGE_THUNK_DATA64 *slots = (const IMAGE_THUNK_DATA64 *)(base + d->FirstThunk);
+      for (int i = 0; names[i].u1.AddressOfData; i++) {
+        if (IMAGE_SNAP_BY_ORDINAL64(names[i].u1.Ordinal)) continue;
+        const IMAGE_IMPORT_BY_NAME *by = (const IMAGE_IMPORT_BY_NAME *)(base + (uintptr_t)names[i].u1.AddressOfData);
+        if (strcmp((const char *)by->Name, name)) continue;
+        uintptr_t held = slots[i].u1.Function;
+        if (!seen) first = held;
+        seen++;
+        if (held != first) { snprintf(why, whylen, "%s has conflicting import slots", name); return 0; }
+        if (!sys_name(held)) { snprintf(why, whylen, "%s points outside kernel32 and ntdll", name); return 0; }
+      }
+    }
+    if (!seen) { snprintf(why, whylen, "no import of %s", name); return 0; }
+    want[k] = seen;
+  }
+  return 1;
+}
 
 /* The SList pop's fault guard: a fault on the one load of the first entry's Next goes back to the
  * header, as Wine's __TRY around the same load does. Any other exception is someone else's. */
@@ -1067,25 +1170,59 @@ static void image_range(const char *dll, int i)
 static void imp_install(uintptr_t base)
 {
   if (!cfg.imports) {
-    ui_log("imports: the eight left as they are (imports=0)");
+    ui_log("imports: the eight left as they are (imports=0, barge_cs=off)");
     return;
   }
   image_range("kernel32.dll", 0);
   image_range("ntdll.dll", 1);
-  imp_unwait = (uintptr_t)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlpUnWaitCriticalSection");
+  HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+  imp_unwait = (uintptr_t)GetProcAddress(ntdll, "RtlpUnWaitCriticalSection");
+  imp_wait_addr = NULL;
+  imp_wake_single = NULL;
+  int barge = 0, cs_want[3] = { 0 }, cs_patched[3] = { 0 };
+  if (cfg.barge_cs) {
+    char why[160];
+    imp_wait_addr = (wait_addr_fn)(uintptr_t)GetProcAddress(ntdll, "RtlWaitOnAddress");
+    imp_wake_single = (wake_addr_fn)(uintptr_t)GetProcAddress(ntdll, "RtlWakeAddressSingle");
+    if (!imp_wait_addr || !imp_wake_single)
+      ui_log("imports: ntdll lacks RtlWaitOnAddress or RtlWakeAddressSingle; barge_cs=off (keeping standard CS bodies)");
+    else if (!cs_imports_ok(base, cs_want, why, sizeof why))
+      ui_log("imports: %s; barge_cs=off (keeping standard CS bodies)", why);
+    else barge = 1;
+  }
   int guard = AddVectoredExceptionHandler(1, imp_guard) != NULL;
   imp_main_tid = GetCurrentThreadId();
   const uintptr_t *to = cfg.imports == IMPORTS_COUNT ? imp_counted : imp_bodies;
+  const uintptr_t *barge_to = cfg.imports == IMPORTS_COUNT ? imp_barge_cs_counted : imp_barge_cs;
   int total = 0;
   for (int i = 0; i < IMP_N; i++) {
-    if (i == 4 && !imp_unwait) { ui_log("imports: ntdll has no RtlpUnWaitCriticalSection; leaving %s", imp_names[i]); continue; }
+    if (i == IMP_LEAVE && !barge && !imp_unwait) {
+      ui_log("imports: ntdll has no RtlpUnWaitCriticalSection; leaving %s", imp_names[i]);
+      continue;
+    }
     if (i >= IMP_SLIST && !guard) { ui_log("imports: no fault guard for the SList pop; leaving %s", imp_names[i]); continue; }
-    int n = redirect(base, imp_names[i], to[i], &imp_old[i]);
+    int is_barge = barge && i >= IMP_CS_FIRST && i <= IMP_LEAVE;
+    uintptr_t target = is_barge ? barge_to[i - IMP_CS_FIRST] : to[i];
+    int n = redirect(base, imp_names[i], target, &imp_old[i]);
     if (!n) ui_log("imports: no import of %s changed", imp_names[i]);
     total += n;
+    if (is_barge) {
+      cs_patched[i - IMP_CS_FIRST] = n;
+      if (n != cs_want[i - IMP_CS_FIRST]) {
+        for (int j = IMP_CS_FIRST; j <= i; j++) {
+          if (cs_patched[j - IMP_CS_FIRST] > 0) {
+            redirect(base, imp_names[j], imp_old[j], NULL);
+            total -= cs_patched[j - IMP_CS_FIRST];
+          }
+          imp_old[j] = 0;
+        }
+        barge = 0;
+        ui_log("imports: could not redirect all slots of %s; barge_cs=off, critical section slots restored", imp_names[i]);
+      }
+    }
   }
-  ui_log("imports: %d of the game's imports now run in the addon's x86 code%s", total,
-         cfg.imports == IMPORTS_COUNT ? ", each call counted" : "");
+  ui_log("imports: %d of the game's imports now run in the addon's x86 code%s, barge_cs=%s", total,
+         cfg.imports == IMPORTS_COUNT ? ", each call counted" : "", barge ? "on" : "off");
   if (cfg.imports == IMPORTS_COUNT && total) {
     HANDLE h = CreateThread(NULL, 0, imp_count_log, NULL, 0, NULL);
     if (h) CloseHandle(h);

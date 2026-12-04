@@ -1,32 +1,19 @@
-/* The stress test of imports.S's bodies (#404), a Win64 program for Wine: the arm64 engine on the
- * runner (Checks' addon job), and x86_64 Wine, where the same binary has to pass.
+/* The stress test of imports.S's bodies (#404) and barging CS (#451), a Win64 program for Wine:
+ * the arm64 engine on the runner (Checks' addon job), and x86_64 Wine, where the same binary has
+ * to pass.
  *
- * It installs the bodies into its own import table with the addon's code (imports=count, the
- * mode with the most code in the way), and fails unless all eight of its slots then hold the
- * counting entries. Then:
- *   - an unwind from inside the SList pop has to give the caller its rbx back;
- *   - the fault guard on its own: a pop from a list whose first entry is on a page with no memory
- *     behind it faults on the entry's Next until another thread flushes the list through
- *     kernel32, and then returns NULL. The guard has to have sent it back at least once;
- *   - eight threads, the even ones calling through the bodies (the import table), the odd ones
- *     through kernel32's exports (GetProcAddress), on four critical sections (one with a spin
- *     count) and two SLists, with contention and recursion, for <rounds> rounds in all (10 million
- *     by default). A ninth thread pops entries from the second list, frees and unmaps their pages
- *     and pushes new ones, while the others pop and push it, and has to unmap at least one.
- * Every counter has to balance: each section's count against what the threads counted inside it,
- * no two threads inside one section, a waiter seen inside the sections through both ways, each
- * section free at the end; each list's depth, entries and pops against its pushes; the thread id
- * and the TLS slots (one under 64 where one is free, one above) as the thread set them, with the
- * last error cleared. A thread that hasn't finished after <seconds> (600) is a hang. Prints
- * "imports stress: passed" and exits 0, or names what failed and exits 1; a hang exits 2.
+ * Default mode (imports=count, GW2_UI_SCALE_BARGE_CS unset): installs the standard bodies into its
+ * own import table, verifies all eight slots hold the counting entries, then runs the unwind check,
+ * SList fault guard check, and 8-thread + reaper stress test.
  *
- * With a third argument, freed=bodies, kernel32's pop stays off the freed list. On my rented M1
- * (2026-11-30), 0.1.x's x86_64 Wine (wine-11.0 of CrossOver 26.3) under Rosetta ended the program
- * when its own RtlInterlockedPopEntrySList caught the fault Wine guards it for: it came back with
- * the list pointer (r9) holding the exception code and faulted on that, with or without the addon.
+ * Barging mode (`barge [<rounds> [<seconds>]]`, GW2_UI_SCALE_BARGE_CS=1): installs the barging
+ * 3-state critical section bodies, checks uncontended enter/leave, nested recursion depth 1..8,
+ * TryEnterCriticalSection (free, recursive, held by another thread), pre-initialized LockCount -1,
+ * and runs 17 worker threads + 1 main thread hammering one shared critical section.
  *
  *   x86_64-w64-mingw32-gcc -O2 -I addon/ui-scale -o stress.exe addon/ui-scale/test/stress.c addon/ui-scale/imports.S
  *   wine stress.exe [<rounds> [<seconds> [freed=bodies]]]
+ *   wine stress.exe barge [<rounds> [<seconds>]]
  * scripts/build-addon.sh builds it. */
 #include "../ui_scale.c"
 
@@ -218,8 +205,273 @@ static LONG CALLBACK unhandled(EXCEPTION_POINTERS *e)
 IMP(GetCurrentThreadId) IMP(TlsGetValue) IMP(TryEnterCriticalSection) IMP(EnterCriticalSection)
 IMP(LeaveCriticalSection) IMP(InterlockedPopEntrySList) IMP(InterlockedPushEntrySList) IMP(QueryDepthSList)
 
+/* ---- barging 3-state critical section tests (`imports-stress.exe barge`, #451) ---- */
+#define BARGE_WORKERS 17
+#define BARGE_THREADS (BARGE_WORKERS + 1)
+
+typedef struct {
+  CRITICAL_SECTION *cs;
+  void (WINAPI *enter)(CRITICAL_SECTION *);
+  void (WINAPI *leave)(CRITICAL_SECTION *);
+  HANDLE held_ev, release_ev;
+  DWORD tid;
+} holder_ctx_t;
+
+static DWORD WINAPI barge_holder_thread(LPVOID arg)
+{
+  holder_ctx_t *h = (holder_ctx_t *)arg;
+  h->tid = GetCurrentThreadId();
+  h->enter(h->cs);
+  SetEvent(h->held_ev);
+  WaitForSingleObject(h->release_ev, INFINITE);
+  h->leave(h->cs);
+  return 0;
+}
+
+static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
+                             void (WINAPI *enter_fn)(CRITICAL_SECTION *),
+                             void (WINAPI *leave_fn)(CRITICAL_SECTION *),
+                             const char *label)
+{
+  DWORD me = GetCurrentThreadId();
+  CRITICAL_SECTION c, cspin;
+  InitializeCriticalSection(&c);
+  InitializeCriticalSectionAndSpinCount(&cspin, 4000);
+  if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL)
+    fail("%s: pre-initialized CS bad: LockCount=%ld rec=%ld owner=%p", label, (long)c.LockCount,
+         (long)c.RecursionCount, (void *)c.OwningThread);
+  if (cspin.LockCount != -1 || cspin.RecursionCount != 0 || cspin.OwningThread != NULL)
+    fail("%s: pre-initialized spin CS bad: LockCount=%ld rec=%ld owner=%p", label, (long)cspin.LockCount,
+         (long)cspin.RecursionCount, (void *)cspin.OwningThread);
+  DeleteCriticalSection(&cspin);
+
+  /* uncontended enter/leave */
+  enter_fn(&c);
+  if (c.LockCount != 0 || c.RecursionCount != 1 || (DWORD)(uintptr_t)c.OwningThread != me)
+    fail("%s: uncontended enter: LockCount=%ld rec=%ld owner=%p want %lu", label, (long)c.LockCount,
+         (long)c.RecursionCount, (void *)c.OwningThread, (unsigned long)me);
+  leave_fn(&c);
+  if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL)
+    fail("%s: uncontended leave: LockCount=%ld rec=%ld owner=%p", label, (long)c.LockCount,
+         (long)c.RecursionCount, (void *)c.OwningThread);
+
+  /* nested recursion depth 1..8 */
+  for (int d = 1; d <= 8; d++) {
+    if (d & 1) enter_fn(&c);
+    else if (!try_fn(&c)) fail("%s: recursive TryEnter failed at depth %d", label, d);
+    if (c.RecursionCount != d || c.LockCount != 0 || (DWORD)(uintptr_t)c.OwningThread != me)
+      fail("%s: recursion depth %d: LockCount=%ld rec=%ld owner=%p", label, d, (long)c.LockCount,
+           (long)c.RecursionCount, (void *)c.OwningThread);
+  }
+  for (int d = 8; d >= 2; d--) {
+    leave_fn(&c);
+    if (c.RecursionCount != d - 1 || c.LockCount != 0 || (DWORD)(uintptr_t)c.OwningThread != me)
+      fail("%s: unwind %d: LockCount=%ld rec=%ld owner=%p", label, d, (long)c.LockCount,
+           (long)c.RecursionCount, (void *)c.OwningThread);
+  }
+  leave_fn(&c);
+  if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL)
+    fail("%s: after depth-8 unwind: LockCount=%ld rec=%ld owner=%p", label, (long)c.LockCount,
+         (long)c.RecursionCount, (void *)c.OwningThread);
+
+  /* TryEnterCriticalSection: free, recursive, held by another thread */
+  if (!try_fn(&c) || c.LockCount != 0 || c.RecursionCount != 1)
+    fail("%s: TryEnter on free CS failed", label);
+  if (!try_fn(&c) || c.LockCount != 0 || c.RecursionCount != 2)
+    fail("%s: TryEnter recursive failed", label);
+  leave_fn(&c);
+  leave_fn(&c);
+  if (c.LockCount != -1) fail("%s: CS not free after TryEnter leaves", label);
+
+  holder_ctx_t hctx = { &c, enter_fn, leave_fn, CreateEventA(NULL, TRUE, FALSE, NULL),
+                        CreateEventA(NULL, TRUE, FALSE, NULL), 0 };
+  HANDLE hth = CreateThread(NULL, 0, barge_holder_thread, &hctx, 0, NULL);
+  if (!hctx.held_ev || !hctx.release_ev || !hth) {
+    fail("%s: CreateEvent/CreateThread failed (%lu)", label, (unsigned long)GetLastError());
+    if (hth) CloseHandle(hth);
+    if (hctx.held_ev) CloseHandle(hctx.held_ev);
+    if (hctx.release_ev) CloseHandle(hctx.release_ev);
+    DeleteCriticalSection(&c);
+    return;
+  }
+  WaitForSingleObject(hctx.held_ev, INFINITE);
+  if (try_fn(&c)) fail("%s: TryEnter succeeded while another thread held CS", label);
+  if (c.LockCount != 0 || c.RecursionCount != 1 || (DWORD)(uintptr_t)c.OwningThread != hctx.tid)
+    fail("%s: TryEnter disturbed held CS: LockCount=%ld rec=%ld owner=%p want %lu", label,
+         (long)c.LockCount, (long)c.RecursionCount, (void *)c.OwningThread, (unsigned long)hctx.tid);
+  SetEvent(hctx.release_ev);
+  WaitForSingleObject(hth, INFINITE);
+  CloseHandle(hth);
+  CloseHandle(hctx.held_ev);
+  CloseHandle(hctx.release_ev);
+  if (c.LockCount != -1 || !try_fn(&c)) fail("%s: TryEnter after other thread left failed", label);
+  leave_fn(&c);
+
+  /* LeaveCriticalSection on unlocked section falls back cleanly */
+  leave_fn(&c);
+  if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL)
+    fail("%s: Leave on unlocked CS corrupted state: LockCount=%ld rec=%ld", label,
+         (long)c.LockCount, (long)c.RecursionCount);
+
+  DeleteCriticalSection(&c);
+}
+
+static CRITICAL_SECTION barge_hot;
+static volatile DWORD barge_holder_tid;
+static LONG64 barge_inside, barge_rounds_each;
+static LONG64 barge_counted[BARGE_THREADS], barge_contended[BARGE_THREADS];
+static volatile LONG64 barge_progress[BARGE_THREADS];
+static HANDLE barge_done_ev;
+static DWORD barge_timeout_sec;
+
+static DWORD WINAPI barge_watchdog(LPVOID arg)
+{
+  (void)arg;
+  if (WaitForSingleObject(barge_done_ev, barge_timeout_sec * 1000) == WAIT_TIMEOUT) {
+    printf("FAIL a hang: barge stress not done after %lu s. Rounds done:", (unsigned long)barge_timeout_sec);
+    for (int t = 0; t < BARGE_THREADS; t++) printf(" %lld", (long long)barge_progress[t]);
+    printf("\n");
+    fflush(stdout);
+    ExitProcess(2);
+  }
+  return 0;
+}
+
+static void barge_work(int t)
+{
+  DWORD me = GetCurrentThreadId();
+  for (LONG64 r = 0; r < barge_rounds_each && !failed; r++) {
+    if (r & 1) {
+      if (!TryEnterCriticalSection(&barge_hot)) EnterCriticalSection(&barge_hot);
+    } else {
+      EnterCriticalSection(&barge_hot);
+    }
+    LONG lc = *(volatile LONG *)&barge_hot.LockCount;
+    if ((DWORD)(uintptr_t)barge_hot.OwningThread != me || barge_hot.RecursionCount != 1 || (lc != 0 && lc != 1))
+      fail("barge thread %d round %lld: LockCount=%ld rec=%ld owner=%lu want %lu", t, (long long)r,
+           (long)lc, (long)barge_hot.RecursionCount, (unsigned long)(uintptr_t)barge_hot.OwningThread,
+           (unsigned long)me);
+    if (barge_holder_tid)
+      fail("barge thread %d round %lld: section also held by %lu", t, (long long)r, (unsigned long)barge_holder_tid);
+    barge_holder_tid = me;
+    if (lc == 1) barge_contended[t]++;
+    barge_inside++;
+    barge_counted[t]++;
+    if (!(r & 15)) {
+      if (!TryEnterCriticalSection(&barge_hot)) fail("barge thread %d: recursive TryEnter failed", t);
+      EnterCriticalSection(&barge_hot);
+      EnterCriticalSection(&barge_hot);
+      if (barge_hot.RecursionCount != 4 || *(volatile LONG *)&barge_hot.LockCount > 1)
+        fail("barge thread %d: rec=%ld LockCount=%ld", t, (long)barge_hot.RecursionCount,
+             (long)barge_hot.LockCount);
+      barge_inside += 3;
+      barge_counted[t] += 3;
+      LeaveCriticalSection(&barge_hot);
+      LeaveCriticalSection(&barge_hot);
+      LeaveCriticalSection(&barge_hot);
+    }
+    if (barge_holder_tid != me)
+      fail("barge thread %d round %lld: section taken over by %lu", t, (long long)r, (unsigned long)barge_holder_tid);
+    barge_holder_tid = 0;
+    LeaveCriticalSection(&barge_hot);
+    barge_progress[t] = r;
+  }
+}
+
+static DWORD WINAPI barge_worker(LPVOID arg)
+{
+  barge_work((int)(intptr_t)arg);
+  return 0;
+}
+
+static int run_barge_stress(LONG64 rounds, DWORD seconds)
+{
+  setvbuf(stdout, NULL, _IONBF, 0);
+  InitializeCriticalSection(&log_lock);
+  SetEnvironmentVariableA("GW2_UI_SCALE_IMPORTS", "count");
+  SetEnvironmentVariableA("GW2_UI_SCALE_BARGE_CS", "1");
+  read_config();
+  imp_install((uintptr_t)GetModuleHandleW(NULL));
+
+  void *const slots[IMP_N] = { __imp_GetCurrentThreadId, __imp_TlsGetValue, __imp_TryEnterCriticalSection,
+                               __imp_EnterCriticalSection, __imp_LeaveCriticalSection, __imp_InterlockedPopEntrySList,
+                               __imp_InterlockedPushEntrySList, __imp_QueryDepthSList };
+  for (int i = 0; i < IMP_N; i++) {
+    uintptr_t want = i >= IMP_CS_FIRST && i <= IMP_LEAVE ? imp_barge_cs_counted[i - IMP_CS_FIRST] : imp_counted[i];
+    if ((uintptr_t)slots[i] != want)
+      fail("barge: import slot %s is %p, want %p", imp_names[i], slots[i], (void *)want);
+  }
+  if (!imp_wait_addr || !imp_wake_single) fail("barge: RtlWaitOnAddress or RtlWakeAddressSingle not resolved");
+  if (failed) return 1;
+
+  /* Unit checks through both the counted IAT slots and the uncounted barging bodies directly */
+  check_barge_unit(TryEnterCriticalSection, EnterCriticalSection, LeaveCriticalSection, "barge counted");
+  check_barge_unit((BOOL (WINAPI *)(CRITICAL_SECTION *))imp_barge_cs[0],
+                   (void (WINAPI *)(CRITICAL_SECTION *))imp_barge_cs[1],
+                   (void (WINAPI *)(CRITICAL_SECTION *))imp_barge_cs[2], "barge uncounted");
+  if (failed) return 1;
+
+  /* 17 worker threads + 1 main thread (imp_main_tid) hammering one shared critical section */
+  barge_rounds_each = rounds / BARGE_THREADS;
+  if (barge_rounds_each < 1) barge_rounds_each = 1;
+  barge_timeout_sec = seconds;
+  InitializeCriticalSection(&barge_hot);
+  barge_done_ev = CreateEventA(NULL, TRUE, FALSE, NULL);
+  HANDLE wd = barge_done_ev ? CreateThread(NULL, 0, barge_watchdog, NULL, 0, NULL) : NULL;
+  if (!barge_done_ev || !wd) { fail("barge: watchdog setup failed (%lu)", (unsigned long)GetLastError()); return 1; }
+
+  printf("barge cs: %d workers + 1 main thread, %lld rounds each on one shared section\n",
+         BARGE_WORKERS, (long long)barge_rounds_each);
+  DWORD start = GetTickCount();
+  HANDLE wh[BARGE_WORKERS];
+  for (int i = 0; i < BARGE_WORKERS; i++) {
+    wh[i] = CreateThread(NULL, 0, barge_worker, (LPVOID)(intptr_t)(i + 1), 0, NULL);
+    if (!wh[i]) { fail("barge: CreateThread worker %d failed (%lu)", i, (unsigned long)GetLastError()); return 1; }
+  }
+  barge_work(0);
+  WaitForMultipleObjects(BARGE_WORKERS, wh, TRUE, INFINITE);
+  SetEvent(barge_done_ev);
+  WaitForSingleObject(wd, INFINITE);
+  printf("barge cs: done in %.1f s\n", (GetTickCount() - start) / 1000.0);
+
+  for (int i = 0; i < BARGE_WORKERS; i++) CloseHandle(wh[i]);
+  CloseHandle(wd);
+  CloseHandle(barge_done_ev);
+
+  LONG64 want = 0, contended_main = barge_contended[0], contended_workers = 0;
+  for (int t = 0; t < BARGE_THREADS; t++) {
+    want += barge_counted[t];
+    if (t > 0) contended_workers += barge_contended[t];
+  }
+  if (barge_inside != want)
+    fail("barge: shared counter %lld != expected %lld", (long long)barge_inside, (long long)want);
+  if (barge_hot.LockCount != -1 || barge_hot.RecursionCount != 0 || barge_hot.OwningThread != NULL)
+    fail("barge: section not free at end: LockCount=%ld rec=%ld owner=%p", (long)barge_hot.LockCount,
+         (long)barge_hot.RecursionCount, (void *)barge_hot.OwningThread);
+  if (contended_main + contended_workers == 0)
+    fail("barge: saw no contention (LockCount == 1 never observed)");
+  if (!imp_calls[2] || !imp_calls[3] || !imp_calls[4] || !imp_main_calls[3] || !imp_main_calls[4])
+    fail("barge: missing counted calls (%lld/%lld/%lld, main %lld/%lld)",
+         (long long)imp_calls[2], (long long)imp_calls[3], (long long)imp_calls[4],
+         (long long)imp_main_calls[3], (long long)imp_main_calls[4]);
+  DeleteCriticalSection(&barge_hot);
+
+  printf("barge cs: %lld ops, contended entries main=%lld workers=%lld; calls TryEnter=%lld Enter=%lld Leave=%lld (main %lld/%lld/%lld)\n",
+         (long long)barge_inside, (long long)contended_main, (long long)contended_workers,
+         (long long)imp_calls[2], (long long)imp_calls[3], (long long)imp_calls[4],
+         (long long)imp_main_calls[2], (long long)imp_main_calls[3], (long long)imp_main_calls[4]);
+  if (failed) { printf("barge cs stress: FAILED (%ld)\n", (long)failed); return 1; }
+  printf("barge cs stress: passed\n");
+  return 0;
+}
+
 int main(int argc, char **argv)
 {
+  if (argc > 1 && !strcmp(argv[1], "barge")) {
+    LONG64 rounds = argc > 2 ? _atoi64(argv[2]) : 540000;
+    DWORD seconds = argc > 3 ? (DWORD)atoi(argv[3]) : 480;
+    return run_barge_stress(rounds, seconds);
+  }
   LONG64 rounds = argc > 1 ? _atoi64(argv[1]) : 10000000;
   DWORD seconds = argc > 2 ? (DWORD)atoi(argv[2]) : 600;
   rounds_each = rounds / THREADS;
@@ -235,6 +487,7 @@ int main(int argc, char **argv)
 
   /* the addon's install, on this program's own imports; its log goes to stdout's folder */
   SetEnvironmentVariableA("GW2_UI_SCALE_IMPORTS", "count");
+  SetEnvironmentVariableA("GW2_UI_SCALE_BARGE_CS", NULL);
   read_config();
   imp_install((uintptr_t)GetModuleHandleW(NULL));
   void *const slots[IMP_N] = { __imp_GetCurrentThreadId, __imp_TlsGetValue, __imp_TryEnterCriticalSection,
