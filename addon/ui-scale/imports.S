@@ -23,7 +23,7 @@
   .intel_syntax noprefix
   .text
 
-  .globl imp_bodies, imp_counted, imp_slist_pop_load, imp_slist_pop_retry
+  .globl imp_bodies, imp_counted, imp_barge_cs, imp_barge_cs_counted, imp_slist_pop_load, imp_slist_pop_retry
 
 /* GetCurrentThreadId: the TEB's ClientId.UniqueThread */
 imp_GetCurrentThreadId:
@@ -104,6 +104,96 @@ imp_LeaveCriticalSection:
 2:xor eax, eax
   ret
 3:jmp qword ptr [rip + imp_old + 32]
+
+/* Barging 3-state critical section bodies (barge_cs=1, #451; docs/adr/0037).
+ * LockCount encoding: -1 unlocked, 0 locked (no known waiters), 1 locked (waiters may be
+ * sleeping on &cs->LockCount via RtlWaitOnAddress). SpinCount bits 63..62 (byte +39, mask 0xc0)
+ * hold the section's permanent protocol: 00 undecided, 11 claiming, 10 barging (0x80), 01 Wine
+ * (0x40). Only 10 takes the fast path; all other states delegate to C helpers so a section's
+ * protocol is fixed once and never switches across concurrent calls or handoffs. */
+
+/* TryEnterCriticalSection(cs): barging sections (0x80) take -1 -> 0 or increment RecursionCount
+ * with no atomic RMW. Other states tail-call barge_cs_untagged_try_enter(cs, tid). */
+imp_barge_TryEnterCriticalSection:
+  movzx eax, byte ptr [rcx + 39]
+  and eax, 0xc0
+  cmp eax, 0x80
+  jne 3f
+  mov r8d, dword ptr gs:[0x48]
+  xor edx, edx
+  mov eax, -1
+  lock cmpxchg dword ptr [rcx + 8], edx
+  jne 1f
+  mov qword ptr [rcx + 16], r8
+  mov dword ptr [rcx + 12], 1
+  mov eax, 1
+  ret
+1:cmp qword ptr [rcx + 16], r8
+  jne 2f
+  inc dword ptr [rcx + 12]
+  mov eax, 1
+  ret
+2:xor eax, eax
+  ret
+3:mov edx, dword ptr gs:[0x48]
+  jmp barge_cs_untagged_try_enter
+
+/* EnterCriticalSection(cs): barging sections (0x80) take -1 -> 0 or increment RecursionCount with
+ * no atomic RMW; contended calls tail-call barge_cs_enter_slow(cs, tid). Other states tail-call
+ * barge_cs_untagged_enter(cs, tid). */
+imp_barge_EnterCriticalSection:
+  movzx eax, byte ptr [rcx + 39]
+  and eax, 0xc0
+  cmp eax, 0x80
+  jne 3f
+  mov r8d, dword ptr gs:[0x48]
+  xor edx, edx
+  mov eax, -1
+  lock cmpxchg dword ptr [rcx + 8], edx
+  jne 1f
+  mov qword ptr [rcx + 16], r8
+  mov dword ptr [rcx + 12], 1
+  xor eax, eax
+  ret
+1:cmp qword ptr [rcx + 16], r8
+  jne 2f
+  inc dword ptr [rcx + 12]
+  xor eax, eax
+  ret
+2:mov edx, r8d
+  jmp barge_cs_enter_slow
+3:mov edx, dword ptr gs:[0x48]
+  jmp barge_cs_untagged_enter
+
+/* LeaveCriticalSection(cs): non-barging sections tail-call barge_cs_untagged_leave(cs) so any
+ * undecided Wine section is permanently marked WINE_TAG before releasing. Barging nested leave
+ * decrements RecursionCount with no atomic RMW; final release clears RecursionCount and
+ * OwningThread, then xchg(&LockCount, -1): prev == 1 wakes &cs->LockCount via
+ * barge_cs_leave_wake(cs). */
+imp_barge_LeaveCriticalSection:
+  movzx eax, byte ptr [rcx + 39]
+  and eax, 0xc0
+  cmp eax, 0x80
+  jne 4f
+  mov eax, dword ptr [rcx + 12]
+  cmp eax, 1
+  jl 3f
+  je 1f
+  dec eax
+  mov dword ptr [rcx + 12], eax
+  xor eax, eax
+  ret
+1:mov dword ptr [rcx + 12], 0
+  mov qword ptr [rcx + 16], 0
+  mov eax, -1
+  xchg dword ptr [rcx + 8], eax
+  cmp eax, 1
+  je 2f
+  xor eax, eax
+  ret
+2:jmp barge_cs_leave_wake
+3:jmp qword ptr [rip + imp_old + 32]
+4:jmp barge_cs_untagged_leave
 
 /* InterlockedPopEntrySList(list): the first entry, its Next the new first, Depth - 1, Sequence
  * + 1, in one cmpxchg16b. The load of the entry's Next faults when another thread popped the entry
@@ -193,6 +283,9 @@ imp_count_\body:
   counted 5, InterlockedPopEntrySList
   counted 6, InterlockedPushEntrySList
   counted 7, QueryDepthSList
+  counted 2, barge_TryEnterCriticalSection
+  counted 3, barge_EnterCriticalSection
+  counted 4, barge_LeaveCriticalSection
 
   .section .rdata, "dr"
   .p2align 3
@@ -204,3 +297,7 @@ imp_counted:
   .quad imp_count_GetCurrentThreadId, imp_count_TlsGetValue, imp_count_TryEnterCriticalSection
   .quad imp_count_EnterCriticalSection, imp_count_LeaveCriticalSection, imp_count_InterlockedPopEntrySList
   .quad imp_count_InterlockedPushEntrySList, imp_count_QueryDepthSList
+imp_barge_cs:
+  .quad imp_barge_TryEnterCriticalSection, imp_barge_EnterCriticalSection, imp_barge_LeaveCriticalSection
+imp_barge_cs_counted:
+  .quad imp_count_barge_TryEnterCriticalSection, imp_count_barge_EnterCriticalSection, imp_count_barge_LeaveCriticalSection

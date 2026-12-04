@@ -21,7 +21,14 @@ typedef void *HANDLE, *HINSTANCE, *HMODULE, *LPVOID;
 typedef const void *LPCVOID;
 typedef size_t SIZE_T;
 typedef DWORD (*LPTHREAD_START_ROUTINE)(LPVOID);
-typedef struct { int unused; } CRITICAL_SECTION;
+typedef struct {
+  void *DebugInfo;
+  LONG LockCount;
+  LONG RecursionCount;
+  HANDLE OwningThread;
+  HANDLE LockSemaphore;
+  uintptr_t SpinCount;
+} CRITICAL_SECTION;
 typedef struct { int wYear, wMonth, wDay, wHour, wMinute, wSecond, wMilliseconds; } SYSTEMTIME;
 typedef uint32_t ULONG;
 typedef struct { int64_t QuadPart; } LARGE_INTEGER;
@@ -74,7 +81,8 @@ static inline BOOL WriteFile(HANDLE h, const void *b, DWORD n, DWORD *w, void *o
 { (void)o; *w = (DWORD)fwrite(b, 1, n, (FILE *)h); return 1; }
 static inline BOOL IsBadReadPtr(const void *p, size_t n) { return test_bad_ptr(p, n); }
 static inline BOOL IsBadWritePtr(void *p, size_t n) { return test_bad_ptr(p, n); }
-static inline LONG InterlockedExchange(volatile LONG *p, LONG v) { LONG o = *p; *p = v; return o; }
+static inline LONG InterlockedExchange(volatile LONG *p, LONG v)
+{ return __atomic_exchange_n(p, v, __ATOMIC_SEQ_CST); }
 static inline HMODULE GetModuleHandleW(const WCHAR *n) { (void)n; return NULL; }
 static inline DWORD GetModuleFileNameW(HMODULE m, WCHAR *b, DWORD n) { (void)m; (void)n; b[0] = 0; return 0; }
 static inline DWORD GetModuleFileNameA(HMODULE m, char *b, DWORD n) { (void)m; (void)n; b[0] = 0; return 0; }
@@ -100,7 +108,12 @@ static inline BOOL VirtualProtect(void *a, size_t n, DWORD p, DWORD *old) { (voi
 static inline BOOL QueryPerformanceFrequency(LARGE_INTEGER *f) { return test_qpf(f); }
 static inline BOOL QueryPerformanceCounter(LARGE_INTEGER *c) { return test_qpc(c); }
 static inline void YieldProcessor(void) { test_yield(); }
-static inline LONG InterlockedCompareExchange(volatile LONG *p, LONG v, LONG cmp) { LONG o = *p; if (o == cmp) *p = v; return o; }
+static inline LONG InterlockedCompareExchange(volatile LONG *p, LONG v, LONG cmp)
+{ __atomic_compare_exchange_n(p, &cmp, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return cmp; }
+static inline LONG64 InterlockedExchange64(volatile LONG64 *p, LONG64 v)
+{ return __atomic_exchange_n(p, v, __ATOMIC_SEQ_CST); }
+static inline LONG64 InterlockedCompareExchange64(volatile LONG64 *p, LONG64 v, LONG64 cmp)
+{ __atomic_compare_exchange_n(p, &cmp, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return cmp; }
 static inline BOOL InitializeCriticalSectionAndSpinCount(CRITICAL_SECTION *c, DWORD n) { return test_cs_init(c, n); }
 static inline HANDLE GetCurrentProcess(void) { return NULL; }
 static inline BOOL FlushInstructionCache(HANDLE h, const void *a, size_t n) { (void)h; (void)a; (void)n; return 1; }
@@ -125,7 +138,8 @@ static inline HMODULE GetModuleHandleA(const char *n) { return test_module(n); }
 static inline FARPROC GetProcAddress(HMODULE m, const char *n) { return (FARPROC)test_proc(m, n); }
 static inline void *AddVectoredExceptionHandler(ULONG first, PVECTORED_EXCEPTION_HANDLER h) { return test_add_veh(first, (void *)h); }
 static inline DWORD GetCurrentThreadId(void) { return 0x640; }
-static inline LONG InterlockedIncrement(volatile LONG *p) { return ++*p; }
+static inline LONG InterlockedIncrement(volatile LONG *p)
+{ return __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST); }
 /* launcher=: the work area the test sets (0 when there is none) */
 typedef struct { LONG left, top, right, bottom; } RECT;
 #define SPI_GETWORKAREA 0x30

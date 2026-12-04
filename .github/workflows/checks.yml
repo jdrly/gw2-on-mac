@@ -683,8 +683,12 @@ jobs:
           rc=0
           "$e/bin/wine" imports-stress.exe 10000000 480 >stress.txt 2>&1 || rc=$?
           { grep -v '^compatdb' stress.txt || true; } | tee -a "$GITHUB_STEP_SUMMARY"
+          brc=0
+          "$e/bin/wine" imports-stress.exe barge 540000 480 >barge-stress.txt 2>&1 || brc=$?
+          { grep -v '^compatdb' barge-stress.txt || true; } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "--- gw2-ui-scale.log"
           cat gw2-ui-scale.log || true
           "$e/bin/wineserver" -k || true
-          echo "exit $rc"
-          [ "$rc" = 0 ] && grep -q '^imports stress: passed' stress.txt
+          echo "exit $rc (barge $brc)"
+          [ "$rc" = 0 ] && grep -q '^imports stress: passed' stress.txt &&
+            [ "$brc" = 0 ] && grep -q '^barge cs stress: passed' barge-stress.txt

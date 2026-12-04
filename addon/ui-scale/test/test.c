@@ -4,6 +4,7 @@
  * scripts/build-ui-scale.zsh runs it.
  *   cc -I addon/ui-scale/test/win -o t addon/ui-scale/test/test.c && ./t */
 #include "../ui_scale.c"
+#include <pthread.h>
 
 static uint8_t fc[0x100];
 static uintptr_t vtab[8];
@@ -12,7 +13,8 @@ static float g_w, g_h, g_px;
 /* sub-font names (UTF-16, nul-terminated, an empty name is one 0) and ranges */
 static const uint16_t names[] = { 'a', 'b', 0, 0, 'c', 'd', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 static const uint32_t ranges[13][2] = { { 0x20, 0x7f }, { 0x80, 0xff }, { 0x100, 0x17f } };
-static const char *ini_scale, *ini_enabled, *ini_sans, *ini_keep, *ini_csspin, *ini_imports, *env_imports, *ini_launcher;
+static const char *ini_scale, *ini_enabled, *ini_sans, *ini_keep, *ini_csspin, *ini_imports, *env_imports, *ini_barge_cs,
+  *env_barge_cs, *ini_launcher;
 static int failures, screen_w, screen_h;
 
 int test_bad_ptr(const void *p, size_t n) { (void)n; return p == NULL; }
@@ -25,16 +27,22 @@ const char *test_ini(const char *key)
   if (!strcmp(key, "keep")) return ini_keep;
   if (!strcmp(key, "csspin")) return ini_csspin;
   if (!strcmp(key, "imports")) return ini_imports;
+  if (!strcmp(key, "barge_cs")) return ini_barge_cs;
   if (!strcmp(key, "launcher")) return ini_launcher;
   return NULL;
 }
-const char *test_env(const char *name) { return !strcmp(name, "GW2_UI_SCALE_IMPORTS") ? env_imports : NULL; }
+const char *test_env(const char *name)
+{
+  if (!strcmp(name, "GW2_UI_SCALE_IMPORTS")) return env_imports;
+  if (!strcmp(name, "GW2_UI_SCALE_BARGE_CS")) return env_barge_cs;
+  return NULL;
+}
 
 /* The clock for the spin calibration: time runs in picoseconds, each turn of the loop (its pause)
  * costs ps_per_turn, and QueryPerformanceCounter call number jump_at adds jump_ps once (a
  * preemption). The counter ticks at 10 MHz, as Wine's does, so a short run measures badly. */
 static int64_t clock_ps, ps_per_turn, jump_ps;
-static int qpc_calls, jump_at, qpf_ok, protect_ok, protects;
+static int qpc_calls, jump_at, qpf_ok, protect_ok, protects, protect_fail_at;
 static DWORD cs_init_spin;
 BOOL test_qpf(LARGE_INTEGER *f) { f->QuadPart = qpf_ok ? 10000000 : 0; return qpf_ok; }
 BOOL test_qpc(LARGE_INTEGER *c)
@@ -43,8 +51,14 @@ BOOL test_qpc(LARGE_INTEGER *c)
   c->QuadPart = clock_ps / 100000;
   return 1;
 }
-void test_yield(void) { clock_ps += ps_per_turn; }
-BOOL test_protect(void *a, size_t n) { (void)a; (void)n; protects++; return protect_ok; }
+void test_yield(void) { if (ps_per_turn) clock_ps += ps_per_turn; }
+BOOL test_protect(void *a, size_t n)
+{
+  (void)a; (void)n;
+  protects++;
+  if (protect_fail_at && protects == protect_fail_at) return 0;
+  return protect_ok;
+}
 BOOL test_cs_init(void *cs, DWORD spin) { (void)cs; cs_init_spin = spin; return 1; }
 
 #define CHECK(c, ...) do { if (!(c)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -103,7 +117,7 @@ static void build(int size, float inv)
   ui_w = (uintptr_t)&g_w; ui_h = (uintptr_t)&g_h; ui_px = (uintptr_t)&g_px;
   g_w = 3141; g_h = 1767; g_px = inv;  /* 3840x2160 at Larger */
   screen_w = 3840; screen_h = 2160;
-  ini_scale = ini_enabled = ini_sans = ini_keep = ini_csspin = ini_imports = env_imports = NULL;
+  ini_scale = ini_enabled = ini_sans = ini_keep = ini_csspin = ini_imports = env_imports = ini_barge_cs = env_barge_cs = NULL;
 }
 
 static int run(const char *name)
@@ -252,7 +266,7 @@ static int cs_run(const char *name, const char *enabled, const char *csspin, int
   printf("--- %s\n", name);
   build_image();
   memcpy(before, img, sizeof img);
-  ini_scale = ini_sans = ini_keep = ini_imports = env_imports = NULL;
+  ini_scale = ini_sans = ini_keep = ini_imports = env_imports = ini_barge_cs = env_barge_cs = NULL;
   ini_enabled = enabled;
   ini_csspin = csspin;
   clock_ps = 0;
@@ -313,12 +327,14 @@ static void test_csspin(void)
 /* imports.S's tables, here made-up addresses */
 const uintptr_t imp_bodies[IMP_N] = { 0xb000, 0xb001, 0xb002, 0xb003, 0xb004, 0xb005, 0xb006, 0xb007 };
 const uintptr_t imp_counted[IMP_N] = { 0xc000, 0xc001, 0xc002, 0xc003, 0xc004, 0xc005, 0xc006, 0xc007 };
+const uintptr_t imp_barge_cs[3] = { 0xd002, 0xd003, 0xd004 };
+const uintptr_t imp_barge_cs_counted[3] = { 0xe002, 0xe003, 0xe004 };
 char imp_slist_pop_load[1], imp_slist_pop_retry[1];
 
 /* Two made-up DLL images, kernel32 and ntdll, 0x1000 bytes each, and whether ntdll exports
- * RtlpUnWaitCriticalSection and the vectored handler can be added */
+ * RtlpUnWaitCriticalSection, RtlWaitOnAddress, RtlWakeAddressSingle and the vectored handler */
 static _Alignas(16) uint8_t k32[0x1000], ntd[0x1000];
-static int unwait_ok, veh_ok, vehs;
+static int unwait_ok, wait_addr_ok, wake_single_ok, veh_ok, vehs;
 static void *veh_seen;
 HMODULE test_module(const char *name)
 {
@@ -328,7 +344,11 @@ HMODULE test_module(const char *name)
 }
 void *test_proc(HMODULE m, const char *name)
 {
-  return m == ntd && unwait_ok && !strcmp(name, "RtlpUnWaitCriticalSection") ? ntd + 0x800 : NULL;
+  if (m != ntd) return NULL;
+  if (unwait_ok && !strcmp(name, "RtlpUnWaitCriticalSection")) return ntd + 0x800;
+  if (wait_addr_ok && !strcmp(name, "RtlWaitOnAddress")) return ntd + 0x810;
+  if (wake_single_ok && !strcmp(name, "RtlWakeAddressSingle")) return ntd + 0x820;
+  return NULL;
 }
 void *test_add_veh(ULONG first, void *handler) { (void)first; vehs++; veh_seen = handler; return veh_ok ? handler : NULL; }
 static void fake_dll(uint8_t *m)
@@ -378,33 +398,60 @@ static int imp_run(const char *name, const char *enabled, const char *ini, const
   printf("--- %s\n", name);
   build_exe();
   memcpy(before, xi, sizeof xi);
-  ini_scale = ini_sans = ini_keep = ini_csspin = NULL;
+  ini_scale = ini_sans = ini_keep = ini_csspin = ini_barge_cs = env_barge_cs = NULL;
   ini_enabled = enabled;
   ini_imports = ini;
   env_imports = env;
   memset(imp_old, 0, sizeof imp_old);
   imp_unwait = 0;
-  protects = vehs = 0;
+  protects = vehs = protect_fail_at = 0;
   read_config();
   imp_install((uintptr_t)xi);
-  unwait_ok = veh_ok = protect_ok = 1;
+  unwait_ok = wait_addr_ok = wake_single_ok = veh_ok = protect_ok = 1;
   return !memcmp(xi, before, sizeof xi);
 }
 
-/* every slot i in `bits` points at to[i] and kept its old pointer in imp_old; every other one as
- * built; the API set's and CloseHandle's slots as built */
-static int imp_slots(const uintptr_t *to, unsigned bits)
+static int imp_barge_run(const char *name, const char *enabled, const char *ini, const char *env,
+                         const char *b_ini, const char *b_env)
+{
+  static uint8_t before[sizeof xi];
+  printf("--- %s\n", name);
+  build_exe();
+  memcpy(before, xi, sizeof xi);
+  ini_scale = ini_sans = ini_keep = ini_csspin = NULL;
+  ini_enabled = enabled;
+  ini_imports = ini;
+  env_imports = env;
+  ini_barge_cs = b_ini;
+  env_barge_cs = b_env;
+  memset(imp_old, 0, sizeof imp_old);
+  imp_unwait = 0;
+  protects = vehs = 0;
+  read_config();
+  imp_install((uintptr_t)xi);
+  unwait_ok = wait_addr_ok = wake_single_ok = veh_ok = protect_ok = 1;
+  protect_fail_at = 0;
+  return !memcmp(xi, before, sizeof xi);
+}
+
+/* every slot i in `bits` points at to[i] (or barge_to[i-2] when barge_to != NULL and 2<=i<=4)
+ * and kept its old pointer in imp_old; every other one as built; the API set's and CloseHandle's
+ * slots as built */
+static int imp_slots_barge(const uintptr_t *to, const uintptr_t *barge_to, unsigned bits)
 {
   for (int i = 0; i < IMP_N; i++) {
-    if (bits >> i & 1) { if (xslot(0x300 + 8 * i) != to[i] || imp_old[i] != xi_want[i]) return 0; }
+    uintptr_t want = barge_to && i >= IMP_CS_FIRST && i <= IMP_LEAVE ? barge_to[i - IMP_CS_FIRST] : to[i];
+    if (bits >> i & 1) { if (xslot(0x300 + 8 * i) != want || imp_old[i] != xi_want[i]) return 0; }
     else if (xslot(0x300 + 8 * i) != xi_want[i]) return 0;
   }
   return xslot(0x380) == (uintptr_t)k32 + 0x900 && xslot(0x340) == (uintptr_t)k32 + 0x500;
 }
 
+static int imp_slots(const uintptr_t *to, unsigned bits) { return imp_slots_barge(to, NULL, bits); }
+
 static void test_imports(void)
 {
-  unwait_ok = veh_ok = protect_ok = 1;
+  unwait_ok = wait_addr_ok = wake_single_ok = veh_ok = protect_ok = 1;
   const char *off[][4] = { { "imports not set", NULL, NULL, NULL }, { "imports=0", NULL, "0", NULL },
                            { "imports=yes", NULL, "yes", NULL },
                            { "GW2_UI_SCALE_IMPORTS=0 over imports=1", NULL, "1", "0" },
@@ -490,6 +537,404 @@ static void test_imports(void)
   c.Rip = (uintptr_t)imp_slist_pop_load;
   r.ExceptionCode = 0x80000003u;
   CHECK(imp_guard(&e) == EXCEPTION_CONTINUE_SEARCH && c.Rip == (uintptr_t)imp_slist_pop_load, "took another exception");
+
+  /* barge_cs= config and install */
+  CHECK(imp_barge_run("imports=0, barge_cs=1: untouched", NULL, "0", NULL, "1", NULL) && !protects && !vehs,
+        "barge_cs=1 changed imports while imports=0");
+  CHECK(!imp_barge_run("imports=1, barge_cs=1", NULL, "1", NULL, "1", NULL) &&
+        imp_slots_barge(imp_bodies, imp_barge_cs, 0xff),
+        "barge_cs=1 did not install barging CS bodies");
+  CHECK(!imp_barge_run("imports=1, GW2_UI_SCALE_BARGE_CS=1 over barge_cs=0", NULL, "1", NULL, "0", "1") &&
+        imp_slots_barge(imp_bodies, imp_barge_cs, 0xff),
+        "GW2_UI_SCALE_BARGE_CS=1 did not override barge_cs=0");
+  CHECK(!imp_barge_run("imports=1, GW2_UI_SCALE_BARGE_CS=0 over barge_cs=1", NULL, "1", NULL, "1", "0") &&
+        imp_slots(imp_bodies, 0xff),
+        "GW2_UI_SCALE_BARGE_CS=0 did not disable barge_cs=1");
+  CHECK(!imp_barge_run("imports=1, barge_cs=yes (invalid)", NULL, "1", NULL, "yes", NULL) &&
+        imp_slots(imp_bodies, 0xff),
+        "invalid barge_cs enabled barging");
+  CHECK(!imp_barge_run("imports=1, GW2_UI_SCALE_BARGE_CS too long over barge_cs=1", NULL, "1", NULL, "1", "1111111111111111111") &&
+        imp_slots(imp_bodies, 0xff),
+        "overlong GW2_UI_SCALE_BARGE_CS enabled barging");
+  CHECK(!imp_barge_run("imports=count, barge_cs=1", NULL, "count", NULL, "1", NULL) &&
+        imp_slots_barge(imp_counted, imp_barge_cs_counted, 0xff),
+        "imports=count with barge_cs=1 did not install counted barging CS bodies");
+  /* enabled=0 with barge_cs=1 */
+  printf("--- enabled=0, imports=1, barge_cs=1: the load\n");
+  build_exe();
+  ini_scale = ini_sans = ini_keep = ini_csspin = env_imports = env_barge_cs = ini_launcher = NULL;
+  ini_enabled = "0"; ini_imports = "1"; ini_barge_cs = "1";
+  memset(imp_old, 0, sizeof imp_old);
+  imp_unwait = 0; protects = vehs = 0;
+  CHECK(!ui_scale_load((uintptr_t)xi) && imp_slots_barge(imp_bodies, imp_barge_cs, 0xff),
+        "enabled=0 with barge_cs=1 did not install barging bodies alone");
+  /* missing RtlWaitOnAddress or RtlWakeAddressSingle -> refuse barge_cs, keep standard bodies */
+  wait_addr_ok = 0;
+  CHECK(!imp_barge_run("imports=1, barge_cs=1, no RtlWaitOnAddress", NULL, "1", NULL, "1", NULL) &&
+        imp_slots(imp_bodies, 0xff),
+        "barge_cs enabled without RtlWaitOnAddress");
+  wake_single_ok = 0;
+  CHECK(!imp_barge_run("imports=1, barge_cs=1, no RtlWakeAddressSingle", NULL, "1", NULL, "1", NULL) &&
+        imp_slots(imp_bodies, 0xff),
+        "barge_cs enabled without RtlWakeAddressSingle");
+  /* missing RtlpUnWaitCriticalSection still allows barge_cs (uses RtlWakeAddressSingle) */
+  unwait_ok = 0;
+  CHECK(!imp_barge_run("imports=1, barge_cs=1, no RtlpUnWaitCriticalSection", NULL, "1", NULL, "1", NULL) &&
+        imp_slots_barge(imp_bodies, imp_barge_cs, 0xff),
+        "barge_cs needed RtlpUnWaitCriticalSection");
+  /* CS slot outside kernel32/ntdll -> refuse barge_cs, keep standard bodies on remaining slots */
+  build_exe();
+  xput(0x300 + 8 * 3, 0x1111);
+  ini_enabled = NULL; ini_imports = "1"; env_imports = NULL; ini_barge_cs = "1"; env_barge_cs = NULL;
+  memset(imp_old, 0, sizeof imp_old);
+  printf("--- imports=1, barge_cs=1, EnterCriticalSection outside kernel32/ntdll\n");
+  read_config();
+  imp_install((uintptr_t)xi);
+  xi_want[3] = 0x1111;
+  CHECK(imp_slots(imp_bodies, 0xf7) && !imp_old[3],
+        "barge_cs installed partial CS bodies when EnterCriticalSection was hooked elsewhere");
+  /* VirtualProtect fails on LeaveCriticalSection (3rd call inside install_barge_cs_slots: 1=TryEnter,
+   * 2=Enter, 3=Leave): zero barging slots written, falls back cleanly to standard bodies */
+  protect_fail_at = 3;
+  CHECK(!imp_barge_run("imports=1, barge_cs=1, VirtualProtect fails on Leave", NULL, "1", NULL, "1", NULL) &&
+        imp_slots(imp_bodies, 0xff),
+        "partial VirtualProtect failure left mismatched barging CS slots");
+  protect_ok = 0;
+  CHECK(imp_barge_run("imports=1, barge_cs=1, all VirtualProtect fail", NULL, "1", NULL, "1", NULL),
+        "wrote an import when VirtualProtect failed");
+  ini_barge_cs = env_barge_cs = NULL;
+}
+
+/* ---- barging 3-state critical section protocol and multi-threaded stress test (#451) ---- */
+
+typedef struct mock_waiter {
+  const volatile void *addr;
+  int woken;
+  pthread_cond_t cond;
+  struct mock_waiter *next;
+} mock_waiter_t;
+
+static pthread_mutex_t futex_mu = PTHREAD_MUTEX_INITIALIZER;
+static mock_waiter_t *futex_head, *futex_tail;
+static LONG mock_waits, mock_wakes;
+
+static LONG WINAPI mock_wait_addr(const volatile void *addr, const void *cmp, SIZE_T size,
+                                  const LARGE_INTEGER *timeout)
+{
+  (void)timeout;
+  if (size != sizeof(LONG)) return -1;
+  pthread_mutex_lock(&futex_mu);
+  if (*(const volatile LONG *)addr != *(const LONG *)cmp) {
+    pthread_mutex_unlock(&futex_mu);
+    return 0;
+  }
+  mock_waiter_t w;
+  w.addr = addr;
+  w.woken = 0;
+  w.next = NULL;
+  pthread_cond_init(&w.cond, NULL);
+  if (futex_tail) futex_tail->next = &w;
+  else futex_head = &w;
+  futex_tail = &w;
+  mock_waits++;
+  while (!w.woken) pthread_cond_wait(&w.cond, &futex_mu);
+  pthread_mutex_unlock(&futex_mu);
+  pthread_cond_destroy(&w.cond);
+  return 0;
+}
+
+static void WINAPI mock_wake_single(const volatile void *addr)
+{
+  pthread_mutex_lock(&futex_mu);
+  mock_waiter_t **pp = &futex_head, *prev = NULL;
+  while (*pp) {
+    mock_waiter_t *w = *pp;
+    if (w->addr == addr) {
+      *pp = w->next;
+      if (futex_tail == w) futex_tail = prev;
+      w->woken = 1;
+      mock_wakes++;
+      pthread_cond_signal(&w->cond);
+      break;
+    }
+    prev = w;
+    pp = &w->next;
+  }
+  pthread_mutex_unlock(&futex_mu);
+}
+
+static int fallback_try_calls, fallback_enter_calls, fallback_leave_calls;
+static BOOL WINAPI mock_old_try_enter(CRITICAL_SECTION *cs) { (void)cs; fallback_try_calls++; return 1; }
+static void WINAPI mock_old_enter(CRITICAL_SECTION *cs) { (void)cs; fallback_enter_calls++; }
+static void WINAPI mock_old_leave(CRITICAL_SECTION *cs) { (void)cs; fallback_leave_calls++; }
+
+/* C mirrors of imports.S's three barging fast paths calling ui_scale.c's real helpers */
+static BOOL barge_try_enter(CRITICAL_SECTION *cs, DWORD tid)
+{
+  if ((*(volatile uintptr_t *)&cs->SpinCount & PROTO_MASK) != BARGE_TAG) return barge_cs_untagged_try_enter(cs, tid);
+  if (InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
+    cs->OwningThread = (HANDLE)(uintptr_t)tid;
+    cs->RecursionCount = 1;
+    return 1;
+  }
+  if (cs->OwningThread == (HANDLE)(uintptr_t)tid) {
+    cs->RecursionCount++;
+    return 1;
+  }
+  return 0;
+}
+
+static void barge_enter(CRITICAL_SECTION *cs, DWORD tid)
+{
+  if ((*(volatile uintptr_t *)&cs->SpinCount & PROTO_MASK) != BARGE_TAG) { barge_cs_untagged_enter(cs, tid); return; }
+  if (InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
+    cs->OwningThread = (HANDLE)(uintptr_t)tid;
+    cs->RecursionCount = 1;
+    return;
+  }
+  if (cs->OwningThread == (HANDLE)(uintptr_t)tid) {
+    cs->RecursionCount++;
+    return;
+  }
+  barge_cs_enter_slow(cs, tid);
+}
+
+static void barge_leave(CRITICAL_SECTION *cs)
+{
+  if ((*(volatile uintptr_t *)&cs->SpinCount & PROTO_MASK) != BARGE_TAG) { barge_cs_untagged_leave(cs); return; }
+  LONG r = cs->RecursionCount;
+  if (r < 1) { ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_LEAVE])(cs); return; }
+  if (r > 1) { cs->RecursionCount = r - 1; return; }
+  cs->RecursionCount = 0;
+  cs->OwningThread = NULL;
+  if (InterlockedExchange(&cs->LockCount, -1) == 1) barge_cs_leave_wake(cs);
+}
+
+static void barge_init_cs(CRITICAL_SECTION *cs)
+{
+  memset(cs, 0, sizeof *cs);
+  cs->LockCount = -1;
+}
+
+/* Helper thread for TryEnterCriticalSection held-by-another-thread check */
+static CRITICAL_SECTION try_other_cs;
+static pthread_mutex_t try_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t try_cv = PTHREAD_COND_INITIALIZER;
+static int try_held, try_release;
+static void *try_other_thread(void *arg)
+{
+  (void)arg;
+  barge_enter(&try_other_cs, 0x2001);
+  pthread_mutex_lock(&try_mu);
+  try_held = 1;
+  pthread_cond_signal(&try_cv);
+  while (!try_release) pthread_cond_wait(&try_cv, &try_mu);
+  pthread_mutex_unlock(&try_mu);
+  barge_leave(&try_other_cs);
+  return NULL;
+}
+
+#define BARGE_WORKERS 17
+#define BARGE_THREADS (BARGE_WORKERS + 1)
+#define BARGE_ROUNDS  5000
+
+static CRITICAL_SECTION stress_cs;
+static volatile DWORD stress_holder;
+static LONG64 stress_shared, stress_counted[BARGE_THREADS], stress_contended[BARGE_THREADS];
+static volatile LONG stress_errors;
+
+static void barge_stress_run(int idx)
+{
+  DWORD tid = idx == 0 ? imp_main_tid : (DWORD)(0x3000 + idx);
+  for (int r = 0; r < BARGE_ROUNDS; r++) {
+    if (r & 1) {
+      if (!barge_try_enter(&stress_cs, tid)) barge_enter(&stress_cs, tid);
+    } else {
+      barge_enter(&stress_cs, tid);
+    }
+    LONG lc = *(volatile LONG *)&stress_cs.LockCount;
+    if (stress_cs.OwningThread != (HANDLE)(uintptr_t)tid || stress_cs.RecursionCount != 1 || (lc != 0 && lc != 1))
+      InterlockedIncrement(&stress_errors);
+    if (__atomic_load_n(&stress_holder, __ATOMIC_RELAXED) != 0)
+      InterlockedIncrement(&stress_errors);
+    __atomic_store_n(&stress_holder, tid, __ATOMIC_RELAXED);
+    if (lc == 1) stress_contended[idx]++;
+    stress_shared++;
+    stress_counted[idx]++;
+    if (!(r & 15)) {
+      if (!barge_try_enter(&stress_cs, tid)) InterlockedIncrement(&stress_errors);
+      barge_enter(&stress_cs, tid);
+      barge_enter(&stress_cs, tid);
+      if (stress_cs.RecursionCount != 4 || *(volatile LONG *)&stress_cs.LockCount > 1)
+        InterlockedIncrement(&stress_errors);
+      stress_shared += 3;
+      stress_counted[idx] += 3;
+      barge_leave(&stress_cs);
+      barge_leave(&stress_cs);
+      barge_leave(&stress_cs);
+    }
+    if (__atomic_load_n(&stress_holder, __ATOMIC_RELAXED) != tid)
+      InterlockedIncrement(&stress_errors);
+    __atomic_store_n(&stress_holder, 0, __ATOMIC_RELAXED);
+    barge_leave(&stress_cs);
+  }
+}
+
+static void *barge_worker_thread(void *arg)
+{
+  barge_stress_run((int)(intptr_t)arg);
+  return NULL;
+}
+
+static void test_barge_cs(void)
+{
+  printf("--- barging 3-state critical section\n");
+  ps_per_turn = 0;
+  imp_main_tid = 0x640;
+  imp_wait_addr = mock_wait_addr;
+  imp_wake_single = mock_wake_single;
+  imp_old[IMP_CS_FIRST] = (uintptr_t)mock_old_try_enter;
+  imp_old[IMP_ENTER] = (uintptr_t)mock_old_enter;
+  imp_old[IMP_LEAVE] = (uintptr_t)mock_old_leave;
+  mock_waits = mock_wakes = 0;
+  fallback_try_calls = fallback_enter_calls = fallback_leave_calls = 0;
+
+  /* 1. Pre-initialized LockCount == -1, SpinCount preservation, and uncontended enter/leave */
+  CRITICAL_SECTION cs;
+  barge_init_cs(&cs);
+  cs.SpinCount = 4000;
+  CHECK(cs.LockCount == -1 && cs.RecursionCount == 0 && cs.OwningThread == NULL, "pre-initialized state");
+  barge_enter(&cs, imp_main_tid);
+  CHECK(cs.LockCount == 0 && cs.RecursionCount == 1 && cs.OwningThread == (HANDLE)(uintptr_t)imp_main_tid &&
+        (cs.SpinCount & PROTO_MASK) == BARGE_TAG && (cs.SpinCount & 0xffffffffu) == 4000,
+        "uncontended enter state or SpinCount tag");
+  barge_leave(&cs);
+  CHECK(cs.LockCount == -1 && cs.RecursionCount == 0 && cs.OwningThread == NULL, "uncontended leave state");
+
+  /* 2. Nested recursion depth 1..8 (Enter and TryEnter) */
+  for (int d = 1; d <= 8; d++) {
+    if (d & 1) barge_enter(&cs, imp_main_tid);
+    else CHECK(barge_try_enter(&cs, imp_main_tid), "recursive TryEnter failed at depth %d", d);
+    CHECK(cs.RecursionCount == d && cs.LockCount == 0 && cs.OwningThread == (HANDLE)(uintptr_t)imp_main_tid,
+          "depth %d: LockCount=%d RecursionCount=%d", d, cs.LockCount, cs.RecursionCount);
+  }
+  for (int d = 8; d >= 2; d--) {
+    barge_leave(&cs);
+    CHECK(cs.RecursionCount == d - 1 && cs.LockCount == 0 && cs.OwningThread == (HANDLE)(uintptr_t)imp_main_tid,
+          "unwind %d: LockCount=%d RecursionCount=%d", d, cs.LockCount, cs.RecursionCount);
+  }
+  barge_leave(&cs);
+  CHECK(cs.LockCount == -1 && cs.RecursionCount == 0 && cs.OwningThread == NULL, "final leave after depth 8");
+
+  /* 3. TryEnterCriticalSection: free, recursive, held by another thread */
+  CHECK(barge_try_enter(&cs, imp_main_tid) && cs.LockCount == 0 && cs.RecursionCount == 1, "TryEnter free");
+  CHECK(barge_try_enter(&cs, imp_main_tid) && cs.LockCount == 0 && cs.RecursionCount == 2, "TryEnter recursive");
+  barge_leave(&cs);
+  barge_leave(&cs);
+  CHECK(cs.LockCount == -1, "free after TryEnter leave");
+
+  barge_init_cs(&try_other_cs);
+  try_held = try_release = 0;
+  pthread_t th;
+  CHECK(pthread_create(&th, NULL, try_other_thread, NULL) == 0, "create try_other_thread");
+  pthread_mutex_lock(&try_mu);
+  while (!try_held) pthread_cond_wait(&try_cv, &try_mu);
+  pthread_mutex_unlock(&try_mu);
+  CHECK(!barge_try_enter(&try_other_cs, imp_main_tid), "TryEnter succeeded on lock held by another thread");
+  CHECK(try_other_cs.LockCount == 0 && try_other_cs.RecursionCount == 1 &&
+        try_other_cs.OwningThread == (HANDLE)(uintptr_t)0x2001, "TryEnter modified held lock");
+  pthread_mutex_lock(&try_mu);
+  try_release = 1;
+  pthread_cond_signal(&try_cv);
+  pthread_mutex_unlock(&try_mu);
+  pthread_join(th, NULL);
+  CHECK(try_other_cs.LockCount == -1 && barge_try_enter(&try_other_cs, imp_main_tid), "TryEnter after other released");
+  barge_leave(&try_other_cs);
+
+  /* 4. Safety fallbacks: RecursionCount <= 0 and untagged Wine sections (1-waiter, 2-waiter, many) */
+  barge_init_cs(&cs);
+  barge_enter(&cs, imp_main_tid);
+  barge_leave(&cs);
+  barge_leave(&cs);  /* tagged CS, RecursionCount == 0 -> imp_old[Leave] */
+  CHECK(fallback_leave_calls == 1 && cs.LockCount == -1, "RecursionCount <= 0 did not fall back to imp_old[Leave]");
+
+  /* Untagged Wine section with 1 Wine waiter (LockCount == 1, LockSemaphore == 0): permanently
+   * marked WINE_TAG on first hooked call; even after legacy owner releases to LockCount == -1,
+   * a delayed or subsequent Enter/TryEnter stays on Wine and never switches to barging. */
+  CRITICAL_SECTION w1;
+  barge_init_cs(&w1);
+  w1.LockCount = 1;
+  w1.RecursionCount = 1;
+  w1.OwningThread = (HANDLE)(uintptr_t)imp_main_tid;
+  CHECK(barge_try_enter(&w1, imp_main_tid) && fallback_try_calls == 1 && (w1.SpinCount & PROTO_MASK) == WINE_TAG,
+        "TryEnter on 1-waiter Wine section did not permanently mark WINE_TAG");
+  barge_enter(&w1, imp_main_tid);
+  CHECK(fallback_enter_calls == 1 && w1.LockCount == 1 && (w1.SpinCount & PROTO_MASK) == WINE_TAG,
+        "Enter on 1-waiter Wine section did not stay on Wine");
+  barge_leave(&w1);
+  CHECK(fallback_leave_calls == 2 && mock_wakes == 0 && w1.LockCount == 1 && (w1.SpinCount & PROTO_MASK) == WINE_TAG,
+        "Leave on 1-waiter Wine section woke LockCount instead of delegating to Wine");
+  /* Simulate legacy owner releasing to -1 while a delayed Wine Enter is still in flight */
+  w1.LockCount = -1;
+  w1.RecursionCount = 0;
+  w1.OwningThread = NULL;
+  barge_enter(&w1, 0x7777);
+  CHECK(fallback_enter_calls == 2 && (w1.SpinCount & PROTO_MASK) == WINE_TAG && w1.LockCount == -1,
+        "WINE_TAG section switched to barging after draining to -1");
+
+  /* CLAIM_TAG in flight: TryEnter returns FALSE immediately without blocking or mutating state */
+  CRITICAL_SECTION cl;
+  barge_init_cs(&cl);
+  cl.SpinCount = CLAIM_TAG;
+  cl.LockCount = 0;
+  CHECK(!barge_try_enter(&cl, imp_main_tid) && cl.LockCount == 0 && (cl.SpinCount & PROTO_MASK) == CLAIM_TAG,
+        "TryEnter did not return FALSE promptly during CLAIM_TAG");
+
+  /* 100 distinct untagged Wine sections (first hooked call is Leave -> marks WINE_TAG permanently) */
+  CRITICAL_SECTION many[100];
+  for (int i = 0; i < 100; i++) {
+    barge_init_cs(&many[i]);
+    many[i].LockCount = 2;
+    many[i].RecursionCount = 1;
+    many[i].OwningThread = (HANDLE)(uintptr_t)imp_main_tid;
+    barge_leave(&many[i]);
+    CHECK((many[i].SpinCount & PROTO_MASK) == WINE_TAG, "Leave on undecided Wine section %d did not set WINE_TAG", i);
+    many[i].LockCount = 1;
+    many[i].LockSemaphore = NULL;
+    barge_leave(&many[i]);
+  }
+  CHECK(fallback_leave_calls == 202 && mock_wakes == 0,
+        "100 legacy Wine sections leaked into barging wakes (%d leaves, %d wakes)",
+        fallback_leave_calls, mock_wakes);
+
+  /* 5. Multi-threaded stress test: 17 workers + 1 main thread hammering one freshly initialized
+   * untagged shared CS from LockCount == -1 (exercises concurrent claim + barging spin + futex). */
+  barge_init_cs(&stress_cs);
+  stress_holder = 0;
+  stress_shared = 0;
+  stress_errors = 0;
+  memset(stress_counted, 0, sizeof stress_counted);
+  memset(stress_contended, 0, sizeof stress_contended);
+  mock_waits = mock_wakes = 0;
+
+  pthread_t workers[BARGE_WORKERS];
+  for (int i = 0; i < BARGE_WORKERS; i++)
+    CHECK(pthread_create(&workers[i], NULL, barge_worker_thread, (void *)(intptr_t)(i + 1)) == 0,
+          "create barge worker %d", i);
+  barge_stress_run(0);
+  for (int i = 0; i < BARGE_WORKERS; i++) pthread_join(workers[i], NULL);
+
+  LONG64 want = 0, contended = 0;
+  for (int i = 0; i < BARGE_THREADS; i++) { want += stress_counted[i]; contended += stress_contended[i]; }
+  printf("barge stress: %d threads, %lld ops, %lld contended entries, %d waits, %d wakes\n",
+         BARGE_THREADS, (long long)stress_shared, (long long)contended, mock_waits, mock_wakes);
+  CHECK(stress_errors == 0, "barge stress had %d owner/recursion/mutex errors", stress_errors);
+  CHECK(stress_shared == want, "barge stress counter %lld != expected %lld", (long long)stress_shared, (long long)want);
+  CHECK(stress_cs.LockCount == -1 && stress_cs.RecursionCount == 0 && stress_cs.OwningThread == NULL,
+        "barge stress CS not free at end: LockCount=%d RecursionCount=%d Owner=%p",
+        stress_cs.LockCount, stress_cs.RecursionCount, stress_cs.OwningThread);
+  CHECK(contended > 0 && mock_wakes > 0, "barge stress saw no contention or wakes (%lld contended, %d wakes)",
+        (long long)contended, mock_wakes);
 }
 
 /* ---- the launcher's size (launcher=) ---- */
@@ -553,7 +998,7 @@ static int launcher_run(const char *name, const char *enabled, const char *launc
   printf("--- %s\n", name);
   build_launcher_exe();
   memcpy(before, li, sizeof li);
-  ini_scale = ini_sans = ini_keep = ini_csspin = ini_imports = env_imports = NULL;
+  ini_scale = ini_sans = ini_keep = ini_csspin = ini_imports = env_imports = ini_barge_cs = env_barge_cs = NULL;
   ini_enabled = enabled;
   ini_launcher = launcher;
   protects = 0;
@@ -799,6 +1244,7 @@ int main(void)
   test_cinema();
   test_csspin();
   test_imports();
+  test_barge_cs();
   test_launcher();
 
   printf("%s (%d failure%s)\n", failures ? "FAILED" : "ok", failures, failures == 1 ? "" : "s");
