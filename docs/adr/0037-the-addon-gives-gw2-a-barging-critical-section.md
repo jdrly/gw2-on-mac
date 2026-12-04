@@ -33,24 +33,25 @@ a lock convoy. On my M5 Max, a native 17-worker plus 1-game-thread convoy benchm
 - **Fast paths in `imports.S`.** `TryEnterCriticalSection` and `EnterCriticalSection` take `-1 -> 0`
   with `lock cmpxchg`, or increment `RecursionCount` with no atomic RMW when `OwningThread` already
   equals the current thread id. `LeaveCriticalSection` decrements `RecursionCount` with no atomic
-  RMW while above 1, hands `RecursionCount <= 0` or `LockCount > 1` untouched to `imp_old[Leave]`,
-  and on final release clears `RecursionCount` and `OwningThread` then exchanges `LockCount` with
-  `-1`. If the previous value was `1`, it calls `RtlWakeAddressSingle(&cs->LockCount)`.
+  RMW while above 1, hands `RecursionCount <= 0`, `LockCount > 1` or `LockSemaphore != 0` untouched
+  to `imp_old[Leave]`, and on final release clears `RecursionCount` and `OwningThread` then tries
+  `cmpxchg(0 -> -1)` (done) or `cmpxchg(1 -> -1)` (calls `RtlWakeAddressSingle(&cs->LockCount)`),
+  never writing `-1` over a `LockCount > 1`.
 - **Contended barging slow path in `ui_scale.c`.** A contended `EnterCriticalSection` passes the
   thread id from `gs:[0x48]` and tail-calls `barge_cs_enter_slow`, keeping spin-acquires inside
   FEX with no native exit. It runs a bounded `pause` spin (2,048 turns for `imp_main_tid`, 128 for
   workers) attempting `cmpxchg(-1 -> 1)` so any sleeping waiter still gets a wake on release. If
-  still busy, it runs a classic 3-state futex loop (`RtlWaitOnAddress(&cs->LockCount, &one, 4, NULL)`
-  and `xchg(&cs->LockCount, 1) != -1`) for zero lost wakeups.
+  still busy, it transitions `0 -> 1` with `cmpxchg` and sleeps in `RtlWaitOnAddress(&cs->LockCount,
+  &one, 4, NULL)` in a 3-state futex loop for zero lost wakeups.
 
 ## Consequences
 
-- All three critical section slots switch together or none of them switch, with rollback if
-  `VirtualProtect` fails mid-way, so `Enter` and `Leave` never mix protocols.
-- Because `barge_cs` uses `LockCount` as a 3-state futex rather than Wine's waiter count, any
-  critical section shared with code calling Wine's `RtlEnterCriticalSection` directly would not
-  match. `Gw2-64.exe`'s own critical sections go through its import table, and `LockCount > 1`
-  falls back to Wine as a guard for any pre-hook section.
+- All three critical section slots are gathered and made writable before any pointer changes, so
+  all three switch together or none of them switch, and `Enter` and `Leave` never mix protocols.
+- Because `imp_install` runs from `DllMain` before `Gw2-64.exe`'s entry point starts, every
+  critical section GW2 creates stays on the barging protocol from first use through final release.
+  Any critical section shared with code calling Wine's `RtlEnterCriticalSection` directly would not
+  match; `LockCount > 1` and `LockSemaphore != 0` fall back to Wine without exposing `-1`.
 - `barge_cs=0` stays commented in the shipped `addon/ui-scale/gw2-ui-scale.ini` until the next
   components archive carries the rebuilt `version.dll`, as `build.sh` requires every active ini key
   to exist in the bundled DLL.

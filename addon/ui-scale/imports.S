@@ -152,9 +152,10 @@ imp_barge_EnterCriticalSection:
   jmp barge_cs_enter_slow
 
 /* LeaveCriticalSection(cs): nested leave decrements RecursionCount with no atomic RMW.
- * RecursionCount <= 0 or LockCount > 1 (pre-hook Wine section) falls back to imp_old[Leave]
- * untouched. Final release clears RecursionCount and OwningThread, then xchg(&LockCount, -1):
- * prev <= 0 is done, prev >= 1 tail-calls barge_cs_leave_wake(cs, prev). */
+ * RecursionCount <= 0, LockCount > 1 or LockSemaphore != 0 (pre-hook Wine section) falls back
+ * to imp_old[Leave] untouched. Final release clears RecursionCount and OwningThread, then tries
+ * cmpxchg(0 -> -1) (uncontended done), else cmpxchg(1 -> -1) (contended wake). Never writes -1
+ * over a LockCount > 1; any unexpected state >= 1 tail-calls barge_cs_leave_wake(cs, prev). */
 imp_barge_LeaveCriticalSection:
   mov eax, dword ptr [rcx + 12]
   cmp eax, 1
@@ -166,17 +167,22 @@ imp_barge_LeaveCriticalSection:
   ret
 1:cmp dword ptr [rcx + 8], 1
   jg 3f
+  cmp qword ptr [rcx + 24], 0
+  jne 3f
   mov dword ptr [rcx + 12], 0
   mov qword ptr [rcx + 16], 0
-  mov eax, -1
-  xchg dword ptr [rcx + 8], eax
-  cmp eax, 1
-  jge 2f
   xor eax, eax
-  ret
+  mov edx, -1
+  lock cmpxchg dword ptr [rcx + 8], edx
+  je 4f
+  cmp eax, 1
+  jne 2f
+  lock cmpxchg dword ptr [rcx + 8], edx
 2:mov edx, eax
   jmp barge_cs_leave_wake
 3:jmp qword ptr [rip + imp_old + 32]
+4:xor eax, eax
+  ret
 
 /* InterlockedPopEntrySList(list): the first entry, its Next the new first, Depth - 1, Sequence
  * + 1, in one cmpxchg16b. The load of the entry's Next faults when another thread popped the entry

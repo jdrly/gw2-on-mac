@@ -597,12 +597,15 @@ static void test_imports(void)
   xi_want[3] = 0x1111;
   CHECK(imp_slots(imp_bodies, 0xf7) && !imp_old[3],
         "barge_cs installed partial CS bodies when EnterCriticalSection was hooked elsewhere");
-  /* VirtualProtect fails on LeaveCriticalSection (9th VirtualProtect call: 2 each for slots 0..3,
-   * 1st call for slot 4 fails): TryEnter and Enter must be rolled back to their original pointers */
-  protect_fail_at = 9;
+  /* VirtualProtect fails on LeaveCriticalSection (3rd call inside install_barge_cs_slots: 1=TryEnter,
+   * 2=Enter, 3=Leave): zero barging slots written, falls back cleanly to standard bodies */
+  protect_fail_at = 3;
   CHECK(!imp_barge_run("imports=1, barge_cs=1, VirtualProtect fails on Leave", NULL, "1", NULL, "1", NULL) &&
-        imp_slots(imp_bodies, 0xe3) && !imp_old[2] && !imp_old[3] && !imp_old[4],
+        imp_slots(imp_bodies, 0xff),
         "partial VirtualProtect failure left mismatched barging CS slots");
+  protect_ok = 0;
+  CHECK(imp_barge_run("imports=1, barge_cs=1, all VirtualProtect fail", NULL, "1", NULL, "1", NULL),
+        "wrote an import when VirtualProtect failed");
   ini_barge_cs = env_barge_cs = NULL;
 }
 
@@ -703,11 +706,19 @@ static void barge_leave(CRITICAL_SECTION *cs)
   LONG r = cs->RecursionCount;
   if (r < 1) { ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_LEAVE])(cs); return; }
   if (r > 1) { cs->RecursionCount = r - 1; return; }
-  if (*(volatile LONG *)&cs->LockCount > 1) { ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_LEAVE])(cs); return; }
+  if (*(volatile LONG *)&cs->LockCount > 1 || cs->LockSemaphore) {
+    ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_LEAVE])(cs);
+    return;
+  }
   cs->RecursionCount = 0;
   cs->OwningThread = NULL;
-  LONG prev = InterlockedExchange(&cs->LockCount, -1);
-  if (prev >= 1) barge_cs_leave_wake(cs, prev);
+  LONG prev = InterlockedCompareExchange(&cs->LockCount, -1, 0);
+  if (prev == 0) return;
+  if (prev == 1) {
+    prev = InterlockedCompareExchange(&cs->LockCount, -1, 1);
+    if (prev == 1) { barge_cs_leave_wake(cs, 1); return; }
+  }
+  barge_cs_leave_wake(cs, prev);
 }
 
 static void barge_init_cs(CRITICAL_SECTION *cs)
@@ -849,7 +860,7 @@ static void test_barge_cs(void)
   CHECK(try_other_cs.LockCount == -1 && barge_try_enter(&try_other_cs, imp_main_tid), "TryEnter after other released");
   barge_leave(&try_other_cs);
 
-  /* 4. Safety fallbacks: RecursionCount <= 0 and pre-hook Wine LockCount > 1 */
+  /* 4. Safety fallbacks: RecursionCount <= 0, LockSemaphore != 0, and pre-hook Wine LockCount > 1 */
   barge_init_cs(&cs);
   barge_leave(&cs);
   CHECK(fallback_leave_calls == 1 && cs.LockCount == -1, "RecursionCount <= 0 did not fall back to imp_old[Leave]");
@@ -863,10 +874,19 @@ static void test_barge_cs(void)
         "pre-hook LockCount > 1 did not fall back untouched");
 
   barge_init_cs(&cs);
-  cs.LockCount = -1;
+  cs.LockCount = 1;
+  cs.RecursionCount = 1;
+  cs.OwningThread = (HANDLE)(uintptr_t)imp_main_tid;
+  cs.LockSemaphore = (HANDLE)(uintptr_t)1;
+  barge_leave(&cs);
+  CHECK(fallback_leave_calls == 3 && cs.LockCount == 1 && cs.RecursionCount == 1,
+        "LockSemaphore != 0 did not fall back untouched");
+
+  barge_init_cs(&cs);
+  cs.LockCount = 2;
   barge_cs_leave_wake(&cs, 2);
   CHECK(cs.LockCount == 1 && fallback_unwait_calls == 1,
-        "barge_cs_leave_wake(prev > 1) did not restore LockCount and call imp_unwait");
+        "barge_cs_leave_wake(prev > 1) did not decrement LockCount without exposing -1 and call imp_unwait");
 
   barge_init_cs(&cs);
   cs.LockCount = 2;
@@ -875,6 +895,13 @@ static void test_barge_cs(void)
   barge_cs_enter_slow(&cs, imp_main_tid);
   CHECK(fallback_enter_calls == 1 && cs.LockCount == 2,
         "barge_cs_enter_slow(LockCount > 1) did not fall back to imp_old[Enter]");
+
+  barge_init_cs(&cs);
+  cs.LockCount = 1;
+  cs.LockSemaphore = (HANDLE)(uintptr_t)1;
+  barge_cs_enter_slow(&cs, imp_main_tid);
+  CHECK(fallback_enter_calls == 2 && cs.LockCount == 1,
+        "barge_cs_enter_slow(LockSemaphore != 0) did not fall back to imp_old[Enter]");
 
   /* 5. Multi-threaded stress test: 17 workers + 1 main thread hammering one shared CS */
   barge_init_cs(&stress_cs);

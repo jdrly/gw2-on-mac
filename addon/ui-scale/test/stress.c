@@ -228,6 +228,17 @@ static DWORD WINAPI barge_holder_thread(LPVOID arg)
   return 0;
 }
 
+static DWORD WINAPI barge_waiter_thread(LPVOID arg)
+{
+  holder_ctx_t *h = (holder_ctx_t *)arg;
+  SetEvent(h->held_ev);
+  h->enter(h->cs);
+  h->tid = GetCurrentThreadId();
+  SetEvent(h->release_ev);
+  h->leave(h->cs);
+  return 0;
+}
+
 static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
                              void (WINAPI *enter_fn)(CRITICAL_SECTION *),
                              void (WINAPI *leave_fn)(CRITICAL_SECTION *),
@@ -285,12 +296,18 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
 
   holder_ctx_t hctx = { &c, enter_fn, leave_fn, CreateEventA(NULL, TRUE, FALSE, NULL),
                         CreateEventA(NULL, TRUE, FALSE, NULL), 0 };
-  HANDLE hth = CreateThread(NULL, 0, barge_holder_thread, &hctx, 0, NULL);
-  if (!hctx.held_ev || !hctx.release_ev || !hth) {
-    fail("%s: CreateEvent/CreateThread failed (%lu)", label, (unsigned long)GetLastError());
-    if (hth) CloseHandle(hth);
+  if (!hctx.held_ev || !hctx.release_ev) {
+    fail("%s: CreateEvent failed (%lu)", label, (unsigned long)GetLastError());
     if (hctx.held_ev) CloseHandle(hctx.held_ev);
     if (hctx.release_ev) CloseHandle(hctx.release_ev);
+    DeleteCriticalSection(&c);
+    return;
+  }
+  HANDLE hth = CreateThread(NULL, 0, barge_holder_thread, &hctx, 0, NULL);
+  if (!hth) {
+    fail("%s: CreateThread failed (%lu)", label, (unsigned long)GetLastError());
+    CloseHandle(hctx.held_ev);
+    CloseHandle(hctx.release_ev);
     DeleteCriticalSection(&c);
     return;
   }
@@ -307,10 +324,45 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
   if (c.LockCount != -1 || !try_fn(&c)) fail("%s: TryEnter after other thread left failed", label);
   leave_fn(&c);
 
-  /* LeaveCriticalSection on unlocked section falls back cleanly */
+  /* Deterministic park-and-wake handoff: hold CS while a waiter exhausts its spin, transitions
+   * LockCount 0 -> 1 and parks in RtlWaitOnAddress, then verify Leave wakes it cleanly. */
+  enter_fn(&c);
+  holder_ctx_t wctx = { &c, enter_fn, leave_fn, CreateEventA(NULL, TRUE, FALSE, NULL),
+                        CreateEventA(NULL, TRUE, FALSE, NULL), 0 };
+  if (!wctx.held_ev || !wctx.release_ev) {
+    fail("%s: CreateEvent for waiter failed (%lu)", label, (unsigned long)GetLastError());
+    if (wctx.held_ev) CloseHandle(wctx.held_ev);
+    if (wctx.release_ev) CloseHandle(wctx.release_ev);
+    leave_fn(&c);
+    DeleteCriticalSection(&c);
+    return;
+  }
+  HANDLE wth = CreateThread(NULL, 0, barge_waiter_thread, &wctx, 0, NULL);
+  if (!wth) {
+    fail("%s: CreateThread for waiter failed (%lu)", label, (unsigned long)GetLastError());
+    CloseHandle(wctx.held_ev);
+    CloseHandle(wctx.release_ev);
+    leave_fn(&c);
+    DeleteCriticalSection(&c);
+    return;
+  }
+  WaitForSingleObject(wctx.held_ev, INFINITE);
+  for (int i = 0; i < 5000 && *(volatile LONG *)&c.LockCount != 1; i++) Sleep(1);
+  if (*(volatile LONG *)&c.LockCount != 1)
+    fail("%s: waiter did not transition LockCount to 1 (got %ld)", label, (long)c.LockCount);
+  Sleep(10);
+  if (WaitForSingleObject(wctx.release_ev, 0) != WAIT_TIMEOUT)
+    fail("%s: waiter acquired CS while main still held it", label);
   leave_fn(&c);
+  if (WaitForSingleObject(wctx.release_ev, 5000) != WAIT_OBJECT_0)
+    fail("%s: Leave did not wake parked waiter", label);
+  else if (WaitForSingleObject(wth, 5000) != WAIT_OBJECT_0)
+    fail("%s: parked waiter thread did not exit", label);
+  CloseHandle(wth);
+  CloseHandle(wctx.held_ev);
+  CloseHandle(wctx.release_ev);
   if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL)
-    fail("%s: Leave on unlocked CS corrupted state: LockCount=%ld rec=%ld", label,
+    fail("%s: CS not free after parked waiter left: LockCount=%ld rec=%ld", label,
          (long)c.LockCount, (long)c.RecursionCount);
 
   DeleteCriticalSection(&c);

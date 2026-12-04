@@ -690,5 +690,5 @@ jobs:
           cat gw2-ui-scale.log || true
           "$e/bin/wineserver" -k || true
           echo "exit $rc (barge $brc)"
-          [ "$rc" = 0 ] && grep -q '^imports stress: passed' stress.txt
-          [ "$brc" = 0 ] && grep -q '^barge cs stress: passed' barge-stress.txt
+          [ "$rc" = 0 ] && grep -q '^imports stress: passed' stress.txt &&
+            [ "$brc" = 0 ] && grep -q '^barge cs stress: passed' barge-stress.txt
