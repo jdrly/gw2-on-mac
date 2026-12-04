@@ -1484,8 +1484,8 @@ hf_local_out() {
 #   win32u  my win32u.so, which comes in the same build as my winemac.so, when that build has one,
 #           and on its switches: line: in place only with my winemac.so, as one set (unix_lib).
 #           Since version 15 (#373) no row is a macdrv or win32u one
-#   fex     my FEX, its VERSION's switches: line (fex_in_version). Since version 24 no row is
-#           my FEX's, but a FEX_HOSTFEATURES line of mine counts as one (dev_lines)
+#   fex     my FEX, its VERSION's switches: line (fex_in_version). A FEX_HOSTFEATURES line of mine
+#           counts as one too (dev_lines)
 #   fexany  FEX's own option, which the engine's FEX has too: always. Since version 24 no row is
 #           one
 #   dxmt    my DXMT fork. Its build carries no record of its switches: the app looks for the
@@ -1494,8 +1494,9 @@ hf_local_out() {
 #           still runs with it, so it's the one read, not this app's. Since version 24 no row is
 #           my DXMT fork's
 #   addon   the interface addon (addon/ui-scale), which reads the variable in the game's process:
-#           while its version.dll is in the game folder (uiscale_state on) and names the variable
-#           as a string, as for my DXMT fork. Since version 23 no row is the addon's
+#           while its version.dll is in the game folder (UI_MARK, whether for the larger interface,
+#           the import bodies alone or the launcher's size) and names the variable as a string, as
+#           for my DXMT fork
 # A line that isn't in the table (one I added) goes in as it is. What stays out is said once in the
 # log at each start (launch), and status and the session report list what went in.
 #
@@ -1532,6 +1533,15 @@ hf_local_out() {
 # out, saying what to write there instead.
 DEV_SWITCHES="
 1 wine #14,#45,#370 unplayed WINE_HEAT_SPIN=lock=20:game,event=30:game the Faster locks row's two spins, on the game thread only. The job workers stay out of the lock spin (docs/adr/0026). While this line is here, its value replaces the row's.
+25 wine #453 unplayed WINE_HEAT_GAME_PRIO=1 raises the game thread's Mach precedence to importance 9 (Wine's HIGHEST, above ABOVE_NORMAL's 5) at start and keeps it at least there across in-process priority and boost changes, without changing any job worker
+25 fex #393 unplayed FEX_MEMCPYTAIL=1 a non-overlapping rep movsb finishes the 1 to 31 bytes after its 32-byte loop with a 16, 8, 4, 2 and 1 byte tbz ladder in both directions instead of a byte loop. Overlapping copies keep the byte loop.
+25 fex #454 unplayed FEX_BITTESTFOLD=1 a single-bit test with jz or jnz, and a constant-bit bt or btc with jc or jnc, fold into one tbz or tbnz when the flags are dead after the jump
+25 fex #455 unplayed FEX_COPYPROP=1 intra-block copy propagation drops dead copy stores before full-width overwrites and collapses one-source shufps broadcasts into one VDup
+25 fex #456 unplayed FEX_INLINERETELIDE=1 single-site safe read-only inlined leaf calls keep the return-address push for faults and SEH unwind and jump straight back to the return site without popping or checking the return address
+25 fex #394 unplayed FEX_INDIRECTCALLCACHE=1 an indirect call or non-indexed memory jump arms once on its first x86 target into a guarded direct call or jump, falling back to the out-of-line L1 lookup on a miss. ARM64EC targets stay unarmed.
+25 fex #410 unplayed FEX_SUSPENDWITHOUTPOLL=1 omits the suspend doorbell poll at JIT block entries and backward jumps. FEXUnixLib wraps Wine's SIGUSR1 handler and steps an interrupted JIT thread out of line to the next guest block boundary.
+25 addon #451 unplayed GW2_UI_SCALE_BARGE_CS=1 replaces the addon's Wine-compatible critical section import bodies with a barging 3-state futex on LockCount through RtlWaitOnAddress and RtlWakeAddressSingle, with a short pause spin (longer on the game thread). Acts only while imports is on.
+25 addon #452 unplayed GW2_UI_SCALE_FAST_QPC=1 runs the game's QueryPerformanceCounter import in x86 code from rdtsc scaled to QPC ticks, instead of leaving FEX for Wine's syscall. Acts only while imports is on.
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and
@@ -1893,7 +1903,7 @@ callsite_state() {
 # value first (hf_join): they come after the rule's entry and replace it.
 dev_lines() {
   [ -n "$DEV_ON" ] && [ -f "$DEV_FILE" ] || return 0
-  local l row piece wine macdrv fex dxmt dnames="" why sampler hf lhf hfdone=""
+  local l row piece wine macdrv fex dxmt dnames="" why sampler hf lhf hfdone="" addon_dll="" addon_checked=""
   wine=$(lib_in_use wine) macdrv=$(lib_in_use macdrv) fex=$(fex_in_use) dxmt=$(dxmt_in_use)
   [ "$dxmt" != fork ] || dnames=$(dxmt_names)
   sampler=$(sampler_fex)
@@ -1929,9 +1939,15 @@ dev_lines() {
         elif ! printf '%s\n' "$dnames" | grep -qx "${l%%=*}"; then why="$(dev_piece_label dxmt) doesn't have it"
         fi ;;
       addon)
-        # (game_state in a subshell: it sets the GAME variables)
-        if [ "$(uiscale_state)" != on ]; then why="$(dev_piece_label addon) isn't in the game folder"
-        elif ! (game_state; LC_ALL=C grep -aqF "${l%%=*}" "$GAME_DIR/version.dll"); then why="$(dev_piece_label addon) doesn't have it"
+        if [ -z "$addon_checked" ]; then
+          addon_checked=1
+          # (game_state in a subshell: it sets the GAME variables; checks UI_MARK directly since the
+          # addon also lives in the game folder with uiscale off, for imports or launcher)
+          addon_dll=$(game_state; [ -n "$GAME_DIR" ] && [ -f "$GAME_DIR/version.dll" ] &&
+            LC_ALL=C grep -aqF "$UI_MARK" "$GAME_DIR/version.dll" && echo "$GAME_DIR/version.dll" || true)
+        fi
+        if [ -z "$addon_dll" ]; then why="$(dev_piece_label addon) isn't in the game folder"
+        elif ! LC_ALL=C grep -aqF "${l%%=*}" "$addon_dll"; then why="$(dev_piece_label addon) doesn't have it"
         fi ;;
       none)
         if [ "${l%%=*}" = FEX_ENTRYHEADERLOOKUP ] && [ -n "$sampler" ]; then

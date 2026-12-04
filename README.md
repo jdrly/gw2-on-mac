@@ -1357,12 +1357,26 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   `FEX_DYNAMICL1CACHE=0`, `FEX_HOSTFEATURES=disableavx`, `FEX_RETURNLOOKUPOUTOFLINE=1` and my DXMT
   fork's eight, which the game's rule has in every build now, the same way. One I commented out
   becomes `FEX_HARDWARETSOSYSCALLS=switch`, `FEX_DYNAMICL1CACHE=1`, `DXMT_WARM_JOBS=1`,
-  `FEX_HOSTFEATURES=enableavx` (AVX on, FEX's own on an Apple CPU) or `NAME=0`. Since then the
-  table's one line is `WINE_HEAT_SPIN`'s.
+  `FEX_HOSTFEATURES=enableavx` (AVX on, FEX's own on an Apple CPU) or `NAME=0`.
+  Version 25 adds the nine switches of 0.2.3-dev.6 (#458), each going in only while its piece is in
+  place and names it: my `ntdll.so`'s `WINE_HEAT_GAME_PRIO=1` (#453: keeps the game thread's Mach
+  precedence at importance 9, above `ABOVE_NORMAL` job workers); my FEX's `FEX_MEMCPYTAIL=1` (#393:
+  non-overlapping `rep movsb` finishes its tail with a 16/8/4/2/1 `tbz` ladder), `FEX_BITTESTFOLD=1`
+  (#454: folds single-bit tests and constant-bit `bt`/`btc` branches into `tbz`/`tbnz`),
+  `FEX_COPYPROP=1` (#455: intra-block copy propagation and one-source `shufps` collapse),
+  `FEX_INLINERETELIDE=1` (#456: single-site safe read-only inlined leaves skip the return-address
+  pop and check), `FEX_INDIRECTCALLCACHE=1` (#394: armed-once monomorphic indirect call and jump
+  cache), and `FEX_SUSPENDWITHOUTPOLL=1` (#410: omits per-block suspend doorbell polls and steps
+  interrupted threads out of line on `SIGUSR1`); and the interface addon's
+  `GW2_UI_SCALE_BARGE_CS=1` (#451: barging 3-state critical section import bodies) and
+  `GW2_UI_SCALE_FAST_QPC=1` (#452: user-space `QueryPerformanceCounter` from `rdtsc` in
+  `imports.S`). The addon's lines go in whenever the addon's `version.dll` is in the game folder
+  (whether for *Larger interface*, import bodies alone or *Launcher size*) and names the variable.
   A row whose variable a line of the file sets, *Faster locks* with the file's
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,
-  `winemac.so`'s or FEX's `VERSION` (a `VERSION` without that line names none). My `win32u.so`'s
+  `winemac.so`'s or FEX's `VERSION` (a `VERSION` without that line names none), or the variable's
+  name as a string in the interface addon's `version.dll` in the game folder. My `win32u.so`'s
   lines, none since version 15, needed it in place with my `winemac.so`, as one set. My DXMT fork's build has no such
   record: the app looks for the name in the DLLs of the fork's tree in the engine, where each
   switch it reads is a string. That tree can be an earlier build while Steam still runs with it.
@@ -2046,8 +2060,12 @@ Without one, those checks are skipped. It covers:
   or with the addon gone), a file at version 22 updated (the nine lines gone, a changed one kept and
   in the rule as it is, a commented-out one kept off with FEX's default or `=0`, a deleted one
   staying deleted), a file at version 23 updated (the twelve lines gone the same way, a
-  commented-out one kept off with FEX's or my fork's default), the fences, the eight DXMT entries,
-  the code buffer, the ten, `FEX_DYNAMICL1CACHE=0` and the inline pair in a release's rule, the log
+  commented-out one kept off with FEX's or my fork's default), version 25's nine lines in and out
+  (my `ntdll.so`, my FEX and the interface addon, including with *Larger interface* off while the
+  addon sits in the game folder for `imports`), a file at version 24 updated (all nine added, and
+  edited or commented-out lines kept with only the rest added), the fences, the eight DXMT entries,
+  the code buffer, the ten, `FEX_DYNAMICL1CACHE=0` and the inline pair in a release's rule (and none
+  of version 25's nine), the log
   line for `compatdb.local`'s `FEX_HOSTFEATURES` there, and the pinned FEX's record naming them, a
   line commented out or added, a second start
   that changes nothing, an update that adds a newer switch and keeps the rest, a row turned off
