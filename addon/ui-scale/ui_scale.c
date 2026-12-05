@@ -1323,13 +1323,17 @@ typedef void (WINAPI *wake_addr_fn)(const volatile void *addr);
 static wait_addr_fn imp_wait_addr;
 static wake_addr_fn imp_wake_single;
 
-#define BARGE_SPIN_MAIN        2048  /* bounded spin for the game thread (imp_main_tid) before sleeping */
+#define BARGE_SPIN_MAIN        2048  /* bounded spin for the active game thread before sleeping */
 #define BARGE_SPIN_WORKER      768   /* covers ~150 ns holds while staying well below BARGE_SPIN_MAIN */
-#define BARGE_SPIN_WAKE_MAIN   256   /* post-wake barging spin for the game thread before re-sleeping */
+#define BARGE_SPIN_WAKE_MAIN   256   /* post-wake barging spin for the active game thread before re-sleeping */
 #define BARGE_SPIN_WAKE_WORKER 128   /* brief post-wake barging spin for workers before re-sleeping */
 #define BARGE_S_LOCKED         1u
 #define BARGE_S_WAKE           2u
 #define BARGE_S_SLEEPER        4u
+#define BARGE_TID_SLOTS        256u  /* power of 2; GW2 has ~30 threads hitting exe CS imports */
+#define BARGE_TID_MASK         (BARGE_TID_SLOTS - 1u)
+#define BARGE_PROMOTE_MIN      32u   /* contended enters before a spawned NORMAL thread replaces imp_main_tid */
+#define BARGE_RECHECK_MASK     1023u /* re-check leader priority every 1024 contended enters */
 /* Protocol bits in SpinCount[63:62] (byte +39, mask 0xc0): 00 undecided, 11 claiming (transient),
  * 10 barging (permanent), 01 Wine (permanent). Wine's InitializeCriticalSectionEx masks SpinCount
  * to 31 bits (so 00 on init) and DeleteCriticalSection ignores SpinCount. */
@@ -1343,6 +1347,166 @@ _Static_assert(offsetof(CRITICAL_SECTION, RecursionCount) == 12, "RecursionCount
 _Static_assert(offsetof(CRITICAL_SECTION, OwningThread) == 16, "OwningThread offset");
 _Static_assert(offsetof(CRITICAL_SECTION, SpinCount) == 32 && sizeof(((CRITICAL_SECTION *)0)->SpinCount) == 8,
                "SpinCount layout");
+_Static_assert(BARGE_TID_SLOTS == 256u, "barge_tid_find_or_add shift assumes 256 slots");
+
+/* Game-thread identification for barge_cs (#469): DllMain runs on Gw2-64.exe's idle startup thread
+ * (start 0), while the real game thread (start 0x140e6e7b0, THREAD_PRIORITY_NORMAL) is spawned
+ * after the 17 ABOVE_NORMAL job workers. Cache per-thread priority eligibility on first contended
+ * entry (zero syscalls on subsequent worker slow-path calls) and promote the dominant NORMAL
+ * thread into imp_main_tid so it receives BARGE_SPIN_MAIN / BARGE_SPIN_WAKE_MAIN while
+ * ABOVE_NORMAL workers stay on BARGE_SPIN_WORKER / BARGE_SPIN_WAKE_WORKER. */
+enum {
+  BARGE_ELIG_UNKNOWN = 0,
+  BARGE_ELIG_WORKER  = 1,  /* non-NORMAL priority (e.g. ABOVE_NORMAL job worker) */
+  BARGE_ELIG_NORMAL  = 2,  /* THREAD_PRIORITY_NORMAL: eligible to be promoted to imp_main_tid */
+};
+
+typedef struct {
+  DWORD tid;
+  uint32_t hits;
+  uint8_t elig;
+} barge_tid_slot_t;
+
+static barge_tid_slot_t barge_tid_tab[BARGE_TID_SLOTS];
+/* High 32 bits: active game thread's contended-enter count; low 32 bits: active game TID.
+ * Packing both into one 64-bit word lets promotion and demotion update (tid, hits) atomically. */
+static uint64_t barge_leader;
+static volatile LONG barge_promote_busy;
+
+#ifdef UI_SCALE_NATIVE_TEST
+static inline int barge_thread_prio(DWORD tid) { return test_thread_priority(tid); }
+#else
+static inline int barge_thread_prio(DWORD tid) { (void)tid; return GetThreadPriority(GetCurrentThread()); }
+#endif
+
+static void barge_tid_reset(DWORD init_tid)
+{
+  memset(barge_tid_tab, 0, sizeof barge_tid_tab);
+  __atomic_store_n(&barge_promote_busy, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&imp_main_tid, init_tid, __ATOMIC_RELAXED);
+  __atomic_store_n(&barge_leader, (uint64_t)init_tid, __ATOMIC_RELEASE);
+}
+
+static inline barge_tid_slot_t *barge_tid_find_or_add(DWORD tid)
+{
+  uint32_t idx = ((uint32_t)tid * 2654435761u) >> 24;
+  for (uint32_t i = 0; i < BARGE_TID_SLOTS; i++) {
+    barge_tid_slot_t *s = &barge_tid_tab[(idx + i) & BARGE_TID_MASK];
+    DWORD cur = __atomic_load_n(&s->tid, __ATOMIC_ACQUIRE);
+    if (cur == tid) return s;
+    if (cur == 0) {
+      DWORD zero = 0;
+      if (__atomic_compare_exchange_n(&s->tid, &zero, tid, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return s;
+      if (zero == tid) return s;
+    }
+  }
+  return NULL;
+}
+
+static int barge_cs_promote(DWORD tid, uint32_t hits)
+{
+  if (InterlockedCompareExchange(&barge_promote_busy, 1, 0) != 0) return 0;
+  int promoted = 0;
+  DWORD old_tid = 0;
+  uint32_t old_hits = 0;
+  uint64_t cur = __atomic_load_n(&barge_leader, __ATOMIC_ACQUIRE);
+  for (;;) {
+    old_tid = (DWORD)cur;
+    old_hits = (uint32_t)(cur >> 32);
+    if (old_tid == tid) { promoted = 1; break; }
+    uint64_t need = old_tid ? ((uint64_t)old_hits + (old_hits >> 2) + BARGE_PROMOTE_MIN) : 1u;
+    if ((uint64_t)hits < need) break;
+    uint64_t next = ((uint64_t)hits << 32) | tid;
+    if (__atomic_compare_exchange_n(&barge_leader, &cur, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+      __atomic_store_n(&imp_main_tid, tid, __ATOMIC_RELEASE);
+      promoted = 1;
+      break;
+    }
+  }
+  __atomic_store_n(&barge_promote_busy, 0, __ATOMIC_RELEASE);
+  if (promoted && old_tid != tid) {
+    if (old_tid)
+      ui_log("barge_cs: game thread %04lx (was %04lx, contended enters %u vs %u, spin %d/%d)",
+             (unsigned long)tid, (unsigned long)old_tid, hits, old_hits, BARGE_SPIN_MAIN, BARGE_SPIN_WAKE_MAIN);
+    else
+      ui_log("barge_cs: game thread %04lx (was none, contended enters %u, spin %d/%d)",
+             (unsigned long)tid, hits, BARGE_SPIN_MAIN, BARGE_SPIN_WAKE_MAIN);
+  }
+  return promoted;
+}
+
+static void barge_cs_demote(DWORD tid, int prio)
+{
+  while (InterlockedCompareExchange(&barge_promote_busy, 1, 0) != 0) YieldProcessor();
+  int demoted = 0;
+  uint64_t cur = __atomic_load_n(&barge_leader, __ATOMIC_ACQUIRE);
+  while ((DWORD)cur == tid) {
+    if (__atomic_compare_exchange_n(&barge_leader, &cur, 0ull, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+      __atomic_store_n(&imp_main_tid, 0, __ATOMIC_RELEASE);
+      demoted = 1;
+      break;
+    }
+  }
+  __atomic_store_n(&barge_promote_busy, 0, __ATOMIC_RELEASE);
+  if (demoted)
+    ui_log("barge_cs: thread %04lx left normal priority (prio %d); cleared game thread", (unsigned long)tid, prio);
+}
+
+static int barge_cs_is_main(CRITICAL_SECTION *cs, DWORD tid)
+{
+  if (!tid || cs == &log_lock) return 0;
+  barge_tid_slot_t *slot = barge_tid_find_or_add(tid);
+  if (!slot) return tid == __atomic_load_n(&imp_main_tid, __ATOMIC_RELAXED);
+
+  uint8_t elig = slot->elig;
+  if (elig == BARGE_ELIG_WORKER) return 0;
+  if (elig == BARGE_ELIG_UNKNOWN) {
+    int prio = barge_thread_prio(tid);
+    if (prio != THREAD_PRIORITY_NORMAL) {
+      slot->elig = BARGE_ELIG_WORKER;
+      if ((DWORD)__atomic_load_n(&barge_leader, __ATOMIC_RELAXED) == tid)
+        barge_cs_demote(tid, prio);
+      return 0;
+    }
+    slot->elig = BARGE_ELIG_NORMAL;
+  }
+
+  uint32_t hits = slot->hits;
+  if (hits < UINT32_MAX) slot->hits = ++hits;
+
+  uint64_t cur = __atomic_load_n(&barge_leader, __ATOMIC_RELAXED);
+  DWORD leader_tid = (DWORD)cur;
+  uint32_t leader_hits = (uint32_t)(cur >> 32);
+
+  if (tid == leader_tid) {
+    if ((hits & BARGE_RECHECK_MASK) == 0) {
+      int prio = barge_thread_prio(tid);
+      if (prio != THREAD_PRIORITY_NORMAL) {
+        slot->elig = BARGE_ELIG_WORKER;
+        barge_cs_demote(tid, prio);
+        return 0;
+      }
+    }
+    while (tid == (DWORD)cur && hits > (uint32_t)(cur >> 32)) {
+      uint64_t next = ((uint64_t)hits << 32) | tid;
+      if (__atomic_compare_exchange_n(&barge_leader, &cur, next, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+        break;
+    }
+    return tid == (DWORD)cur;
+  }
+
+  uint64_t need = leader_tid ? ((uint64_t)leader_hits + (leader_hits >> 2) + BARGE_PROMOTE_MIN) : 1u;
+  if ((uint64_t)hits < need) return 0;
+
+  int prio = barge_thread_prio(tid);
+  if (prio != THREAD_PRIORITY_NORMAL) {
+    slot->elig = BARGE_ELIG_WORKER;
+    return 0;
+  }
+
+  return barge_cs_promote(tid, hits);
+}
 
 /* Attempts to acquire from any unlocked (odd) LockCount (-1 -> 0, 3 -> 4, 7 -> 8, ...), preserving
  * wake and exact sleeper count (and arming BARGE_S_WAKE when arm_wake != 0 and sleepers remain).
@@ -1368,7 +1532,7 @@ static inline int barge_cs_try_lock(volatile LONG *lock)
 LONG WINAPI barge_cs_enter_slow(CRITICAL_SECTION *cs, DWORD tid)
 {
   volatile LONG *lock = &cs->LockCount;
-  int is_main = tid == imp_main_tid;
+  int is_main = barge_cs_is_main(cs, tid);
   int spins = is_main ? BARGE_SPIN_MAIN : BARGE_SPIN_WORKER;
   int wake_spins = is_main ? BARGE_SPIN_WAKE_MAIN : BARGE_SPIN_WAKE_WORKER;
   int need_wake = 0;
@@ -1628,8 +1792,9 @@ static DWORD WINAPI imp_count_log(LPVOID arg)
   LONG64 last[IMP_N] = { 0 }, last_main[IMP_N] = { 0 };
   for (;;) {
     Sleep(5000);
+    DWORD mtid = __atomic_load_n(&imp_main_tid, __ATOMIC_RELAXED);
     char line[768];
-    int n = snprintf(line, sizeof line, "imports, calls in 5 s, all threads / thread %04lx:", (unsigned long)imp_main_tid);
+    int n = snprintf(line, sizeof line, "imports, calls in 5 s, all threads / thread %04lx:", (unsigned long)mtid);
     for (int i = 0; i < IMP_N && n < (int)sizeof line; i++) {
       if (i == IMP_QPC && !imp_fast_qpc_active) continue;
       LONG64 c = imp_calls[i], m = imp_main_calls[i];
@@ -1678,7 +1843,8 @@ static void imp_install(uintptr_t base)
     else barge = 1;
   }
   int guard = AddVectoredExceptionHandler(1, imp_guard) != NULL;
-  imp_main_tid = GetCurrentThreadId();
+  DWORD init_tid = GetCurrentThreadId();
+  barge_tid_reset(init_tid);
   const uintptr_t *to = cfg.imports == IMPORTS_COUNT ? imp_counted : imp_bodies;
   const uintptr_t *barge_to = cfg.imports == IMPORTS_COUNT ? imp_barge_cs_counted : imp_barge_cs;
   int total = 0;
@@ -1721,8 +1887,9 @@ static void imp_install(uintptr_t base)
       }
     }
   }
-  ui_log("imports: %d of the game's imports now run in the addon's x86 code%s, barge_cs=%s, fast_qpc=%s", total,
-         cfg.imports == IMPORTS_COUNT ? ", each call counted" : "", barge ? "on" : "off", fast_qpc ? "on" : "off");
+  ui_log("imports: %d of the game's imports now run in the addon's x86 code%s, barge_cs=%s, fast_qpc=%s, init thread %04lx", total,
+         cfg.imports == IMPORTS_COUNT ? ", each call counted" : "", barge ? "on" : "off", fast_qpc ? "on" : "off",
+         (unsigned long)init_tid);
   if (cfg.imports == IMPORTS_COUNT && total) {
     HANDLE h = CreateThread(NULL, 0, imp_count_log, NULL, 0, NULL);
     if (h) CloseHandle(h);

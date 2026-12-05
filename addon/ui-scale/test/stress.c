@@ -9,7 +9,8 @@
  * Barging mode (`barge [<rounds> [<seconds>]]`, GW2_UI_SCALE_BARGE_CS=1): installs the barging
  * exact-sleeper critical section bodies, checks uncontended enter/leave, nested recursion 1..8,
  * TryEnterCriticalSection, spin-resolved zero-wake contention, 1- and 2-waiter park-and-wake
- * handoffs, and runs 17 worker threads + 1 main thread hammering one shared critical section.
+ * handoffs, GW2-shaped game-thread promotion, and runs 17 ABOVE_NORMAL worker threads + 1 spawned
+ * NORMAL game thread (with main() idle) hammering one shared critical section.
  *
  *   x86_64-w64-mingw32-gcc -O2 -I addon/ui-scale -o stress.exe addon/ui-scale/test/stress.c addon/ui-scale/imports.S
  *   wine stress.exe [<rounds> [<seconds> [freed=bodies]]]
@@ -606,10 +607,184 @@ static void barge_work(int t)
   }
 }
 
+static DWORD barge_worker_tids[BARGE_WORKERS];
+static DWORD barge_game_tid;
+
 static DWORD WINAPI barge_worker(LPVOID arg)
 {
-  barge_work((int)(intptr_t)arg);
+  int idx = (int)(intptr_t)arg;
+  if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) ||
+      GetThreadPriority(GetCurrentThread()) != THREAD_PRIORITY_ABOVE_NORMAL)
+    fail("barge worker %d: SetThreadPriority(ABOVE_NORMAL) failed (prio=%d)", idx,
+         GetThreadPriority(GetCurrentThread()));
+  barge_worker_tids[idx - 1] = GetCurrentThreadId();
+  barge_work(idx);
   return 0;
+}
+
+static DWORD WINAPI barge_game_thread(LPVOID arg)
+{
+  (void)arg;
+  if (GetThreadPriority(GetCurrentThread()) != THREAD_PRIORITY_NORMAL)
+    fail("barge game thread: expected THREAD_PRIORITY_NORMAL, got %d", GetThreadPriority(GetCurrentThread()));
+  barge_game_tid = GetCurrentThreadId();
+  barge_work(0);
+  return 0;
+}
+
+/* Deterministic GW2-shaped layout check (#469): DllMain startup thread stays idle, an ABOVE_NORMAL
+ * worker contends >= BARGE_PROMOTE_MIN + 8 times and is NEVER promoted (stays worker spin), then a
+ * spawned NORMAL game thread contends >= BARGE_PROMOTE_MIN + 8 times and IS promoted into
+ * imp_main_tid (gets main spin) while the ABOVE_NORMAL holder stays on worker spin. */
+typedef struct {
+  CRITICAL_SECTION *cs;
+  HANDLE held_ev, done_ev;
+  int rounds, above_normal;
+  DWORD tid;
+  int final_is_main;
+} gw2_drive_t;
+
+static DWORD WINAPI gw2_holder_thread(LPVOID arg)
+{
+  gw2_drive_t *d = (gw2_drive_t *)arg;
+  if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) ||
+      GetThreadPriority(GetCurrentThread()) != THREAD_PRIORITY_ABOVE_NORMAL)
+    fail("gw2 layout holder: SetThreadPriority(ABOVE_NORMAL) failed");
+  d->tid = GetCurrentThreadId();
+  for (int i = 0; i < d->rounds && !failed; i++) {
+    EnterCriticalSection(d->cs);
+    SetEvent(d->held_ev);
+    if (WaitForSingleObject(probe_wait_entered_ev, 5000) != WAIT_OBJECT_0) {
+      fail("gw2 layout holder: contender did not enter RtlWaitOnAddress on round %d", i);
+      LeaveCriticalSection(d->cs);
+      break;
+    }
+    LeaveCriticalSection(d->cs);
+    if (WaitForSingleObject(d->done_ev, 5000) != WAIT_OBJECT_0) {
+      fail("gw2 layout holder: contender did not finish round %d", i);
+      break;
+    }
+  }
+  d->final_is_main = barge_cs_is_main(d->cs, d->tid);
+  return 0;
+}
+
+static DWORD WINAPI gw2_contender_thread(LPVOID arg)
+{
+  gw2_drive_t *d = (gw2_drive_t *)arg;
+  if (d->above_normal) {
+    if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) ||
+        GetThreadPriority(GetCurrentThread()) != THREAD_PRIORITY_ABOVE_NORMAL)
+      fail("gw2 layout worker: SetThreadPriority(ABOVE_NORMAL) failed");
+  } else if (GetThreadPriority(GetCurrentThread()) != THREAD_PRIORITY_NORMAL) {
+    fail("gw2 layout game thread: expected THREAD_PRIORITY_NORMAL, got %d", GetThreadPriority(GetCurrentThread()));
+  }
+  d->tid = GetCurrentThreadId();
+  for (int i = 0; i < d->rounds && !failed; i++) {
+    if (WaitForSingleObject(d->held_ev, 5000) != WAIT_OBJECT_0) {
+      fail("gw2 layout contender: timed out waiting for holder on round %d", i);
+      break;
+    }
+    EnterCriticalSection(d->cs);
+    LeaveCriticalSection(d->cs);
+    SetEvent(d->done_ev);
+  }
+  d->final_is_main = barge_cs_is_main(d->cs, d->tid);
+  return 0;
+}
+
+static void check_barge_gw2_layout(void)
+{
+  DWORD startup_tid = GetCurrentThreadId();
+  barge_tid_reset(startup_tid);
+
+  CRITICAL_SECTION gw2_cs;
+  InitializeCriticalSection(&gw2_cs);
+  HANDLE held_ev = CreateEventA(NULL, FALSE, FALSE, NULL);
+  HANDLE done_ev = CreateEventA(NULL, FALSE, FALSE, NULL);
+  probe_wait_entered_ev = CreateEventA(NULL, FALSE, FALSE, NULL);
+  if (!held_ev || !done_ev || !probe_wait_entered_ev) {
+    fail("gw2 layout: CreateEvent failed (%lu)", (unsigned long)GetLastError());
+    if (held_ev) CloseHandle(held_ev);
+    if (done_ev) CloseHandle(done_ev);
+    if (probe_wait_entered_ev) { CloseHandle(probe_wait_entered_ev); probe_wait_entered_ev = NULL; }
+    DeleteCriticalSection(&gw2_cs);
+    return;
+  }
+
+  probe_wait_target = &gw2_cs.LockCount;
+  probe_wait_entered = probe_wait_returned = probe_wake_calls = 0;
+  probe_real_wait_addr = imp_wait_addr;
+  imp_wait_addr = probe_wait_addr;
+
+  int nrounds = (int)BARGE_PROMOTE_MIN + 8;
+
+  /* 1. ABOVE_NORMAL worker contends nrounds times while startup_tid is idle: never promoted. */
+  gw2_drive_t h1 = { &gw2_cs, held_ev, done_ev, nrounds, 1, 0, -1 };
+  gw2_drive_t w1 = { &gw2_cs, held_ev, done_ev, nrounds, 1, 0, -1 };
+  HANDLE th1 = CreateThread(NULL, 0, gw2_holder_thread, &h1, 0, NULL);
+  HANDLE tw1 = CreateThread(NULL, 0, gw2_contender_thread, &w1, 0, NULL);
+  if (!th1 || !tw1) {
+    fail("gw2 layout: CreateThread for worker phase failed (%lu)", (unsigned long)GetLastError());
+    if (th1) { WaitForSingleObject(th1, 5000); CloseHandle(th1); }
+    if (tw1) { WaitForSingleObject(tw1, 5000); CloseHandle(tw1); }
+  } else {
+    HANDLE pair[2] = { th1, tw1 };
+    if (WaitForMultipleObjects(2, pair, TRUE, 15000) != WAIT_OBJECT_0) {
+      printf("FAIL gw2 layout: worker phase timed out\n");
+      fflush(stdout);
+      ExitProcess(2);
+    }
+    CloseHandle(th1);
+    CloseHandle(tw1);
+    DWORD cur_main = __atomic_load_n(&imp_main_tid, __ATOMIC_ACQUIRE);
+    if (cur_main != startup_tid)
+      fail("gw2 layout: ABOVE_NORMAL worker promoted to imp_main_tid (%04lx, want startup %04lx)",
+           (unsigned long)cur_main, (unsigned long)startup_tid);
+    if (w1.final_is_main != 0 || h1.final_is_main != 0)
+      fail("gw2 layout: ABOVE_NORMAL thread classified as main (worker=%d holder=%d)",
+           w1.final_is_main, h1.final_is_main);
+  }
+
+  /* 2. Spawned NORMAL game thread contends nrounds times while startup_tid stays idle: promoted. */
+  ResetEvent(held_ev);
+  ResetEvent(done_ev);
+  ResetEvent(probe_wait_entered_ev);
+  gw2_drive_t h2 = { &gw2_cs, held_ev, done_ev, nrounds, 1, 0, -1 };
+  gw2_drive_t g2 = { &gw2_cs, held_ev, done_ev, nrounds, 0, 0, -1 };
+  HANDLE th2 = CreateThread(NULL, 0, gw2_holder_thread, &h2, 0, NULL);
+  HANDLE tg2 = CreateThread(NULL, 0, gw2_contender_thread, &g2, 0, NULL);
+  if (!th2 || !tg2) {
+    fail("gw2 layout: CreateThread for game phase failed (%lu)", (unsigned long)GetLastError());
+    if (th2) { WaitForSingleObject(th2, 5000); CloseHandle(th2); }
+    if (tg2) { WaitForSingleObject(tg2, 5000); CloseHandle(tg2); }
+  } else {
+    HANDLE pair[2] = { th2, tg2 };
+    if (WaitForMultipleObjects(2, pair, TRUE, 15000) != WAIT_OBJECT_0) {
+      printf("FAIL gw2 layout: game phase timed out\n");
+      fflush(stdout);
+      ExitProcess(2);
+    }
+    CloseHandle(th2);
+    CloseHandle(tg2);
+    DWORD cur_main = __atomic_load_n(&imp_main_tid, __ATOMIC_ACQUIRE);
+    if (cur_main != g2.tid || cur_main == startup_tid)
+      fail("gw2 layout: spawned NORMAL game thread %04lx not promoted (imp_main_tid=%04lx startup=%04lx)",
+           (unsigned long)g2.tid, (unsigned long)cur_main, (unsigned long)startup_tid);
+    if (g2.final_is_main != 1 || h2.final_is_main != 0)
+      fail("gw2 layout: wrong classification after promotion (game=%d holder=%d)",
+           g2.final_is_main, h2.final_is_main);
+    printf("barge cs gw2 layout: startup %04lx idle, promoted spawned game thread %04lx (worker %04lx stayed worker)\n",
+           (unsigned long)startup_tid, (unsigned long)g2.tid, (unsigned long)w1.tid);
+  }
+
+  imp_wait_addr = probe_real_wait_addr;
+  probe_wait_target = NULL;
+  CloseHandle(probe_wait_entered_ev);
+  probe_wait_entered_ev = NULL;
+  CloseHandle(held_ev);
+  CloseHandle(done_ev);
+  DeleteCriticalSection(&gw2_cs);
 }
 
 static int run_barge_stress(LONG64 rounds, DWORD seconds)
@@ -641,9 +816,16 @@ static int run_barge_stress(LONG64 rounds, DWORD seconds)
   check_barge_unit((BOOL (WINAPI *)(CRITICAL_SECTION *))imp_barge_cs[0],
                    (void (WINAPI *)(CRITICAL_SECTION *))imp_barge_cs[1],
                    (void (WINAPI *)(CRITICAL_SECTION *))imp_barge_cs[2], "barge uncounted");
+  check_barge_gw2_layout();
   if (failed) return 1;
 
-  /* 17 worker threads + 1 main thread (imp_main_tid) hammering one shared critical section */
+  /* 17 ABOVE_NORMAL worker threads + 1 spawned NORMAL game thread hammering one shared CS
+   * while main() (DllMain's startup thread) stays idle, matching GW2's thread layout (#469). */
+  DWORD startup_tid = GetCurrentThreadId();
+  barge_tid_reset(startup_tid);
+  LONG64 prev_main_enter = imp_main_calls[IMP_ENTER], prev_main_leave = imp_main_calls[IMP_LEAVE];
+  memset(barge_worker_tids, 0, sizeof barge_worker_tids);
+  barge_game_tid = 0;
   barge_rounds_each = rounds / BARGE_THREADS;
   if (barge_rounds_each < 1) barge_rounds_each = 1;
   barge_timeout_sec = seconds;
@@ -653,21 +835,22 @@ static int run_barge_stress(LONG64 rounds, DWORD seconds)
   HANDLE wd = barge_done_ev ? CreateThread(NULL, 0, barge_watchdog, NULL, 0, NULL) : NULL;
   if (!barge_done_ev || !wd) { fail("barge: watchdog setup failed (%lu)", (unsigned long)GetLastError()); return 1; }
 
-  printf("barge cs: %d workers + 1 main thread, %lld rounds each on one shared section\n",
-         BARGE_WORKERS, (long long)barge_rounds_each);
+  printf("barge cs: %d ABOVE_NORMAL workers + 1 spawned NORMAL game thread (startup %04lx idle), %lld rounds each\n",
+         BARGE_WORKERS, (unsigned long)startup_tid, (long long)barge_rounds_each);
   DWORD start = GetTickCount();
-  HANDLE wh[BARGE_WORKERS];
+  HANDLE th_all[BARGE_THREADS];
   for (int i = 0; i < BARGE_WORKERS; i++) {
-    wh[i] = CreateThread(NULL, 0, barge_worker, (LPVOID)(intptr_t)(i + 1), 0, NULL);
-    if (!wh[i]) { fail("barge: CreateThread worker %d failed (%lu)", i, (unsigned long)GetLastError()); return 1; }
+    th_all[i] = CreateThread(NULL, 0, barge_worker, (LPVOID)(intptr_t)(i + 1), 0, NULL);
+    if (!th_all[i]) { fail("barge: CreateThread worker %d failed (%lu)", i, (unsigned long)GetLastError()); return 1; }
   }
-  barge_work(0);
-  WaitForMultipleObjects(BARGE_WORKERS, wh, TRUE, INFINITE);
+  th_all[BARGE_WORKERS] = CreateThread(NULL, 0, barge_game_thread, NULL, 0, NULL);
+  if (!th_all[BARGE_WORKERS]) { fail("barge: CreateThread game thread failed (%lu)", (unsigned long)GetLastError()); return 1; }
+  WaitForMultipleObjects(BARGE_THREADS, th_all, TRUE, INFINITE);
   SetEvent(barge_done_ev);
   WaitForSingleObject(wd, INFINITE);
   printf("barge cs: done in %.1f s\n", (GetTickCount() - start) / 1000.0);
 
-  for (int i = 0; i < BARGE_WORKERS; i++) CloseHandle(wh[i]);
+  for (int i = 0; i < BARGE_THREADS; i++) CloseHandle(th_all[i]);
   CloseHandle(wd);
   CloseHandle(barge_done_ev);
 
@@ -684,14 +867,27 @@ static int run_barge_stress(LONG64 rounds, DWORD seconds)
          (long)barge_hot.RecursionCount, (void *)barge_hot.OwningThread, (void *)barge_hot.LockSemaphore);
   if (contended_main + contended_workers == 0)
     fail("barge: saw no sleeper contention (LockCount >= 4 never observed)");
+  DWORD final_main = __atomic_load_n(&imp_main_tid, __ATOMIC_ACQUIRE);
+  for (int i = 0; i < BARGE_WORKERS; i++)
+    if (final_main == barge_worker_tids[i])
+      fail("barge: ABOVE_NORMAL worker %d (%04lx) was promoted to imp_main_tid", i, (unsigned long)final_main);
+  if (barge_rounds_each >= 1000 && (final_main != barge_game_tid || final_main == startup_tid))
+    fail("barge: spawned NORMAL game thread %04lx not promoted during stress (imp_main_tid=%04lx startup=%04lx)",
+         (unsigned long)barge_game_tid, (unsigned long)final_main, (unsigned long)startup_tid);
+  if (barge_rounds_each >= 1000 &&
+      (imp_main_calls[IMP_ENTER] <= prev_main_enter || imp_main_calls[IMP_LEAVE] <= prev_main_leave))
+    fail("barge: promoted game thread did not accumulate imp_main_calls (enter %lld->%lld, leave %lld->%lld)",
+         (long long)prev_main_enter, (long long)imp_main_calls[IMP_ENTER],
+         (long long)prev_main_leave, (long long)imp_main_calls[IMP_LEAVE]);
   if (!imp_calls[2] || !imp_calls[3] || !imp_calls[4] || !imp_main_calls[3] || !imp_main_calls[4])
     fail("barge: missing counted calls (%lld/%lld/%lld, main %lld/%lld)",
          (long long)imp_calls[2], (long long)imp_calls[3], (long long)imp_calls[4],
          (long long)imp_main_calls[3], (long long)imp_main_calls[4]);
   DeleteCriticalSection(&barge_hot);
 
-  printf("barge cs: %lld ops, contended entries main=%lld workers=%lld; calls TryEnter=%lld Enter=%lld Leave=%lld (main %lld/%lld/%lld)\n",
-         (long long)barge_inside, (long long)contended_main, (long long)contended_workers,
+  printf("barge cs: %lld ops, active game tid=%04lx (startup=%04lx), contended entries main=%lld workers=%lld; calls TryEnter=%lld Enter=%lld Leave=%lld (main %lld/%lld/%lld)\n",
+         (long long)barge_inside, (unsigned long)final_main, (unsigned long)startup_tid,
+         (long long)contended_main, (long long)contended_workers,
          (long long)imp_calls[2], (long long)imp_calls[3], (long long)imp_calls[4],
          (long long)imp_main_calls[2], (long long)imp_main_calls[3], (long long)imp_main_calls[4]);
   if (failed) { printf("barge cs stress: FAILED (%ld)\n", (long)failed); return 1; }
