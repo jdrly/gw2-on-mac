@@ -1345,16 +1345,24 @@ _Static_assert(offsetof(CRITICAL_SECTION, SpinCount) == 32 && sizeof(((CRITICAL_
                "SpinCount layout");
 
 /* Attempts to acquire from any unlocked (odd) LockCount (-1 -> 0, 3 -> 4, 7 -> 8, ...), preserving
- * wake and exact sleeper count. Plain load first so spinners avoid cache-line writes while held. */
-static inline int barge_cs_try_lock(volatile LONG *lock)
+ * wake and exact sleeper count (and arming BARGE_S_WAKE when arm_wake != 0 and sleepers remain).
+ * Plain load first so spinners avoid cache-line writes while held. */
+static inline int barge_cs_try_lock_ex(volatile LONG *lock, int arm_wake)
 {
   LONG c = __atomic_load_n(lock, __ATOMIC_RELAXED);
   while ((c & 1) != 0) {
-    LONG prev = InterlockedCompareExchange(lock, c + 1, c);
+    uint32_t s = (uint32_t)c + 1u;
+    uint32_t next_s = (s | BARGE_S_LOCKED) | (arm_wake && (s & ~3u) ? BARGE_S_WAKE : 0u);
+    LONG prev = InterlockedCompareExchange(lock, (LONG)(next_s - 1u), c);
     if (prev == c) return 1;
     c = prev;
   }
   return 0;
+}
+
+static inline int barge_cs_try_lock(volatile LONG *lock)
+{
+  return barge_cs_try_lock_ex(lock, 0);
 }
 
 LONG WINAPI barge_cs_enter_slow(CRITICAL_SECTION *cs, DWORD tid)
@@ -1363,20 +1371,23 @@ LONG WINAPI barge_cs_enter_slow(CRITICAL_SECTION *cs, DWORD tid)
   int is_main = tid == imp_main_tid;
   int spins = is_main ? BARGE_SPIN_MAIN : BARGE_SPIN_WORKER;
   int wake_spins = is_main ? BARGE_SPIN_WAKE_MAIN : BARGE_SPIN_WAKE_WORKER;
+  int need_wake = 0;
 
   for (;;) {
     for (int i = 0; i < spins; i++) {
-      if (barge_cs_try_lock(lock)) goto acquired;
+      if (barge_cs_try_lock_ex(lock, need_wake)) goto acquired;
       YieldProcessor();
     }
 
     /* Register as a sleeper (+BARGE_S_SLEEPER) and arm BARGE_S_WAKE only from a locked (even)
-     * state. If unlocked (odd), acquire directly (+1) without incrementing sleepers. */
+     * state. If unlocked (odd), acquire directly without incrementing sleepers. */
     LONG expected;
     for (;;) {
       LONG c = __atomic_load_n(lock, __ATOMIC_RELAXED);
       if ((c & 1) != 0) {
-        if (InterlockedCompareExchange(lock, c + 1, c) == c) goto acquired;
+        uint32_t s = (uint32_t)c + 1u;
+        uint32_t next_s = (s | BARGE_S_LOCKED) | (need_wake && (s & ~3u) ? BARGE_S_WAKE : 0u);
+        if (InterlockedCompareExchange(lock, (LONG)(next_s - 1u), c) == c) goto acquired;
         continue;
       }
       uint32_t s = (uint32_t)c + 1u;
@@ -1397,23 +1408,26 @@ LONG WINAPI barge_cs_enter_slow(CRITICAL_SECTION *cs, DWORD tid)
       waited = 1;
     }
 
-    /* Unregister (-BARGE_S_SLEEPER). If unlocked, acquire in the same CAS; if other sleepers still
-     * remain, re-arm WAKE only if we actually entered RtlWaitOnAddress (and may have consumed the
-     * in-flight wake), otherwise preserve WAKE so a pending owner wake is not duplicated. If we
-     * were the last sleeper, clear WAKE so subsequent releases skip RtlWakeAddressSingle. */
+    /* Unregister (-BARGE_S_SLEEPER). If unlocked, acquire in the same CAS (arming WAKE only if
+     * we entered RtlWaitOnAddress or already carried need_wake and other sleepers remain). If
+     * locked, preserve WAKE instead of waking another sleeper while we are awake spinning, and
+     * carry need_wake forward so we arm WAKE on acquire or re-sleep (zero lost wakeups). */
+    int carry = need_wake | waited;
     int got = 0;
     for (;;) {
       LONG c = __atomic_load_n(lock, __ATOMIC_RELAXED);
       uint32_t s = (uint32_t)c + 1u;
       uint32_t rem = (s & ~3u) - BARGE_S_SLEEPER;
-      uint32_t wake_bit = rem ? (waited ? BARGE_S_WAKE : (s & BARGE_S_WAKE)) : 0u;
+      int unlocked = (s & BARGE_S_LOCKED) == 0;
+      uint32_t wake_bit = rem ? ((unlocked && carry) ? BARGE_S_WAKE : (s & BARGE_S_WAKE)) : 0u;
       uint32_t next_s = rem | wake_bit | BARGE_S_LOCKED;
       if (InterlockedCompareExchange(lock, (LONG)(next_s - 1u), c) == c) {
-        got = (s & BARGE_S_LOCKED) == 0;
+        got = unlocked;
         break;
       }
     }
     if (got) goto acquired;
+    need_wake = carry;
     spins = wake_spins;
   }
 

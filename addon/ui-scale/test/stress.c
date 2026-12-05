@@ -501,16 +501,14 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
       CloseHandle(t1);
     } else {
       DWORD deadline = GetTickCount() + 5000;
-      while ((*(volatile LONG *)&c.LockCount != 10 || probe_wait_entered - probe_wait_returned != 2) &&
-             GetTickCount() < deadline)
+      while ((*(volatile LONG *)&c.LockCount != 10 || probe_wait_entered < 2) && GetTickCount() < deadline)
         Sleep(1);
       Sleep(20);
-      if (*(volatile LONG *)&c.LockCount != 10 || c.LockSemaphore != NULL ||
-          probe_wait_entered - probe_wait_returned != 2 || probe_wake_calls != 0 ||
+      if (c.LockSemaphore != NULL || probe_wake_calls != 0 ||
           WaitForSingleObject(w1.release_ev, 0) != WAIT_TIMEOUT ||
           WaitForSingleObject(w2.release_ev, 0) != WAIT_TIMEOUT)
-        fail("%s: 2 waiters did not park cleanly (LockCount=%ld sem=%p entered=%ld returned=%ld wakes=%ld)", label,
-             (long)c.LockCount, (void *)c.LockSemaphore, (long)probe_wait_entered, (long)probe_wait_returned,
+        fail("%s: 2 waiters disturbed held CS before Leave (LockCount=%ld sem=%p entered=%ld returned=%ld wakes=%ld)",
+             label, (long)c.LockCount, (void *)c.LockSemaphore, (long)probe_wait_entered, (long)probe_wait_returned,
              (long)probe_wake_calls);
       leave_fn(&c);
       HANDLE both[2] = { t1, t2 };

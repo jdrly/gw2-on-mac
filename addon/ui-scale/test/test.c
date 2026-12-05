@@ -896,6 +896,46 @@ static void pw_race_cas_hook(volatile LONG *p, LONG v, LONG cmp)
   }
 }
 
+/* Variant 2: W2 passes the pre-wait check at 10, enters RtlWaitOnAddress, then owner A releases
+ * 10 -> 7 (pausing before wake) and barger B takes 7 -> 8 before Wine's comparison. Wine returns
+ * on mismatch (waited=1). W2 must still unregister 8 -> 4 (WAKE=0) and carry need_wake, so barger B
+ * releases 4 -> 3 with 0 wake calls while owner A's wake wakes W1. */
+static pthread_t pw_inwait_w1;
+static int pw_inwait_calls;
+static void pw_inwait_yield_hook(void)
+{
+  hook_yields++;
+  if (hook_yields == 1) {
+    if (pw_race_cs.LockCount != 4 || pw_race_cs.LockSemaphore != NULL) pw_race_bad = 1;
+    int before = mock_wake_calls;
+    imp_wake_single = mock_wake_single;
+    barge_leave(&pw_race_cs);  /* barger B releases 4 -> 3: WAKE==0, so 0 wake calls */
+    pw_race_barger_wakes = mock_wake_calls - before;
+    if (pw_race_cs.LockCount != 3 || pw_race_barger_wakes != 0) pw_race_bad = 1;
+    /* Owner A's pending wake wakes W1, which drains 3 -> 0 -> -1 before W2 acquires -1 -> 0 */
+    mock_wake_single(&pw_race_cs.LockCount);
+    pthread_join(pw_inwait_w1, NULL);
+    if (pw_race_cs.LockCount != -1) pw_race_bad = 1;
+    yield_hook = NULL;
+  }
+}
+static LONG WINAPI pw_inwait_wait_addr(const volatile void *addr, const void *cmp, SIZE_T size,
+                                       const LARGE_INTEGER *timeout)
+{
+  if (addr == &pw_race_cs.LockCount && *(const LONG *)cmp == 10 && pw_inwait_calls == 0) {
+    pw_inwait_calls++;
+    imp_wake_single = defer_wake_single;
+    barge_leave(&pw_race_cs);  /* owner A releases 10 -> 7, pauses before wake */
+    if (pw_race_cs.LockCount != 7 || pw_race_deferred != 1) pw_race_bad = 1;
+    if (!barge_try_enter(&pw_race_cs, 0x2012) || pw_race_cs.LockCount != 8) pw_race_bad = 1;
+    hook_yields = 0;
+    yield_hook = pw_inwait_yield_hook;
+    /* Wine compares *lock (8) != *cmp (10) and returns without parking */
+    return mock_wait_addr(addr, cmp, size, timeout);
+  }
+  return mock_wait_addr(addr, cmp, size, timeout);
+}
+
 /* Helper thread for TryEnterCriticalSection held-by-another-thread check */
 static CRITICAL_SECTION try_other_cs;
 static pthread_mutex_t try_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -1245,6 +1285,35 @@ static void test_barge_cs(void)
         pw_race_cs.OwningThread == NULL && pw_race_cs.LockSemaphore == NULL,
         "pending-wake interleaving failed (bad=%d def=%d bwakes=%d waits=%d wakes=%d wake_calls=%d lc=%d)",
         pw_race_bad, pw_race_deferred, pw_race_barger_wakes, mock_waits, mock_wakes, mock_wake_calls,
+        pw_race_cs.LockCount);
+
+  /* 8c. Same interleaving inside Wine's RtlWaitOnAddress comparison (waited=1 mismatch): W2 still
+   * unregisters 8 -> 4 without re-arming WAKE, barger B leaves 4 -> 3 with 0 wake calls, owner A's
+   * wake drains W1 (1 wake total), and W2 acquires -1 -> 0 and leaves 0 -> -1 with 0 extra wakes. */
+  barge_init_cs(&pw_race_cs);
+  mock_waits = mock_wakes = mock_wake_calls = 0;
+  pw_race_deferred = pw_race_barger_wakes = pw_race_bad = pw_inwait_calls = 0;
+  barge_enter(&pw_race_cs, imp_main_tid);
+  CHECK(pthread_create(&pw_inwait_w1, NULL, pw_race_sleeper_thread, (void *)(uintptr_t)0x2203) == 0,
+        "create in-wait pending-wake sleeper");
+  pthread_mutex_lock(&futex_mu);
+  while (mock_waits < 1) pthread_cond_wait(&futex_wait_cv, &futex_mu);
+  pthread_mutex_unlock(&futex_mu);
+  CHECK(pw_race_cs.LockCount == 6 && mock_wake_calls == 0, "in-wait W1 not parked at 6");
+  imp_wait_addr = pw_inwait_wait_addr;
+  barge_enter(&pw_race_cs, 0x2204);
+  imp_wait_addr = mock_wait_addr;
+  imp_wake_single = mock_wake_single;
+  yield_hook = NULL;
+  CHECK(pw_race_cs.LockCount == 0 && mock_wake_calls == 1,
+        "in-wait W2 acquire bad (lc=%d wake_calls=%d)", pw_race_cs.LockCount, mock_wake_calls);
+  barge_leave(&pw_race_cs);
+  CHECK(!pw_race_bad && pw_inwait_calls == 1 && pw_race_deferred == 1 && pw_race_barger_wakes == 0 &&
+        mock_waits == 1 && mock_wakes == 1 && mock_wake_calls == 1 &&
+        pw_race_cs.LockCount == -1 && pw_race_cs.RecursionCount == 0 &&
+        pw_race_cs.OwningThread == NULL && pw_race_cs.LockSemaphore == NULL,
+        "in-wait pending-wake interleaving failed (bad=%d calls=%d def=%d bwakes=%d waits=%d wakes=%d wake_calls=%d lc=%d)",
+        pw_race_bad, pw_inwait_calls, pw_race_deferred, pw_race_barger_wakes, mock_waits, mock_wakes, mock_wake_calls,
         pw_race_cs.LockCount);
 
   /* 9. Multi-threaded stress test: 17 workers + 1 main thread hammering one freshly initialized
