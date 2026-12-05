@@ -4,7 +4,7 @@ One decision per file. The files go by number, not by date. 0001 to 0011 record 
 wrote them down on 2026-11-17, after 0012 and 0013 had landed, and kept their numbers below
 those two. Their dates don't follow their numbers. A new decision takes the next free number.
 
-0001, 0002 and 0014 are about 0.1.x and live on `main`. 0003 to 0010, 0012, 0013 and 0015 to 0034
+0001, 0002 and 0014 are about 0.1.x and live on `main`. 0003 to 0010, 0012, 0013 and 0015 to 0038
 are about the 0.2 line on this branch, `arm64`. 0011 is on both. The two branches share one set of
 numbers, so a number taken on one is not used on the other.
 
@@ -45,5 +45,6 @@ numbers, so a number taken on one is not used on the other.
 | [0033](0033-a-release-runs-the-game-as-guild-wars-2-in-a-loader-of-mine.md) | 2026-11-30 | A release carries the engine's loader binary in a bundle of mine, "Guild Wars 2", `cz.jandrly.gw2onmac.game`, signed with my Developer ID and profile by `release.sh`. The app puts it in whenever it carries it, and Metal's cache follows it by rename from `app.mach9.loader` before any Wine starts, 0.1.x's folder of that id aside to `.0.1`. |
 | [0034](0034-a-dev-build-runs-the-metal-4-bisect-by-itself.md) | 2026-12-02 | A development build runs jdrly/dxmt#384's Metal 4 plan by itself: each Play at Metal 4 puts the step into the game's rule, and the next Play reads the session's outcome from DXMT's log (a `Device error` froze, 300 STATS lines ran clean, fewer run the step again). At the end the rule keeps `DXMT_MTL4_SERIALIZE=1`. A line of `compatdb.local` or `dev-switches.conf` wins, and Metal 3 doesn't count. |
 | [0035](0035-the-addon-sets-the-launchers-scale.md) | 2026-12-03 | The interface addon makes the launcher's own DPI function return the scale of *Launcher size* (Off, 1.5×, 1.75×, 2×; greyed with Retina off), capped to the work area, at `enabled=0` too. The bottle stays at 96 DPI and the game's DPI Scaling is left alone. *Launcher frames* leave Settings: `WINE_MACDRV_SURFACE=copy,skip` is in the game's rule whenever my Mac driver has it. |
+| [0036](0036-metal-4-stays-the-default-while-two-macs-freeze.md) | 2026-12-03 | The *Metal* row keeps its default, 4, while two testers' Macs freeze on Metal 4 (jdrly/dxmt#353). A player who freezes switches it to 3, and the fix is the one missing order jdrly/dxmt#384's bisect names, not a wider wait for everyone. |
 | [0037](0037-the-addon-gives-gw2-a-barging-critical-section.md) | 2026-12-04 | Behind `GW2_UI_SCALE_BARGE_CS=1` / `barge_cs=1` (off by default, requires `imports` active), the interface addon replaces GW2's three critical section import slots with a barging 3-state futex (`-1`/`0`/`1`) on `LockCount` via `RtlWaitOnAddress` and `RtlWakeAddressSingle`, with a longer spin bound for `imp_main_tid` than for workers. |
 | [0038](0038-the-addon-gives-gw2-a-user-space-queryperformancecounter.md) | 2026-12-04 | Behind `GW2_UI_SCALE_FAST_QPC=1` / `fast_qpc=1` (off by default, requires `imports` active), the interface addon replaces GW2's `QueryPerformanceCounter` import with a calibrated `rdtsc` + 128-bit fixed-point scaling body in `imports.S`. |
