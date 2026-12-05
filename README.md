@@ -1381,6 +1381,10 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   succeeds and Wine preserves PF and AF, reclaiming `REG_PF` and `REG_AF` for ARM64EC register
   allocation, joined after the game rule's `disableavx` into
   `FEX_HOSTFEATURES=disableavx,enableapflg`).
+  Version 27 drops `WINE_HEAT_GAME_PRIO=1` (#473). Live 0.2.3-dev.7 logs showed GW2 already sets
+  its game thread to `THREAD_PRIORITY_HIGHEST` (Mach importance 9), so the watcher skipped it and
+  promoted a minor background thread instead. A line as version 25 wrote it goes with its comment,
+  and a changed or commented-out line stays as it is.
   A row whose variable a line of the file sets, *Faster locks* with the file's
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,
@@ -2070,12 +2074,14 @@ Without one, those checks are skipped. It covers:
   or with the addon gone), a file at version 22 updated (the nine lines gone, a changed one kept and
   in the rule as it is, a commented-out one kept off with FEX's default or `=0`, a deleted one
   staying deleted), a file at version 23 updated (the twelve lines gone the same way, a
-  commented-out one kept off with FEX's or my fork's default), version 25's nine lines in and out
-  (my `ntdll.so`, my FEX and the interface addon, including with *Larger interface* off while the
-  addon sits in the game folder for `imports`), a file at version 24 updated (all nine added, and
-  edited or commented-out lines kept with only the rest added), the fences, the eight DXMT entries,
-  the code buffer, the ten, `FEX_DYNAMICL1CACHE=0` and the inline pair in a release's rule (and none
-  of version 25's nine), the log
+  commented-out one kept off with FEX's or my fork's default), version 25's remaining eight lines
+  and version 26's two in and out (my `ntdll.so`, my FEX and the interface addon, including with
+  *Larger interface* off while the addon sits in the game folder for `imports`), a file at version
+  24 updated (all eight added, and edited or commented-out lines kept with only the rest added), a
+  file at version 26 updated (version 27 dropping `WINE_HEAT_GAME_PRIO=1` while keeping a changed or
+  commented-out line), the fences, the eight DXMT entries, the code buffer, the ten,
+  `FEX_DYNAMICL1CACHE=0` and the inline pair in a release's rule (and none of version 25's or
+  version 26's switches), the log
   line for `compatdb.local`'s `FEX_HOSTFEATURES` there, and the pinned FEX's record naming them, a
   line commented out or added, a second start
   that changes nothing, an update that adds a newer switch and keeps the rest, a row turned off

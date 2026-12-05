@@ -1,6 +1,6 @@
 # The interface addon gives GW2 a barging critical section behind a switch
 
-Decided 2026-12-04. Amended 2026-12-05 (#464, #469). Status: accepted. `arm64` only. Issue #451. Extends ADR 0029.
+Decided 2026-12-04. Amended 2026-12-05 (#464, #469) and 2026-12-06 (#473). Status: accepted. `arm64` only. Issue #451. Extends ADR 0029.
 
 In my 0.2.2-dev.8 busy Lion's Arch log, GW2's 17 job workers hit `lock_sleep` 88,635 times a second
 (1,753.55 per frame, 28.06 ms/frame cumulative across workers), and the game thread hit 6,346
@@ -57,18 +57,20 @@ a lock convoy. On my M5 Max, a native 17-worker plus 1-game-thread convoy benchm
   for the active game thread; 768 turns initially and 128 post-wake for workers) before parking in
   `RtlWaitOnAddress(&cs->LockCount, &expected, 4, NULL)` with an exact sleeper count and wake bit
   packed into `LockCount` (#464).
-- **Dynamic game-thread identification (#469).** `DllMain` runs on `Gw2-64.exe`'s initial startup
-  thread (`start 0`), which stays idle after launch, while the real game thread (`0x140e6e7b0`,
-  `THREAD_PRIORITY_NORMAL`) is spawned after the 17 `THREAD_PRIORITY_ABOVE_NORMAL` job workers.
-  `imp_main_tid` starts at `DllMain`'s thread id for single-thread callers, and `barge_cs_enter_slow`
-  caches each thread's `GetThreadPriority` eligibility in a fixed lock-free table keyed by tid (no
-  per-call syscall on the contended slow path). Workers already at `ABOVE_NORMAL` are marked
-  ineligible on their first contended entry and stay on the worker spin profile; any thread raised
-  away from normal priority later is caught at the promotion check or on the active leader's
-  every-1,024-enter priority check. Once a `THREAD_PRIORITY_NORMAL` thread reaches at least the
-  current leader's contended-enter count plus a quarter of that count plus 32 (or 1 after a
-  demotion), `barge_cs` promotes it into `imp_main_tid` and records the active game tid in
-  `gw2-ui-scale.log`.
+- **Dynamic game-thread identification (#469, #473).** `DllMain` runs on `Gw2-64.exe`'s initial
+  startup thread (`start 0`, `THREAD_PRIORITY_NORMAL`), the 17 job workers run at
+  `THREAD_PRIORITY_ABOVE_NORMAL` (`+1`), background helpers such as `CrBrowserMain` and `0a78` run
+  at `THREAD_PRIORITY_NORMAL` (`0`), and GW2 sets its real game thread (`0x140e6e7b0`, `EvtApi.cpp`
+  interactive context) to `THREAD_PRIORITY_HIGHEST` (`+2`, Mach importance +9, base priority 40).
+  `imp_main_tid` starts at `DllMain`'s thread id as a fallback for single-thread callers until a
+  `THREAD_PRIORITY_HIGHEST` thread is seen. `barge_cs_enter_slow` caches each thread's
+  `GetThreadPriority` result (`prio != THREAD_PRIORITY_ERROR_RETURN && prio >= THREAD_PRIORITY_HIGHEST`)
+  in a fixed cache-line-aligned lock-free table keyed by tid, rechecking every 1,024 contended
+  enters so late priority changes are picked up with zero per-call syscalls on the hot path.
+  `THREAD_PRIORITY_HIGHEST` threads receive `BARGE_SPIN_MAIN` (2,048) / `BARGE_SPIN_WAKE_MAIN`
+  (256) immediately, update `imp_main_tid`, and log `barge_cs: game thread <tid> (prio <p>, spin
+  2048/256)` in `gw2-ui-scale.log`, while `ABOVE_NORMAL` workers and `NORMAL` helpers stay on
+  `BARGE_SPIN_WORKER` (768) / `BARGE_SPIN_WAKE_WORKER` (128).
 
 ## Consequences
 

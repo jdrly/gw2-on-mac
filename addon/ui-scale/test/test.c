@@ -1445,27 +1445,30 @@ static void drive_contended_enters(DWORD tid, int n)
   hook_cs = NULL;
 }
 
-static DWORD gw2_late_worker_tid;
-static int gw2_late_worker_above;
+static DWORD gw2_dyn_tid;
+static int gw2_dyn_prio;
 static int gw2_prio_hook(DWORD tid)
 {
-  if (tid >= 0x5e4 && tid <= 0x624 && ((tid - 0x5e4) & 3) == 0) return THREAD_PRIORITY_ABOVE_NORMAL;
+  if (tid == gw2_dyn_tid) return gw2_dyn_prio;
+  if (tid == 0x644) return THREAD_PRIORITY_HIGHEST;
+  if (tid >= 0x5e8 && tid <= 0x628 && ((tid - 0x5e8) & 3) == 0) return THREAD_PRIORITY_ABOVE_NORMAL;
   if (tid == 0x700) return THREAD_PRIORITY_BELOW_NORMAL;
-  if (tid == gw2_late_worker_tid) return gw2_late_worker_above ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_NORMAL;
+  if (tid == 0x704) return THREAD_PRIORITY_ERROR_RETURN;
   return THREAD_PRIORITY_NORMAL;
 }
 
+#define GW2_MT_THREADS     (BARGE_WORKERS + 2)  /* 17 ABOVE_NORMAL workers + 1 NORMAL helper + 1 HIGHEST game */
 #define GW2_MT_MIN_ROUNDS  1500
 #define GW2_MT_MAX_ROUNDS  200000
-#define GW2_MT_MIN_SLOW    ((int)BARGE_PROMOTE_MIN + 16)
+#define GW2_MT_MIN_SLOW    16
 static CRITICAL_SECTION gw2_mt_cs;
 static volatile LONG gw2_mt_ready, gw2_mt_stop, gw2_mt_game_slow;
 static void *gw2_mt_thread(void *arg)
 {
   DWORD tid = (DWORD)(uintptr_t)arg;
-  int is_game = (tid == 0x640);
+  int is_game = (tid == 0x644);
   InterlockedIncrement(&gw2_mt_ready);
-  while (__atomic_load_n(&gw2_mt_ready, __ATOMIC_ACQUIRE) < BARGE_THREADS) sched_yield();
+  while (__atomic_load_n(&gw2_mt_ready, __ATOMIC_ACQUIRE) < GW2_MT_THREADS) sched_yield();
   if (is_game) {
     int slow = 0;
     for (int r = 0; r < GW2_MT_MAX_ROUNDS; r++) {
@@ -1491,149 +1494,178 @@ static void *gw2_mt_thread(void *arg)
 
 static void test_barge_cs_game_tid(void)
 {
-  printf("--- barging CS GW2-shaped game-thread identification (#469)\n");
+  printf("--- barging CS GW2-shaped THREAD_PRIORITY_HIGHEST game-thread matching (#469, #473)\n");
   ps_per_turn = 0;
   yield_hook = NULL;
   imp_wait_addr = mock_wait_addr;
   imp_wake_single = mock_wake_single;
-  gw2_late_worker_tid = 0;
-  gw2_late_worker_above = 0;
+  gw2_dyn_tid = 0;
+  gw2_dyn_prio = THREAD_PRIORITY_NORMAL;
   prio_hook = gw2_prio_hook;
 
   int sp_init = 0, sp_wake = 0;
 
-  /* 1. Single-thread / DllMain thread starts as main and gets BARGE_SPIN_MAIN immediately. */
-  barge_tid_reset(0x538);
+  /* 1. Single-thread / DllMain fallback: DllMain thread gets BARGE_SPIN_MAIN until a HIGHEST thread is seen. */
+  barge_tid_reset(0x53c);
   prio_calls = 0;
-  measure_barge_spins(0x538, &sp_init, &sp_wake);
-  CHECK(imp_main_tid == 0x538 && sp_init == BARGE_SPIN_MAIN && sp_wake == BARGE_SPIN_WAKE_MAIN,
+  measure_barge_spins(0x53c, &sp_init, &sp_wake);
+  CHECK(imp_main_tid == 0x53c && sp_init == BARGE_SPIN_MAIN && sp_wake == BARGE_SPIN_WAKE_MAIN,
         "DllMain thread did not start with main spin (tid=%x init=%d wake=%d)", (unsigned)imp_main_tid, sp_init, sp_wake);
 
-  /* 2. GW2-shaped layout: DllMain startup thread 0x538 has a few startup hits then stays idle,
-   * 17 ABOVE_NORMAL workers (0x5e4..0x624) contend heavily, early NORMAL helper 0x584 runs briefly,
-   * and spawned NORMAL game thread 0x640 (0x140e6e7b0) runs the main loop alongside bgfx 0x8ec. */
-  barge_tid_reset(0x538);
+  /* 2. GW2-shaped layout (dev7-0020): idle DllMain startup thread 0x53c (NORMAL), 17 ABOVE_NORMAL (+1)
+   * workers (0x5e8..0x628), contending NORMAL (0) helpers (0x680 CrBrowserMain, 0x0a78), and spawned
+   * THREAD_PRIORITY_HIGHEST (+2) game thread 0x644 (0x140e6e7b0). */
+  barge_tid_reset(0x53c);
   reset_log_cap();
   prio_calls = 0;
-  drive_contended_enters(0x538, 10);  /* startup hits on start 0 */
-  CHECK(imp_main_tid == 0x538, "startup thread lost main before workers");
+  drive_contended_enters(0x53c, 10);  /* startup hits on start 0 */
+  CHECK(imp_main_tid == 0x53c, "startup thread lost main before game thread");
 
   /* All 17 ABOVE_NORMAL workers contend 60 times each: NONE may be promoted, and GetThreadPriority
-   * must be called at most once per worker (cached eligibility, zero per-call syscall). */
+   * must be called once per worker (cached eligibility, zero per-call syscall). */
   LONG prio_before_workers = prio_calls;
   for (int w = 0; w < BARGE_WORKERS; w++) {
-    DWORD wtid = (DWORD)(0x5e4 + w * 4);
+    DWORD wtid = (DWORD)(0x5e8 + w * 4);
     drive_contended_enters(wtid, 60);
   }
   LONG worker_prio_calls = prio_calls - prio_before_workers;
-  CHECK(imp_main_tid == 0x538, "ABOVE_NORMAL worker wrongly promoted to main (tid=%x)", (unsigned)imp_main_tid);
+  CHECK(imp_main_tid == 0x53c, "ABOVE_NORMAL worker wrongly promoted to main (tid=%x)", (unsigned)imp_main_tid);
   CHECK(worker_prio_calls == BARGE_WORKERS,
         "expected exactly %d cached priority checks for %d workers, got %ld",
         BARGE_WORKERS, BARGE_WORKERS, (long)worker_prio_calls);
-  measure_barge_spins(0x5e4, &sp_init, &sp_wake);
+  measure_barge_spins(0x5e8, &sp_init, &sp_wake);
   CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
         "ABOVE_NORMAL worker did not get worker spin (init=%d wake=%d)", sp_init, sp_wake);
   CHECK(prio_calls - prio_before_workers == BARGE_WORKERS,
         "cached worker triggered extra GetThreadPriority call (%ld)", (long)(prio_calls - prio_before_workers));
 
-  /* BELOW_NORMAL thread 0x700 is also never promoted. */
+  /* BELOW_NORMAL (0x700) and THREAD_PRIORITY_ERROR_RETURN (0x704) are never treated as HIGHEST. */
   drive_contended_enters(0x700, 100);
-  CHECK(imp_main_tid == 0x538, "BELOW_NORMAL thread wrongly promoted to main (tid=%x)", (unsigned)imp_main_tid);
+  drive_contended_enters(0x704, 100);
+  CHECK(imp_main_tid == 0x53c, "BELOW_NORMAL or ERROR_RETURN thread wrongly promoted (tid=%x)", (unsigned)imp_main_tid);
   measure_barge_spins(0x700, &sp_init, &sp_wake);
   CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
         "BELOW_NORMAL thread did not get worker spin (init=%d wake=%d)", sp_init, sp_wake);
+  measure_barge_spins(0x704, &sp_init, &sp_wake);
+  CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
+        "ERROR_RETURN thread did not get worker spin (init=%d wake=%d)", sp_init, sp_wake);
 
-  /* Early NORMAL helper 0x584 overtakes idle startup 0x538 (10 hits -> needs 10+2+32=44). */
-  drive_contended_enters(0x584, 50);
-  CHECK(imp_main_tid == 0x584, "early NORMAL helper 0x584 did not overtake idle 0x538 (got %x)", (unsigned)imp_main_tid);
+  /* Contending NORMAL helpers 0x680 (CrBrowserMain) and 0x0a78 stay on worker spin and never take imp_main_tid. */
+  drive_contended_enters(0x680, 100);
+  drive_contended_enters(0x0a78, 300);
+  CHECK(imp_main_tid == 0x53c, "NORMAL helper wrongly took imp_main_tid (got %x)", (unsigned)imp_main_tid);
+  measure_barge_spins(0x680, &sp_init, &sp_wake);
+  CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
+        "NORMAL CrBrowserMain 0x680 did not get worker spin (init=%d wake=%d)", sp_init, sp_wake);
+  measure_barge_spins(0x0a78, &sp_init, &sp_wake);
+  CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
+        "NORMAL helper 0x0a78 did not get worker spin (init=%d wake=%d)", sp_init, sp_wake);
 
-  /* Spawned NORMAL game thread 0x640 overtakes 0x584 (50 -> needs 50+12+32=94), while bgfx 0x8ec
-   * stays behind; ui_log records 0640 as the active game thread. */
-  drive_contended_enters(0x8ec, 60);
-  CHECK(imp_main_tid == 0x584, "hysteresis failed: 0x8ec (60) prematurely displaced 0x584 (50)");
-  drive_contended_enters(0x640, 100);
-  CHECK(imp_main_tid == 0x640, "spawned NORMAL game thread 0x640 was not promoted (got %x)", (unsigned)imp_main_tid);
-  CHECK(strstr(log_cap, "barge_cs: game thread 0640 (was 0584,") != NULL,
-        "ui_log did not record game thread 0640 promotion: %s", log_cap);
+  /* Spawned THREAD_PRIORITY_HIGHEST (+2) game thread 0x644 is identified immediately on its first
+   * contended entry, logged, and given BARGE_SPIN_MAIN / BARGE_SPIN_WAKE_MAIN; idle DllMain 0x53c
+   * drops to worker spin. */
+  LONG prio_before_game = prio_calls;
+  drive_contended_enters(0x644, 1);
+  CHECK(imp_main_tid == 0x644, "HIGHEST game thread 0x644 was not identified (got %x)", (unsigned)imp_main_tid);
+  CHECK(strstr(log_cap, "barge_cs: game thread 0644 (prio 2, spin 2048/256)") != NULL,
+        "ui_log did not record game thread 0644: %s", log_cap);
+  drive_contended_enters(0x644, 50);
+  CHECK(prio_calls - prio_before_game == 1,
+        "expected 1 cached priority check for 0x644 across 51 enters, got %ld", (long)(prio_calls - prio_before_game));
 
-  /* Verify exact spin bounds for all roles after promotion. */
-  measure_barge_spins(0x640, &sp_init, &sp_wake);
+  measure_barge_spins(0x644, &sp_init, &sp_wake);
   CHECK(sp_init == BARGE_SPIN_MAIN && sp_wake == BARGE_SPIN_WAKE_MAIN,
-        "promoted game thread 0x640 did not get main spin (init=%d wake=%d)", sp_init, sp_wake);
-  measure_barge_spins(0x538, &sp_init, &sp_wake);
+        "HIGHEST game thread 0x644 did not get main spin (init=%d wake=%d)", sp_init, sp_wake);
+  measure_barge_spins(0x53c, &sp_init, &sp_wake);
   CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
-        "idle startup thread 0x538 still got main spin after 0x640 promoted (init=%d wake=%d)", sp_init, sp_wake);
-  measure_barge_spins(0x5e4, &sp_init, &sp_wake);
+        "idle DllMain thread 0x53c still got main spin after 0x644 identified (init=%d wake=%d)", sp_init, sp_wake);
+  measure_barge_spins(0x5e8, &sp_init, &sp_wake);
   CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
-        "worker 0x5e4 did not keep worker spin after 0x640 promoted (init=%d wake=%d)", sp_init, sp_wake);
-  measure_barge_spins(0x8ec, &sp_init, &sp_wake);
+        "ABOVE_NORMAL worker 0x5e8 did not keep worker spin after 0x644 identified (init=%d wake=%d)", sp_init, sp_wake);
+  measure_barge_spins(0x0a78, &sp_init, &sp_wake);
   CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
-        "secondary NORMAL thread 0x8ec did not get worker spin (init=%d wake=%d)", sp_init, sp_wake);
+        "NORMAL helper 0x0a78 did not keep worker spin after 0x644 identified (init=%d wake=%d)", sp_init, sp_wake);
 
-  /* 3. Late SetThreadPriority(ABOVE_NORMAL): worker enters CS while still NORMAL, then raises
-   * priority before reaching promotion threshold -> rejected at promotion check, never promoted. */
-  gw2_late_worker_tid = 0x710;
-  gw2_late_worker_above = 0;
+  /* 3. Late SetThreadPriority(THREAD_PRIORITY_HIGHEST): thread contends while still NORMAL, then
+   * raises priority to HIGHEST -> picked up on periodic recheck. */
+  barge_tid_reset(0x53c);
+  reset_log_cap();
+  gw2_dyn_tid = 0x710;
+  gw2_dyn_prio = THREAD_PRIORITY_NORMAL;
   drive_contended_enters(0x710, 5);
-  gw2_late_worker_above = 1;
-  drive_contended_enters(0x710, 200);
-  CHECK(imp_main_tid == 0x640, "late ABOVE_NORMAL worker 0x710 was promoted (got %x)", (unsigned)imp_main_tid);
+  CHECK(imp_main_tid == 0x53c, "NORMAL 0x710 wrongly promoted before raising priority (got %x)", (unsigned)imp_main_tid);
   measure_barge_spins(0x710, &sp_init, &sp_wake);
   CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
-        "late ABOVE_NORMAL worker 0x710 did not get worker spin (init=%d wake=%d)", sp_init, sp_wake);
+        "NORMAL 0x710 did not get worker spin before raising priority (init=%d wake=%d)", sp_init, sp_wake);
+  gw2_dyn_prio = THREAD_PRIORITY_HIGHEST;
+  drive_contended_enters(0x710, (int)BARGE_RECHECK_MASK + 1);
+  CHECK(imp_main_tid == 0x710, "late HIGHEST thread 0x710 was not promoted on recheck (got %x)", (unsigned)imp_main_tid);
+  CHECK(strstr(log_cap, "barge_cs: game thread 0710 (prio 2, spin 2048/256)") != NULL,
+        "ui_log did not record late HIGHEST 0710: %s", log_cap);
+  measure_barge_spins(0x710, &sp_init, &sp_wake);
+  CHECK(sp_init == BARGE_SPIN_MAIN && sp_wake == BARGE_SPIN_WAKE_MAIN,
+        "late HIGHEST thread 0x710 did not get main spin (init=%d wake=%d)", sp_init, sp_wake);
 
-  /* 4. Leader raised to ABOVE_NORMAL after becoming main -> demoted on periodic recheck, and
-   * spawned NORMAL game thread 0x640 immediately takes over. */
+  /* 4. Demotion: HIGHEST thread lowers priority to ABOVE_NORMAL -> demoted on periodic recheck,
+   * returns to worker spin (does not fall back to DllMain), and another HIGHEST thread takes imp_main_tid. */
   barge_tid_reset(0x720);
   reset_log_cap();
-  gw2_late_worker_tid = 0x720;
-  gw2_late_worker_above = 0;
+  gw2_dyn_tid = 0x720;
+  gw2_dyn_prio = THREAD_PRIORITY_HIGHEST;
   drive_contended_enters(0x720, 10);
-  CHECK(imp_main_tid == 0x720, "0x720 not initial main");
-  gw2_late_worker_above = 1;
-  drive_contended_enters(0x720, 1024);
-  CHECK(imp_main_tid == 0, "leader raised to ABOVE_NORMAL was not demoted (got %x)", (unsigned)imp_main_tid);
-  CHECK(strstr(log_cap, "barge_cs: thread 0720 left normal priority") != NULL,
+  CHECK(imp_main_tid == 0x720, "HIGHEST 0x720 not active main");
+  gw2_dyn_prio = THREAD_PRIORITY_ABOVE_NORMAL;
+  drive_contended_enters(0x720, (int)BARGE_RECHECK_MASK + 1);
+  CHECK(imp_main_tid == 0, "demoted 0x720 was not cleared from imp_main_tid (got %x)", (unsigned)imp_main_tid);
+  CHECK(strstr(log_cap, "barge_cs: thread 0720 left highest priority (prio 1)") != NULL,
         "ui_log did not record demotion of 0720: %s", log_cap);
-  drive_contended_enters(0x640, 1);
-  CHECK(imp_main_tid == 0x640, "spawned NORMAL 0x640 did not claim leadership after demotion (got %x)",
+  measure_barge_spins(0x720, &sp_init, &sp_wake);
+  CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
+        "demoted 0x720 did not return to worker spin (init=%d wake=%d)", sp_init, sp_wake);
+  drive_contended_enters(0x644, 1);
+  CHECK(imp_main_tid == 0x644, "HIGHEST 0x644 did not claim imp_main_tid after demotion (got %x)",
         (unsigned)imp_main_tid);
-  measure_barge_spins(0x640, &sp_init, &sp_wake);
+  measure_barge_spins(0x644, &sp_init, &sp_wake);
   CHECK(sp_init == BARGE_SPIN_MAIN && sp_wake == BARGE_SPIN_WAKE_MAIN,
-        "0x640 did not get main spin after claiming post-demotion leadership (init=%d wake=%d)", sp_init, sp_wake);
+        "0x644 did not get main spin after claiming post-demotion leadership (init=%d wake=%d)", sp_init, sp_wake);
 
-  /* 5. Concurrent multi-threaded GW2-shaped test: DllMain 0x538 stays idle while 17 ABOVE_NORMAL
-   * worker pthreads and 1 spawned NORMAL game pthread (0x640) contend on one shared CS. */
-  gw2_late_worker_tid = 0;
-  gw2_late_worker_above = 0;
-  barge_tid_reset(0x538);
+  /* 5. Concurrent multi-threaded GW2-shaped test: DllMain 0x53c stays idle while 17 ABOVE_NORMAL
+   * worker pthreads (0x5e8..0x628), 1 NORMAL helper pthread (0x0a78), and 1 spawned HIGHEST game
+   * pthread (0x644) contend on one shared CS. */
+  gw2_dyn_tid = 0;
+  gw2_dyn_prio = THREAD_PRIORITY_NORMAL;
+  barge_tid_reset(0x53c);
   reset_log_cap();
   barge_init_cs(&gw2_mt_cs);
   gw2_mt_ready = 0;
   gw2_mt_stop = 0;
   gw2_mt_game_slow = 0;
-  pthread_t mt_w[BARGE_WORKERS], mt_g;
+  pthread_t mt_w[BARGE_WORKERS], mt_h, mt_g;
   for (int i = 0; i < BARGE_WORKERS; i++)
-    CHECK(pthread_create(&mt_w[i], NULL, gw2_mt_thread, (void *)(uintptr_t)(0x5e4 + i * 4)) == 0,
+    CHECK(pthread_create(&mt_w[i], NULL, gw2_mt_thread, (void *)(uintptr_t)(0x5e8 + i * 4)) == 0,
           "create GW2 worker %d", i);
-  CHECK(pthread_create(&mt_g, NULL, gw2_mt_thread, (void *)(uintptr_t)0x640) == 0, "create GW2 game thread");
+  CHECK(pthread_create(&mt_h, NULL, gw2_mt_thread, (void *)(uintptr_t)0x0a78) == 0, "create GW2 NORMAL helper");
+  CHECK(pthread_create(&mt_g, NULL, gw2_mt_thread, (void *)(uintptr_t)0x644) == 0, "create GW2 HIGHEST game thread");
   for (int i = 0; i < BARGE_WORKERS; i++) pthread_join(mt_w[i], NULL);
+  pthread_join(mt_h, NULL);
   pthread_join(mt_g, NULL);
   CHECK(gw2_mt_cs.LockCount == -1 && gw2_mt_cs.RecursionCount == 0 && gw2_mt_cs.OwningThread == NULL,
         "GW2 mt CS not free at end (lc=%d)", gw2_mt_cs.LockCount);
-  CHECK(gw2_mt_game_slow >= (int)BARGE_PROMOTE_MIN,
-        "concurrent GW2-shaped test saw too few contended enters on 0x640 (%ld < %u)",
-        (long)gw2_mt_game_slow, (unsigned)BARGE_PROMOTE_MIN);
-  CHECK(imp_main_tid == 0x640,
-        "concurrent GW2-shaped test did not promote spawned game thread 0x640 (got %x)", (unsigned)imp_main_tid);
-  CHECK(strstr(log_cap, "barge_cs: game thread 0640 (was 0538,") != NULL,
-        "concurrent GW2-shaped test did not log 0640 promotion: %s", log_cap);
-  measure_barge_spins(0x640, &sp_init, &sp_wake);
+  CHECK(gw2_mt_game_slow >= 1,
+        "concurrent GW2-shaped test saw no contended enters on 0x644 (%ld)", (long)gw2_mt_game_slow);
+  CHECK(imp_main_tid == 0x644,
+        "concurrent GW2-shaped test did not identify HIGHEST game thread 0x644 (got %x)", (unsigned)imp_main_tid);
+  CHECK(strstr(log_cap, "barge_cs: game thread 0644 (prio 2, spin 2048/256)") != NULL,
+        "concurrent GW2-shaped test did not log 0644: %s", log_cap);
+  measure_barge_spins(0x644, &sp_init, &sp_wake);
   CHECK(sp_init == BARGE_SPIN_MAIN && sp_wake == BARGE_SPIN_WAKE_MAIN,
-        "concurrent GW2 game thread 0x640 spin mismatch (init=%d wake=%d)", sp_init, sp_wake);
-  measure_barge_spins(0x5e4, &sp_init, &sp_wake);
+        "concurrent GW2 game thread 0x644 spin mismatch (init=%d wake=%d)", sp_init, sp_wake);
+  measure_barge_spins(0x5e8, &sp_init, &sp_wake);
   CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
-        "concurrent GW2 worker 0x5e4 spin mismatch (init=%d wake=%d)", sp_init, sp_wake);
+        "concurrent GW2 worker 0x5e8 spin mismatch (init=%d wake=%d)", sp_init, sp_wake);
+  measure_barge_spins(0x0a78, &sp_init, &sp_wake);
+  CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
+        "concurrent GW2 NORMAL helper 0x0a78 spin mismatch (init=%d wake=%d)", sp_init, sp_wake);
 
   prio_hook = NULL;
   barge_tid_reset(0x640);

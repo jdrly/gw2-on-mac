@@ -65,9 +65,12 @@ BOOL test_qpf(LARGE_INTEGER *f);
 BOOL test_qpc(LARGE_INTEGER *c);
 void test_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx);
 uint64_t test_rdtsc(void);
-#define THREAD_PRIORITY_NORMAL        0
-#define THREAD_PRIORITY_ABOVE_NORMAL  1
-#define THREAD_PRIORITY_BELOW_NORMAL  (-1)
+#define THREAD_PRIORITY_BELOW_NORMAL   (-1)
+#define THREAD_PRIORITY_NORMAL         0
+#define THREAD_PRIORITY_ABOVE_NORMAL   1
+#define THREAD_PRIORITY_HIGHEST        2
+#define THREAD_PRIORITY_TIME_CRITICAL  15
+#define THREAD_PRIORITY_ERROR_RETURN   0x7fffffff
 int test_thread_priority(DWORD tid);
 void test_log_write(const char *buf, size_t n);
 void test_yield(void);
