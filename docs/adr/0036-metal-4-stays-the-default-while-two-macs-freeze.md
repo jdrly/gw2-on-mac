@@ -23,6 +23,9 @@ other 50 and more players run without a report like these.
 - A player who meets the freeze and doesn't report it keeps freezing until they find the row or
   the fix ships.
 - No release carries a serialize switch by default.
+- A development build still runs ADR 0034's bisect. On a Mac whose step 1 runs clean, the plan
+  stops there and the game's rule keeps `DXMT_MTL4_SERIALIZE=1`, so that tester plays Metal 4
+  with the serialize switch until `bisect.conf` goes.
 
 ## Alternatives I rejected
 
