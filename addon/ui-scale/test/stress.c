@@ -405,9 +405,9 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
       fail("%s: spin-resolved round %d left LockCount=%ld sem=%p", label, i, (long)c.LockCount, (void *)c.LockSemaphore);
   }
 
-  /* Deterministic single-waiter park-and-wake handoff: waiter parks with LockCount == 2 (1 sleeper,
-   * LockSemaphore == NULL), main's Leave makes exactly 1 RtlWakeAddressSingle call (2 -> 1), and
-   * waiter acquires 1 -> 0 and leaves 0 -> -1 with ZERO second (spurious) wake call. */
+  /* Deterministic single-waiter park-and-wake handoff: waiter parks with LockCount == 6 (wake=1,
+   * 1 sleeper, LockSemaphore == NULL), main's Leave makes 1 RtlWakeAddressSingle call (6 -> 3),
+   * and waiter acquires 3 -> 0 and leaves 0 -> -1 with ZERO second (spurious) wake call. */
   enter_fn(&c);
   holder_ctx_t wctx = { &c, enter_fn, leave_fn, CreateEventA(NULL, TRUE, FALSE, NULL),
                         CreateEventA(NULL, TRUE, FALSE, NULL), 0 };
@@ -472,8 +472,9 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
     fail("%s: CS not free after parked waiter left: LockCount=%ld rec=%ld sem=%p", label,
          (long)c.LockCount, (long)c.RecursionCount, (void *)c.LockSemaphore);
 
-  /* Deterministic 2-waiter park-and-wake handoff: LockCount climbs 0 -> 2 -> 4, exactly 2 wakes
-   * drain both waiters back to LockCount == -1 with LockSemaphore == NULL. */
+  /* Two-waiter park-and-wake handoff: both waiters park (LockCount == 10, wake=1, 2 sleepers,
+   * LockSemaphore == NULL) and drain back to LockCount == -1 after Leave. Tolerates a valid
+   * mismatch retry if waiter 1 was delayed until waiter 2 registered 6 -> 10. */
   enter_fn(&c);
   holder_ctx_t w1 = { &c, enter_fn, leave_fn, CreateEventA(NULL, TRUE, FALSE, NULL),
                       CreateEventA(NULL, TRUE, FALSE, NULL), 0 };
@@ -492,8 +493,6 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
       fflush(stdout);
       ExitProcess(2);
     }
-    Sleep(10);
-    ResetEvent(probe_wait_entered_ev);
     HANDLE t2 = CreateThread(NULL, 0, barge_waiter_thread, &w2, 0, NULL);
     if (!t2) {
       fail("%s: CreateThread for waiter 2 failed (%lu)", label, (unsigned long)GetLastError());
@@ -501,14 +500,15 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
       WaitForSingleObject(t1, 5000);
       CloseHandle(t1);
     } else {
-      if (WaitForSingleObject(probe_wait_entered_ev, 5000) != WAIT_OBJECT_0) {
-        printf("FAIL %s: waiter 2 did not enter RtlWaitOnAddress (LockCount=%ld)\n", label, (long)c.LockCount);
-        fflush(stdout);
-        ExitProcess(2);
-      }
+      DWORD deadline = GetTickCount() + 5000;
+      while ((*(volatile LONG *)&c.LockCount != 10 || probe_wait_entered - probe_wait_returned != 2) &&
+             GetTickCount() < deadline)
+        Sleep(1);
       Sleep(20);
-      if (*(volatile LONG *)&c.LockCount != 10 || c.LockSemaphore != NULL || probe_wait_entered < 2 ||
-          probe_wait_returned != 0 || probe_wake_calls != 0)
+      if (*(volatile LONG *)&c.LockCount != 10 || c.LockSemaphore != NULL ||
+          probe_wait_entered - probe_wait_returned != 2 || probe_wake_calls != 0 ||
+          WaitForSingleObject(w1.release_ev, 0) != WAIT_TIMEOUT ||
+          WaitForSingleObject(w2.release_ev, 0) != WAIT_TIMEOUT)
         fail("%s: 2 waiters did not park cleanly (LockCount=%ld sem=%p entered=%ld returned=%ld wakes=%ld)", label,
              (long)c.LockCount, (void *)c.LockSemaphore, (long)probe_wait_entered, (long)probe_wait_returned,
              (long)probe_wake_calls);
@@ -522,7 +522,7 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
       }
       CloseHandle(t1);
       CloseHandle(t2);
-      if (probe_wake_calls != 2 || c.LockCount != -1 || c.RecursionCount != 0 ||
+      if (probe_wake_calls < 1 || c.LockCount != -1 || c.RecursionCount != 0 ||
           c.OwningThread != NULL || c.LockSemaphore != NULL)
         fail("%s: 2-waiter drain bad (lc=%ld rec=%ld sem=%p wake_calls=%ld)", label, (long)c.LockCount,
              (long)c.RecursionCount, (void *)c.LockSemaphore, (long)probe_wake_calls);

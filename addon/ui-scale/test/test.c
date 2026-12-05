@@ -119,7 +119,9 @@ uint64_t test_rdtsc(void)
   return mock_tsc_base + (uint64_t)(((unsigned __int128)ps * mock_tsc_hz) / 1000000000000ull);
 }
 static void (*yield_hook)(void);
+static void (*cas_hook)(volatile LONG *p, LONG v, LONG cmp);
 void test_yield(void) { if (ps_per_turn) clock_ps += ps_per_turn; if (yield_hook) yield_hook(); }
+void test_after_cas(volatile LONG *p, LONG v, LONG cmp) { if (cas_hook) cas_hook(p, v, cmp); }
 BOOL test_protect(void *a, size_t n)
 {
   (void)a; (void)n;
@@ -848,6 +850,52 @@ static void *multi_sleeper_thread(void *arg)
   return NULL;
 }
 
+/* Deterministic test hooks for the pending-wake mismatch interleaving:
+ * W1 parked (6), W2 registers (6 -> 10), owner A releases (10 -> 7) and pauses before calling
+ * imp_wake_single, barger B takes (7 -> 8). W2 skips RtlWaitOnAddress and must unregister 8 -> 4
+ * without re-arming WAKE, so barger B releases 4 -> 3 with 0 wake calls before owner A wakes W1. */
+static CRITICAL_SECTION pw_race_cs;
+static int pw_race_deferred, pw_race_barger_wakes, pw_race_bad;
+static void *pw_race_sleeper_thread(void *arg)
+{
+  barge_enter(&pw_race_cs, (DWORD)(uintptr_t)arg);
+  barge_leave(&pw_race_cs);
+  return NULL;
+}
+static void WINAPI defer_wake_single(const volatile void *addr)
+{
+  (void)addr;
+  pw_race_deferred++;
+}
+static void pw_race_yield_hook(void)
+{
+  hook_yields++;
+  if (hook_yields == 1) {
+    /* W2 just unregistered 8 -> 4 (WAKE must stay 0, NOT 6) */
+    if (pw_race_cs.LockCount != 4 || pw_race_cs.LockSemaphore != NULL) pw_race_bad = 1;
+    int before = mock_wake_calls;
+    imp_wake_single = mock_wake_single;
+    barge_leave(&pw_race_cs);  /* barger B releases 4 -> 3: WAKE==0, so 0 wake calls */
+    pw_race_barger_wakes = mock_wake_calls - before;
+    if (pw_race_cs.LockCount != 3 || pw_race_barger_wakes != 0) pw_race_bad = 1;
+    yield_hook = NULL;
+  }
+}
+static void pw_race_cas_hook(volatile LONG *p, LONG v, LONG cmp)
+{
+  if (p == &pw_race_cs.LockCount && cmp == 6 && v == 10) {
+    cas_hook = NULL;
+    /* Owner A releases 10 -> 7 and pauses before calling mock_wake_single */
+    imp_wake_single = defer_wake_single;
+    barge_leave(&pw_race_cs);
+    if (pw_race_cs.LockCount != 7 || pw_race_deferred != 1) pw_race_bad = 1;
+    /* Barger B takes 7 -> 8 (LOCKED=1, WAKE=0, 2 sleepers) */
+    if (!barge_try_enter(&pw_race_cs, 0x2012) || pw_race_cs.LockCount != 8) pw_race_bad = 1;
+    hook_yields = 0;
+    yield_hook = pw_race_yield_hook;
+  }
+}
+
 /* Helper thread for TryEnterCriticalSection held-by-another-thread check */
 static CRITICAL_SECTION try_other_cs;
 static pthread_mutex_t try_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -1162,6 +1210,42 @@ static void test_barge_cs(void)
         ms_cs.LockSemaphore == NULL && mock_waits == 2 && mock_wakes == 2 && mock_wake_calls == 2,
         "2 sleepers drain bad (lc=%d waits=%d wakes=%d wake_calls=%d)",
         ms_cs.LockCount, mock_waits, mock_wakes, mock_wake_calls);
+
+  /* 8b. Pending-wake mismatch interleaving: W1 parked (6), W2 registers (6 -> 10), owner A
+   * releases (10 -> 7) and pauses before calling RtlWakeAddressSingle, barger B takes (7 -> 8).
+   * W2 skips RtlWaitOnAddress (waited=0) and unregisters 8 -> 4 without re-arming WAKE, so
+   * barger B leaves 4 -> 3 with 0 wake calls; then owner A's pending wake wakes W1 (1 wake total). */
+  barge_init_cs(&pw_race_cs);
+  mock_waits = mock_wakes = mock_wake_calls = 0;
+  pw_race_deferred = pw_race_barger_wakes = pw_race_bad = 0;
+  barge_enter(&pw_race_cs, imp_main_tid);
+  pthread_t pwr_w1;
+  CHECK(pthread_create(&pwr_w1, NULL, pw_race_sleeper_thread, (void *)(uintptr_t)0x2201) == 0,
+        "create pending-wake sleeper");
+  pthread_mutex_lock(&futex_mu);
+  while (mock_waits < 1) pthread_cond_wait(&futex_wait_cv, &futex_mu);
+  pthread_mutex_unlock(&futex_mu);
+  CHECK(pw_race_cs.LockCount == 6 && mock_wake_calls == 0, "pending-wake W1 not parked at 6");
+  cas_hook = pw_race_cas_hook;
+  barge_enter(&pw_race_cs, 0x2202);  /* W2 hits mismatch (8 != 10), skips wait, unregisters 8 -> 4 */
+  cas_hook = NULL;
+  yield_hook = NULL;
+  imp_wake_single = mock_wake_single;
+  CHECK(pw_race_cs.LockCount == 4 && mock_wake_calls == 0,
+        "W2 acquire after barger leave bad (lc=%d wake_calls=%d)", pw_race_cs.LockCount, mock_wake_calls);
+  barge_leave(&pw_race_cs);  /* W2 leaves 4 -> 3: WAKE still 0 -> 0 wake calls */
+  CHECK(pw_race_cs.LockCount == 3 && mock_wake_calls == 0,
+        "W2 leave before owner wake bad (lc=%d wake_calls=%d)", pw_race_cs.LockCount, mock_wake_calls);
+  /* Now owner A's pending RtlWakeAddressSingle runs and wakes W1 (the 1 and only wake call) */
+  mock_wake_single(&pw_race_cs.LockCount);
+  pthread_join(pwr_w1, NULL);
+  CHECK(!pw_race_bad && pw_race_deferred == 1 && pw_race_barger_wakes == 0 &&
+        mock_waits == 1 && mock_wakes == 1 && mock_wake_calls == 1 &&
+        pw_race_cs.LockCount == -1 && pw_race_cs.RecursionCount == 0 &&
+        pw_race_cs.OwningThread == NULL && pw_race_cs.LockSemaphore == NULL,
+        "pending-wake interleaving failed (bad=%d def=%d bwakes=%d waits=%d wakes=%d wake_calls=%d lc=%d)",
+        pw_race_bad, pw_race_deferred, pw_race_barger_wakes, mock_waits, mock_wakes, mock_wake_calls,
+        pw_race_cs.LockCount);
 
   /* 9. Multi-threaded stress test: 17 workers + 1 main thread hammering one freshly initialized
    * untagged shared CS from LockCount == -1 (exercises concurrent claim + barging spin + futex). */

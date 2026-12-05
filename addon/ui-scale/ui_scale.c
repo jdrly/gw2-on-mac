@@ -1391,18 +1391,23 @@ LONG WINAPI barge_cs_enter_slow(CRITICAL_SECTION *cs, DWORD tid)
 
     /* Park only while *lock still equals expected (which has LOCKED=1 and WAKE=1, guaranteeing
      * the current holder clears WAKE and calls RtlWakeAddressSingle on release: zero lost wakeups). */
-    if (__atomic_load_n(lock, __ATOMIC_RELAXED) == expected)
+    int waited = 0;
+    if (__atomic_load_n(lock, __ATOMIC_RELAXED) == expected) {
       imp_wait_addr(lock, &expected, sizeof(LONG), NULL);
+      waited = 1;
+    }
 
     /* Unregister (-BARGE_S_SLEEPER). If unlocked, acquire in the same CAS; if other sleepers still
-     * remain, re-arm WAKE so the next release wakes one; if we were the last sleeper, clear WAKE
-     * so subsequent releases skip RtlWakeAddressSingle. */
+     * remain, re-arm WAKE only if we actually entered RtlWaitOnAddress (and may have consumed the
+     * in-flight wake), otherwise preserve WAKE so a pending owner wake is not duplicated. If we
+     * were the last sleeper, clear WAKE so subsequent releases skip RtlWakeAddressSingle. */
     int got = 0;
     for (;;) {
       LONG c = __atomic_load_n(lock, __ATOMIC_RELAXED);
       uint32_t s = (uint32_t)c + 1u;
       uint32_t rem = (s & ~3u) - BARGE_S_SLEEPER;
-      uint32_t next_s = rem | (rem ? BARGE_S_WAKE : 0u) | BARGE_S_LOCKED;
+      uint32_t wake_bit = rem ? (waited ? BARGE_S_WAKE : (s & BARGE_S_WAKE)) : 0u;
+      uint32_t next_s = rem | wake_bit | BARGE_S_LOCKED;
       if (InterlockedCompareExchange(lock, (LONG)(next_s - 1u), c) == c) {
         got = (s & BARGE_S_LOCKED) == 0;
         break;
