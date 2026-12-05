@@ -106,15 +106,23 @@ imp_LeaveCriticalSection:
   ret
 3:jmp qword ptr [rip + imp_old + 32]
 
-/* Barging 3-state critical section bodies (barge_cs=1, #451; docs/adr/0037).
- * LockCount encoding: -1 unlocked, 0 locked (no known waiters), 1 locked (waiters may be
- * sleeping on &cs->LockCount via RtlWaitOnAddress). SpinCount bits 63..62 (byte +39, mask 0xc0)
- * hold the section's permanent protocol: 00 undecided, 11 claiming, 10 barging (0x80), 01 Wine
- * (0x40). Only 10 takes the fast path; all other states delegate to C helpers so a section's
- * protocol is fixed once and never switches across concurrent calls or handoffs. */
+/* Barging exact-sleeper critical section bodies (barge_cs=1, #451, #464; docs/adr/0037).
+ * LockCount = S - 1, where S = (sleepers << 2) | (wake << 1) | locked:
+ *   -1 (0xffffffff, S=0)    = unlocked, wake=0, 0 sleepers
+ *    0 (0x00000000, S=1)    = locked,   wake=0, 0 sleepers
+ *    4*k - 1 (odd,  S=4k)   = unlocked, wake=0, k sleepers (k >= 1)
+ *    4*k     (even, S=4k+1) = locked,   wake=0, k sleepers (wake already in flight)
+ *    4*k + 2 (even, S=4k+3) = locked,   wake=1, k sleepers (next Leave wakes one and clears wake)
+ * Unlocked states are always odd and acquiring adds +1 (preserving wake and sleepers).
+ * LockSemaphore stays NULL (untouched for DeleteCriticalSection safety). SpinCount bits 63..62
+ * (byte +39, mask 0xc0) hold the section's permanent protocol: 00 undecided, 11 claiming, 10
+ * barging (0x80), 01 Wine (0x40). Only 10 takes the fast path; all other states delegate to C
+ * helpers so a section's protocol is fixed once and never switches across concurrent calls or
+ * handoffs. */
 
-/* TryEnterCriticalSection(cs): barging sections (0x80) take -1 -> 0 or increment RecursionCount
- * with no atomic RMW. Other states tail-call barge_cs_untagged_try_enter(cs, tid). */
+/* TryEnterCriticalSection(cs): barging sections (0x80) take -1 -> 0 (or any odd -> odd+1,
+ * preserving sleepers) or increment RecursionCount with no atomic RMW. Other states tail-call
+ * barge_cs_untagged_try_enter(cs, tid). */
 imp_barge_TryEnterCriticalSection:
   movzx eax, byte ptr [rcx + 39]
   and eax, 0xc0
@@ -129,7 +137,9 @@ imp_barge_TryEnterCriticalSection:
   mov dword ptr [rcx + 12], 1
   mov eax, 1
   ret
-1:cmp qword ptr [rcx + 16], r8
+1:test al, 1
+  jnz 4f
+  cmp qword ptr [rcx + 16], r8
   jne 2f
   inc dword ptr [rcx + 12]
   mov eax, 1
@@ -138,10 +148,17 @@ imp_barge_TryEnterCriticalSection:
   ret
 3:mov edx, dword ptr gs:[0x48]
   jmp barge_cs_untagged_try_enter
+4:lea edx, [rax + 1]
+  lock cmpxchg dword ptr [rcx + 8], edx
+  jne 1b
+  mov qword ptr [rcx + 16], r8
+  mov dword ptr [rcx + 12], 1
+  mov eax, 1
+  ret
 
-/* EnterCriticalSection(cs): barging sections (0x80) take -1 -> 0 or increment RecursionCount with
- * no atomic RMW; contended calls tail-call barge_cs_enter_slow(cs, tid). Other states tail-call
- * barge_cs_untagged_enter(cs, tid). */
+/* EnterCriticalSection(cs): barging sections (0x80) take -1 -> 0 (or any odd -> odd+1,
+ * preserving sleepers) or increment RecursionCount with no atomic RMW; contended calls tail-call
+ * barge_cs_enter_slow(cs, tid). Other states tail-call barge_cs_untagged_enter(cs, tid). */
 imp_barge_EnterCriticalSection:
   movzx eax, byte ptr [rcx + 39]
   and eax, 0xc0
@@ -156,7 +173,9 @@ imp_barge_EnterCriticalSection:
   mov dword ptr [rcx + 12], 1
   xor eax, eax
   ret
-1:cmp qword ptr [rcx + 16], r8
+1:test al, 1
+  jnz 4f
+  cmp qword ptr [rcx + 16], r8
   jne 2f
   inc dword ptr [rcx + 12]
   xor eax, eax
@@ -165,12 +184,20 @@ imp_barge_EnterCriticalSection:
   jmp barge_cs_enter_slow
 3:mov edx, dword ptr gs:[0x48]
   jmp barge_cs_untagged_enter
+4:lea edx, [rax + 1]
+  lock cmpxchg dword ptr [rcx + 8], edx
+  jne 1b
+  mov qword ptr [rcx + 16], r8
+  mov dword ptr [rcx + 12], 1
+  xor eax, eax
+  ret
 
 /* LeaveCriticalSection(cs): non-barging sections tail-call barge_cs_untagged_leave(cs) so any
  * undecided Wine section is permanently marked WINE_TAG before releasing. Barging nested leave
  * decrements RecursionCount with no atomic RMW; final release clears RecursionCount and
- * OwningThread, then xchg(&LockCount, -1): prev == 1 wakes &cs->LockCount via
- * barge_cs_leave_wake(cs). */
+ * OwningThread, then tries fast cmpxchg(0 -> -1) for the 0-sleeper case (zero wake call, zero
+ * native exit). Any other state tail-calls barge_cs_leave_slow(cs), which unlocks in x86 code and
+ * calls RtlWakeAddressSingle only when the WAKE bit was set. */
 imp_barge_LeaveCriticalSection:
   movzx eax, byte ptr [rcx + 39]
   and eax, 0xc0
@@ -186,13 +213,13 @@ imp_barge_LeaveCriticalSection:
   ret
 1:mov dword ptr [rcx + 12], 0
   mov qword ptr [rcx + 16], 0
-  mov eax, -1
-  xchg dword ptr [rcx + 8], eax
-  cmp eax, 1
-  je 2f
+  xor eax, eax
+  mov edx, -1
+  lock cmpxchg dword ptr [rcx + 8], edx
+  jne 2f
   xor eax, eax
   ret
-2:jmp barge_cs_leave_wake
+2:jmp barge_cs_leave_slow
 3:jmp qword ptr [rip + imp_old + 32]
 4:jmp barge_cs_untagged_leave
 

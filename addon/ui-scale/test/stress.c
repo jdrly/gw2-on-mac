@@ -7,9 +7,9 @@
  * SList fault guard check, and 8-thread + reaper stress test.
  *
  * Barging mode (`barge [<rounds> [<seconds>]]`, GW2_UI_SCALE_BARGE_CS=1): installs the barging
- * 3-state critical section bodies, checks uncontended enter/leave, nested recursion depth 1..8,
- * TryEnterCriticalSection (free, recursive, held by another thread), pre-initialized LockCount -1,
- * and runs 17 worker threads + 1 main thread hammering one shared critical section.
+ * exact-sleeper critical section bodies, checks uncontended enter/leave, nested recursion 1..8,
+ * TryEnterCriticalSection, spin-resolved zero-wake contention, 1- and 2-waiter park-and-wake
+ * handoffs, and runs 17 worker threads + 1 main thread hammering one shared critical section.
  *
  *   x86_64-w64-mingw32-gcc -O2 -I addon/ui-scale -o stress.exe addon/ui-scale/test/stress.c addon/ui-scale/imports.S
  *   wine stress.exe [<rounds> [<seconds> [freed=bodies]]]
@@ -230,9 +230,10 @@ static DWORD WINAPI barge_holder_thread(LPVOID arg)
 }
 
 static wait_addr_fn probe_real_wait_addr;
+static wake_addr_fn probe_real_wake_single;
 static const volatile void *probe_wait_target;
 static HANDLE probe_wait_entered_ev;
-static volatile LONG probe_wait_entered, probe_wait_returned;
+static volatile LONG probe_wait_entered, probe_wait_returned, probe_wake_calls;
 
 static LONG WINAPI probe_wait_addr(const volatile void *addr, const void *cmp, SIZE_T size,
                                    const LARGE_INTEGER *timeout)
@@ -247,6 +248,12 @@ static LONG WINAPI probe_wait_addr(const volatile void *addr, const void *cmp, S
   return r;
 }
 
+static void WINAPI probe_wake_single(const volatile void *addr)
+{
+  if (addr == probe_wait_target) InterlockedIncrement(&probe_wake_calls);
+  probe_real_wake_single(addr);
+}
+
 static DWORD WINAPI barge_waiter_thread(LPVOID arg)
 {
   holder_ctx_t *h = (holder_ctx_t *)arg;
@@ -255,6 +262,24 @@ static DWORD WINAPI barge_waiter_thread(LPVOID arg)
   h->tid = GetCurrentThreadId();
   SetEvent(h->release_ev);
   h->leave(h->cs);
+  return 0;
+}
+
+typedef struct {
+  CRITICAL_SECTION *cs;
+  void (WINAPI *enter)(CRITICAL_SECTION *);
+  void (WINAPI *leave)(CRITICAL_SECTION *);
+  volatile LONG start_flag, held_flag;
+} spin_ctx_t;
+
+static DWORD WINAPI barge_short_holder(LPVOID arg)
+{
+  spin_ctx_t *s = (spin_ctx_t *)arg;
+  while (!InterlockedCompareExchange(&s->start_flag, 0, 0)) YieldProcessor();
+  s->enter(s->cs);
+  InterlockedExchange(&s->held_flag, 1);
+  for (int i = 0; i < 16; i++) YieldProcessor();
+  s->leave(s->cs);
   return 0;
 }
 
@@ -267,23 +292,32 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
   CRITICAL_SECTION c, cspin;
   InitializeCriticalSection(&c);
   InitializeCriticalSectionAndSpinCount(&cspin, 4000);
-  if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL)
-    fail("%s: pre-initialized CS bad: LockCount=%ld rec=%ld owner=%p", label, (long)c.LockCount,
-         (long)c.RecursionCount, (void *)c.OwningThread);
-  if (cspin.LockCount != -1 || cspin.RecursionCount != 0 || cspin.OwningThread != NULL)
-    fail("%s: pre-initialized spin CS bad: LockCount=%ld rec=%ld owner=%p", label, (long)cspin.LockCount,
-         (long)cspin.RecursionCount, (void *)cspin.OwningThread);
+  if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL || c.LockSemaphore != NULL)
+    fail("%s: pre-initialized CS bad: LockCount=%ld rec=%ld owner=%p sem=%p", label, (long)c.LockCount,
+         (long)c.RecursionCount, (void *)c.OwningThread, (void *)c.LockSemaphore);
+  if (cspin.LockCount != -1 || cspin.RecursionCount != 0 || cspin.OwningThread != NULL || cspin.LockSemaphore != NULL)
+    fail("%s: pre-initialized spin CS bad: LockCount=%ld rec=%ld owner=%p sem=%p", label, (long)cspin.LockCount,
+         (long)cspin.RecursionCount, (void *)cspin.OwningThread, (void *)cspin.LockSemaphore);
   DeleteCriticalSection(&cspin);
+
+  probe_wait_target = &c.LockCount;
+  probe_wait_entered = probe_wait_returned = probe_wake_calls = 0;
+  probe_wait_entered_ev = NULL;
+  probe_real_wait_addr = imp_wait_addr;
+  probe_real_wake_single = imp_wake_single;
+  imp_wait_addr = probe_wait_addr;
+  imp_wake_single = probe_wake_single;
 
   /* uncontended enter/leave */
   enter_fn(&c);
-  if (c.LockCount != 0 || c.RecursionCount != 1 || (DWORD)(uintptr_t)c.OwningThread != me)
-    fail("%s: uncontended enter: LockCount=%ld rec=%ld owner=%p want %lu", label, (long)c.LockCount,
-         (long)c.RecursionCount, (void *)c.OwningThread, (unsigned long)me);
+  if (c.LockCount != 0 || c.RecursionCount != 1 || (DWORD)(uintptr_t)c.OwningThread != me || c.LockSemaphore != NULL)
+    fail("%s: uncontended enter: LockCount=%ld rec=%ld owner=%p want %lu sem=%p", label, (long)c.LockCount,
+         (long)c.RecursionCount, (void *)c.OwningThread, (unsigned long)me, (void *)c.LockSemaphore);
   leave_fn(&c);
-  if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL)
-    fail("%s: uncontended leave: LockCount=%ld rec=%ld owner=%p", label, (long)c.LockCount,
-         (long)c.RecursionCount, (void *)c.OwningThread);
+  if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL || c.LockSemaphore != NULL ||
+      probe_wake_calls != 0)
+    fail("%s: uncontended leave: LockCount=%ld rec=%ld owner=%p wake_calls=%ld", label, (long)c.LockCount,
+         (long)c.RecursionCount, (void *)c.OwningThread, (long)probe_wake_calls);
 
   /* nested recursion depth 1..8 */
   for (int d = 1; d <= 8; d++) {
@@ -300,9 +334,9 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
            (long)c.RecursionCount, (void *)c.OwningThread);
   }
   leave_fn(&c);
-  if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL)
-    fail("%s: after depth-8 unwind: LockCount=%ld rec=%ld owner=%p", label, (long)c.LockCount,
-         (long)c.RecursionCount, (void *)c.OwningThread);
+  if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL || probe_wake_calls != 0)
+    fail("%s: after depth-8 unwind: LockCount=%ld rec=%ld owner=%p wake_calls=%ld", label, (long)c.LockCount,
+         (long)c.RecursionCount, (void *)c.OwningThread, (long)probe_wake_calls);
 
   /* TryEnterCriticalSection: free, recursive, held by another thread */
   if (!try_fn(&c) || c.LockCount != 0 || c.RecursionCount != 1)
@@ -311,7 +345,9 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
     fail("%s: TryEnter recursive failed", label);
   leave_fn(&c);
   leave_fn(&c);
-  if (c.LockCount != -1) fail("%s: CS not free after TryEnter leaves", label);
+  if (c.LockCount != -1 || probe_wake_calls != 0)
+    fail("%s: CS not free or spurious wake after TryEnter leaves (lc=%ld wake_calls=%ld)",
+         label, (long)c.LockCount, (long)probe_wake_calls);
 
   holder_ctx_t hctx = { &c, enter_fn, leave_fn, CreateEventA(NULL, TRUE, FALSE, NULL),
                         CreateEventA(NULL, TRUE, FALSE, NULL), 0 };
@@ -319,6 +355,9 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
     fail("%s: CreateEvent failed (%lu)", label, (unsigned long)GetLastError());
     if (hctx.held_ev) CloseHandle(hctx.held_ev);
     if (hctx.release_ev) CloseHandle(hctx.release_ev);
+    imp_wait_addr = probe_real_wait_addr;
+    imp_wake_single = probe_real_wake_single;
+    probe_wait_target = NULL;
     DeleteCriticalSection(&c);
     return;
   }
@@ -327,6 +366,9 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
     fail("%s: CreateThread failed (%lu)", label, (unsigned long)GetLastError());
     CloseHandle(hctx.held_ev);
     CloseHandle(hctx.release_ev);
+    imp_wait_addr = probe_real_wait_addr;
+    imp_wake_single = probe_real_wake_single;
+    probe_wait_target = NULL;
     DeleteCriticalSection(&c);
     return;
   }
@@ -342,10 +384,30 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
   CloseHandle(hctx.release_ev);
   if (c.LockCount != -1 || !try_fn(&c)) fail("%s: TryEnter after other thread left failed", label);
   leave_fn(&c);
+  if (probe_wake_calls != 0) fail("%s: spurious wake after uncontended holder (%ld)", label, (long)probe_wake_calls);
 
-  /* Deterministic park-and-wake handoff: wrap imp_wait_addr to confirm the waiter actually enters
-   * RtlWaitOnAddress and stays parked (probe_wait_returned == 0) while main holds c, and wakes
-   * only after Leave calls RtlWakeAddressSingle. */
+  /* Spin-resolved short contention: whenever no thread parked (probe_wait_entered == 0),
+   * RtlWakeAddressSingle must be called 0 times (exact sleeper tracking). */
+  for (int i = 0; i < 8; i++) {
+    spin_ctx_t sctx = { &c, enter_fn, leave_fn, 0, 0 };
+    probe_wait_entered = probe_wait_returned = probe_wake_calls = 0;
+    HANDLE sth = CreateThread(NULL, 0, barge_short_holder, &sctx, 0, NULL);
+    if (!sth) { fail("%s: CreateThread for short holder failed (%lu)", label, (unsigned long)GetLastError()); break; }
+    InterlockedExchange(&sctx.start_flag, 1);
+    while (!InterlockedCompareExchange(&sctx.held_flag, 0, 0)) YieldProcessor();
+    enter_fn(&c);
+    leave_fn(&c);
+    WaitForSingleObject(sth, INFINITE);
+    CloseHandle(sth);
+    if (probe_wait_entered == 0 && probe_wake_calls != 0)
+      fail("%s: spin-resolved round %d had %ld spurious RtlWakeAddressSingle calls", label, i, (long)probe_wake_calls);
+    if (c.LockCount != -1 || c.LockSemaphore != NULL)
+      fail("%s: spin-resolved round %d left LockCount=%ld sem=%p", label, i, (long)c.LockCount, (void *)c.LockSemaphore);
+  }
+
+  /* Deterministic single-waiter park-and-wake handoff: waiter parks with LockCount == 2 (1 sleeper,
+   * LockSemaphore == NULL), main's Leave makes exactly 1 RtlWakeAddressSingle call (2 -> 1), and
+   * waiter acquires 1 -> 0 and leaves 0 -> -1 with ZERO second (spurious) wake call. */
   enter_fn(&c);
   holder_ctx_t wctx = { &c, enter_fn, leave_fn, CreateEventA(NULL, TRUE, FALSE, NULL),
                         CreateEventA(NULL, TRUE, FALSE, NULL), 0 };
@@ -356,19 +418,19 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
     if (wctx.release_ev) CloseHandle(wctx.release_ev);
     if (probe_wait_entered_ev) CloseHandle(probe_wait_entered_ev);
     probe_wait_entered_ev = NULL;
+    imp_wait_addr = probe_real_wait_addr;
+    imp_wake_single = probe_real_wake_single;
+    probe_wait_target = NULL;
     leave_fn(&c);
     DeleteCriticalSection(&c);
     return;
   }
-  probe_wait_target = &c.LockCount;
-  probe_wait_entered = 0;
-  probe_wait_returned = 0;
-  probe_real_wait_addr = imp_wait_addr;
-  imp_wait_addr = probe_wait_addr;
+  probe_wait_entered = probe_wait_returned = probe_wake_calls = 0;
 
   HANDLE wth = CreateThread(NULL, 0, barge_waiter_thread, &wctx, 0, NULL);
   if (!wth) {
     imp_wait_addr = probe_real_wait_addr;
+    imp_wake_single = probe_real_wake_single;
     probe_wait_target = NULL;
     fail("%s: CreateThread for waiter failed (%lu)", label, (unsigned long)GetLastError());
     CloseHandle(wctx.held_ev);
@@ -385,12 +447,13 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
     ExitProcess(2);
   }
   /* Wait briefly after entering RtlWaitOnAddress so the kernel park completes, then confirm
-   * RtlWaitOnAddress has not returned early and the waiter has not acquired c. */
+   * RtlWaitOnAddress has not returned early and LockCount == 6 (locked, wake=1, 1 exact sleeper). */
   Sleep(20);
-  if (*(volatile LONG *)&c.LockCount != 1 || probe_wait_entered < 1 || probe_wait_returned != 0 ||
-      WaitForSingleObject(wctx.release_ev, 0) != WAIT_TIMEOUT)
-    fail("%s: waiter did not stay parked before Leave (LockCount=%ld entered=%ld returned=%ld)", label,
-         (long)c.LockCount, (long)probe_wait_entered, (long)probe_wait_returned);
+  if (*(volatile LONG *)&c.LockCount != 6 || c.LockSemaphore != NULL || probe_wait_entered < 1 ||
+      probe_wait_returned != 0 || probe_wake_calls != 0 || WaitForSingleObject(wctx.release_ev, 0) != WAIT_TIMEOUT)
+    fail("%s: waiter did not stay parked before Leave (LockCount=%ld sem=%p entered=%ld returned=%ld wakes=%ld)", label,
+         (long)c.LockCount, (void *)c.LockSemaphore, (long)probe_wait_entered, (long)probe_wait_returned,
+         (long)probe_wake_calls);
   leave_fn(&c);
   if (WaitForSingleObject(wctx.release_ev, 5000) != WAIT_OBJECT_0 ||
       WaitForSingleObject(wth, 5000) != WAIT_OBJECT_0) {
@@ -399,24 +462,88 @@ static void check_barge_unit(BOOL (WINAPI *try_fn)(CRITICAL_SECTION *),
     fflush(stdout);
     ExitProcess(2);
   }
-  imp_wait_addr = probe_real_wait_addr;
-  probe_wait_target = NULL;
-  if (probe_wait_returned < 1)
-    fail("%s: RtlWaitOnAddress never returned after Leave", label);
+  if (probe_wait_returned < 1 || probe_wake_calls != 1)
+    fail("%s: expected 1 wake for 1 parked waiter (returned=%ld wake_calls=%ld)", label,
+         (long)probe_wait_returned, (long)probe_wake_calls);
   CloseHandle(wth);
   CloseHandle(wctx.held_ev);
   CloseHandle(wctx.release_ev);
+  if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL || c.LockSemaphore != NULL)
+    fail("%s: CS not free after parked waiter left: LockCount=%ld rec=%ld sem=%p", label,
+         (long)c.LockCount, (long)c.RecursionCount, (void *)c.LockSemaphore);
+
+  /* Deterministic 2-waiter park-and-wake handoff: LockCount climbs 0 -> 2 -> 4, exactly 2 wakes
+   * drain both waiters back to LockCount == -1 with LockSemaphore == NULL. */
+  enter_fn(&c);
+  holder_ctx_t w1 = { &c, enter_fn, leave_fn, CreateEventA(NULL, TRUE, FALSE, NULL),
+                      CreateEventA(NULL, TRUE, FALSE, NULL), 0 };
+  holder_ctx_t w2 = { &c, enter_fn, leave_fn, CreateEventA(NULL, TRUE, FALSE, NULL),
+                      CreateEventA(NULL, TRUE, FALSE, NULL), 0 };
+  probe_wait_entered = probe_wait_returned = probe_wake_calls = 0;
+  ResetEvent(probe_wait_entered_ev);
+  HANDLE t1 = (w1.held_ev && w1.release_ev && w2.held_ev && w2.release_ev)
+            ? CreateThread(NULL, 0, barge_waiter_thread, &w1, 0, NULL) : NULL;
+  if (!t1) {
+    fail("%s: 2-waiter setup failed (%lu)", label, (unsigned long)GetLastError());
+    leave_fn(&c);
+  } else {
+    if (WaitForSingleObject(probe_wait_entered_ev, 5000) != WAIT_OBJECT_0) {
+      printf("FAIL %s: waiter 1 did not enter RtlWaitOnAddress (LockCount=%ld)\n", label, (long)c.LockCount);
+      fflush(stdout);
+      ExitProcess(2);
+    }
+    Sleep(10);
+    ResetEvent(probe_wait_entered_ev);
+    HANDLE t2 = CreateThread(NULL, 0, barge_waiter_thread, &w2, 0, NULL);
+    if (!t2) {
+      fail("%s: CreateThread for waiter 2 failed (%lu)", label, (unsigned long)GetLastError());
+      leave_fn(&c);
+      WaitForSingleObject(t1, 5000);
+      CloseHandle(t1);
+    } else {
+      if (WaitForSingleObject(probe_wait_entered_ev, 5000) != WAIT_OBJECT_0) {
+        printf("FAIL %s: waiter 2 did not enter RtlWaitOnAddress (LockCount=%ld)\n", label, (long)c.LockCount);
+        fflush(stdout);
+        ExitProcess(2);
+      }
+      Sleep(20);
+      if (*(volatile LONG *)&c.LockCount != 10 || c.LockSemaphore != NULL || probe_wait_entered < 2 ||
+          probe_wait_returned != 0 || probe_wake_calls != 0)
+        fail("%s: 2 waiters did not park cleanly (LockCount=%ld sem=%p entered=%ld returned=%ld wakes=%ld)", label,
+             (long)c.LockCount, (void *)c.LockSemaphore, (long)probe_wait_entered, (long)probe_wait_returned,
+             (long)probe_wake_calls);
+      leave_fn(&c);
+      HANDLE both[2] = { t1, t2 };
+      if (WaitForMultipleObjects(2, both, TRUE, 5000) != WAIT_OBJECT_0) {
+        printf("FAIL %s: 2 waiters did not finish after Leave (LockCount=%ld wakes=%ld)\n",
+               label, (long)c.LockCount, (long)probe_wake_calls);
+        fflush(stdout);
+        ExitProcess(2);
+      }
+      CloseHandle(t1);
+      CloseHandle(t2);
+      if (probe_wake_calls != 2 || c.LockCount != -1 || c.RecursionCount != 0 ||
+          c.OwningThread != NULL || c.LockSemaphore != NULL)
+        fail("%s: 2-waiter drain bad (lc=%ld rec=%ld sem=%p wake_calls=%ld)", label, (long)c.LockCount,
+             (long)c.RecursionCount, (void *)c.LockSemaphore, (long)probe_wake_calls);
+    }
+  }
+  if (w1.held_ev) CloseHandle(w1.held_ev);
+  if (w1.release_ev) CloseHandle(w1.release_ev);
+  if (w2.held_ev) CloseHandle(w2.held_ev);
+  if (w2.release_ev) CloseHandle(w2.release_ev);
   CloseHandle(probe_wait_entered_ev);
   probe_wait_entered_ev = NULL;
-  if (c.LockCount != -1 || c.RecursionCount != 0 || c.OwningThread != NULL)
-    fail("%s: CS not free after parked waiter left: LockCount=%ld rec=%ld", label,
-         (long)c.LockCount, (long)c.RecursionCount);
+  imp_wait_addr = probe_real_wait_addr;
+  imp_wake_single = probe_real_wake_single;
+  probe_wait_target = NULL;
 
   DeleteCriticalSection(&c);
 }
 
 static CRITICAL_SECTION barge_hot;
 static volatile DWORD barge_holder_tid;
+static volatile LONG barge_ready;
 static LONG64 barge_inside, barge_rounds_each;
 static LONG64 barge_counted[BARGE_THREADS], barge_contended[BARGE_THREADS];
 static volatile LONG64 barge_progress[BARGE_THREADS];
@@ -439,6 +566,8 @@ static DWORD WINAPI barge_watchdog(LPVOID arg)
 static void barge_work(int t)
 {
   DWORD me = GetCurrentThreadId();
+  InterlockedIncrement(&barge_ready);
+  while (__atomic_load_n(&barge_ready, __ATOMIC_ACQUIRE) < BARGE_THREADS && !failed) YieldProcessor();
   for (LONG64 r = 0; r < barge_rounds_each && !failed; r++) {
     if (r & 1) {
       if (!TryEnterCriticalSection(&barge_hot)) EnterCriticalSection(&barge_hot);
@@ -446,25 +575,27 @@ static void barge_work(int t)
       EnterCriticalSection(&barge_hot);
     }
     LONG lc = *(volatile LONG *)&barge_hot.LockCount;
-    if ((DWORD)(uintptr_t)barge_hot.OwningThread != me || barge_hot.RecursionCount != 1 || (lc != 0 && lc != 1))
-      fail("barge thread %d round %lld: LockCount=%ld rec=%ld owner=%lu want %lu", t, (long long)r,
+    if ((DWORD)(uintptr_t)barge_hot.OwningThread != me || barge_hot.RecursionCount != 1 ||
+        lc < 0 || (lc & 1) != 0 || lc == 2 || lc > 4 * BARGE_WORKERS + 2 || barge_hot.LockSemaphore != NULL)
+      fail("barge thread %d round %lld: LockCount=%ld rec=%ld owner=%lu want %lu sem=%p", t, (long long)r,
            (long)lc, (long)barge_hot.RecursionCount, (unsigned long)(uintptr_t)barge_hot.OwningThread,
-           (unsigned long)me);
+           (unsigned long)me, (void *)barge_hot.LockSemaphore);
     if (barge_holder_tid)
       fail("barge thread %d round %lld: section also held by %lu", t, (long long)r, (unsigned long)barge_holder_tid);
     barge_holder_tid = me;
-    if (lc == 1) barge_contended[t]++;
+    if (lc >= 4) barge_contended[t]++;
     barge_inside++;
     barge_counted[t]++;
     if (!(r & 15)) {
       if (!TryEnterCriticalSection(&barge_hot)) fail("barge thread %d: recursive TryEnter failed", t);
       EnterCriticalSection(&barge_hot);
       EnterCriticalSection(&barge_hot);
-      if (barge_hot.RecursionCount != 4 || *(volatile LONG *)&barge_hot.LockCount > 1)
-        fail("barge thread %d: rec=%ld LockCount=%ld", t, (long)barge_hot.RecursionCount,
-             (long)barge_hot.LockCount);
+      LONG lc2 = *(volatile LONG *)&barge_hot.LockCount;
+      if (barge_hot.RecursionCount != 4 || lc2 < 0 || (lc2 & 1) != 0 || lc2 == 2 || lc2 > 4 * BARGE_WORKERS + 2)
+        fail("barge thread %d: rec=%ld LockCount=%ld", t, (long)barge_hot.RecursionCount, (long)lc2);
       barge_inside += 3;
       barge_counted[t] += 3;
+      if (t == 0 && r == 0) Sleep(1);
       LeaveCriticalSection(&barge_hot);
       LeaveCriticalSection(&barge_hot);
       LeaveCriticalSection(&barge_hot);
@@ -518,6 +649,7 @@ static int run_barge_stress(LONG64 rounds, DWORD seconds)
   barge_rounds_each = rounds / BARGE_THREADS;
   if (barge_rounds_each < 1) barge_rounds_each = 1;
   barge_timeout_sec = seconds;
+  barge_ready = 0;
   InitializeCriticalSection(&barge_hot);
   barge_done_ev = CreateEventA(NULL, TRUE, FALSE, NULL);
   HANDLE wd = barge_done_ev ? CreateThread(NULL, 0, barge_watchdog, NULL, 0, NULL) : NULL;
@@ -548,11 +680,12 @@ static int run_barge_stress(LONG64 rounds, DWORD seconds)
   }
   if (barge_inside != want)
     fail("barge: shared counter %lld != expected %lld", (long long)barge_inside, (long long)want);
-  if (barge_hot.LockCount != -1 || barge_hot.RecursionCount != 0 || barge_hot.OwningThread != NULL)
-    fail("barge: section not free at end: LockCount=%ld rec=%ld owner=%p", (long)barge_hot.LockCount,
-         (long)barge_hot.RecursionCount, (void *)barge_hot.OwningThread);
+  if (barge_hot.LockCount != -1 || barge_hot.RecursionCount != 0 || barge_hot.OwningThread != NULL ||
+      barge_hot.LockSemaphore != NULL)
+    fail("barge: section not free at end: LockCount=%ld rec=%ld owner=%p sem=%p", (long)barge_hot.LockCount,
+         (long)barge_hot.RecursionCount, (void *)barge_hot.OwningThread, (void *)barge_hot.LockSemaphore);
   if (contended_main + contended_workers == 0)
-    fail("barge: saw no contention (LockCount == 1 never observed)");
+    fail("barge: saw no sleeper contention (LockCount >= 4 never observed)");
   if (!imp_calls[2] || !imp_calls[3] || !imp_calls[4] || !imp_main_calls[3] || !imp_main_calls[4])
     fail("barge: missing counted calls (%lld/%lld/%lld, main %lld/%lld)",
          (long long)imp_calls[2], (long long)imp_calls[3], (long long)imp_calls[4],

@@ -118,7 +118,8 @@ uint64_t test_rdtsc(void)
   }
   return mock_tsc_base + (uint64_t)(((unsigned __int128)ps * mock_tsc_hz) / 1000000000000ull);
 }
-void test_yield(void) { if (ps_per_turn) clock_ps += ps_per_turn; }
+static void (*yield_hook)(void);
+void test_yield(void) { if (ps_per_turn) clock_ps += ps_per_turn; if (yield_hook) yield_hook(); }
 BOOL test_protect(void *a, size_t n)
 {
   (void)a; (void)n;
@@ -685,7 +686,7 @@ static void test_imports(void)
   ini_barge_cs = env_barge_cs = NULL;
 }
 
-/* ---- barging 3-state critical section protocol and multi-threaded stress test (#451) ---- */
+/* ---- barging exact-sleeper critical section protocol and multi-threaded stress test (#451, #464) ---- */
 
 typedef struct mock_waiter {
   const volatile void *addr;
@@ -695,8 +696,9 @@ typedef struct mock_waiter {
 } mock_waiter_t;
 
 static pthread_mutex_t futex_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t futex_wait_cv = PTHREAD_COND_INITIALIZER;
 static mock_waiter_t *futex_head, *futex_tail;
-static LONG mock_waits, mock_wakes;
+static LONG mock_waits, mock_wakes, mock_wake_calls;
 
 static LONG WINAPI mock_wait_addr(const volatile void *addr, const void *cmp, SIZE_T size,
                                   const LARGE_INTEGER *timeout)
@@ -717,6 +719,7 @@ static LONG WINAPI mock_wait_addr(const volatile void *addr, const void *cmp, SI
   else futex_head = &w;
   futex_tail = &w;
   mock_waits++;
+  pthread_cond_broadcast(&futex_wait_cv);
   while (!w.woken) pthread_cond_wait(&w.cond, &futex_mu);
   pthread_mutex_unlock(&futex_mu);
   pthread_cond_destroy(&w.cond);
@@ -726,6 +729,7 @@ static LONG WINAPI mock_wait_addr(const volatile void *addr, const void *cmp, SI
 static void WINAPI mock_wake_single(const volatile void *addr)
 {
   pthread_mutex_lock(&futex_mu);
+  mock_wake_calls++;
   mock_waiter_t **pp = &futex_head, *prev = NULL;
   while (*pp) {
     mock_waiter_t *w = *pp;
@@ -752,7 +756,7 @@ static void WINAPI mock_old_leave(CRITICAL_SECTION *cs) { (void)cs; fallback_lea
 static BOOL barge_try_enter(CRITICAL_SECTION *cs, DWORD tid)
 {
   if ((*(volatile uintptr_t *)&cs->SpinCount & PROTO_MASK) != BARGE_TAG) return barge_cs_untagged_try_enter(cs, tid);
-  if (InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
+  if (barge_cs_try_lock(&cs->LockCount)) {
     cs->OwningThread = (HANDLE)(uintptr_t)tid;
     cs->RecursionCount = 1;
     return 1;
@@ -767,7 +771,7 @@ static BOOL barge_try_enter(CRITICAL_SECTION *cs, DWORD tid)
 static void barge_enter(CRITICAL_SECTION *cs, DWORD tid)
 {
   if ((*(volatile uintptr_t *)&cs->SpinCount & PROTO_MASK) != BARGE_TAG) { barge_cs_untagged_enter(cs, tid); return; }
-  if (InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
+  if (barge_cs_try_lock(&cs->LockCount)) {
     cs->OwningThread = (HANDLE)(uintptr_t)tid;
     cs->RecursionCount = 1;
     return;
@@ -787,13 +791,61 @@ static void barge_leave(CRITICAL_SECTION *cs)
   if (r > 1) { cs->RecursionCount = r - 1; return; }
   cs->RecursionCount = 0;
   cs->OwningThread = NULL;
-  if (InterlockedExchange(&cs->LockCount, -1) == 1) barge_cs_leave_wake(cs);
+  if (InterlockedCompareExchange(&cs->LockCount, -1, 0) != 0) barge_cs_leave_slow(cs);
 }
 
 static void barge_init_cs(CRITICAL_SECTION *cs)
 {
   memset(cs, 0, sizeof *cs);
   cs->LockCount = -1;
+}
+
+/* Deterministic yield/wait hooks for spin-resolve, post-wake spin, and unlock-before-wait checks */
+static CRITICAL_SECTION *hook_cs;
+static int hook_yields, hook_release_at, hook_bad_state;
+static void spin_release_yield_hook(void)
+{
+  hook_yields++;
+  if (hook_cs->LockCount != 0 || hook_cs->LockSemaphore != NULL) hook_bad_state = 1;
+  if (hook_yields == hook_release_at) barge_leave(hook_cs);
+}
+
+static int pw_wait_calls, pw_bad_cmp;
+static LONG WINAPI post_wake_wait_addr(const volatile void *addr, const void *cmp, SIZE_T size,
+                                       const LARGE_INTEGER *timeout)
+{
+  (void)addr; (void)size; (void)timeout;
+  pw_wait_calls++;
+  if (*(const LONG *)cmp != 6 || hook_cs->LockCount != 6 || hook_cs->LockSemaphore != NULL) pw_bad_cmp = 1;
+  /* Previous owner leaves (6 -> 3, 1 wake call, clears WAKE), then barger takes 3 -> 4 (WAKE=0)
+   * before waiter resumes. */
+  barge_leave(hook_cs);
+  if (!barge_try_enter(hook_cs, 0x2012) || hook_cs->LockCount != 4) pw_bad_cmp = 1;
+  hook_yields = 0;
+  hook_release_at = 10;
+  hook_bad_state = 0;
+  yield_hook = spin_release_yield_hook;
+  return 0;
+}
+
+static int race_wait_calls, race_bad_cmp;
+static LONG WINAPI unlock_race_wait_addr(const volatile void *addr, const void *cmp, SIZE_T size,
+                                         const LARGE_INTEGER *timeout)
+{
+  race_wait_calls++;
+  if (*(const LONG *)cmp != 6 || hook_cs->LockCount != 6 || hook_cs->LockSemaphore != NULL) race_bad_cmp = 1;
+  /* Owner releases between sleeper registration (0 -> 6) and RtlWaitOnAddress comparing *lock == 6 */
+  barge_leave(hook_cs);
+  return mock_wait_addr(addr, cmp, size, timeout);
+}
+
+static CRITICAL_SECTION ms_cs;
+static void *multi_sleeper_thread(void *arg)
+{
+  DWORD tid = (DWORD)(uintptr_t)arg;
+  barge_enter(&ms_cs, tid);
+  barge_leave(&ms_cs);
+  return NULL;
 }
 
 /* Helper thread for TryEnterCriticalSection held-by-another-thread check */
@@ -820,12 +872,15 @@ static void *try_other_thread(void *arg)
 
 static CRITICAL_SECTION stress_cs;
 static volatile DWORD stress_holder;
+static volatile LONG stress_ready;
 static LONG64 stress_shared, stress_counted[BARGE_THREADS], stress_contended[BARGE_THREADS];
 static volatile LONG stress_errors;
 
 static void barge_stress_run(int idx)
 {
   DWORD tid = idx == 0 ? imp_main_tid : (DWORD)(0x3000 + idx);
+  InterlockedIncrement(&stress_ready);
+  while (__atomic_load_n(&stress_ready, __ATOMIC_ACQUIRE) < BARGE_THREADS) YieldProcessor();
   for (int r = 0; r < BARGE_ROUNDS; r++) {
     if (r & 1) {
       if (!barge_try_enter(&stress_cs, tid)) barge_enter(&stress_cs, tid);
@@ -833,22 +888,25 @@ static void barge_stress_run(int idx)
       barge_enter(&stress_cs, tid);
     }
     LONG lc = *(volatile LONG *)&stress_cs.LockCount;
-    if (stress_cs.OwningThread != (HANDLE)(uintptr_t)tid || stress_cs.RecursionCount != 1 || (lc != 0 && lc != 1))
+    if (stress_cs.OwningThread != (HANDLE)(uintptr_t)tid || stress_cs.RecursionCount != 1 ||
+        lc < 0 || (lc & 1) != 0 || lc == 2 || lc > 4 * BARGE_WORKERS + 2 || stress_cs.LockSemaphore != NULL)
       InterlockedIncrement(&stress_errors);
     if (__atomic_load_n(&stress_holder, __ATOMIC_RELAXED) != 0)
       InterlockedIncrement(&stress_errors);
     __atomic_store_n(&stress_holder, tid, __ATOMIC_RELAXED);
-    if (lc == 1) stress_contended[idx]++;
+    if (lc >= 4) stress_contended[idx]++;
     stress_shared++;
     stress_counted[idx]++;
     if (!(r & 15)) {
       if (!barge_try_enter(&stress_cs, tid)) InterlockedIncrement(&stress_errors);
       barge_enter(&stress_cs, tid);
       barge_enter(&stress_cs, tid);
-      if (stress_cs.RecursionCount != 4 || *(volatile LONG *)&stress_cs.LockCount > 1)
+      LONG lc2 = *(volatile LONG *)&stress_cs.LockCount;
+      if (stress_cs.RecursionCount != 4 || lc2 < 0 || (lc2 & 1) != 0 || lc2 == 2 || lc2 > 4 * BARGE_WORKERS + 2)
         InterlockedIncrement(&stress_errors);
       stress_shared += 3;
       stress_counted[idx] += 3;
+      if (idx == 0 && r == 0) usleep(500);
       barge_leave(&stress_cs);
       barge_leave(&stress_cs);
       barge_leave(&stress_cs);
@@ -868,35 +926,38 @@ static void *barge_worker_thread(void *arg)
 
 static void test_barge_cs(void)
 {
-  printf("--- barging 3-state critical section\n");
+  printf("--- barging exact-sleeper critical section\n");
   ps_per_turn = 0;
+  yield_hook = NULL;
   imp_main_tid = 0x640;
   imp_wait_addr = mock_wait_addr;
   imp_wake_single = mock_wake_single;
   imp_old[IMP_CS_FIRST] = (uintptr_t)mock_old_try_enter;
   imp_old[IMP_ENTER] = (uintptr_t)mock_old_enter;
   imp_old[IMP_LEAVE] = (uintptr_t)mock_old_leave;
-  mock_waits = mock_wakes = 0;
+  mock_waits = mock_wakes = mock_wake_calls = 0;
   fallback_try_calls = fallback_enter_calls = fallback_leave_calls = 0;
 
   /* 1. Pre-initialized LockCount == -1, SpinCount preservation, and uncontended enter/leave */
   CRITICAL_SECTION cs;
   barge_init_cs(&cs);
   cs.SpinCount = 4000;
-  CHECK(cs.LockCount == -1 && cs.RecursionCount == 0 && cs.OwningThread == NULL, "pre-initialized state");
+  CHECK(cs.LockCount == -1 && cs.RecursionCount == 0 && cs.OwningThread == NULL && cs.LockSemaphore == NULL,
+        "pre-initialized state");
   barge_enter(&cs, imp_main_tid);
   CHECK(cs.LockCount == 0 && cs.RecursionCount == 1 && cs.OwningThread == (HANDLE)(uintptr_t)imp_main_tid &&
-        (cs.SpinCount & PROTO_MASK) == BARGE_TAG && (cs.SpinCount & 0xffffffffu) == 4000,
+        cs.LockSemaphore == NULL && (cs.SpinCount & PROTO_MASK) == BARGE_TAG && (cs.SpinCount & 0xffffffffu) == 4000,
         "uncontended enter state or SpinCount tag");
   barge_leave(&cs);
-  CHECK(cs.LockCount == -1 && cs.RecursionCount == 0 && cs.OwningThread == NULL, "uncontended leave state");
+  CHECK(cs.LockCount == -1 && cs.RecursionCount == 0 && cs.OwningThread == NULL && cs.LockSemaphore == NULL &&
+        mock_wake_calls == 0, "uncontended leave state or spurious wake");
 
   /* 2. Nested recursion depth 1..8 (Enter and TryEnter) */
   for (int d = 1; d <= 8; d++) {
     if (d & 1) barge_enter(&cs, imp_main_tid);
     else CHECK(barge_try_enter(&cs, imp_main_tid), "recursive TryEnter failed at depth %d", d);
-    CHECK(cs.RecursionCount == d && cs.LockCount == 0 && cs.OwningThread == (HANDLE)(uintptr_t)imp_main_tid,
-          "depth %d: LockCount=%d RecursionCount=%d", d, cs.LockCount, cs.RecursionCount);
+    CHECK(cs.RecursionCount == d && cs.LockCount == 0 && cs.OwningThread == (HANDLE)(uintptr_t)imp_main_tid &&
+          cs.LockSemaphore == NULL, "depth %d: LockCount=%d RecursionCount=%d", d, cs.LockCount, cs.RecursionCount);
   }
   for (int d = 8; d >= 2; d--) {
     barge_leave(&cs);
@@ -904,14 +965,15 @@ static void test_barge_cs(void)
           "unwind %d: LockCount=%d RecursionCount=%d", d, cs.LockCount, cs.RecursionCount);
   }
   barge_leave(&cs);
-  CHECK(cs.LockCount == -1 && cs.RecursionCount == 0 && cs.OwningThread == NULL, "final leave after depth 8");
+  CHECK(cs.LockCount == -1 && cs.RecursionCount == 0 && cs.OwningThread == NULL && mock_wake_calls == 0,
+        "final leave after depth 8");
 
   /* 3. TryEnterCriticalSection: free, recursive, held by another thread */
   CHECK(barge_try_enter(&cs, imp_main_tid) && cs.LockCount == 0 && cs.RecursionCount == 1, "TryEnter free");
   CHECK(barge_try_enter(&cs, imp_main_tid) && cs.LockCount == 0 && cs.RecursionCount == 2, "TryEnter recursive");
   barge_leave(&cs);
   barge_leave(&cs);
-  CHECK(cs.LockCount == -1, "free after TryEnter leave");
+  CHECK(cs.LockCount == -1 && mock_wake_calls == 0, "free after TryEnter leave");
 
   barge_init_cs(&try_other_cs);
   try_held = try_release = 0;
@@ -930,6 +992,7 @@ static void test_barge_cs(void)
   pthread_join(th, NULL);
   CHECK(try_other_cs.LockCount == -1 && barge_try_enter(&try_other_cs, imp_main_tid), "TryEnter after other released");
   barge_leave(&try_other_cs);
+  CHECK(mock_wake_calls == 0 && try_other_cs.LockSemaphore == NULL, "spurious wake on uncontended TryEnter");
 
   /* 4. Safety fallbacks: RecursionCount <= 0 and untagged Wine sections (1-waiter, 2-waiter, many) */
   barge_init_cs(&cs);
@@ -952,7 +1015,7 @@ static void test_barge_cs(void)
   CHECK(fallback_enter_calls == 1 && w1.LockCount == 1 && (w1.SpinCount & PROTO_MASK) == WINE_TAG,
         "Enter on 1-waiter Wine section did not stay on Wine");
   barge_leave(&w1);
-  CHECK(fallback_leave_calls == 2 && mock_wakes == 0 && w1.LockCount == 1 && (w1.SpinCount & PROTO_MASK) == WINE_TAG,
+  CHECK(fallback_leave_calls == 2 && mock_wake_calls == 0 && w1.LockCount == 1 && (w1.SpinCount & PROTO_MASK) == WINE_TAG,
         "Leave on 1-waiter Wine section woke LockCount instead of delegating to Wine");
   /* Simulate legacy owner releasing to -1 while a delayed Wine Enter is still in flight */
   w1.LockCount = -1;
@@ -983,19 +1046,133 @@ static void test_barge_cs(void)
     many[i].LockSemaphore = NULL;
     barge_leave(&many[i]);
   }
-  CHECK(fallback_leave_calls == 202 && mock_wakes == 0,
-        "100 legacy Wine sections leaked into barging wakes (%d leaves, %d wakes)",
-        fallback_leave_calls, mock_wakes);
+  CHECK(fallback_leave_calls == 202 && mock_wake_calls == 0,
+        "100 legacy Wine sections leaked into barging wakes (%d leaves, %d wake calls)",
+        fallback_leave_calls, mock_wake_calls);
 
-  /* 5. Multi-threaded stress test: 17 workers + 1 main thread hammering one freshly initialized
+  /* 5. Zero spurious RtlWakeAddressSingle calls when contention is resolved by spinning (0 sleepers):
+   * test both worker spin (release at turn 500 > old 128 bound) and main spin (release at turn 100). */
+  CRITICAL_SECTION spin_cs;
+  barge_init_cs(&spin_cs);
+  mock_waits = mock_wakes = mock_wake_calls = 0;
+  barge_enter(&spin_cs, 0x2010);
+  hook_cs = &spin_cs;
+  hook_yields = 0;
+  hook_release_at = 500;
+  hook_bad_state = 0;
+  yield_hook = spin_release_yield_hook;
+  barge_enter(&spin_cs, 0x2011);  /* worker spins 500 turns, acquires -1 -> 0 */
+  yield_hook = NULL;
+  CHECK(!hook_bad_state && hook_yields == 500 && spin_cs.LockCount == 0 && spin_cs.LockSemaphore == NULL &&
+        spin_cs.OwningThread == (HANDLE)(uintptr_t)0x2011 && mock_waits == 0 && mock_wake_calls == 0,
+        "worker spin acquire failed or triggered wake (yields=%d lc=%d waits=%d wake_calls=%d bad=%d)",
+        hook_yields, spin_cs.LockCount, mock_waits, mock_wake_calls, hook_bad_state);
+  barge_leave(&spin_cs);
+  CHECK(spin_cs.LockCount == -1 && spin_cs.LockSemaphore == NULL && mock_wake_calls == 0,
+        "leave after worker spin acquire triggered spurious wake (%d calls, lc=%d)", mock_wake_calls, spin_cs.LockCount);
+
+  barge_enter(&spin_cs, 0x2010);
+  hook_yields = 0;
+  hook_release_at = 100;
+  hook_bad_state = 0;
+  yield_hook = spin_release_yield_hook;
+  barge_enter(&spin_cs, imp_main_tid);  /* main thread spins 100 turns, acquires -1 -> 0 */
+  yield_hook = NULL;
+  CHECK(!hook_bad_state && hook_yields == 100 && spin_cs.LockCount == 0 && spin_cs.LockSemaphore == NULL &&
+        mock_waits == 0 && mock_wake_calls == 0,
+        "main spin acquire failed or triggered wake (yields=%d lc=%d waits=%d wake_calls=%d)",
+        hook_yields, spin_cs.LockCount, mock_waits, mock_wake_calls);
+  barge_leave(&spin_cs);
+  CHECK(spin_cs.LockCount == -1 && spin_cs.LockSemaphore == NULL && mock_wake_calls == 0,
+        "leave after main spin acquire triggered spurious wake (%d calls)", mock_wake_calls);
+
+  /* 6. Post-wake barging spin: after RtlWaitOnAddress returns into a barged lock, the woken worker
+   * unregisters (2 -> 0) and spins to catch the barger's release without a second sleep or extra wake. */
+  CRITICAL_SECTION pw_cs;
+  barge_init_cs(&pw_cs);
+  mock_waits = mock_wakes = mock_wake_calls = 0;
+  pw_wait_calls = pw_bad_cmp = 0;
+  barge_enter(&pw_cs, 0x2010);
+  hook_cs = &pw_cs;
+  imp_wait_addr = post_wake_wait_addr;
+  barge_enter(&pw_cs, 0x2011);
+  yield_hook = NULL;
+  imp_wait_addr = mock_wait_addr;
+  CHECK(pw_wait_calls == 1 && !pw_bad_cmp && !hook_bad_state && hook_yields == 10 &&
+        pw_cs.LockCount == 0 && pw_cs.LockSemaphore == NULL && pw_cs.OwningThread == (HANDLE)(uintptr_t)0x2011 &&
+        mock_wake_calls == 1,
+        "post-wake spin check failed (waits=%d bad_cmp=%d bad_state=%d yields=%d lc=%d wake_calls=%d)",
+        pw_wait_calls, pw_bad_cmp, hook_bad_state, hook_yields, pw_cs.LockCount, mock_wake_calls);
+  barge_leave(&pw_cs);
+  CHECK(pw_cs.LockCount == -1 && pw_cs.LockSemaphore == NULL && mock_wake_calls == 1,
+        "post-wake spin final leave had spurious wake (lc=%d wake_calls=%d)", pw_cs.LockCount, mock_wake_calls);
+
+  /* 7. Unlock-between-register-and-wait race (zero lost wakeup) & TryEnter on unlocked-with-sleepers */
+  CRITICAL_SECTION race_cs;
+  barge_init_cs(&race_cs);
+  mock_waits = mock_wakes = mock_wake_calls = 0;
+  race_wait_calls = race_bad_cmp = 0;
+  barge_enter(&race_cs, 0x2010);
+  hook_cs = &race_cs;
+  imp_wait_addr = unlock_race_wait_addr;
+  barge_enter(&race_cs, 0x2011);
+  imp_wait_addr = mock_wait_addr;
+  CHECK(race_wait_calls == 1 && !race_bad_cmp && mock_waits == 0 && mock_wake_calls == 1 &&
+        race_cs.LockCount == 0 && race_cs.LockSemaphore == NULL && race_cs.OwningThread == (HANDLE)(uintptr_t)0x2011,
+        "unlock-before-wait race failed (calls=%d bad=%d waits=%d wake_calls=%d lc=%d)",
+        race_wait_calls, race_bad_cmp, mock_waits, mock_wake_calls, race_cs.LockCount);
+  barge_leave(&race_cs);
+  CHECK(race_cs.LockCount == -1 && race_cs.LockSemaphore == NULL && mock_wake_calls == 1,
+        "unlock-before-wait final leave bad (lc=%d wake_calls=%d)", race_cs.LockCount, mock_wake_calls);
+
+  /* TryEnter on unlocked-with-sleepers (LockCount == 3 -> 4, wake=0, 1 sleeper) preserves sleeper
+   * count and does NOT trigger a redundant wake call while wake=0. */
+  race_cs.LockCount = 3;
+  mock_wake_calls = 0;
+  CHECK(barge_try_enter(&race_cs, imp_main_tid) && race_cs.LockCount == 4 && race_cs.RecursionCount == 1,
+        "TryEnter on LockCount==3 did not transition 3 -> 4 (lc=%d)", race_cs.LockCount);
+  barge_leave(&race_cs);
+  CHECK(race_cs.LockCount == 3 && mock_wake_calls == 0,
+        "Leave after TryEnter on LockCount==3 (wake=0) did not transition 4 -> 3 with 0 wakes (lc=%d wakes=%d)",
+        race_cs.LockCount, mock_wake_calls);
+  race_cs.LockCount = -1;
+
+  /* 8. Two concurrent parked sleepers: LockCount climbs 0 -> 6 -> 10, exactly 2 wakes on release,
+   * returns to LockCount == -1 with LockSemaphore == NULL. */
+  barge_init_cs(&ms_cs);
+  mock_waits = mock_wakes = mock_wake_calls = 0;
+  barge_enter(&ms_cs, imp_main_tid);
+  pthread_t s1, s2;
+  CHECK(pthread_create(&s1, NULL, multi_sleeper_thread, (void *)(uintptr_t)0x2101) == 0, "create sleeper 1");
+  pthread_mutex_lock(&futex_mu);
+  while (mock_waits < 1) pthread_cond_wait(&futex_wait_cv, &futex_mu);
+  pthread_mutex_unlock(&futex_mu);
+  CHECK(ms_cs.LockCount == 6 && ms_cs.LockSemaphore == NULL && mock_wake_calls == 0,
+        "1 sleeper state bad (lc=%d wake_calls=%d)", ms_cs.LockCount, mock_wake_calls);
+  CHECK(pthread_create(&s2, NULL, multi_sleeper_thread, (void *)(uintptr_t)0x2102) == 0, "create sleeper 2");
+  pthread_mutex_lock(&futex_mu);
+  while (mock_waits < 2) pthread_cond_wait(&futex_wait_cv, &futex_mu);
+  pthread_mutex_unlock(&futex_mu);
+  CHECK(ms_cs.LockCount == 10 && ms_cs.LockSemaphore == NULL && mock_wake_calls == 0,
+        "2 sleepers state bad (lc=%d wake_calls=%d)", ms_cs.LockCount, mock_wake_calls);
+  barge_leave(&ms_cs);
+  pthread_join(s1, NULL);
+  pthread_join(s2, NULL);
+  CHECK(ms_cs.LockCount == -1 && ms_cs.RecursionCount == 0 && ms_cs.OwningThread == NULL &&
+        ms_cs.LockSemaphore == NULL && mock_waits == 2 && mock_wakes == 2 && mock_wake_calls == 2,
+        "2 sleepers drain bad (lc=%d waits=%d wakes=%d wake_calls=%d)",
+        ms_cs.LockCount, mock_waits, mock_wakes, mock_wake_calls);
+
+  /* 9. Multi-threaded stress test: 17 workers + 1 main thread hammering one freshly initialized
    * untagged shared CS from LockCount == -1 (exercises concurrent claim + barging spin + futex). */
   barge_init_cs(&stress_cs);
   stress_holder = 0;
+  stress_ready = 0;
   stress_shared = 0;
   stress_errors = 0;
   memset(stress_counted, 0, sizeof stress_counted);
   memset(stress_contended, 0, sizeof stress_contended);
-  mock_waits = mock_wakes = 0;
+  mock_waits = mock_wakes = mock_wake_calls = 0;
 
   pthread_t workers[BARGE_WORKERS];
   for (int i = 0; i < BARGE_WORKERS; i++)
@@ -1006,13 +1183,14 @@ static void test_barge_cs(void)
 
   LONG64 want = 0, contended = 0;
   for (int i = 0; i < BARGE_THREADS; i++) { want += stress_counted[i]; contended += stress_contended[i]; }
-  printf("barge stress: %d threads, %lld ops, %lld contended entries, %d waits, %d wakes\n",
-         BARGE_THREADS, (long long)stress_shared, (long long)contended, mock_waits, mock_wakes);
+  printf("barge stress: %d threads, %lld ops, %lld sleeper-observed entries, %d waits, %d wakes (%d wake calls)\n",
+         BARGE_THREADS, (long long)stress_shared, (long long)contended, mock_waits, mock_wakes, mock_wake_calls);
   CHECK(stress_errors == 0, "barge stress had %d owner/recursion/mutex errors", stress_errors);
   CHECK(stress_shared == want, "barge stress counter %lld != expected %lld", (long long)stress_shared, (long long)want);
-  CHECK(stress_cs.LockCount == -1 && stress_cs.RecursionCount == 0 && stress_cs.OwningThread == NULL,
-        "barge stress CS not free at end: LockCount=%d RecursionCount=%d Owner=%p",
-        stress_cs.LockCount, stress_cs.RecursionCount, stress_cs.OwningThread);
+  CHECK(stress_cs.LockCount == -1 && stress_cs.RecursionCount == 0 && stress_cs.OwningThread == NULL &&
+        stress_cs.LockSemaphore == NULL,
+        "barge stress CS not free at end: LockCount=%d RecursionCount=%d Owner=%p Sem=%p",
+        stress_cs.LockCount, stress_cs.RecursionCount, stress_cs.OwningThread, stress_cs.LockSemaphore);
   CHECK(contended > 0 && mock_wakes > 0, "barge stress saw no contention or wakes (%lld contended, %d wakes)",
         (long long)contended, mock_wakes);
 }
