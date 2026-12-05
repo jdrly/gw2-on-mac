@@ -332,8 +332,8 @@ imp_qpc_null:
   jmp qword ptr [rip + imp_old + 64]
 
 /* imports=count: each call counted, then the body. imp_calls counts every thread's calls,
- * imp_main_calls the calls of the thread that loaded the addon (the game thread), which only that
- * thread writes. */
+ * imp_main_calls the calls of imp_main_tid (starts at the loading thread; barge_cs promotes
+ * GW2's game thread), which only that thread writes. */
 .macro counted i, body
 imp_count_\body:
   mov eax, dword ptr gs:[0x48]

@@ -65,6 +65,11 @@ BOOL test_qpf(LARGE_INTEGER *f);
 BOOL test_qpc(LARGE_INTEGER *c);
 void test_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx);
 uint64_t test_rdtsc(void);
+#define THREAD_PRIORITY_NORMAL        0
+#define THREAD_PRIORITY_ABOVE_NORMAL  1
+#define THREAD_PRIORITY_BELOW_NORMAL  (-1)
+int test_thread_priority(DWORD tid);
+void test_log_write(const char *buf, size_t n);
 void test_yield(void);
 void test_after_cas(volatile LONG *p, LONG v, LONG cmp);
 BOOL test_protect(void *a, size_t n);
@@ -82,7 +87,7 @@ static inline void LeaveCriticalSection(CRITICAL_SECTION *c) { (void)c; }
 static inline HANDLE CreateFileA(const char *p, DWORD a, DWORD s, void *sa, DWORD c, DWORD f, HANDLE t)
 { (void)p; (void)a; (void)s; (void)sa; (void)c; (void)f; (void)t; return (HANDLE)stdout; }
 static inline BOOL WriteFile(HANDLE h, const void *b, DWORD n, DWORD *w, void *o)
-{ (void)o; *w = (DWORD)fwrite(b, 1, n, (FILE *)h); return 1; }
+{ (void)o; test_log_write((const char *)b, n); *w = (DWORD)fwrite(b, 1, n, (FILE *)h); return 1; }
 static inline BOOL IsBadReadPtr(const void *p, size_t n) { return test_bad_ptr(p, n); }
 static inline BOOL IsBadWritePtr(void *p, size_t n) { return test_bad_ptr(p, n); }
 static inline LONG InterlockedExchange(volatile LONG *p, LONG v)
