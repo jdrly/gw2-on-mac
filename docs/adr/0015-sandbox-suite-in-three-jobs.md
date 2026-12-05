@@ -26,9 +26,10 @@ build dry run of the same commit the three groups took 254, 270 and 411 s.
 
 - For about six minutes a run holds four macOS runners, the three groups and `renders`. My account
   gets five at once across all my repositories.
-- A section before Collect Logs that leaves state the session checks read needs the same line in
-  `fixture_install`, or `GROUP=sessions` starts from another install than the full run. The
-  full run never calls the fixture, so only the `sessions` job shows the difference.
+- A section before Collect Logs (or before ReShade, for `addons`) that leaves state later checks
+  read needs the same line in `fixture_install`, or `GROUP=sessions` and `GROUP=addons` start from
+  another install than the full run. The full run never calls the fixture, so only the group jobs
+  show the difference.
 - The stand-in engine's `ok` counts in each group, so the three counts add up to two more than a
   full run's.
 - The dev build calls the same jobs through `checks.yml`, and its `package` job waits for all
@@ -43,16 +44,19 @@ build dry run of the same commit the three groups took 254, 270 and 411 s.
   ran out of its 15 minutes in the 0.2.0-rc.1 dev build (run 44464935469). Each group's limit is
   now about 1.7 times its slowest job, as `checks.yml` says. The stand-in engine's `ok` isn't a
   pass in `move`, so the four counts still add up to two more than a full run's.
-- Amended 2026-12-05 (#471): `sessions` grew to 959 s (16 min) after the loader and Metal 4 bisect
-  sections joined it, and `rest` grew to 828 s (13 min 48 s) as `dev-switches.conf` migrations
-  piled up. The suite now runs as five balanced groups: `settings` (dry runs to Collect Logs),
-  `sessions` (the `CALL_LIMIT` self-test plus Steam in the background to My loader and Metal's
-  cache), `addons` (ReShade to Uninstall on its own `fixture_install`, plus the ArenaNet route, a
-  failed first install and Stop waiting), `rest` (existing game files and `dev-switches.conf`) and
-  `move` (the move of 0.1's install). Without `GROUP`, the suite still runs every section in file
-  order. The stand-in engine's `ok` isn't a pass in `move` or `addons`, so the five pass counts
-  still add up to two more than a full run's. Each job's limit stays near 1.7 times its run
-  (19 min for `settings` and `rest`, 16 min for `sessions` and `addons`, 20 min for `move`).
+- Amended 2026-12-05 (#471): `sessions` grew to 959 s (16 min) in run 47544231024 after the loader
+  and Metal 4 bisect sections joined it, and `rest` grew to 828 s (13 min 48 s) as
+  `dev-switches.conf` migrations piled up. The suite now runs as five groups: `settings` (dry runs
+  to Collect Logs), `sessions` (the `CALL_LIMIT` self-test plus Steam in the background to My
+  loader and Metal's cache), `addons` (ReShade to Uninstall on its own `fixture_install`, plus the
+  ArenaNet route, a failed first install and Stop waiting), `rest` (existing game files and
+  `dev-switches.conf`) and `move` (the move of 0.1's install). That updates 0012's start-from-nothing
+  rule above: sections after Uninstall that start from nothing split between `addons` and `rest` to
+  keep group lengths even. Without `GROUP`, the suite still runs every section in file order. The
+  stand-in engine's `ok` isn't a pass in `move` or `addons`, so the five pass counts still add up to
+  two more than a full run's. Job limits stay at the earlier conservative caps (19 min for
+  `settings`, 24 min for `sessions` and `addons`, 21 min for `rest`, 20 min for `move`) until the
+  five-group split has measured dev-build timings.
 
 ## Alternatives I rejected
 

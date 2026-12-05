@@ -1978,8 +1978,8 @@ Without one, those checks are skipped. It covers:
   folder, and refusals while a session runs. With arcdps it tests every order of turning both on
   and off with ReShade's `[PROXY]` keys after each step, the keys put right at Play, the two-key
   edit byte for byte on a CRLF file, arcdps's update over ReShade's file, a development build's
-  arcdps as `dxgi.dll`, a Nexus stand-in at each place, failed steps undone, a kill halfway
-  through, and the exclusive layout (`GW2_ON_MAC_ADDONS_LAYOUT`).
+  arcdps as `dxgi.dll`, a Nexus stand-in at each place, failed steps undone, and a kill halfway
+  through.
 
 - ReShade's import and `reshade use`: a preset, a zip with its `reshade-shaders` folder and a folder
   of loose effects, the report and its missing and depth effects, refusals of anything executable,
@@ -2046,20 +2046,15 @@ Without one, those checks are skipped. It covers:
   `compatdb.local` rule for the game but not one for another program, the dry run's line that
   says what such a rule replaces when no line of mine does, my DXMT fork's eight as the rule's own with trees that name
   none, one, four or all of them (in a dry run of Play's rule too, with no `DXMT_MTL4_SHOWN_WAIT`),
-  none with the engine's own DXMT, and a changed line of mine after them, a file at version 7 updated (version 8's three lines gone, a changed or commented-out one kept), a file
-  at version 8 updated (version 9's three lines gone, a commented-out one kept off), a file at
-  version 9 with `DXMT_MTL4_SHOWN_WAIT=write` updated (the line gone, a changed one kept, a
-  commented-out one kept off with `=next`), a file at version 10 updated (version 11's two FEX
-  lines gone, a commented-out one kept off with `=0`), `DXMT_MTL4_PRESENT_FENCES=1` as the rule's own
+  none with the engine's own DXMT, and a changed line of mine after them,
+  `DXMT_MTL4_PRESENT_FENCES=1` as the rule's own
   entry at Metal 4 (none at Metal 3) and `FEX_INITIALCODEBUFFERMB=128` as the rule's own with my
   FEX, a file at version 0 updated (its line added), a file at version 12 or 13
   updated (`WINE_HEAT_SPIN`'s line as that build wrote it replaced by version 14's at the end, a
   changed, commented-out or deleted one kept so and no new line), a file at version 14 updated
-  (the ten lines of the dropped topics gone, a changed, commented-out or deleted one kept so), a
-  file at version 15 updated (the fences' and the code buffer's lines gone, a changed one kept and
-  winning, a commented-out one kept off with `=0` or `=16`), no `DXMT_PSO_TABLE` in a fresh
-  file or the rule with a tree that names it, a file at version 17 updated (`DXMT_PSO_TABLE`'s line
-  gone, a changed, commented-out or deleted one kept so), the ten FEX switches of #415 and #418 as
+  (the ten lines of the dropped topics gone, a changed, commented-out or deleted one kept so),
+  no `DXMT_PSO_TABLE` in a fresh
+  file or the rule with a tree that names it, the ten FEX switches of #415 and #418 as
   the rule's own after `FEX_INITIALCODEBUFFERMB=128` with my FEX whose record names them, and
   `FEX_DYNAMICL1CACHE=0` with my FEX whatever its record names (none with a record that doesn't or
   with the engine's own FEX, and `FEX_INLINECALLS` with `FEX_INLINECALLSITES` only for a game build

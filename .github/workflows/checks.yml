@@ -539,18 +539,20 @@ jobs:
           grep 'does not match the sha256 in prebuilt.lock' "$RUNNER_TEMP/stage.txt"
 
   # The suite as five groups side by side (scripts/test-sandbox.sh, GROUP): settings is the dry
-  # runs to Collect Logs on one Steam install, sessions is Steam in the background to My loader and
-  # Metal's cache on an install it makes itself (plus the CALL_LIMIT self-test), addons is ReShade
-  # to Uninstall on an install it makes itself plus the ArenaNet route, failed first install and
-  # Stop waiting, rest is existing game files and dev-switches.conf, and move is the move of 0.1's
-  # install. Each limit is about 1.7 times the group's slowest run (~8-10 min after #471's split
-  # and trims). A caller's groups names fewer: a pull request's dry run runs settings alone (ADR 0022).
+  # runs to Collect Logs on one Steam install, sessions is CALL_LIMIT plus Steam in the background
+  # to My loader and Metal's cache on an install it makes itself, addons is ReShade to Uninstall on
+  # an install it makes itself plus the ArenaNet route, failed first install and Stop waiting, rest
+  # is existing game files and dev-switches.conf, and move is the move of 0.1's install.
+  # Keep the earlier conservative limits (from slow dev-build runners, runs 44464935469 and
+  # 44448554814) until the five-group split has measured dev-build timings: 19 for settings, 24 for
+  # sessions and addons, 21 for rest, and 20 for move.
+  # A caller's groups names fewer: a pull request's dry run runs settings alone (ADR 0022).
   sandbox:
     needs: [build, changes]
     if: needs.changes.outputs.app != '0'
     runs-on: xcode-27
     name: sandbox (${{ matrix.group }})
-    timeout-minutes: ${{ fromJSON('{"settings":19,"sessions":16,"addons":16,"rest":19,"move":20}')[matrix.group] }}
+    timeout-minutes: ${{ fromJSON('{"settings":19,"sessions":24,"addons":24,"rest":21,"move":20}')[matrix.group] }}
     strategy:
       fail-fast: false
       matrix:
