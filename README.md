@@ -1914,9 +1914,11 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
   `winemac.so` with a `win32u.so` from pinned downloads in their assets' layout (signed dylibs
   built on the runner, as `file://` URLs), refuses each under another sha256, and refuses a Mac
   driver archive whose `VERSION` names a `win32u.so` it lacks.
-- `sandbox (settings)`, `sandbox (sessions)`, `sandbox (rest)` and `sandbox (move)`: `test-sandbox.sh`
-  on that build, its four groups (`GROUP`, below) as four jobs side by side. Without my workspace, the ArenaNet route and the real
-  arcdps are skipped, and each skip shows as a notice on the run.
+- `sandbox (settings)`, `sandbox (sessions)`, `sandbox (addons)`, `sandbox (rest)` and
+  `sandbox (move)`: `test-sandbox.sh` on that build, its five groups (`GROUP`, below) as five jobs
+  side by side. Without my workspace, the ArenaNet route and the real arcdps are skipped, and each
+  skip shows as a notice on the run. Pull requests that change only docs or addon files unreachable
+  by `build.sh` skip `build`, `sandbox` and `renders` ([ADR 0013](docs/adr/0013-checks-skip-renders-and-addon-by-change.md)).
 - `renders`: `ui-render.sh`, with the PNGs as the run's `renders` artifact. A runner has no design
   exports, so there are no `compare-*.png`.
 - `addon`: `scripts/build-addon.sh` with Homebrew's mingw-w64, so the addon compiles and its native
@@ -1976,8 +1978,8 @@ Without one, those checks are skipped. It covers:
   folder, and refusals while a session runs. With arcdps it tests every order of turning both on
   and off with ReShade's `[PROXY]` keys after each step, the keys put right at Play, the two-key
   edit byte for byte on a CRLF file, arcdps's update over ReShade's file, a development build's
-  arcdps as `dxgi.dll`, a Nexus stand-in at each place, failed steps undone, a kill halfway
-  through, and the exclusive layout (`GW2_ON_MAC_ADDONS_LAYOUT`).
+  arcdps as `dxgi.dll`, a Nexus stand-in at each place, failed steps undone, and a kill halfway
+  through.
 
 - ReShade's import and `reshade use`: a preset, a zip with its `reshade-shaders` folder and a folder
   of loose effects, the report and its missing and depth effects, refusals of anything executable,
@@ -2044,20 +2046,15 @@ Without one, those checks are skipped. It covers:
   `compatdb.local` rule for the game but not one for another program, the dry run's line that
   says what such a rule replaces when no line of mine does, my DXMT fork's eight as the rule's own with trees that name
   none, one, four or all of them (in a dry run of Play's rule too, with no `DXMT_MTL4_SHOWN_WAIT`),
-  none with the engine's own DXMT, and a changed line of mine after them, a file at version 7 updated (version 8's three lines gone, a changed or commented-out one kept), a file
-  at version 8 updated (version 9's three lines gone, a commented-out one kept off), a file at
-  version 9 with `DXMT_MTL4_SHOWN_WAIT=write` updated (the line gone, a changed one kept, a
-  commented-out one kept off with `=next`), a file at version 10 updated (version 11's two FEX
-  lines gone, a commented-out one kept off with `=0`), `DXMT_MTL4_PRESENT_FENCES=1` as the rule's own
+  none with the engine's own DXMT, and a changed line of mine after them,
+  `DXMT_MTL4_PRESENT_FENCES=1` as the rule's own
   entry at Metal 4 (none at Metal 3) and `FEX_INITIALCODEBUFFERMB=128` as the rule's own with my
   FEX, a file at version 0 updated (its line added), a file at version 12 or 13
   updated (`WINE_HEAT_SPIN`'s line as that build wrote it replaced by version 14's at the end, a
   changed, commented-out or deleted one kept so and no new line), a file at version 14 updated
-  (the ten lines of the dropped topics gone, a changed, commented-out or deleted one kept so), a
-  file at version 15 updated (the fences' and the code buffer's lines gone, a changed one kept and
-  winning, a commented-out one kept off with `=0` or `=16`), no `DXMT_PSO_TABLE` in a fresh
-  file or the rule with a tree that names it, a file at version 17 updated (`DXMT_PSO_TABLE`'s line
-  gone, a changed, commented-out or deleted one kept so), the ten FEX switches of #415 and #418 as
+  (the ten lines of the dropped topics gone, a changed, commented-out or deleted one kept so),
+  no `DXMT_PSO_TABLE` in a fresh
+  file or the rule with a tree that names it, the ten FEX switches of #415 and #418 as
   the rule's own after `FEX_INITIALCODEBUFFERMB=128` with my FEX whose record names them, and
   `FEX_DYNAMICL1CACHE=0` with my FEX whatever its record names (none with a record that doesn't or
   with the engine's own FEX, and `FEX_INLINECALLS` with `FEX_INLINECALLSITES` only for a game build
@@ -2086,13 +2083,14 @@ Without one, those checks are skipped. It covers:
   by a development build
 
 `GROUP=settings scripts/test-sandbox.sh` runs only the first part of one Steam install's life,
-from the dry runs to Collect Logs. `GROUP=sessions` runs the rest of it, from Steam in the
-background to Uninstall, on an install it makes itself first (`fixture_install`). `GROUP=rest` runs
-only what starts from nothing: the ArenaNet route, a failed install, existing game files and a
+from the dry runs to Collect Logs. `GROUP=sessions` runs the `CALL_LIMIT` self-test plus Steam in
+the background to My loader and Metal's cache, on an install it makes itself first
+(`fixture_install`). `GROUP=addons` runs ReShade to Uninstall on its own `fixture_install`, then
+the ArenaNet route, a failed install and Stop waiting. `GROUP=rest` runs existing game files and a
 development build's switches. `GROUP=move` runs only the move of GW2 on Mac 0.1's install, which
-also starts from nothing. Without `GROUP` the suite runs all four in that order, with the move
-between existing game files and the switches, and `sessions` goes on from the install `settings`
-made. Checks runs the four groups as four jobs. On one Mac, run them one at a
+also starts from nothing. Without `GROUP` the suite runs all five in file order, with the move
+between existing game files and the switches, and `sessions` and `addons` go on from the install
+`settings` made. Checks runs the five groups as five jobs. On one Mac, run them one at a
 time: each ends every watch-session of this app. At its end the suite prints the seconds each
 section took, and on a runner it adds them to the job's summary.
 

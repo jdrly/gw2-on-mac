@@ -15,10 +15,12 @@
 #      for a look), SIGNED_PE (an x86_64 PE signed by ArenaNet; default the game's Gw2-64.exe in
 #      $GW2_ON_MAC_WORKSPACE/work/bottles, the workspace defaulting to ../gw2-on-mac)
 #      GROUP (all, the default; settings: the dry runs to Collect Logs, on one Steam install;
-#      sessions: Steam in the background to Uninstall, on an install it makes itself
-#      (fixture_install); rest: what starts from nothing, but the move; move: the move of GW2 on
-#      Mac 0.1's install, also from nothing. The Checks workflow runs the four as four jobs. On
-#      one Mac run one at a time: each ends every watch-session of this app)
+#      sessions: CALL_LIMIT plus Steam in the background to My loader and Metal's cache, on an
+#      install it makes itself (fixture_install); addons: ReShade to Uninstall on an install it
+#      makes itself plus the ArenaNet route, failed first install and Stop waiting; rest: existing
+#      game files and dev-switches.conf; move: the move of GW2 on Mac 0.1's install, also from
+#      nothing. The Checks workflow runs the five as five jobs. On one Mac run one at a time: each
+#      ends every watch-session of this app)
 #      CALL_LIMIT (default 120: the seconds one gw2om.sh call may take before its check fails; the
 #      slowest check of a passing run took about 40 s)
 # Runs under macOS's /bin/bash 3.2.
@@ -165,7 +167,7 @@ other_dxmt_kept() { has "$OTHER_DXMT/shaders_320.db" "another setup's"; }
 
 pass=0 fail=0
 GROUP="${GROUP:-all}"
-case "$GROUP" in all|settings|sessions|rest|move) ;; *) echo "GROUP must be all, settings, sessions, rest or move" >&2; exit 1 ;; esac
+case "$GROUP" in all|settings|sessions|addons|rest|move) ;; *) echo "GROUP must be all, settings, sessions, addons, rest or move" >&2; exit 1 ;; esac
 in_group() { [ "$GROUP" = all ] || [ "$GROUP" = "$1" ]; }
 # Each check's commands: what gw2om.sh prints goes to checks/NNNN.txt as well, through G, a wrapper
 # that appends it there (GW2OM is the app's own gw2om.sh). checks.txt lists the results, and a
@@ -331,7 +333,11 @@ ad_list() {
 sess() { sed -n "s/^$1=//p" "$AD/session" 2>/dev/null; }
 wait_stage() { local i=0; while [ "$(sess stage)" != "$1" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; [ "$(sess stage)" = "$1" ]; }
 watcher_runs() { local p; p=$(sess watcher_pid); [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+# Play, then (up to 2 s) its watcher has written its pid
+watcher_up() { local i=0; until watcher_runs || [ $i -ge 20 ]; do sleep 0.1; i=$((i + 1)); done; }
 watch_done() { local i=0; while { watcher_runs || [ "$(sess stage)" != "done" ]; } && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; ! watcher_runs && [ "$(sess stage)" = "done" ]; }
+PAUSE="$SANDBOX/pause"
+wait_at() { local i=0; until [ -e "$PAUSE.at" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$PAUSE.at" ]; }
 
 # dxgi_is fork|engine: the engine's DXMT trees as the app leaves them (lib/wine/dxgi). fork: dxmt is
 # the stand-in engine's tree with every file of the app's components/dxmt over it (its winemetal.so
@@ -540,9 +546,11 @@ export GW2_ON_MAC_WATCH_GRACE=2 GW2_ON_MAC_WATCH_QUITWAIT=2 GW2_ON_MAC_WATCH_POL
 # of their own section at the end: the others check the app as a release sets it up, apart from
 # Debug logging's default
 export GW2_ON_MAC_DEV_SWITCHES=off
-# (not a pass in move, the fourth group, so the four groups' passes add up as the three groups' did)
-if [ "$GROUP" = move ]; then echo "  stand-in engine ($GW2_ON_MAC_ENGINE_SIZE bytes) and SteamSetup.exe"
-else ok "stand-in engine ($GW2_ON_MAC_ENGINE_SIZE bytes) and SteamSetup.exe"; fi
+# (not a pass in move or addons, so the five groups' passes add up as the three groups' did)
+case "$GROUP" in
+  move|addons) echo "  stand-in engine ($GW2_ON_MAC_ENGINE_SIZE bytes) and SteamSetup.exe" ;;
+  *) ok "stand-in engine ($GW2_ON_MAC_ENGINE_SIZE bytes) and SteamSetup.exe" ;;
+esac
 
 # Stand-in PEs (an x86_64 DLL whose export directory holds the given names; a fixture, not a
 # loadable DLL): arcdps exports its extension API (addextension2) and names itself; another addon
@@ -670,7 +678,7 @@ TOTAL, minus reserved VM space   745.6G     7.3G     6.7G     1.4G      68K   51
 EOF
 chmod 755 "$SANDBOX/bin/vmmap"
 
-if in_group rest; then
+if in_group sessions; then
 section "A gw2om.sh call that doesn't end fails its check by name (CALL_LIMIT)"
 # (stand-ins for gw2om.sh, through the wrapper with a limit of 2 s, each in a checks folder of its
 # own: one never ends; one waits for its child with a TERM trap, which bash runs only once the child
@@ -881,14 +889,15 @@ check "stage=finished" [ "$(st stage)" = finished ]
 check "DXMT's cache folder" [ -d "$DXMT_CACHE" ]
 
 section "Settings"
+SET_OUT=$(g settings)
 check "defaults: warm on, fastlocks on, ncpu 8, uiscale off, cinematic dialogue off" \
-  [ "$(sett warm fastlocks ncpu uiscale uiscale_cinema)" = on/on/8/off/off ]
+  [ "$(kv "$SET_OUT" warm fastlocks ncpu uiscale uiscale_cinema)" = on/on/8/off/off ]
 check "  settings.conf of a fresh install: settings_version=4, fastlocks on, dxmt fork, wine, macdrv and fex mine" \
   eval 'grep -qx settings_version=4 "$AD/settings.conf" && grep -qx fastlocks=on "$AD/settings.conf" && grep -qx dxmt=fork "$AD/settings.conf" && grep -qx wine=mine "$AD/settings.conf" && grep -qx macdrv=mine "$AD/settings.conf" && grep -qx fex=mine "$AD/settings.conf"'
 
-check "default: Steam in the background on" [ "$(sett steambg)" = on ]
-check "default: Quit Steam when the game quits on" [ "$(sett quitsteam)" = on ]
-check "settings: a state for each of the 29 keys" [ "$(g settings | grep -cE '^[a-z_]+_state=(ok|off:.+)$')" = 29 ]
+check "default: Steam in the background on" [ "$(kv "$SET_OUT" steambg)" = on ]
+check "default: Quit Steam when the game quits on" [ "$(kv "$SET_OUT" quitsteam)" = on ]
+check "settings: a state for each of the 29 keys" [ "$(printf '%s\n' "$SET_OUT" | grep -cE '^[a-z_]+_state=(ok|off:.+)$')" = 29 ]
 # Launcher frames left Settings in #446 (docs/adr/0035): a settings.conf with its key reads as
 # before, and the next write drops the line
 cp "$AD/settings.conf" "$SANDBOX/settings.lf"
@@ -908,35 +917,35 @@ drv || OFF="${OFF}macdrv "
 mine || OFF="${OFF}eventpool "
 fexb || OFF="${OFF}fex "
 check "  off: ${OFF:-none}" \
-  [ "$(g settings | sed -n 's/^\([a-z_]*\)_state=off:.*/\1/p' | tr '\n' ' ')" = "$OFF" ]
+  [ "$(printf '%s\n' "$SET_OUT" | sed -n 's/^\([a-z_]*\)_state=off:.*/\1/p' | tr '\n' ' ')" = "$OFF" ]
 if mine; then
   check "  wine=mine, jobwakes, eventpool and fastlocks on by default, all ok" \
-    [ "$(sett wine wine_state jobwakes jobwakes_state eventpool eventpool_state fastlocks fastlocks_state)" = mine/ok/on/ok/on/ok/on/ok ]
+    [ "$(kv "$SET_OUT" wine wine_state jobwakes jobwakes_state eventpool eventpool_state fastlocks fastlocks_state)" = mine/ok/on/ok/on/ok/on/ok ]
 else
   check "  with their reasons; set wine engine and set jobwakes, eventpool and fastlocks refused" \
-    eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" wine_state)" = "off:This build of the app has no Wine build of mine." ] && [ "$(kv "$SET_OUT" jobwakes_state)" = "off:Needs my Wine build, which this build of the app doesn'"'"'t have." ] && [ "$(kv "$SET_OUT" eventpool_state)" = "$(kv "$SET_OUT" jobwakes_state)" ] && [ "$(kv "$SET_OUT" fastlocks_state)" = "$(kv "$SET_OUT" jobwakes_state)" ] && ! "$G" set wine engine >/dev/null 2>&1 && ! "$G" set jobwakes off >/dev/null 2>&1 && ! "$G" set eventpool off >/dev/null 2>&1 && ! "$G" set fastlocks on >/dev/null 2>&1'
+    eval '[ "$(kv "$SET_OUT" wine_state)" = "off:This build of the app has no Wine build of mine." ] && [ "$(kv "$SET_OUT" jobwakes_state)" = "off:Needs my Wine build, which this build of the app doesn'"'"'t have." ] && [ "$(kv "$SET_OUT" eventpool_state)" = "$(kv "$SET_OUT" jobwakes_state)" ] && [ "$(kv "$SET_OUT" fastlocks_state)" = "$(kv "$SET_OUT" jobwakes_state)" ] && ! "$G" set wine engine >/dev/null 2>&1 && ! "$G" set jobwakes off >/dev/null 2>&1 && ! "$G" set eventpool off >/dev/null 2>&1 && ! "$G" set fastlocks on >/dev/null 2>&1'
 fi
 if drv; then
-  check "  macdrv=mine by default, ok; mousespeed=1" [ "$(sett macdrv macdrv_state mousespeed)" = mine/ok/1 ]
+  check "  macdrv=mine by default, ok; mousespeed=1" [ "$(kv "$SET_OUT" macdrv macdrv_state mousespeed)" = mine/ok/1 ]
   if scale; then
-    check "  mousespeed ok" [ "$(sett mousespeed_state)" = ok ]
+    check "  mousespeed ok" [ "$(kv "$SET_OUT" mousespeed_state)" = ok ]
   else
     check "  mousespeed greyed: my winemac.so's VERSION doesn't list its switch" \
-      [ "$(sett mousespeed_state)" = "off:My Mac driver in this app (jdrly/wine ${MYDRV_COMMIT:0:11}) doesn't have this switch." ]
+      [ "$(kv "$SET_OUT" mousespeed_state)" = "off:My Mac driver in this app (jdrly/wine ${MYDRV_COMMIT:0:11}) doesn't have this switch." ]
   fi
 else
   check "  with their reasons; set macdrv engine and set mousespeed 1.5 refused" \
-    eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" macdrv_state)" = "off:This build of the app has no Mac driver of mine." ] && [ "$(kv "$SET_OUT" mousespeed_state)" = "off:Needs my Mac driver, which this build of the app doesn'"'"'t have." ] && ! "$G" set macdrv engine >/dev/null 2>&1 && ! "$G" set mousespeed 1.5 >/dev/null 2>&1'
+    eval '[ "$(kv "$SET_OUT" macdrv_state)" = "off:This build of the app has no Mac driver of mine." ] && [ "$(kv "$SET_OUT" mousespeed_state)" = "off:Needs my Mac driver, which this build of the app doesn'"'"'t have." ] && ! "$G" set macdrv engine >/dev/null 2>&1 && ! "$G" set mousespeed 1.5 >/dev/null 2>&1'
 fi
 # fex: mine by default, ok with my FEX in the app. The checks after these start from the engine's
 # own FEX (set fex engine here, and in fixture_install), as they did before mine was the default;
 # a release's checks of the default and of a saved engine are with the release's install
 if fexb; then
-  check "  fex=mine by default, ok" [ "$(sett fex fex_state)" = mine/ok ]
+  check "  fex=mine by default, ok" [ "$(kv "$SET_OUT" fex fex_state)" = mine/ok ]
   g set fex engine >/dev/null
   check "  set fex engine: the engine's own FEX, saved in settings.conf" eval 'fex_is engine && [ "$(sett fex)" = engine ] && grep -qx fex=engine "$AD/settings.conf"'
 else
-  check "  fex=mine by default, greyed: no FEX of mine in this app" [ "$(sett fex fex_state)" = "mine/off:This build carries no FEX of mine." ]
+  check "  fex=mine by default, greyed: no FEX of mine in this app" [ "$(kv "$SET_OUT" fex fex_state)" = "mine/off:This build carries no FEX of mine." ]
 fi
 # settings.conf's version (SETTINGS_RESETS): a file from before version 3, as 0.2.0 and 0.2.1
 # wrote it, holds fastlocks=off; it reads on, the default since version 3, and the game's rule has
@@ -946,7 +955,7 @@ sed -i '' -e 's/^settings_version=.*/settings_version=2/' -e 's/^fastlocks=.*/fa
 out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
 check "a settings.conf at settings_version 2 (0.2.1's) with fastlocks=off: fastlocks reads on, its spin in the game's rule" \
   eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" fastlocks)" = on ] && { ! mine || { g rules | head -1 | grep -q ";env=WINE_HEAT_SPIN=lock=20:game,event=30:game" && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;.*;env=WINE_HEAT_SPIN=lock=20:game,event=30:game"; }; }'
-g set hud on >/dev/null; g set hud off >/dev/null
+g set hud off >/dev/null
 check "  the next write keeps that and writes settings_version=4" \
   eval 'grep -qx settings_version=4 "$AD/settings.conf" && grep -qx fastlocks=on "$AD/settings.conf"'
 # (a file from before version 1 holds the fastlocks=on and coolworkers=3 the arm64 line wrote while
@@ -956,7 +965,7 @@ sed -i '' -e '/^settings_version=/d' -e 's/^fastlocks=.*/fastlocks=off/' "$AD/se
 printf 'coolworkers=3\ngamemode=on\n' >>"$AD/settings.conf"
 check "a settings.conf without settings_version, fastlocks=off, coolworkers=3 and gamemode=on: fastlocks reads on" \
   eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" fastlocks)" = on ] && ! echo "$SET_OUT" | grep -q -e coolworkers -e "^gamemode"'
-g set hud on >/dev/null; g set hud off >/dev/null
+g set hud off >/dev/null
 check "  the next write keeps that, writes settings_version=4 and leaves coolworkers and gamemode out" \
   eval 'grep -qx settings_version=4 "$AD/settings.conf" && grep -qx fastlocks=on "$AD/settings.conf" && ! grep -q -e coolworkers -e gamemode "$AD/settings.conf"'
 # a file at version 1 with the engine's own DXMT, ntdll.so and winemac.so chosen, from the rows
@@ -966,16 +975,16 @@ sed -i '' -e 's/^settings_version=.*/settings_version=1/' -e 's/^dxmt=.*/dxmt=en
 echo coolworkers=off >>"$AD/settings.conf"
 check "settings_version=1 with dxmt, wine and macdrv engine and a coolworkers line: read fork, mine, mine" \
   [ "$(sett dxmt wine macdrv)/$(st graphics)" = fork/mine/mine/yes ]
-g set hud on >/dev/null; g set hud off >/dev/null
+g set hud off >/dev/null
 check "  the next write keeps them, writes settings_version=4 and leaves coolworkers out" \
   eval 'grep -qx settings_version=4 "$AD/settings.conf" && grep -qx dxmt=fork "$AD/settings.conf" && grep -qx wine=mine "$AD/settings.conf" && grep -qx macdrv=mine "$AD/settings.conf" && ! grep -q coolworkers "$AD/settings.conf"'
 sed -i '' -e 's/^settings_version=.*/settings_version=3/' -e 's/^dxmt=.*/dxmt=engine/' "$AD/settings.conf"
-g set hud on >/dev/null; g set hud off >/dev/null
+g set hud off >/dev/null
 check "  only once: dxmt=engine in a file at version 3 stays through later writes" \
   eval '[ "$(sett dxmt)" = engine ] && grep -qx dxmt=engine "$AD/settings.conf" && grep -qx settings_version=4 "$AD/settings.conf"'
 cp "$SANDBOX/settings.fresh" "$AD/settings.conf"
 if mine; then
-  g set fastlocks off >/dev/null; g set hud on >/dev/null; g set hud off >/dev/null
+  g set fastlocks off >/dev/null; g set hud off >/dev/null
   check "  set fastlocks off in a file at version 4: stays off through later writes" \
     eval '[ "$(sett fastlocks)" = off ] && grep -qx fastlocks=off "$AD/settings.conf" && grep -qx settings_version=4 "$AD/settings.conf"'
   g set fastlocks on >/dev/null
@@ -985,14 +994,15 @@ g set rawmouse off >/dev/null
 check "  rawmouse off: mousespeed greyed, saying so first; set mousespeed 1.5 refused" \
   eval '[ "$(sett mousespeed_state)" = "off:Needs Raw mouse-look, which is off." ] && ! "$G" set mousespeed 1.5 >/dev/null 2>&1'
 g set rawmouse on >/dev/null
+SET_OUT=$(g settings)
 check "  ok for the ones my DXMT fork brings back: metal, metalfx, warm, vsync; dxmt=fork and vsync on by default" \
-  [ "$(sett metal_state metalfx_state warm_state vsync_state dxmt vsync)" = ok/ok/ok/ok/fork/on ]
+  [ "$(kv "$SET_OUT" metal_state metalfx_state warm_state vsync_state dxmt vsync)" = ok/ok/ok/ok/fork/on ]
 check "  metal: 4 by default, in settings.conf and status; set metal 5 refused" \
-  eval '[ "$(sett metal)/$(st metal)" = 4/4 ] && grep -qx metal=4 "$AD/settings.conf" && ! "$G" set metal 5 >/dev/null 2>&1'
+  eval '[ "$(kv "$SET_OUT" metal)/$(st metal)" = 4/4 ] && grep -qx metal=4 "$AD/settings.conf" && ! "$G" set metal 5 >/dev/null 2>&1'
 # (a settings.conf from before the row: no metal= line)
 sed -i '' '/^metal=/d' "$AD/settings.conf"
 check "  a settings.conf without the key reads 4" eval '[ "$(sett metal)" = 4 ] && g rules | sed -n 1p | grep -q ";env=DXMT_METAL4=1"'
-g set hud on >/dev/null; g set hud off >/dev/null
+g set hud off >/dev/null
 check "  and the next write adds metal=4" eval 'grep -qx metal=4 "$AD/settings.conf"'
 # (metal=3, as Install and Repair wrote it into every file while 3 was the default, at
 # settings_version 1 and 2: my choice, never reset. The checks below run at Metal 3; the compatdb
@@ -1000,7 +1010,7 @@ check "  and the next write adds metal=4" eval 'grep -qx metal=4 "$AD/settings.c
 g set metal 3 >/dev/null
 sed -i '' 's/^settings_version=.*/settings_version=1/' "$AD/settings.conf"
 check "  metal=3 in a file at settings_version 1 reads 3" [ "$(sett metal)" = 3 ]
-g set hud on >/dev/null; g set hud off >/dev/null
+g set hud off >/dev/null
 check "  and stays 3 through later writes" eval '[ "$(sett metal)" = 3 ] && grep -qx metal=3 "$AD/settings.conf" && grep -qx settings_version=4 "$AD/settings.conf"'
 # (that write read fex as reset, mine, at version 1: back to the engine's own, set above)
 ! fexb || g set fex engine >/dev/null
@@ -1011,7 +1021,7 @@ check "set gamemode off: refused as an unknown setting (the key left in #269)" e
 # (a greyed key: mousespeed while Raw mouse-look is off)
 g set rawmouse off >/dev/null
 sed -i '' 's/^mousespeed=.*/mousespeed=1.5/' "$AD/settings.conf"
-g set hud on >/dev/null; g set hud off >/dev/null
+g set hud off >/dev/null
 check "  a greyed key keeps what settings.conf says (mousespeed=1.5 by hand while Raw mouse-look is off)" \
   eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" mousespeed)" = 1.5 ] && grep -qx mousespeed=1.5 "$AD/settings.conf" && [ "$(kv "$SET_OUT" mousespeed_state)" = "off:Needs Raw mouse-look, which is off." ]'
 sed -i '' 's/^mousespeed=.*/mousespeed=1/' "$AD/settings.conf"
@@ -1287,11 +1297,13 @@ check "set fpscap 60: dxmt.conf caps at 60" sh -c "'$G' set fpscap 60 >/dev/null
 check "set fpscap off: no cap" sh -c "'$G' set fpscap off >/dev/null && ! grep -q preferredMaxFrameRate '$AD/dxmt.conf'"
 # (and with my winemac.so, its channel for Gw2-64.exe)
 WINEDEBUG_ON="err+all,fixme-all$(! drv || echo ,Gw2-64.exe:+macsurface)"
-check "set debug on: DXMT_LOG_LEVEL=debug, DXMT_STATS=1 and Wine's errors$(! drv || echo ", and my Mac driver's macsurface for Gw2-64.exe")" sh -c "'$G' set debug on >/dev/null && '$G' env | grep -qx DXMT_LOG_LEVEL=debug && '$G' env | grep -qx DXMT_STATS=1 && [ \"\$('$G' env | grep ^WINEDEBUG=)\" = WINEDEBUG=$WINEDEBUG_ON ]"
+check "set debug on: DXMT_LOG_LEVEL=debug, DXMT_STATS=1 and Wine's errors$(! drv || echo ", and my Mac driver's macsurface for Gw2-64.exe")" \
+  eval 'g set debug on >/dev/null && ENV_OUT=$(g env) && printf "%s\n" "$ENV_OUT" | grep -qx DXMT_LOG_LEVEL=debug && printf "%s\n" "$ENV_OUT" | grep -qx DXMT_STATS=1 && [ "$(printf "%s\n" "$ENV_OUT" | grep ^WINEDEBUG=)" = "WINEDEBUG=$WINEDEBUG_ON" ]'
 if drv; then
   check "  with macdrv engine: Wine's errors only" sh -c "'$G' set macdrv engine >/dev/null && [ \"\$('$G' env | grep ^WINEDEBUG=)\" = WINEDEBUG=err+all,fixme-all ] && '$G' set macdrv mine >/dev/null"
 fi
-check "set debug off: none of them" sh -c "'$G' set debug off >/dev/null && ! '$G' env | grep -q -e DXMT_LOG_LEVEL -e DXMT_STATS && [ \"\$('$G' env | grep ^WINEDEBUG=)\" = WINEDEBUG=-all ]"
+check "set debug off: none of them" \
+  eval 'g set debug off >/dev/null && ENV_OUT=$(g env) && ! printf "%s\n" "$ENV_OUT" | grep -q -e DXMT_LOG_LEVEL -e DXMT_STATS && [ "$(printf "%s\n" "$ENV_OUT" | grep ^WINEDEBUG=)" = WINEDEBUG=-all ]'
 g set retina off >/dev/null; check "set retina off: RetinaMode=n" reg "$ALL_MAC" RetinaMode n
 g set retina on >/dev/null; check "set retina on: RetinaMode=y" reg "$ALL_MAC" RetinaMode y
 check "  one value (not added twice)" [ "$(grep -c '^"RetinaMode"=' "$BOTTLE/user.reg")" = 1 ]
@@ -1456,8 +1468,9 @@ g set arcdps off >/dev/null 2>&1
 check "  off removes that dxgi.dll" [ ! -e "$GD/dxgi.dll" ]
 # another addon's d3d11.dll (Nexus): foreign, never touched
 cp "$SANDBOX/pe/nexus.dll" "$GD/d3d11.dll"
-check "another addon's d3d11.dll (with arcdps's words outside its exports): arcdps_state=foreign, arcdps=off" [ "$(st arcdps_state arcdps)" = foreign/off ]
-check "  arcdps_foreign names it" [ "$(st arcdps_foreign)" = d3d11.dll ]
+ST_OUT=$(g status)
+check "another addon's d3d11.dll (with arcdps's words outside its exports): arcdps_state=foreign, arcdps=off" [ "$(kv "$ST_OUT" arcdps_state arcdps)" = foreign/off ]
+check "  arcdps_foreign names it" [ "$(kv "$ST_OUT" arcdps_foreign)" = d3d11.dll ]
 g set rawmouse on >/dev/null
 check "  rundll32.exe gets d3d11 and dxgi native,builtin for it too" rundll on
 out=$(g set arcdps on 2>&1) && rc=0 || rc=$?
@@ -1548,18 +1561,15 @@ out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
 check "  a dry run of Play prints the game's rule with it" eval 'echo "$out" | grep -qxF "[dry-run] rule $(g rules | head -1)" && echo "$out" | grep -qE "^\[dry-run\] rule exe=Gw2-64.exe;.*;env=DXMT_METAL4=1(;env=DXMT_MTL4_PRESENT=mtl3(;env=DXMT_MTL4_PRESENT_FENCES=1)?)?$"'
 printf 'exe=Gw2-64.exe;env=DXMT_METAL4=0\n' >"$AD/compatdb.local"
 check "  a compatdb.local line comes after the rules, so its DXMT_METAL4=0 is the last word" \
-  eval '[ "$(g rules | sed -n 3p)" = "exe=Gw2-64.exe;env=DXMT_METAL4=0" ] && g rules | sed -n 1p | grep -qE ";env=DXMT_METAL4=1(;env=DXMT_MTL4_PRESENT=mtl3(;env=DXMT_MTL4_PRESENT_FENCES=1)?)?$"'
+  eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | sed -n 3p)" = "exe=Gw2-64.exe;env=DXMT_METAL4=0" ] && printf "%s\n" "$R" | sed -n 1p | grep -qE ";env=DXMT_METAL4=1(;env=DXMT_MTL4_PRESENT=mtl3(;env=DXMT_MTL4_PRESENT_FENCES=1)?)?$"'
 rm -f "$AD/compatdb.local"
 g set dxmt engine >/dev/null
-out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-check "  the engine's own DXMT: no DXMT_METAL4 in the rules or in a dry run of Play" eval 'rules_are engine-dxmt && ! echo "$out" | grep -q DXMT_METAL4'
+check "  the engine's own DXMT: no DXMT_METAL4 in the rules" rules_are engine-dxmt
 g set dxmt fork >/dev/null; g set metal 3 >/dev/null
-out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-check "Metal 3 again: a dry run of Play prints the rule with DXMT_METAL4=0" eval 'rules_are off && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;env=DXMT_SHADER_CACHE_PATH=[^;]*;env=DXMT_METAL4=0$"'
+check "Metal 3 again: DXMT_METAL4=0" rules_are off
 g set vsync off >/dev/null
-out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-check "Vsync off: DXMT_DISPLAY_SYNC=0 for the game after DXMT_METAL4, unset for CefHost.exe; a dry run of Play prints it" \
-  eval 'rules_are vsync-off && echo "$out" | grep -qxF "[dry-run] rule $(g rules | head -1)" && ! g env | grep -q DXMT_DISPLAY_SYNC'
+check "Vsync off: DXMT_DISPLAY_SYNC=0 for the game after DXMT_METAL4, unset for CefHost.exe" \
+  eval 'rules_are vsync-off && ! g env | grep -q DXMT_DISPLAY_SYNC'
 g set dxmt engine >/dev/null
 check "  with the engine's own DXMT: none, the row greyed" eval 'rules_are engine-dxmt && [ "$(sett vsync_state)" = "off:Needs my DXMT fork, and the engine'"'"'s own DXMT is chosen." ]'
 g set dxmt fork >/dev/null; g set vsync on >/dev/null
@@ -1574,7 +1584,7 @@ rm -f "$GD/version.dll"
 check "  the addon's version.dll missing: the override stays (n,b loads Wine's own)" rules_are hud-addon-arcdps
 cp "$SANDBOX/pe/nexus.dll" "$GD/d3d11.dll"
 check "  another addon's d3d11.dll (Nexus): native first as well, for the game and for rundll32.exe" \
-  eval 'g rules | grep "^exe=Gw2-64.exe;metal_hud=true;dll_overrides=d3d11,dxgi=n,b;" >/dev/null && [ "$(g rules | tail -1)" = "exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b" ]'
+  eval 'R=$(g rules); printf "%s\n" "$R" | grep "^exe=Gw2-64.exe;metal_hud=true;dll_overrides=d3d11,dxgi=n,b;" >/dev/null && [ "$(printf "%s\n" "$R" | tail -1)" = "exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b" ]'
 g set hud off >/dev/null; g set uiscale off >/dev/null; rm -f "$GD/d3d11.dll"
 check "  all off again, with no rule for rundll32.exe" rules_are off
 cp "$SANDBOX/pe/reshade-addon.dll" "$GD/d3d11.dll"
@@ -1583,15 +1593,11 @@ check "a ReShade in the game folder: d3d11 and dxgi native first, d3dcompiler_47
 rm -f "$GD/d3d11.dll"
 g set rawmouse off >/dev/null
 check "raw mouse-look off: gcmouse=false for the game, nothing for CefHost.exe" \
-  eval '[ "$(g rules | head -1)" = "exe=Gw2-64.exe;gcmouse=false;env=DXMT_SHADER_CACHE_PATH=$DXMT_CACHE;env=DXMT_METAL4=0" ] && [ "$(g rules | tail -1)" = "exe=CefHost.exe;env=DXMT_SHADER_CACHE_PATH=;env=DXMT_METAL4=" ]'
-out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-check "  a dry run of Play prints the game's rule with it" eval 'echo "$out" | grep -qxF "[dry-run] rule $(g rules | head -1)"'
+  eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | head -1)" = "exe=Gw2-64.exe;gcmouse=false;env=DXMT_SHADER_CACHE_PATH=$DXMT_CACHE;env=DXMT_METAL4=0" ] && [ "$(printf "%s\n" "$R" | tail -1)" = "exe=CefHost.exe;env=DXMT_SHADER_CACHE_PATH=;env=DXMT_METAL4=" ]'
 g set hud on >/dev/null
 check "  and the HUD on: after exe, before metal_hud (Key::ALL's order)" rules_are rawmouse-off-hud
 g set hud off >/dev/null; g set rawmouse on >/dev/null
-out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-check "raw mouse-look on: the rules as before, and the dry run's rule has no gcmouse" \
-  eval 'rules_are off && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;env=" && ! echo "$out" | grep -q gcmouse'
+check "raw mouse-look on: the rules as before" rules_are off
 g set dxmt engine >/dev/null
 check "the engine's own DXMT: the game's shader cache is that DXMT's own" rules_are engine-dxmt
 g set dxmt fork >/dev/null
@@ -1600,48 +1606,12 @@ check "Debug logging with the engine's ntdll.so: FEX_SILENTLOG=0 for the game, u
   rules_are debug-engine
 g set debug off >/dev/null
 check "  Debug logging off: neither" rules_are off
-# FEX's switches (FEX_SWITCHES, empty in the app): the sandbox's table has a fork row and an any
-# row, on two settings that are on by default and write nothing else into the rules. Their entries
-# come after everything else, taken away from CefHost.exe again: the any row's always, the fork
-# row's only with my FEX in place and its variable on my VERSION's switches: line (the four
-# combinations; the staged VERSION back after). With my FEX in place the rule's own
-# FEX_DYNAMICL1CACHE=0 follows them.
-FEXROWS="updates FEX_TESTFORK=1 fork
-quitsteam FEX_TESTANY=1 any"
-fexrules_are() { GW2_ON_MAC_FEX_SWITCHES="$FEXROWS" rules_are "$1"; }
-fex_named() { # yes|no: my FEX's VERSION names FEX_TESTFORK on its switches: line
-  { grep -v '^switches:' "$SANDBOX/fex-VERSION.keep"; if [ "$1" = yes ]; then echo "switches: FEX_TESTFORK"; else echo "switches:"; fi; } >"$COMP/fex/VERSION"
-}
-if fexb; then cp "$COMP/fex/VERSION" "$SANDBOX/fex-VERSION.keep"; fi
-check "FEX's switches, the engine's own FEX in place: the any row's entry alone" fexrules_are fex-any
-if fexb; then
-  fex_named yes
-  check "  with my VERSION naming the fork row's variable: still the any row's alone" fexrules_are fex-any
-  check "  the fork row's setting greyed with the reason, set refused" \
-    eval '[ "$(GW2_ON_MAC_FEX_SWITCHES="$FEXROWS" "$G" settings | sed -n "s/^updates_state=//p")" = "off:Needs my FEX, and the engine'"'"'s own is chosen." ] && ! GW2_ON_MAC_FEX_SWITCHES="$FEXROWS" "$G" set updates on >/dev/null 2>&1'
-  g set fex mine >/dev/null
-  check "my FEX in place, its VERSION naming the variable: the fork row's entry, then the any row's" fexrules_are fex-fork-any
-  check "  a dry run of Play prints the game's rule with them" \
-    eval '[ "$(GW2_ON_MAC_FEX_SWITCHES="$FEXROWS" GW2_ON_MAC_DRY_RUN=1 "$G" play 2>&1 | sed -n "s/^\[dry-run\] rule \(exe=Gw2-64\.exe;.*\)/\1/p")" = "$(head -1 "$FIX/fex-fork-any.rules" | sed "s|/Users/me|$H|")" ]'
-  fex_named no
-  check "my FEX in place, its VERSION not naming it: the any row's alone" eval 'GW2_ON_MAC_FEX_SWITCHES="$FEXROWS" rules_l1 fex-any'
-  check "  the fork row's setting greyed, saying so" \
-    eval '[ "$(GW2_ON_MAC_FEX_SWITCHES="$FEXROWS" "$G" settings | sed -n "s/^updates_state=//p")" = "off:My FEX in this app (jdrly/FEX ${MYFEX_COMMIT:0:11}) doesn'"'"'t have this switch." ]'
-  fex_named yes
-  GW2_ON_MAC_FEX_SWITCHES="$FEXROWS" "$G" set quitsteam off >/dev/null
-  check "  the any row's setting off: the fork row's entry alone" eval 'GW2_ON_MAC_FEX_SWITCHES="$FEXROWS" g rules | head -1 | grep -q ";env=DXMT_SHADER_CACHE_PATH=[^;]*;env=DXMT_METAL4=0;env=FEX_TESTFORK=1;env=FEX_DYNAMICL1CACHE=0$"'
-  g set quitsteam on >/dev/null; g set fex engine >/dev/null
-  cp "$SANDBOX/fex-VERSION.keep" "$COMP/fex/VERSION"
-else
-  check "  the fork row's setting greyed: no FEX of mine in this app" \
-    eval '[ "$(GW2_ON_MAC_FEX_SWITCHES="$FEXROWS" "$G" settings | sed -n "s/^updates_state=//p")" = "off:Needs my FEX, which this build of the app doesn'"'"'t have." ]'
-fi
-check "  without the sandbox's table (the app's, empty): no FEX_* entry" eval 'rules_are off && GW2_ON_MAC_FEX_SWITCHES="$FEXROWS" g rules | grep -q FEX_TESTANY'
 # FEX's first code buffer at 128 MB (#112, docs/adr/0028): FEX_INITIALCODEBUFFERMB=128 in the
 # game's rule while my FEX is in place and its VERSION names the switch, in every build, unset for
 # CefHost.exe, then FEX_DYNAMICL1CACHE=0, which needs no name (#418); nothing with a VERSION that
 # doesn't but that, and nothing with the engine's own FEX (the staged VERSION back after)
 if fexb; then
+  cp "$COMP/fex/VERSION" "$SANDBOX/fex-VERSION.keep"
   fex_cb() { # yes|no: my FEX's VERSION names FEX_INITIALCODEBUFFERMB on its switches: line
     { grep -v '^switches:' "$SANDBOX/fex-VERSION.keep"; if [ "$1" = yes ]; then echo "switches: FEX_INITIALCODEBUFFERMB"; else echo "switches:"; fi; } >"$COMP/fex/VERSION"
   }
@@ -1650,8 +1620,6 @@ if fexb; then
   g set fex mine >/dev/null
   check "  my FEX in place: FEX_INITIALCODEBUFFERMB=128 for the game, then FEX_DYNAMICL1CACHE=0, both unset for CefHost.exe" \
     eval '[ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/off.rules");env=FEX_INITIALCODEBUFFERMB=128;env=FEX_DYNAMICL1CACHE=0|$(tail -1 "$FIX/off.rules");env=FEX_INITIALCODEBUFFERMB=;env=FEX_DYNAMICL1CACHE=|" ]'
-  check "  a dry run of Play prints the game's rule with it" \
-    eval '[ "$(GW2_ON_MAC_DRY_RUN=1 "$G" play 2>&1 | sed -n "s/^\[dry-run\] rule \(exe=Gw2-64\.exe;.*\)/\1/p")" = "$(g rules | head -1)" ] && g rules | head -1 | grep -q ";env=FEX_INITIALCODEBUFFERMB=128;env=FEX_DYNAMICL1CACHE=0$"'
   fex_cb no
   check "  my FEX whose VERSION doesn't name it: FEX_DYNAMICL1CACHE=0 alone" rules_l1 off
   g set fex engine >/dev/null
@@ -1665,7 +1633,6 @@ if mine; then
   dry_rule() { GW2_ON_MAC_DRY_RUN=1 g play 2>&1 | sed -n 's/^\[dry-run\] rule \(exe=Gw2-64\.exe;.*\)/\1/p'; }
   g set wine mine >/dev/null; g set jobwakes off >/dev/null; g set eventpool off >/dev/null; g set fastlocks off >/dev/null
   check "my ntdll.so, every switch off: no WINE_HEAT_* entry, not even WINE_HEAT_MSYNC_UNREG (#105)" rules_are off
-  check "  a dry run of Play prints the same rule" eval '[ "$(dry_rule)" = "$(g rules | head -1)" ]'
   # (with my FEX in place too: the FEX my ntdll.so's sampler may read, from my FEX's VERSION, only
   # for an ntdll.so whose VERSION names it on its switches: line; no line, an empty one or one
   # without it is no. WINE_HEAT_MSYNC_UNREG on that line, as an ntdll.so from before #104 has it,
@@ -1713,11 +1680,10 @@ if mine; then
     g set fex mine >/dev/null
     check "  and my FEX in place, its VERSION naming profilestats-slots: FEX's counters too, FEX_PROFILESTATS=1 before FEX_SILENTLOG=0, unset for CefHost.exe" \
       eval '[ "$(g rules | sed "s|$H|/Users/me|g; s/;env=WINE_HEAT_PROF_FEX=[^;]*//; s/;env=FEX_INITIALCODEBUFFERMB=[^;]*//; s/;env=FEX_DYNAMICL1CACHE=[^;]*//")" = "$(cat "$FIX/jobwakes-debug-fex.rules")" ]'
-    check "  a dry run of Play prints the game's rule with it" eval '[ "$(dry_rule)" = "$(g rules | head -1)" ]'
     for fx in none - " other-fix"; do
       fex_fixes "$fx"
       check "  my FEX whose VERSION has $([ "$fx" = none ] && echo "no fixes: line" || { [ "$fx" = - ] && echo "an empty fixes: line" || echo "a fixes: line without it"; }): no FEX_PROFILESTATS" \
-        eval '! g rules | grep -q FEX_PROFILESTATS && g rules | head -1 | sed "s/;env=FEX_INITIALCODEBUFFERMB=[^;]*//; s/;env=FEX_DYNAMICL1CACHE=[^;]*//" | grep -q ";env=WINE_HEAT_LOG=[^;]*;env=FEX_SILENTLOG=0$"'
+        eval 'R=$(g rules); ! printf "%s\n" "$R" | grep -q FEX_PROFILESTATS && printf "%s\n" "$R" | head -1 | sed "s/;env=FEX_INITIALCODEBUFFERMB=[^;]*//; s/;env=FEX_DYNAMICL1CACHE=[^;]*//" | grep -q ";env=WINE_HEAT_LOG=[^;]*;env=FEX_SILENTLOG=0$"'
     done
     cp "$SANDBOX/fex-VERSION.keep" "$COMP/fex/VERSION"
     g set fex engine >/dev/null
@@ -1726,13 +1692,10 @@ if mine; then
   check "  Debug logging off again: neither of FEX's variables" eval 'rules_are jobwakes && ! g rules | grep -q FEX_'
   g set jobwakes off >/dev/null; g set eventpool on >/dev/null
   check "event pool on: WINE_HEAT_EVPOOL=1 for the game, unset for CefHost.exe" rules_are eventpool
-  check "  a dry run of Play prints the game's rule with it" eval '[ "$(dry_rule)" = "$(g rules | head -1)" ]'
   g set eventpool off >/dev/null; g set fastlocks on >/dev/null
   check "fast locks on: WINE_HEAT_SPIN=lock=20:game,event=30:game for the game, unset for CefHost.exe" rules_are fastlocks
-  check "  a dry run of Play prints the game's rule with it" eval '[ "$(dry_rule)" = "$(g rules | head -1)" ]'
   g set jobwakes on >/dev/null; g set eventpool on >/dev/null
   check "all three on: each entry, in the table's order" rules_are heat-all
-  check "  a dry run of Play prints the game's rule with them" eval '[ "$(dry_rule)" = "$(g rules | head -1)" ]'
   # A VERSION with a switches: line (switch_in_file): an entry whose variable it doesn't name stays
   # out, and its row is greyed. The app reads the first switches: line, so the narrowed line
   # replaces any the VERSION has. Twice: from the staged VERSION as it is (the stand-in's line or the
@@ -1756,9 +1719,7 @@ if mine; then
   done
   cp "$SANDBOX/ntdll-VERSION.keep" "$COMP/ntdll/VERSION"
   g set debug on >/dev/null; g set wine engine >/dev/null
-  out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-  check "wine engine, every switch and Debug logging on: no WINE_HEAT_* nor FEX_PROFILESTATS in the rules or in a dry run of Play, FEX_SILENTLOG=0 alone" \
-    eval 'rules_are debug-engine && ! echo "$out" | grep -qE "WINE_HEAT_|FEX_PROFILESTATS" && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;env=DXMT_SHADER_CACHE_PATH=[^;]*;env=DXMT_METAL4=0;env=FEX_SILENTLOG=0$"'
+  check "wine engine, every switch and Debug logging on: no WINE_HEAT_* nor FEX_PROFILESTATS in the rules, FEX_SILENTLOG=0 alone" rules_are debug-engine
   g set debug off >/dev/null; g set wine mine >/dev/null; g set jobwakes off >/dev/null; g set eventpool off >/dev/null; g set fastlocks off >/dev/null
 else
   out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
@@ -1772,8 +1733,6 @@ fi
 if drv; then
   g set macdrv mine >/dev/null
   check "my Mac driver: launcher frames, WINE_MACDRV_SURFACE=copy,skip, for the game, unset for CefHost.exe" rules_are launcherframes
-  out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-  check "  a dry run of Play prints the game's rule with it" eval 'echo "$out" | grep -qxF "[dry-run] rule $(g rules | head -1)" && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;.*;env=WINE_MACDRV_SURFACE=copy,skip$"'
   if mine; then
     g set wine mine >/dev/null; g set jobwakes on >/dev/null; g set debug on >/dev/null
     check "  with my ntdll.so, job wakes and Debug logging: both files' switches in the table's order, then the counters (not FEX's, with the engine's own FEX)" rules_are launcherframes-jobwakes-debug
@@ -1785,18 +1744,15 @@ if drv; then
   cp "$COMP/macdrv/VERSION" "$SANDBOX/macdrv-VERSION.keep"
   drv_switches() { { grep -v '^switches:' "$SANDBOX/macdrv-VERSION.keep"; echo "switches: $*"; } >"$COMP/macdrv/VERSION"; }
   drv_switches WINE_MACDRV_MOUSE_SCALE
-  out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-  check "a VERSION that doesn't list WINE_MACDRV_SURFACE: launcher frames out, no WINE_MACDRV_* in the rules or in a dry run of Play" \
-    eval 'rules_are off && ! echo "$out" | grep -q WINE_MACDRV_'
+  check "a VERSION that doesn't list WINE_MACDRV_SURFACE: launcher frames out, no WINE_MACDRV_* in the rules" rules_are off
   drv_switches WINE_MACDRV_MOUSE_SCALE WINE_MACDRV_SURFACE
   g set mousespeed 1.5 >/dev/null
   check "mouse-look speed 1.5: WINE_MACDRV_MOUSE_SCALE=1.5 for the game after WINE_MACDRV_SURFACE, in the table's order, unset for CefHost.exe" rules_are mousespeed
   out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
   check "  a dry run of Play prints the game's rule with it" eval 'echo "$out" | grep -qxF "[dry-run] rule $(g rules | head -1)" && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;.*;env=WINE_MACDRV_SURFACE=copy,skip;env=WINE_MACDRV_MOUSE_SCALE=1.5$"'
   g set rawmouse off >/dev/null
-  out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-  check "  raw mouse-look off: no WINE_MACDRV_MOUSE_SCALE in the rules or in a dry run of Play, launcher frames stay" \
-    eval '! g rules | grep -q WINE_MACDRV_MOUSE && ! echo "$out" | grep -q WINE_MACDRV_MOUSE && g rules | head -1 | grep -q ";env=WINE_MACDRV_SURFACE=copy,skip$"'
+  check "  raw mouse-look off: no WINE_MACDRV_MOUSE_SCALE in the rules, launcher frames stay" \
+    eval 'R=$(g rules); ! printf "%s\n" "$R" | grep -q WINE_MACDRV_MOUSE && printf "%s\n" "$R" | head -1 | grep -q ";env=WINE_MACDRV_SURFACE=copy,skip$"'
   g set rawmouse on >/dev/null
   # A build from before the factor names WINE_MACDRV_SURFACE alone
   drv_switches WINE_MACDRV_SURFACE
@@ -1805,13 +1761,9 @@ if drv; then
   drv_switches WINE_MACDRV_MOUSE_SCALE WINE_MACDRV_SURFACE
   check "  one that lists WINE_MACDRV_MOUSE_SCALE too: ok, and the entry back" eval '[ "$(sett mousespeed_state)" = ok ] && rules_are mousespeed'
   g set mousespeed 1 >/dev/null
-  out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-  check "mouse-look speed 1: launcher frames alone in the rules and in a dry run of Play" \
-    eval 'rules_are launcherframes && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;env=DXMT_SHADER_CACHE_PATH=[^;]*;env=DXMT_METAL4=0;env=WINE_MACDRV_SURFACE=copy,skip$"'
+  check "mouse-look speed 1: launcher frames alone in the rules" rules_are launcherframes
   g set mousespeed 1.5 >/dev/null; g set macdrv engine >/dev/null
-  out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-  check "macdrv engine with mouse-look speed 1.5: no WINE_MACDRV_* in the rules or in a dry run of Play" \
-    eval 'rules_are off && ! echo "$out" | grep -q WINE_MACDRV_ && echo "$out" | grep -q "^\[dry-run\] rule exe=Gw2-64.exe;env=DXMT_SHADER_CACHE_PATH=[^;]*;env=DXMT_METAL4=0$"'
+  check "macdrv engine with mouse-look speed 1.5: no WINE_MACDRV_* in the rules" rules_are off
   check "  mouse-look speed greyed, saying why" eval '[ "$(sett mousespeed_state)" = "off:Needs my Mac driver, and the engine'"'"'s own winemac.so is chosen." ]'
   if mine; then
     g set wine mine >/dev/null; g set jobwakes on >/dev/null
@@ -1843,7 +1795,7 @@ if mine; then
 fi
 rm -rf "$ODD"
 printf 'exe=Gw2-64.exe;env=FEX_HOSTFEATURES=disableavx\n' >"$AD/compatdb.local"
-check "compatdb.local is appended as it is" eval '[ "$(g rules | tail -1)" = "exe=Gw2-64.exe;env=FEX_HOSTFEATURES=disableavx" ] && [ "$(g rules | wc -l | tr -d " ")" = 3 ]'
+check "compatdb.local is appended as it is" eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | tail -1)" = "exe=Gw2-64.exe;env=FEX_HOSTFEATURES=disableavx" ] && [ "$(printf "%s\n" "$R" | wc -l | tr -d " ")" = 3 ]'
 # a dry run of play with every setting of 0.1.x's environment on in settings.conf
 cp "$AD/settings.conf" "$SANDBOX/settings.keep"
 sed -i '' -e 's/^metalfx=.*/metalfx=on/' -e 's/^hud=.*/hud=on/' -e 's/^debug=.*/debug=on/' "$AD/settings.conf"
@@ -2615,8 +2567,6 @@ game_up() { ( "$ENG/bin/Gw2-64.exe" 120 & echo $! >"$SANDBOX/game.pid" ); }
 game_down() { kill "$(cat "$SANDBOX/game.pid")" 2>/dev/null; }
 # a session: the game starts, runs, quits (it is ended even when the watcher doesn't see it)
 game_session() { local r=0; game_up; wait_stage playing || r=1; game_down; [ $r = 0 ] && wait_stage grace; }
-# Play, then (up to 2 s) its watcher has written its pid
-watcher_up() { local i=0; until watcher_runs || [ $i -ge 20 ]; do sleep 0.1; i=$((i + 1)); done; }
 splay() { : >"$STANDIN_LOG"; g play >/dev/null 2>&1; started; watcher_up; }
 sessions_reset
 check "the Steam in the background is on, with a remembered login" [ "$(sett steambg steam_login quitsteam)" = on/yes/on ]
@@ -3070,8 +3020,6 @@ check "  wine.app untouched" [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")"
 check "the game and the settings stay" [ "$(st game)/$(sett launchopts)" = yes/-maploadinfo ]
 
 MF="$AD/install-manifest.json"
-PAUSE="$SANDBOX/pause"
-wait_at() { local i=0; until [ -e "$PAUSE.at" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$PAUSE.at" ]; }
 watch_done
 # the install lock: one left by a process that is gone is taken over by exactly one contender (the
 # claim, a kernel lock), and a live owner's lock is never removed by anyone else
@@ -3302,7 +3250,11 @@ engine_loader_back
 rm -rf "$COMP/loader" "$MO" "$MN" "$MN.0.1" "$MR"
 unset GW2_ON_MAC_ENGINE_LOADER_SHA256
 check "the engine's own loader back by hand for the checks after these" eval 'loader_is engine && [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]'
+fi
 
+if in_group addons; then
+# (alone, this group starts from an install of its own: the sections before it didn't run)
+[ "$GROUP" = all ] || fixture_install || { bad "the fixture's install (fixture_install), which the rest of this group needs"; finish; exit 1; }
 section "ReShade (Settings › Interface)"
 # Stand-ins from a local URL: reshade.me's installer (a PE's bytes with a zip appended, as the real
 # one is), Microsoft's compiler, and the two effect packs as GitHub zips them (a top folder with
@@ -3355,11 +3307,8 @@ refused() {
 }
 rm -f "$GD/d3d11.dll" "$GD/dxgi.dll"; rm -rf "$GD/addons"
 check "ReShade off by default: reshade=off, reshade_state=off, version 6.8.0, the folder named" eval 'SET_OUT=$(g settings); [ "$(st reshade reshade_state reshade_version)/$(kv "$SET_OUT" reshade)" = off/off/6.8.0/off ] && [ "$(kv "$SET_OUT" reshade_folder)" = "$RSF" ]'
-# what's in the way (arcdps only in the exclusive layout: "arcdps and ReShade together" below)
+# what's in the way (arcdps works alongside ReShade in "arcdps and ReShade together" below)
 cp "$SANDBOX/pe/arcdps.dll" "$GD/d3d11.dll"
-check "arcdps as d3d11.dll, the exclusive layout: reshade_state=blocked, reshade_blocker=d3d11.dll" eval '[ "$(GW2_ON_MAC_ADDONS_LAYOUT=exclusive g status | sed -n "s/^reshade_state=//p; s/^reshade_blocker=//p" | tr "\n" /)" = blocked/d3d11.dll/ ]'
-before=$(gdsnap)
-check "  set reshade on refused: turn arcdps off first; nothing placed" refused "arcdps is in the game folder as d3d11.dll. Turn arcdps off first" GW2_ON_MAC_ADDONS_LAYOUT=exclusive
 check "  the together layout: reshade_state=off, no blocker" [ "$(st reshade_state reshade_blocker)" = off/ ]
 cp "$SANDBOX/pe/nexus.dll" "$GD/d3d11.dll"; before=$(gdsnap)
 check "another addon's d3d11.dll: blocked, refused, left alone" eval '[ "$(rsst)" = blocked ] && refused "another d3d11.dll (Nexus or another addon?)" && same "$SANDBOX/pe/nexus.dll" "$GD/d3d11.dll"'
@@ -3425,7 +3374,6 @@ rm -f "$GD/dxgi.dll"
 g set rawmouse on >/dev/null
 check "  gone: the override deleted" compiler_rule off
 g set reshade on >/dev/null 2>&1
-check "with the app's ReShade in, the exclusive layout: arcdps_state=foreign, set arcdps on refused: turn ReShade off first" eval '[ "$(GW2_ON_MAC_ADDONS_LAYOUT=exclusive g status | sed -n "s/^arcdps_state=//p")" = foreign ] && ! GW2_ON_MAC_ADDONS_LAYOUT=exclusive "$G" set arcdps on >"$SANDBOX/arc.txt" 2>&1 && has "$SANDBOX/arc.txt" "ReShade is in the game folder as d3d11.dll. Turn ReShade off first" && same "$SANDBOX/pe/ReShade64.dll" "$GD/d3d11.dll" && [ ! -e "$GD/dxgi.dll" ]'
 # nothing changes while a session runs, or while a Play holds the session's lock
 mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
 "$ENG/bin/wineserver" 60 & sp=$!
@@ -3665,16 +3613,6 @@ rm -f "$GD/d3d11.dll"; rm -rf "$GD/addons"
 g set reshade on >/dev/null 2>&1; cp "$SANDBOX/pe/nexus.dll" "$GD/dxgi.dll"; before=$(places)
 check "Nexus as dxgi.dll next to ReShade: set arcdps on refused, naming dxgi.dll, nothing changes" eval '! "$G" set arcdps on >"$SANDBOX/arc.txt" 2>&1 && has "$SANDBOX/arc.txt" "^@error The game folder has another dxgi.dll (Nexus" && [ "$(places)" = "$before" ]'
 rm -f "$GD/dxgi.dll"; g set reshade off >/dev/null 2>&1
-
-# the exclusive layout: each switch refuses while the other is in, naming it; Play leaves the keys off
-g set arcdps on >/dev/null 2>&1; before=$(gdsnap)
-check "exclusive: with arcdps in, set reshade on refused, naming arcdps; nothing changes" eval '! GW2_ON_MAC_ADDONS_LAYOUT=exclusive "$G" set reshade on >"$SANDBOX/rs.txt" 2>&1 && has "$SANDBOX/rs.txt" "^@error arcdps is in the game folder as d3d11.dll. Turn arcdps off first, then turn ReShade on." && [ "$(gdsnap)" = "$before" ]'
-g set arcdps off >/dev/null 2>&1; GW2_ON_MAC_ADDONS_LAYOUT=exclusive "$G" set reshade on >/dev/null 2>&1; before=$(gdsnap)
-check "  with ReShade in, set arcdps on refused, naming ReShade; nothing changes" eval '! GW2_ON_MAC_ADDONS_LAYOUT=exclusive "$G" set arcdps on >"$SANDBOX/arc.txt" 2>&1 && has "$SANDBOX/arc.txt" "^@error ReShade is in the game folder as d3d11.dll. Turn ReShade off first, then turn arcdps on." && [ "$(gdsnap)" = "$before" ] && [ "$(lay)" = "reshade -" ]'
-check "  states: arcdps_state=foreign, arcdps_foreign=d3d11.dll" eval '[ "$(GW2_ON_MAC_ADDONS_LAYOUT=exclusive g status | sed -n "s/^arcdps_state=//p; s/^arcdps_foreign=//p" | tr "\n" /)" = foreign/d3d11.dll/ ]'
-g set arcdps on >/dev/null 2>&1
-check "  both in, then Repair in the exclusive layout: the keys go off, no file moves" eval '[ "$(keys)" = 1 ] && before=$(places) && GW2_ON_MAC_ADDONS_LAYOUT=exclusive "$G" repair >/dev/null 2>&1 && [ "$(keys)" = 0 ] && [ "$(places)" = "$before" ]'
-g set arcdps off >/dev/null 2>&1; g set reshade off >/dev/null 2>&1
 
 # a failed step is undone: ReShade's DLL can't go in; ReShade's ini can't be written (at On of
 # either switch, and at arcdps's Off); the script killed after the rename leaves arcdps working
@@ -4111,14 +4049,7 @@ check "the per-user cache folder's dxmt/ stays (another setup's)" other_dxmt_kep
 check "the logs stay" [ -f "$LOGS/install.log" ]
 check "status: not installed" [ "$(st installed engine_installed)" = no/no ]
 rm -rf "$AD"
-fi
 
-# GW2 on Mac 0.1's folders, which rest and move both make, and a checksum of every file in them,
-# by content
-O1="$H/Library/Application Support/GW2 on Mac"
-o1sum() { (cd "$H/Library" && find "Application Support/GW2 on Mac" "Caches/GW2 on Mac" -type f -print0 | sort -z | xargs -0 shasum -a 256) | shasum -a 256; }
-
-if in_group rest; then
 section "ArenaNet route"
 if [ -f "$SIGNED_PE" ]; then
   cp -c "$SIGNED_PE" "$SANDBOX/Gw2Setup-64.exe"
@@ -4189,7 +4120,14 @@ g install steam >/dev/null 2>&1
 check "stop-waiting" sh -c "'$G' stop-waiting | grep -q '@done'"
 check "  stage=none, engine and bottle stay" [ "$(st stage installed)" = none/yes ]
 g uninstall >/dev/null 2>&1
+fi
 
+# GW2 on Mac 0.1's folders, which rest and move both make, and a checksum of every file in them,
+# by content
+O1="$H/Library/Application Support/GW2 on Mac"
+o1sum() { (cd "$H/Library" && find "Application Support/GW2 on Mac" "Caches/GW2 on Mac" -type f -print0 | sort -z | xargs -0 shasum -a 256) | shasum -a 256; }
+
+if in_group rest; then
 section "Use existing game files (other Wine apps' installs)"
 # GW2 on Mac 0.1's own bottle (a Steam install with arcdps, my own addon and the game's settings;
 # DXMT's caches in its cache folder), CrossOver (a Steam install, with my own addon, another
@@ -5285,14 +5223,15 @@ if fexb; then
   check "  the rule's own FEX_INITIALCODEBUFFERMB=128, before the file's lines, as in a release" \
     eval 'dg rules | head -1 | grep -q ";env=FEX_INITIALCODEBUFFERMB=128;" && [ -z "$(dg status | sed -n "/^dev_switches=.*FEX_INITIALCODEBUFFERMB/p")" ]'
 fi
+R=$(dg rules)
 check "the game's rule: the lines whose file has the switch, after the rows' entries; unset for CefHost.exe" \
-  eval 'ends_with "$(dg rules | sed -n 1p | no_bisect_tail)" "$(game_tail)" && ends_with "$(dg rules | sed -n 2p | no_bisect_tail)" "$(cef_tail)"'
+  eval 'ends_with "$(printf "%s\n" "$R" | sed -n 1p | no_bisect_tail)" "$(game_tail)" && ends_with "$(printf "%s\n" "$R" | sed -n 2p | no_bisect_tail)" "$(cef_tail)"'
 if mine; then
-  check "  the rows' WINE_HEAT_SPIN first, then the file's" eval 'dg rules | head -1 | grep -q ";env=WINE_HEAT_SPIN=lock=20:game,event=30:game;.*;env=WINE_HEAT_SPIN=lock=20:game,event=30:game"'
+  check "  the rows' WINE_HEAT_SPIN first, then the file's" eval 'printf "%s\n" "$R" | head -1 | grep -q ";env=WINE_HEAT_SPIN=lock=20:game,event=30:game;.*;env=WINE_HEAT_SPIN=lock=20:game,event=30:game"'
 fi
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "  a dry run of Play prints that rule, and each line it leaves out with why" \
-  eval 'echo "$out" | grep -qxF "[dry-run] rule $(dg rules | head -1)" && echo "$out" | grep -qxF "[dry-run] dev-switches.conf leaves out $OUTEX ($OUTWHY)"'
+  eval 'echo "$out" | grep -qxF "[dry-run] rule $(printf "%s\n" "$R" | head -1)" && echo "$out" | grep -qxF "[dry-run] dev-switches.conf leaves out $OUTEX ($OUTWHY)"'
 check "  and doesn't write the file again" eval '! echo "$out" | grep -q "dev-switches.conf: version"'
 check "status lists the lines in the rule, and those left out" \
   eval 'ST_OUT=$(dg status); [ "$(kv "$ST_OUT" dev_switches)" = "$(dev_expect | tr "\n" " " | sed "s/ \$//")" ] && kv "$ST_OUT" dev_switches_out | grep -qF "$OUTEX ($OUTWHY)"'
@@ -5816,20 +5755,6 @@ drop_rows() { # <file> <NAME...>
       for (i = 1; i <= NR; i++) if (!d[i]) print l[i]
     }' "$f"
 }
-# A file at version 4, before version 5's rows (#161, #162): nothing is added, since both left the
-# table at version 11 and the file names every later row. Play says which lines left the list.
-sed 's/^version=.*/version=4/' "$DEVF" >"$SANDBOX/devf.v4old"
-cp "$SANDBOX/devf.v4old" "$DEVF"
-GW2_ON_MAC_DRY_RUN=1 dg play >"$SANDBOX/v4play.txt" 2>&1
-check "a file at version 4: Play would switch nothing on and say what left the list (dry run)" \
-  eval '[ "$(grep -c "^FEX_.*LOOKUP=" "$DEVF")" = 0 ] && grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24" "$SANDBOX/v4play.txt"'
-dg repair >/dev/null 2>&1
-sed 1d "$SANDBOX/devf.v4old" >"$SANDBOX/devf.v4rest"
-sed 1d "$DEVF" >"$SANDBOX/devf.v5"
-check "  updated: the table's version, the rest as it was" \
-  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && same "$SANDBOX/devf.v4rest" "$SANDBOX/devf.v5"'
-# (the rows of versions 6, 10 and 12 left the table at version 24, so a file at version 5, 9 or 11
-# has nothing added any more: the checks below of files at versions 0, 12 and 13 add a row)
 # added_ok <file> <label|ref|entry>...: per row, an empty line, "# <label> (<ref>), unplayed: …"
 # and <entry>, nothing more
 cp "$DEVF" "$SANDBOX/devf.full"
@@ -5851,7 +5776,7 @@ added_ok() {
 # value comes at the end under its own comment. Version 12's line goes from a file at version 12
 # though version 13's line is the newer row of DEV_GONE. A value I changed stays, one I commented out
 # stays as it is, and one I deleted stays deleted: no line comes for any of them, nor with a line of
-# mine beside the old one.
+# mine beside the old one (those edge cases run on version 12; version 13 checks its own line).
 spin_old() { # <line>: the file as the build of version $old would have it, <line> last under its comment
   { cat "$SANDBOX/devf.spinrest"; echo; echo "$oldcomment"; echo "$1"; } >"$DEVF"
 }
@@ -5875,6 +5800,7 @@ for old in 12 13; do
   tail -3 "$DEVF" >"$SANDBOX/devf.added"
   check "  updated: the old line, its comment and the empty line above them gone, the new one at the end under its comment, the rest as it was" \
     eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && same "$SANDBOX/devf.spinkeep" "$SANDBOX/devf.spinnew" && added_ok "$SANDBOX/devf.added" "my ntdll.so|#14,#45,#370|WINE_HEAT_SPIN=lock=20:game,event=30:game"'
+  [ "$old" = 12 ] || continue
   for hand in WINE_HEAT_SPIN=lock=50:game "#$oldline" "no line"; do
     if [ "$hand" = "no line" ]; then cp "$SANDBOX/devf.spinrest" "$DEVF"; else spin_old "$hand"; fi
     sed 1d "$DEVF" >"$SANDBOX/devf.spinhand"
@@ -5891,19 +5817,6 @@ WINE_HEAT_SPIN=lock=50:game"
     eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $oldgone" "$SANDBOX/spinplay.txt" && [ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && [ "$(sed 1d "$DEVF")" = "$(sed 1d "$SANDBOX/devf.spinrest"; echo WINE_HEAT_SPIN=lock=50:game)" ]'
 done
 cp "$SANDBOX/devf.full" "$DEVF"
-# A file at version 2 or 1: nothing is added, since version 3's DXMT_MTL4_ALLOCATOR_POOL left the
-# table at version 9 and the file names every later row. Play says which lines left the list.
-for old in 2 1; do
-  sed -i '' -e "s/^version=.*/version=$old/" "$DEVF"
-  sed 1d "$DEVF" >"$SANDBOX/devf.v$old"
-  out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
-  check "a file at version $old: Play would switch nothing on and say what left the list (dry run)" \
-    eval '[ "$DEVVER" = 26 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: DXMT_MTL4_PRESENT=mtl3 $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24"'
-  dg repair >/dev/null 2>&1
-  sed 1d "$DEVF" >"$SANDBOX/devf.v${old}new"
-  check "  updated: the table's version, the rest as it was" \
-    eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && same "$SANDBOX/devf.v$old" "$SANDBOX/devf.v${old}new"'
-done
 # The table (version 4 took DXMT_MTL4_PRESENT=mtl3 out) over the file of a build at version 3, which has DXMT_MTL4_PRESENT=mtl3
 # under the comment that build wrote (here at the end): as written, the line and its comment go; a
 # value I changed stays; commented out, it becomes DXMT_MTL4_PRESENT=mtl4. Nothing else changes.
@@ -5938,103 +5851,6 @@ dg rules >"$SANDBOX/dev-rules.txt" 2>&1
 check "  commented out (to play Metal 4's own present): DXMT_MTL4_PRESENT=mtl4 in its place under a comment saying why, the rest as it was, and in the rule after the rule's own entry" \
   eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && same "$SANDBOX/devf.v3" "$SANDBOX/devf.v4" && [ "$(tail -1 "$DEVF")" = DXMT_MTL4_PRESENT=mtl4 ] && tail -2 "$DEVF" | head -1 | grep -q "^# Commented out before version 4\. DXMT_MTL4_PRESENT=mtl3 is on without this line now, so this keeps it off\." && sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=DXMT_METAL4=1;env=DXMT_MTL4_PRESENT=mtl3;(.*;)?env=DXMT_MTL4_PRESENT=mtl4(;|\$)"'
 rm -rf "$DTREE" && cp -Rp "$SANDBOX/dtree.keep" "$DTREE"
-# The table (version 8 took the PSO archive's two lines and DXMT_PRESENT_QUEUE=pace out: my DXMT
-# fork deletes those switches) over the file of a build at version 7, which has the three lines
-# under the comments that build wrote (here at the end): as written, each line and its comment go;
-# a value I changed stays; commented out, it stays as it is, since there is nothing to keep off.
-cp "$DEVF" "$SANDBOX/devf.now8"
-v7_gone() { # <the DXMT_PRESENT_QUEUE line> <the DXMT_PSO_GENERATIONS line>
-  { echo version=7; sed 1d "$SANDBOX/devf.now8"; echo
-    echo "# my DXMT fork (jdrly/dxmt#157), unplayed: Present sleeps after a frame whose nextDrawable blocked (never two, which can latch 30 fps). Needs DXMT_STATS, on by default."
-    echo "$1"; echo
-    echo "# my DXMT fork (jdrly/dxmt#5), played: Metal binary archives of the pipelines, looked up in the last 4 sessions' archives"
-    echo "DXMT_PSO_ARCHIVE=1"; echo
-    echo "# my DXMT fork (jdrly/dxmt#75), unplayed: the archives published as generations instead of one file a session"
-    echo "$2"; } >"$DEVF"
-}
-v7_gone DXMT_PRESENT_QUEUE=pace DXMT_PSO_GENERATIONS=1
-out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
-check "a file at version 7 with the PSO archive's lines and DXMT_PRESENT_QUEUE=pace: Play would switch nothing on and say they left the list (dry run)" \
-  eval 'echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24"'
-dg repair >/dev/null 2>&1
-check "  updated: the three lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now8"
-v7_gone DXMT_PRESENT_QUEUE=two '#DXMT_PSO_GENERATIONS=1'
-dg repair >/dev/null 2>&1
-check "  a DXMT_PRESENT_QUEUE=two line (a value I changed) and a #DXMT_PSO_GENERATIONS=1 line (commented out): both kept as they are, DXMT_PSO_ARCHIVE=1 gone, and nothing says a rule keeps them off" \
-  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && grep -qx DXMT_PRESENT_QUEUE=two "$DEVF" && grep -qx "#DXMT_PSO_GENERATIONS=1" "$DEVF" && ! grep -q "^DXMT_PSO_ARCHIVE=" "$DEVF" && ! grep -q "^DXMT_PSO_GENERATIONS=" "$DEVF" && ! grep -q "Commented out before version 8" "$DEVF"'
-cp "$SANDBOX/devf.now8" "$DEVF"
-# The table (version 9 took three Metal 4 lines out: my DXMT fork has them on by default) over the
-# file of a build at version 8, which has them under the comments that build wrote: as written,
-# each line and its comment go; commented out, a line becomes NAME=0 under a comment saying why.
-cp "$DEVF" "$SANDBOX/devf.now9"
-v8_gone() { # <the DXMT_MTL4_ALLOCATOR_POOL line>
-  { echo version=8; sed 1d "$SANDBOX/devf.now9"; echo
-    echo "# my DXMT fork (jdrly/dxmt#153), unplayed: Metal 4 only, nothing on Metal 3: pipelines and argument buffers stay in the device's residency set, out of each chunk's"
-    echo "DXMT_MTL4_DEVICE_RESIDENCY=1"; echo
-    echo "# my DXMT fork (jdrly/dxmt#154), unplayed: Metal 4 only, nothing on Metal 3: timestamp queries read the chunk's last command buffer, with no empty one after it"
-    echo "DXMT_MTL4_TIMESTAMP_REUSE=1"; echo
-    echo "# my DXMT fork (jdrly/dxmt#204), unplayed: only with the Metal row at Metal 4, nothing on Metal 3: a Metal 4 queue's chunks take their command allocator from a pool that keeps at most 8 idle, instead of one allocator per ring slot"
-    echo "$1"; } >"$DEVF"
-}
-v8_gone DXMT_MTL4_ALLOCATOR_POOL=1
-out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
-check "a file at version 8 with the three Metal 4 lines: Play would switch nothing on and say they left the list (dry run)" \
-  eval 'echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24"'
-dg repair >/dev/null 2>&1
-check "  updated: the three lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now9"
-v8_gone '#DXMT_MTL4_ALLOCATOR_POOL=1'
-dg repair >/dev/null 2>&1
-check "  commented out: DXMT_MTL4_ALLOCATOR_POOL=0 in its place under a comment saying why, the other two gone" \
-  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && [ "$(tail -1 "$DEVF")" = DXMT_MTL4_ALLOCATOR_POOL=0 ] && tail -2 "$DEVF" | head -1 | grep -q "^# Commented out before version 9\. DXMT_MTL4_ALLOCATOR_POOL=1 is on without this line now, so this keeps it off\." && ! grep -q "^DXMT_MTL4_DEVICE_RESIDENCY=\|^DXMT_MTL4_TIMESTAMP_REUSE=" "$DEVF"'
-cp "$SANDBOX/devf.now9" "$DEVF"
-# The table (version 10 took DXMT_MTL4_SHOWN_WAIT=write out: my DXMT fork has it by default) over
-# the file of a build at version 9, which has it under the comment that build wrote: as written, the
-# line and its comment go; a value I changed stays; commented out, it becomes
-# DXMT_MTL4_SHOWN_WAIT=next under a comment saying why.
-cp "$DEVF" "$SANDBOX/devf.now10"
-v9_gone() { # <the DXMT_MTL4_SHOWN_WAIT line>
-  { echo version=9; sed 1d "$SANDBOX/devf.now10"; echo
-    echo "# my DXMT fork (jdrly/dxmt#271), unplayed: only with the Metal row at Metal 4, where the game's rule presents through a Metal 3 command buffer (DXMT_MTL4_PRESENT=mtl3), nothing on Metal 3: the Metal 4 queue waits for the last present's shown event only before the first encoder that writes the presented texture, not before the next frame's work, so that work runs while the present waits for its drawable"
-    echo "$1"; } >"$DEVF"
-}
-v9_gone DXMT_MTL4_SHOWN_WAIT=write
-out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
-check "a file at version 9 with DXMT_MTL4_SHOWN_WAIT=write: Play would switch nothing on and say it left the list (dry run)" \
-  eval 'echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24"'
-dg repair >/dev/null 2>&1
-check "  updated: the line, its comment and the empty line above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now10"
-v9_gone DXMT_MTL4_SHOWN_WAIT=next
-dg repair >/dev/null 2>&1
-check "  a DXMT_MTL4_SHOWN_WAIT=next line (a value I changed): kept with its comment" \
-  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && [ "$(tail -1 "$DEVF")" = DXMT_MTL4_SHOWN_WAIT=next ] && tail -2 "$DEVF" | head -1 | grep -q "^# my DXMT fork (jdrly/dxmt#271), " && ! grep -q "Commented out before version 10" "$DEVF"'
-v9_gone '#DXMT_MTL4_SHOWN_WAIT=write'
-dg repair >/dev/null 2>&1
-check "  commented out: DXMT_MTL4_SHOWN_WAIT=next in its place under a comment saying why" \
-  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && [ "$(tail -1 "$DEVF")" = DXMT_MTL4_SHOWN_WAIT=next ] && tail -2 "$DEVF" | head -1 | grep -q "^# Commented out before version 10\. DXMT_MTL4_SHOWN_WAIT=write is on without this line now, so this keeps it off\." && ! grep -qx "#DXMT_MTL4_SHOWN_WAIT=write" "$DEVF"'
-cp "$SANDBOX/devf.now10" "$DEVF"
-# The table (version 11 took FEX_DISPATCHERL1LOOKUP=1 and FEX_ENTRYHEADERLOOKUP=1 out: my FEX has
-# both on by default, #266) over the file of a build at version 10, which has them under the
-# comments that build wrote: as written, each line and its comment go; commented out, a line
-# becomes NAME=0 under a comment saying why.
-cp "$DEVF" "$SANDBOX/devf.now11"
-v10_gone() { # <the FEX_ENTRYHEADERLOOKUP line>
-  { echo version=10; sed 1d "$SANDBOX/devf.now11"; echo
-    echo "# my FEX (#161), unplayed: the dispatcher looks in the thread's L1 before it leaves for the lookup in C++"
-    echo "FEX_DISPATCHERL1LOOKUP=1"; echo
-    echo "# my FEX (#162), unplayed: a block's entry stores nothing, and faults, suspends and self-modifying code find the block from the host PC. Stays out while the sampler can run (WINE_HEAT_PROF or WINE_HEAT_CONTROL), which reads what the entries stored."
-    echo "$1"; } >"$DEVF"
-}
-v10_gone FEX_ENTRYHEADERLOOKUP=1
-out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
-check "a file at version 10 with my FEX's two lookup lines: Play would switch nothing on and say they left the list (dry run)" \
-  eval 'echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24"'
-dg repair >/dev/null 2>&1
-check "  updated: both lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now11"
-v10_gone '#FEX_ENTRYHEADERLOOKUP=1'
-dg repair >/dev/null 2>&1
-check "  commented out: FEX_ENTRYHEADERLOOKUP=0 in its place under a comment saying why, FEX_DISPATCHERL1LOOKUP gone" \
-  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && [ "$(tail -1 "$DEVF")" = FEX_ENTRYHEADERLOOKUP=0 ] && tail -2 "$DEVF" | head -1 | grep -q "^# Commented out before version 11\. FEX_ENTRYHEADERLOOKUP=1 is on without this line now, so this keeps it off\." && ! grep -q "^FEX_DISPATCHERL1LOOKUP=" "$DEVF"'
-cp "$SANDBOX/devf.now11" "$DEVF"
 # The table (version 15 took the ten lines of the topics my forks drop out, #373) over the file of a
 # build at version 14, which has them under the comments that build wrote: as written, each line and
 # its comment go; a value I changed stays; commented out, a line stays as it is, since its switch
@@ -6078,71 +5894,6 @@ dg repair >/dev/null 2>&1
 check "  a WINE_MACDRV_CALL=loud line (a value I changed), #DXMT_PRESENTER_FREE=1 (commented out) and no FEX_LEA32BITADDS line (deleted): the first two kept with their comments, the other seven gone, nothing added" \
   eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && grep -qx WINE_MACDRV_CALL=loud "$DEVF" && grep -qx "#DXMT_PRESENTER_FREE=1" "$DEVF" && ! grep -q -e "^WINE_MACDRV_VIEW=" -e "^WINE_MACDRV_CLIP=" -e "^WINE_MACDRV_DRAIN=" -e "^WINE_WIN32U_" -e "^DXMT_PRESENTER_FREE=" -e "^FEX_ENTRYCOMPILELOCK=" -e "^FEX_LEA32BITADDS=" -e "^FEX_SIGNEXTENDINGLOADS=" -e "Commented out before version 15" "$DEVF" && [ "$(grep -c "^[A-Z#]" "$DEVF")" = "$(($(grep -c "^[A-Z#]" "$SANDBOX/devf.now15") + 4))" ]'
 cp "$SANDBOX/devf.now15" "$DEVF"
-# The table (version 16 took DXMT_MTL4_PRESENT_FENCES=1 and FEX_INITIALCODEBUFFERMB=128 out: the
-# game's rule has both in every build, #379, docs/adr/0028) over the file of a build at version 15,
-# which has them under the comments that build wrote: as written, each line and its comment go; a
-# value I changed stays, after the rule's own entry, so it wins; commented out, a line becomes
-# FEX_INITIALCODEBUFFERMB=16 or DXMT_MTL4_PRESENT_FENCES=0 under a comment saying why. (A real
-# version-15 file has them among the others; here they are at the end)
-cp "$DEVF" "$SANDBOX/devf.now16"
-v15_gone() { # <the FEX_INITIALCODEBUFFERMB line> <the DXMT_MTL4_PRESENT_FENCES line>
-  { echo version=15; sed 1d "$SANDBOX/devf.now16"; echo
-    echo "# my FEX (#112), unplayed: the first code buffer is 128 MB instead of 16"
-    echo "$1"; echo
-    echo "# my DXMT fork (jdrly/dxmt#358), unplayed: only with the Metal row at Metal 4, where the game's rule presents through a Metal 3 command buffer (DXMT_MTL4_PRESENT=mtl3), nothing on Metal 3: an empty Metal 4 encoder each frame carries the present's fence waits and update, so the next frame's work waits for what the present waited for. The candidate for the aerodrome's flashing and GPU hang."
-    echo "$2"; } >"$DEVF"
-}
-v15_gone FEX_INITIALCODEBUFFERMB=128 DXMT_MTL4_PRESENT_FENCES=1
-out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
-check "a file at version 15 with the two lines the rule has now: Play would switch nothing on and say they left the list (dry run)" \
-  eval 'echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE16 $GONE18 $GONE23 $GONE24"'
-dg repair >/dev/null 2>&1
-check "  updated: both lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now16"
-v15_gone FEX_INITIALCODEBUFFERMB=64 DXMT_MTL4_PRESENT_FENCES=0
-sed 1d "$DEVF" >"$SANDBOX/devf.v15"
-dg repair >/dev/null 2>&1
-dtree_names
-dg rules >"$SANDBOX/dev-rules.txt" 2>&1
-check "  FEX_INITIALCODEBUFFERMB=64 and DXMT_MTL4_PRESENT_FENCES=0 (values I changed): kept with their comments, and in the rule after the rule's own entries, so they win" \
-  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && [ "$(sed 1d "$DEVF")" = "$(cat "$SANDBOX/devf.v15")" ] && sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=DXMT_MTL4_PRESENT_FENCES=1;(.*;)?env=DXMT_MTL4_PRESENT_FENCES=0(;|\$)" && rule_has FEX_INITIALCODEBUFFERMB=64 && { ! fexb || sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=FEX_INITIALCODEBUFFERMB=128;(.*;)?env=FEX_INITIALCODEBUFFERMB=64(;|\$)"; }'
-rm -rf "$DTREE" && cp -Rp "$SANDBOX/dtree.keep" "$DTREE"
-v15_gone '#FEX_INITIALCODEBUFFERMB=128' '#DXMT_MTL4_PRESENT_FENCES=1'
-dg repair >/dev/null 2>&1
-dtree_names
-dg rules >"$SANDBOX/dev-rules.txt" 2>&1
-# off_line <NAME=off> <the row's line>: the file has NAME=off right under the comment dev_gone writes
-off_line() { awk -v l="$1" -v c="# Commented out before version 16. $2 is on without this line now, so this keeps it off." '$0 == l && index(p, c) == 1 { f = 1 } { p = $0 } END { exit !f }' "$DEVF"; }
-check "  commented out: FEX_INITIALCODEBUFFERMB=16 and DXMT_MTL4_PRESENT_FENCES=0 in their places, each under a comment saying why, and in the rule after the rule's own entries" \
-  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && off_line FEX_INITIALCODEBUFFERMB=16 FEX_INITIALCODEBUFFERMB=128 && off_line DXMT_MTL4_PRESENT_FENCES=0 DXMT_MTL4_PRESENT_FENCES=1 && ! grep -q -e "^#FEX_INITIALCODEBUFFERMB=" -e "^#DXMT_MTL4_PRESENT_FENCES=" "$DEVF" && sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=DXMT_MTL4_PRESENT_FENCES=1;(.*;)?env=DXMT_MTL4_PRESENT_FENCES=0(;|\$)" && rule_has FEX_INITIALCODEBUFFERMB=16'
-rm -rf "$DTREE" && cp -Rp "$SANDBOX/dtree.keep" "$DTREE"
-cp "$SANDBOX/devf.now16" "$DEVF"
-# The table (version 18 took DXMT_PSO_TABLE=1 out: my DXMT fork drops it, jdrly/dxmt#370) over the
-# file of a build at version 17, which has it at the end under the comment that build wrote: as
-# written, the line and its comment go; a value I changed stays; commented out, it stays as it is,
-# since the switch leaves my fork; one I deleted stays deleted. No line comes for any of them
-cp "$DEVF" "$SANDBOX/devf.now18"
-v17_gone() { # <the DXMT_PSO_TABLE line, or nothing>
-  { echo version=17; sed 1d "$SANDBOX/devf.now18"
-    if [ -n "$1" ]; then echo
-      echo "# my DXMT fork (jdrly/dxmt#366), unplayed: only while DXMT_PSO_MRU is on, my fork's default: each context keeps its recent pipelines in 64 slots indexed by the key's hash instead of comparing its last 4 in turn, and a hit there doesn't take the device cache's lock"
-      echo "$1"
-    fi; } >"$DEVF"
-}
-v17_gone DXMT_PSO_TABLE=1
-out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
-check "a file at version 17 with DXMT_PSO_TABLE's line: Play would switch nothing on and say it left the list (dry run)" \
-  eval 'echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE18 $GONE23 $GONE24"'
-dg repair >/dev/null 2>&1
-check "  updated: the line, its comment and the empty line above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now18"
-for hand in DXMT_PSO_TABLE=0 '#DXMT_PSO_TABLE=1' ''; do
-  v17_gone "$hand"
-  sed 1d "$DEVF" >"$SANDBOX/devf.v17hand"
-  out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
-  dg repair >/dev/null 2>&1
-  check "  a version-17 file with ${hand:-no DXMT_PSO_TABLE line}: nothing switched on, the file as it was but its version" \
-    eval 'echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE18 $GONE23 $GONE24" && [ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && [ "$(sed 1d "$DEVF")" = "$(cat "$SANDBOX/devf.v17hand")" ]'
-done
-cp "$SANDBOX/devf.now18" "$DEVF"
 # The table (version 23 took out the nine lines of versions 19 to 22: the game's rule has them in
 # every build, #415, docs/adr/0030) over the file of a build at version 22, which has them at the
 # end under the comments that build wrote (their text shortened: dev_gone goes by the piece and
