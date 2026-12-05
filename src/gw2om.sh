@@ -1585,7 +1585,7 @@ DEV_SWITCHES="
 25 addon #451 unplayed GW2_UI_SCALE_BARGE_CS=1 my addon replaces its Wine-compatible critical section import bodies with a barging futex on LockCount (packing exact sleeper count and wake bit) through RtlWaitOnAddress and RtlWakeAddressSingle, with an adaptive pause spin (longer on the game thread). Acts only while imports is on.
 25 addon #452 unplayed GW2_UI_SCALE_FAST_QPC=1 my addon runs the game's QueryPerformanceCounter import in x86 code from rdtsc scaled to QPC ticks, so I avoid leaving FEX for Wine's syscall. Acts only while imports is on.
 26 wine #463 unplayed WINE_HEAT_APFLG=1 my ntdll.so keeps Apple hardware AF (NZCV bit 27) in saved and restored ARM64 flags across signals, exceptions, APCs and thread context switches
-26 fex #397 unplayed FEX_HOSTFEATURES=enableapflg my FEX keeps x86 PF and AF in Apple hardware NZCV bits 26 and 27 when thread_set_x86_64_compat(1) succeeds and reclaims REG_PF and REG_AF for ARM64EC register allocation. Joins after the rule's disableavx into one FEX_HOSTFEATURES entry.
+26 fex #397 unplayed FEX_HOSTFEATURES=enableapflg my FEX keeps x86 PF and AF in Apple hardware NZCV bits 26 and 27 when thread_set_x86_64_compat(1) succeeds and Wine preserves PF and AF, reclaiming REG_PF and REG_AF for ARM64EC register allocation. Joins after the rule's disableavx into one FEX_HOSTFEATURES entry.
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and
@@ -1810,18 +1810,11 @@ dev_gone() {
       for (i = 1; i <= n; i++) {
         if (split(r[i], f, " ") < 4 || f[1] + 0 <= v + 0) continue
         m++; k = f[3]; sub(/=.*/, "", k); key[m] = k; line[m] = f[3]; ref[m] = f[2]; off[m] = f[4]; since[m] = f[1]
-        if (k == "FEX_HOSTFEATURES") { st = f[3]; sub(/^FEX_HOSTFEATURES=/, "", st); sub(/^(enable|disable)/, "", st); stem[m] = st }
       }
     }
     { l[NR] = $0 }
     END {
-      for (i = 1; i <= NR; i++) if (match(l[i], /^[A-Za-z_][A-Za-z0-9_]*=/)) {
-        nm = substr(l[i], 1, RLENGTH - 1)
-        if (nm == "FEX_HOSTFEATURES") {
-          p = split(substr(l[i], RLENGTH + 1), a, ",")
-          for (q = 1; q <= p; q++) { st = a[q]; sub(/^(enable|disable)/, "", st); if (st != "") on[nm ":" st] = 1 }
-        } else on[nm] = 1
-      }
+      for (i = 1; i <= NR; i++) if (match(l[i], /^[A-Za-z_][A-Za-z0-9_]*=/)) on[substr(l[i], 1, RLENGTH - 1)] = 1
       for (i = 1; i <= NR; i++) {
         for (j = 1; j <= m; j++) {
           k = key[j]
@@ -1831,15 +1824,11 @@ dev_gone() {
               drop[i - 1] = 1
               if (i > 2 && l[i - 2] == "") drop[i - 2] = 1
             }
-          } else if (k == "FEX_HOSTFEATURES" && off[j] != "-" && !((k ":" stem[j]) in on) && l[i] ~ /^[[:space:]]*#[#[:space:]]*FEX_HOSTFEATURES=/) {
-            val = l[i]; sub(/^[[:space:]]*#[#[:space:]]*FEX_HOSTFEATURES=/, "", val)
-            p = split(val, a, ","); matched = 0
-            for (q = 1; q <= p; q++) { st = a[q]; sub(/^(enable|disable)/, "", st); if (st == stem[j]) matched = 1 }
-            if (matched) {
-              l[i] = "# Commented out before version " since[j] ". " line[j] " is on without this line now, so this keeps it off. Take this line out to turn it on.\n" k "=" off[j]
-              on[k ":" stem[j]] = 1
+          } else if (off[j] != "-" && !(k in on) && l[i] ~("^[[:space:]]*#[#[:space:]]*" k "=")) {
+            if (k == "FEX_HOSTFEATURES") {
+              c = l[i]; sub(/^[[:space:]]*#[#[:space:]]*/, "", c); sub(/[[:space:]]*$/, "", c)
+              if (c != line[j]) continue
             }
-          } else if (k != "FEX_HOSTFEATURES" && off[j] != "-" && !(k in on) && l[i] ~("^[[:space:]]*#[#[:space:]]*" k "=")) {
             l[i] = "# Commented out before version " since[j] ". " line[j] " is on without this line now, so this keeps it off. Take this line out to turn it on.\n" k "=" off[j]
             on[k] = 1
           }

@@ -1378,8 +1378,9 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   (#463: keeps Apple hardware AF, NZCV bit 27, in saved and restored ARM64 flags across signals,
   exceptions, APCs and thread context switches) and my FEX's `FEX_HOSTFEATURES=enableapflg` (#397:
   keeps x86 PF and AF in Apple hardware NZCV bits 26 and 27 when `thread_set_x86_64_compat(1)`
-  succeeds and reclaims `REG_PF` and `REG_AF` for ARM64EC register allocation, joined after the
-  game rule's `disableavx` into `FEX_HOSTFEATURES=disableavx,enableapflg`).
+  succeeds and Wine preserves PF and AF, reclaiming `REG_PF` and `REG_AF` for ARM64EC register
+  allocation, joined after the game rule's `disableavx` into
+  `FEX_HOSTFEATURES=disableavx,enableapflg`).
   A row whose variable a line of the file sets, *Faster locks* with the file's
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,

@@ -6242,14 +6242,37 @@ dtree_all
 dev_files
 check "  DXMT_WARM_JOBS=3, FEX_HOSTFEATURES=disableavx,enableafp and DXMT_RENAME_TRIM=300 (values I changed): kept with their comments, the other nine gone, each in the rule after the rule's own entry" \
   eval 'same "$DEVF" "$SANDBOX/devf.v23hand" && sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=DXMT_WARM_JOBS=2;(.*;)?env=DXMT_WARM_JOBS=3(;|\$)" && sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=DXMT_RENAME_TRIM=600;(.*;)?env=DXMT_RENAME_TRIM=300(;|\$)" && { ! fexb || sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=FEX_HOSTFEATURES=disableavx;(.*;)?env=FEX_HOSTFEATURES=disableavx,enableafp(;|\$)"; }'
-v23_file 23 "$(printf '%s\n' "$V23ROWS" | sed -E 's/[|](FEX_HARDWARETSOSYSCALLS|FEX_DYNAMICL1CACHE|DXMT_WARM_JOBS|FEX_HOSTFEATURES|DXMT_SKIP_SAME_SRV)=/|#\1=/')" >"$DEVF"
+# (a real version-23 file had no version-26 FEX_HOSTFEATURES=enableapflg yet: drop it before
+# simulating the commented-out v23 upgrade so dev_gone sees no active FEX_HOSTFEATURES line, as
+# ADR 0031 specifies, and dev_update adds FEX_HOSTFEATURES=enableapflg alongside enableavx)
+{ drop_rows "$SANDBOX/devf.now24" FEX_HOSTFEATURES | sed 's/^version=.*/version=23/'
+  printf '%s\n' "$V23ROWS" | sed -E 's/[|](FEX_HARDWARETSOSYSCALLS|FEX_DYNAMICL1CACHE|DXMT_WARM_JOBS|FEX_HOSTFEATURES|DXMT_SKIP_SAME_SRV)=/|#\1=/' |
+  while IFS='|' read -r label ref l; do
+    [ -n "$l" ] || continue
+    echo; echo "# $label ($ref), unplayed: what the build of version 23 said"; echo "$l"
+  done; } >"$DEVF"
 dg repair >/dev/null 2>&1
 dtree_all
 dev_files
 # off24 <NAME=off> <the row's line>: the file has NAME=off right under the comment dev_gone writes
 off24() { awk -v l="$1" -v c="# Commented out before version 24. $2 is on without this line now, so this keeps it off." '$0 == l && index(p, c) == 1 { f = 1 } { p = $0 } END { exit !f }' "$DEVF"; }
-check "  commented out: FEX_HARDWARETSOSYSCALLS=switch, FEX_DYNAMICL1CACHE=1, DXMT_WARM_JOBS=1, FEX_HOSTFEATURES=enableavx and DXMT_SKIP_SAME_SRV=0 in their places, each under a comment saying why, and in the rule; the other seven gone" \
-  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && off24 FEX_HARDWARETSOSYSCALLS=switch FEX_HARDWARETSOSYSCALLS=keep && off24 FEX_DYNAMICL1CACHE=1 FEX_DYNAMICL1CACHE=0 && off24 DXMT_WARM_JOBS=1 DXMT_WARM_JOBS=2 && off24 FEX_HOSTFEATURES=enableavx FEX_HOSTFEATURES=disableavx && off24 DXMT_SKIP_SAME_SRV=0 DXMT_SKIP_SAME_SRV=1 && ! grep -qE "^#(FEX_HARDWARETSOSYSCALLS|FEX_DYNAMICL1CACHE|DXMT_WARM_JOBS|FEX_HOSTFEATURES|DXMT_SKIP_SAME_SRV)=|^(DXMT_COMPILE_DEMAND|DXMT_RENAME_TRIM|DXMT_PRESENT_SKIP_NIL|DXMT_DRAIN_SPLITS|DXMT_REFRESH_REQUERY|DXMT_STEADY_SLEEP|FEX_RETURNLOOKUPOUTOFLINE)=" "$DEVF" && rule_has FEX_HARDWARETSOSYSCALLS=switch && rule_has FEX_DYNAMICL1CACHE=1 && rule_has DXMT_WARM_JOBS=1 && rule_has DXMT_SKIP_SAME_SRV=0 && { ! fexb || rule_has FEX_HOSTFEATURES=enableavx; }'
+check "  commented out: FEX_HARDWARETSOSYSCALLS=switch, FEX_DYNAMICL1CACHE=1, DXMT_WARM_JOBS=1, FEX_HOSTFEATURES=enableavx and DXMT_SKIP_SAME_SRV=0 in their places, each under a comment saying why, and in the rule (with version 26's enableapflg added at the end); the other seven gone" \
+  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && off24 FEX_HARDWARETSOSYSCALLS=switch FEX_HARDWARETSOSYSCALLS=keep && off24 FEX_DYNAMICL1CACHE=1 FEX_DYNAMICL1CACHE=0 && off24 DXMT_WARM_JOBS=1 DXMT_WARM_JOBS=2 && off24 FEX_HOSTFEATURES=enableavx FEX_HOSTFEATURES=disableavx && off24 DXMT_SKIP_SAME_SRV=0 DXMT_SKIP_SAME_SRV=1 && grep -qx FEX_HOSTFEATURES=enableapflg "$DEVF" && ! grep -qE "^#(FEX_HARDWARETSOSYSCALLS|FEX_DYNAMICL1CACHE|DXMT_WARM_JOBS|FEX_HOSTFEATURES|DXMT_SKIP_SAME_SRV)=|^(DXMT_COMPILE_DEMAND|DXMT_RENAME_TRIM|DXMT_PRESENT_SKIP_NIL|DXMT_DRAIN_SPLITS|DXMT_REFRESH_REQUERY|DXMT_STEADY_SLEEP|FEX_RETURNLOOKUPOUTOFLINE)=" "$DEVF" && rule_has FEX_HARDWARETSOSYSCALLS=switch && rule_has FEX_DYNAMICL1CACHE=1 && rule_has DXMT_WARM_JOBS=1 && rule_has DXMT_SKIP_SAME_SRV=0 && { ! fexb || rule_has FEX_HOSTFEATURES=enableavx; }'
+# (ADR 0031 v23-to-v26 regressions: #FEX_HOSTFEATURES=disableavx next to active
+# FEX_HOSTFEATURES=enableafp stays commented out so disableavx stays on through the join, and a
+# commented comma list #FEX_HOSTFEATURES=disableavx,enableafp stays untouched without losing its
+# other items; in both cases version 26 adds FEX_HOSTFEATURES=enableapflg)
+{ drop_rows "$SANDBOX/devf.now24" FEX_HOSTFEATURES | sed 's/^version=.*/version=23/'
+  echo; echo "FEX_HOSTFEATURES=enableafp"; echo "#FEX_HOSTFEATURES=disableavx"; } >"$DEVF"
+dg repair >/dev/null 2>&1
+dev_files
+check "  v23 with active FEX_HOSTFEATURES=enableafp and #FEX_HOSTFEATURES=disableavx: comment kept (ADR 0031, no enableavx), enableapflg added" \
+  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && grep -qx FEX_HOSTFEATURES=enableafp "$DEVF" && grep -qx "#FEX_HOSTFEATURES=disableavx" "$DEVF" && ! grep -qx FEX_HOSTFEATURES=enableavx "$DEVF" && grep -qx FEX_HOSTFEATURES=enableapflg "$DEVF" && { ! fexb || rule_has FEX_HOSTFEATURES=disableavx,enableafp; }'
+{ drop_rows "$SANDBOX/devf.now24" FEX_HOSTFEATURES | sed 's/^version=.*/version=23/'
+  echo; echo "#FEX_HOSTFEATURES=disableavx,enableafp"; } >"$DEVF"
+dg repair >/dev/null 2>&1
+check "  v23 with commented comma list #FEX_HOSTFEATURES=disableavx,enableafp: kept intact (no items lost), enableapflg added" \
+  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && grep -qx "#FEX_HOSTFEATURES=disableavx,enableafp" "$DEVF" && ! grep -qx FEX_HOSTFEATURES=enableavx "$DEVF" && grep -qx FEX_HOSTFEATURES=enableapflg "$DEVF"'
 if fexb; then dev_switches_line fex FEX_INITIALCODEBUFFERMB; fi
 rm -rf "$DTREE" && cp -Rp "$SANDBOX/dtree.keep" "$DTREE"
 cp "$SANDBOX/devf.now24" "$DEVF"
