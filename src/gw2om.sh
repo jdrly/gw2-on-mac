@@ -1417,9 +1417,51 @@ FEX_DEFAULTS="FEX_INITIALCODEBUFFERMB=128 FEX_HARDWARETSOSYSCALLS=keep FEX_DYNAM
 # fex_switch_row <setting>: its row's entry and needs, or nothing
 fex_switch_row() { printf '%s\n' "$FEX_SWITCHES" | awk -v k="$1" '$1 == k { print $2, $3 }'; }
 # fex_in_version <entry>: my FEX's VERSION names the entry's variable on its switches: line. A
-# word there can carry a value, FEX_HOSTFEATURES=disableavx (jdrly/FEX#12: upstream's variable, a
-# value only mine honours); the name counts.
-fex_in_version() { in_list "${1%%=*}" "$(sed -n 's/^switches://p' "$FEX_COMP/VERSION" 2>/dev/null | head -1 | sed 's/=[^ ]*//g')"; }
+# word there can carry a value, such as FEX_HOSTFEATURES=disableavx (jdrly/FEX#12) or
+# FEX_HOSTFEATURES=enableapflg (#397: upstream's variable, values only mine honours). With no =
+# (e.g. FEX_HOSTFEATURES for hf_local_out), any word for that variable matches. For
+# FEX_HOSTFEATURES=<comma list>, VERSION must name FEX_HOSTFEATURES, and every item whose feature
+# stem (stripping enable/disable) is a fork-gated FEX_HOSTFEATURES switch (in FEX_DEFAULTS or
+# DEV_SWITCHES) must have a matching FEX_HOSTFEATURES=<enable|disable><stem> word on switches:.
+fex_in_version() {
+  local sw k val gated
+  sw=$(sed -n 's/^switches://p' "$FEX_COMP/VERSION" 2>/dev/null | head -1)
+  [ -n "$sw" ] || return 1
+  k=${1%%=*}
+  if [ "$k" != FEX_HOSTFEATURES ] || [ "$1" = "$k" ]; then
+    in_list "$k" "$(printf '%s\n' "$sw" | sed 's/=[^ ]*//g')"
+    return
+  fi
+  in_list FEX_HOSTFEATURES "$(printf '%s\n' "$sw" | sed 's/=[^ ]*//g')" || return 1
+  val=${1#*=}
+  gated=$(
+    { printf '%s\n' $FEX_DEFAULTS
+      printf '%s\n' "$DEV_SWITCHES" | awk 'NF >= 5 { print $5 }'; } |
+    sed -n 's/^FEX_HOSTFEATURES=//p' | tr ',' '\n' | sed -e 's/^enable//' -e 's/^disable//' | tr '\n' ' '
+  )
+  FEX_HF_VAL="$val" FEX_HF_SW="$sw" FEX_HF_GATED="$gated" awk '
+    BEGIN {
+      n = split(ENVIRON["FEX_HF_GATED"], g, /[ \t]+/)
+      for (i = 1; i <= n; i++) if (g[i] != "") need[g[i]] = 1
+      n = split(ENVIRON["FEX_HF_SW"], s, /[ \t]+/)
+      for (i = 1; i <= n; i++) {
+        if (index(s[i], "FEX_HOSTFEATURES=") == 1) {
+          m = split(substr(s[i], 18), p, ",")
+          for (j = 1; j <= m; j++) {
+            v = p[j]; sub(/^(enable|disable)/, "", v)
+            if (v != "") have[v] = 1
+          }
+        }
+      }
+      n = split(ENVIRON["FEX_HF_VAL"], a, ",")
+      for (i = 1; i <= n; i++) {
+        if (a[i] == "") continue
+        st = a[i]; sub(/^(enable|disable)/, "", st)
+        if ((st in need) && !(st in have)) exit 1
+      }
+      exit 0
+    }'
+}
 # fex_switch_state <entry> <needs>: setting_state for a row of FEX_SWITCHES
 fex_switch_state() {
   if [ "$2" != fork ]; then echo ok
@@ -1540,8 +1582,10 @@ DEV_SWITCHES="
 25 fex #456 unplayed FEX_INLINERETELIDE=1 my FEX keeps the return-address push on single-site safe read-only inlined leaf calls for faults and SEH unwind, then jumps straight back to the return site without popping or checking the return address
 25 fex #394 unplayed FEX_INDIRECTCALLCACHE=1 my FEX arms each indirect call or non-indexed memory jump once on its first x86 target into a guarded direct call or jump, falling back to the out-of-line L1 lookup on a miss. ARM64EC targets stay unarmed.
 25 fex #410 unplayed FEX_SUSPENDWITHOUTPOLL=1 my FEX leaves the suspend doorbell poll out of JIT block entries and backward jumps, and FEXUnixLib wraps Wine's SIGUSR1 handler to step an interrupted JIT thread out of line to the next guest block boundary. If the game hangs in SuspendThread, I take this line out first.
-25 addon #451 unplayed GW2_UI_SCALE_BARGE_CS=1 my addon replaces its Wine-compatible critical section import bodies with a barging 3-state futex on LockCount through RtlWaitOnAddress and RtlWakeAddressSingle, with a short pause spin (longer on the game thread). Acts only while imports is on.
+25 addon #451 unplayed GW2_UI_SCALE_BARGE_CS=1 my addon replaces its Wine-compatible critical section import bodies with a barging futex on LockCount (packing exact sleeper count and wake bit) through RtlWaitOnAddress and RtlWakeAddressSingle, with an adaptive pause spin (longer on the game thread). Acts only while imports is on.
 25 addon #452 unplayed GW2_UI_SCALE_FAST_QPC=1 my addon runs the game's QueryPerformanceCounter import in x86 code from rdtsc scaled to QPC ticks, so I avoid leaving FEX for Wine's syscall. Acts only while imports is on.
+26 wine #463 unplayed WINE_HEAT_APFLG=1 my ntdll.so keeps Apple hardware AF (NZCV bit 27) in saved and restored ARM64 flags across signals, exceptions, APCs and thread context switches
+26 fex #397 unplayed FEX_HOSTFEATURES=enableapflg my FEX keeps x86 PF and AF in Apple hardware NZCV bits 26 and 27 when thread_set_x86_64_compat(1) succeeds and reclaims REG_PF and REG_AF for ARM64EC register allocation. Joins after the rule's disableavx into one FEX_HOSTFEATURES entry.
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and
@@ -1708,8 +1752,26 @@ dev_update() {
   say "dev-switches.conf: version $DEV_SWITCHES_VERSION, switched on: $(printf '%s' "${added:-nothing}" | tr '\n' ' ')${gone:+; out of the list: $(printf '%s' "$gone" | tr '\n' ' ')}"
 }
 # dev_names <entry of a row>: dev-switches.conf has a line for the entry's variable, on or commented
-# out
-dev_names() { [ -f "$DEV_FILE" ] && grep -qE "^[#[:space:]]*${1%%=*}=" "$DEV_FILE"; }
+# out. For FEX_HOSTFEATURES=<item>, another feature (such as enableavx or enableafp) doesn't count:
+# only a line whose comma list names the same feature (enableX or disableX).
+dev_names() {
+  [ -f "$DEV_FILE" ] || return 1
+  if [ "${1%%=*}" != FEX_HOSTFEATURES ]; then
+    grep -qE "^[#[:space:]]*${1%%=*}=" "$DEV_FILE"
+    return
+  fi
+  DEV_HF_WANT="${1#*=}" awk '
+    BEGIN { want = ENVIRON["DEV_HF_WANT"]; sub(/^(enable|disable)/, "", want) }
+    /^[#[:space:]]*FEX_HOSTFEATURES=/ {
+      v = $0; sub(/^[#[:space:]]*FEX_HOSTFEATURES=/, "", v)
+      n = split(v, a, ",")
+      for (i = 1; i <= n; i++) {
+        k = a[i]; sub(/^(enable|disable)/, "", k)
+        if (k == want) { f = 1; exit }
+      }
+    }
+    END { exit !f }' "$DEV_FILE"
+}
 # hf_join <value>...: FEX_HOSTFEATURES values (comma lists; an argument can hold several, one a line)
 # as one, their items in order. Of two items for one feature (enableX, disableX) the later stays: FEX
 # refuses a value with both (ENABLE_DISABLE_OPTION in jdrly/FEX's Source/Common/HostFeatures.cpp). An
@@ -1748,11 +1810,18 @@ dev_gone() {
       for (i = 1; i <= n; i++) {
         if (split(r[i], f, " ") < 4 || f[1] + 0 <= v + 0) continue
         m++; k = f[3]; sub(/=.*/, "", k); key[m] = k; line[m] = f[3]; ref[m] = f[2]; off[m] = f[4]; since[m] = f[1]
+        if (k == "FEX_HOSTFEATURES") { st = f[3]; sub(/^FEX_HOSTFEATURES=/, "", st); sub(/^(enable|disable)/, "", st); stem[m] = st }
       }
     }
     { l[NR] = $0 }
     END {
-      for (i = 1; i <= NR; i++) if (match(l[i], /^[A-Za-z_][A-Za-z0-9_]*=/)) on[substr(l[i], 1, RLENGTH - 1)] = 1
+      for (i = 1; i <= NR; i++) if (match(l[i], /^[A-Za-z_][A-Za-z0-9_]*=/)) {
+        nm = substr(l[i], 1, RLENGTH - 1)
+        if (nm == "FEX_HOSTFEATURES") {
+          p = split(substr(l[i], RLENGTH + 1), a, ",")
+          for (q = 1; q <= p; q++) { st = a[q]; sub(/^(enable|disable)/, "", st); if (st != "") on[nm ":" st] = 1 }
+        } else on[nm] = 1
+      }
       for (i = 1; i <= NR; i++) {
         for (j = 1; j <= m; j++) {
           k = key[j]
@@ -1762,7 +1831,15 @@ dev_gone() {
               drop[i - 1] = 1
               if (i > 2 && l[i - 2] == "") drop[i - 2] = 1
             }
-          } else if (off[j] != "-" && !(k in on) && l[i] ~("^[[:space:]]*#[#[:space:]]*" k "=")) {
+          } else if (k == "FEX_HOSTFEATURES" && off[j] != "-" && !((k ":" stem[j]) in on) && l[i] ~ /^[[:space:]]*#[#[:space:]]*FEX_HOSTFEATURES=/) {
+            val = l[i]; sub(/^[[:space:]]*#[#[:space:]]*FEX_HOSTFEATURES=/, "", val)
+            p = split(val, a, ","); matched = 0
+            for (q = 1; q <= p; q++) { st = a[q]; sub(/^(enable|disable)/, "", st); if (st == stem[j]) matched = 1 }
+            if (matched) {
+              l[i] = "# Commented out before version " since[j] ". " line[j] " is on without this line now, so this keeps it off. Take this line out to turn it on.\n" k "=" off[j]
+              on[k ":" stem[j]] = 1
+            }
+          } else if (k != "FEX_HOSTFEATURES" && off[j] != "-" && !(k in on) && l[i] ~("^[[:space:]]*#[#[:space:]]*" k "=")) {
             l[i] = "# Commented out before version " since[j] ". " line[j] " is on without this line now, so this keeps it off. Take this line out to turn it on.\n" k "=" off[j]
             on[k] = 1
           }
@@ -1907,13 +1984,24 @@ dev_lines() {
   wine=$(lib_in_use wine) macdrv=$(lib_in_use macdrv) fex=$(fex_in_use) dxmt=$(dxmt_in_use)
   [ "$dxmt" != fork ] || dnames=$(dxmt_names)
   sampler=$(sampler_fex)
-  # (the file's FEX_HOSTFEATURES as one value, and compatdb.local's for the game, which replaces it)
-  hf=$(sed -n 's/^FEX_HOSTFEATURES=//p' "$DEV_FILE")
-  hf=$(hf_join "$(printf '%s\n' $FEX_DEFAULTS | sed -n 's/^FEX_HOSTFEATURES=//p')" "$hf")
+  # (the file's accepted FEX_HOSTFEATURES lines joined after the rule's own disableavx, and
+  # compatdb.local's for the game, which replaces them; lines that my FEX doesn't have stay out
+  # and never enter the join)
+  hf=""
+  if [ "$fex" = mine ]; then
+    hf=$(
+      own_hf=$(printf '%s\n' $FEX_DEFAULTS | sed -n 's/^FEX_HOSTFEATURES=//p')
+      if [ -n "$own_hf" ] && fex_in_version "FEX_HOSTFEATURES=$own_hf"; then echo "$own_hf"; fi
+      sed -n 's/^FEX_HOSTFEATURES=//p' "$DEV_FILE" | while IFS= read -r v; do
+        if fex_in_version "FEX_HOSTFEATURES=$v"; then echo "$v"; fi
+      done
+    )
+    hf=$(hf_join "$hf")
+  fi
   lhf=$(local_hostfeatures)
   awk '/^[A-Za-z_][A-Za-z0-9_]*=/ && !/^version=/' "$DEV_FILE" | while IFS= read -r l; do
     row=$(printf '%s\n' "$DEV_SWITCHES" | awk -v n="${l%%=*}" '{ e = $5; sub(/=.*/, "", e) } e == n { print $2; exit }')
-    # (FEX_HOSTFEATURES left the table at version 24, and its lines still join: my FEX's)
+    # (FEX_HOSTFEATURES lines always belong to my FEX and join into one entry, whether in the table or user-added)
     [ "${l%%=*}" != FEX_HOSTFEATURES ] || row=fex
     # (a line of mine that isn't in the table: no piece, it goes in as it is)
     piece=${row:-none} why=""
@@ -5903,7 +5991,11 @@ launch() {
   # session.env. compatdb.local replacing the rule's own FEX_HOSTFEATURES, once in the log, unless
   # a line of the file already says so)
   dev=$(dev_lines)
-  case "$NL$dev" in *"${NL}out FEX_HOSTFEATURES="*) hf="" ;; *) hf=$(hf_local_out) ;; esac
+  if printf '%s\n' "$dev" | awk '/^out FEX_HOSTFEATURES=.* \(compatdb\.local/ { f = 1 } END { exit !f }'; then
+    hf=""
+  else
+    hf=$(hf_local_out)
+  fi
   if [ -n "$DRY" ]; then
     echo "[dry-run] environment:"; for e in "${E[@]}"; do printf '[dry-run]   %s\n' "$e"; done
     rules_text | sed 's/^/[dry-run] rule /'
