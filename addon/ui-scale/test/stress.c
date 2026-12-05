@@ -9,7 +9,8 @@
  * Barging mode (`barge [<rounds> [<seconds>]]`, GW2_UI_SCALE_BARGE_CS=1): installs the barging
  * exact-sleeper critical section bodies, checks uncontended enter/leave, nested recursion 1..8,
  * TryEnterCriticalSection, spin-resolved zero-wake contention, 1- and 2-waiter park-and-wake
- * handoffs, and runs 17 worker threads + 1 main thread hammering one shared critical section.
+ * handoffs, GW2-shaped game-thread promotion, and runs 17 ABOVE_NORMAL worker threads + 1 spawned
+ * NORMAL game thread (with main() idle) hammering one shared critical section.
  *
  *   x86_64-w64-mingw32-gcc -O2 -I addon/ui-scale -o stress.exe addon/ui-scale/test/stress.c addon/ui-scale/imports.S
  *   wine stress.exe [<rounds> [<seconds> [freed=bodies]]]
@@ -729,8 +730,11 @@ static void check_barge_gw2_layout(void)
     if (tw1) { WaitForSingleObject(tw1, 5000); CloseHandle(tw1); }
   } else {
     HANDLE pair[2] = { th1, tw1 };
-    if (WaitForMultipleObjects(2, pair, TRUE, 15000) != WAIT_OBJECT_0)
-      fail("gw2 layout: worker phase timed out");
+    if (WaitForMultipleObjects(2, pair, TRUE, 15000) != WAIT_OBJECT_0) {
+      printf("FAIL gw2 layout: worker phase timed out\n");
+      fflush(stdout);
+      ExitProcess(2);
+    }
     CloseHandle(th1);
     CloseHandle(tw1);
     DWORD cur_main = __atomic_load_n(&imp_main_tid, __ATOMIC_ACQUIRE);
@@ -756,8 +760,11 @@ static void check_barge_gw2_layout(void)
     if (tg2) { WaitForSingleObject(tg2, 5000); CloseHandle(tg2); }
   } else {
     HANDLE pair[2] = { th2, tg2 };
-    if (WaitForMultipleObjects(2, pair, TRUE, 15000) != WAIT_OBJECT_0)
-      fail("gw2 layout: game phase timed out");
+    if (WaitForMultipleObjects(2, pair, TRUE, 15000) != WAIT_OBJECT_0) {
+      printf("FAIL gw2 layout: game phase timed out\n");
+      fflush(stdout);
+      ExitProcess(2);
+    }
     CloseHandle(th2);
     CloseHandle(tg2);
     DWORD cur_main = __atomic_load_n(&imp_main_tid, __ATOMIC_ACQUIRE);

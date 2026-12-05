@@ -333,7 +333,7 @@ imp_qpc_null:
 
 /* imports=count: each call counted, then the body. imp_calls counts every thread's calls,
  * imp_main_calls the calls of imp_main_tid (starts at the loading thread; barge_cs promotes
- * GW2's game thread), which only that thread writes. */
+ * GW2's game thread), updated without a lock by the active main thread. */
 .macro counted i, body
 imp_count_\body:
   mov eax, dword ptr gs:[0x48]

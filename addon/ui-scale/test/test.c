@@ -1450,19 +1450,7 @@ static int gw2_prio_hook(DWORD tid)
 
 static CRITICAL_SECTION gw2_mt_cs;
 static volatile LONG gw2_mt_ready;
-static void *gw2_mt_worker(void *arg)
-{
-  DWORD tid = (DWORD)(uintptr_t)arg;
-  InterlockedIncrement(&gw2_mt_ready);
-  while (__atomic_load_n(&gw2_mt_ready, __ATOMIC_ACQUIRE) < BARGE_THREADS) YieldProcessor();
-  for (int r = 0; r < 1500; r++) {
-    barge_enter(&gw2_mt_cs, tid);
-    for (int j = 0; j < 4; j++) YieldProcessor();
-    barge_leave(&gw2_mt_cs);
-  }
-  return NULL;
-}
-static void *gw2_mt_game(void *arg)
+static void *gw2_mt_thread(void *arg)
 {
   DWORD tid = (DWORD)(uintptr_t)arg;
   InterlockedIncrement(&gw2_mt_ready);
@@ -1598,9 +1586,9 @@ static void test_barge_cs_game_tid(void)
   gw2_mt_ready = 0;
   pthread_t mt_w[BARGE_WORKERS], mt_g;
   for (int i = 0; i < BARGE_WORKERS; i++)
-    CHECK(pthread_create(&mt_w[i], NULL, gw2_mt_worker, (void *)(uintptr_t)(0x5e4 + i * 4)) == 0,
+    CHECK(pthread_create(&mt_w[i], NULL, gw2_mt_thread, (void *)(uintptr_t)(0x5e4 + i * 4)) == 0,
           "create GW2 worker %d", i);
-  CHECK(pthread_create(&mt_g, NULL, gw2_mt_game, (void *)(uintptr_t)0x640) == 0, "create GW2 game thread");
+  CHECK(pthread_create(&mt_g, NULL, gw2_mt_thread, (void *)(uintptr_t)0x640) == 0, "create GW2 game thread");
   for (int i = 0; i < BARGE_WORKERS; i++) pthread_join(mt_w[i], NULL);
   pthread_join(mt_g, NULL);
   CHECK(gw2_mt_cs.LockCount == -1 && gw2_mt_cs.RecursionCount == 0 && gw2_mt_cs.OwningThread == NULL,
