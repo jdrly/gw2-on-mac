@@ -63,14 +63,15 @@ a lock convoy. On my M5 Max, a native 17-worker plus 1-game-thread convoy benchm
   at `THREAD_PRIORITY_NORMAL` (`0`), and GW2 sets its real game thread (`0x140e6e7b0`, `EvtApi.cpp`
   interactive context) to `THREAD_PRIORITY_HIGHEST` (`+2`, Mach importance +9, base priority 40).
   `imp_main_tid` starts at `DllMain`'s thread id as a fallback for single-thread callers until a
-  `THREAD_PRIORITY_HIGHEST` thread is seen. `barge_cs_enter_slow` caches each thread's
-  `GetThreadPriority` result (`prio != THREAD_PRIORITY_ERROR_RETURN && prio >= THREAD_PRIORITY_HIGHEST`)
+  `THREAD_PRIORITY_HIGHEST` thread is seen. `barge_cs_enter_slow` caches each thread's eligibility
+  (worker or highest, from `prio != THREAD_PRIORITY_ERROR_RETURN && prio >= THREAD_PRIORITY_HIGHEST`)
   in a fixed cache-line-aligned lock-free table keyed by tid, rechecking every 1,024 contended
   enters so late priority changes are picked up with zero per-call syscalls on the hot path.
-  `THREAD_PRIORITY_HIGHEST` threads receive `BARGE_SPIN_MAIN` (2,048) / `BARGE_SPIN_WAKE_MAIN`
-  (256) immediately, update `imp_main_tid`, and log `barge_cs: game thread <tid> (prio <p>, spin
-  2048/256)` in `gw2-ui-scale.log`, while `ABOVE_NORMAL` workers and `NORMAL` helpers stay on
-  `BARGE_SPIN_WORKER` (768) / `BARGE_SPIN_WAKE_WORKER` (128).
+  `THREAD_PRIORITY_HIGHEST` threads receive `BARGE_SPIN_MAIN` (2,048) and `BARGE_SPIN_WAKE_MAIN`
+  (256) immediately and log `barge_cs: game thread <tid> (prio <p>, spin 2048/256)` in
+  `gw2-ui-scale.log`, and the first such thread becomes `imp_main_tid` (or the next one after a
+  demotion). `ABOVE_NORMAL` workers and `NORMAL` helpers stay on `BARGE_SPIN_WORKER` (768) and
+  `BARGE_SPIN_WAKE_WORKER` (128).
 
 ## Consequences
 
