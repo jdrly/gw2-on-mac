@@ -43,6 +43,16 @@ build dry run of the same commit the three groups took 254, 270 and 411 s.
   ran out of its 15 minutes in the 0.2.0-rc.1 dev build (run 44464935469). Each group's limit is
   now about 1.7 times its slowest job, as `checks.yml` says. The stand-in engine's `ok` isn't a
   pass in `move`, so the four counts still add up to two more than a full run's.
+- Amended 2026-12-05 (#471): `sessions` grew to 959 s (16 min) after the loader and Metal 4 bisect
+  sections joined it, and `rest` grew to 828 s (13 min 48 s) as `dev-switches.conf` migrations
+  piled up. The suite now runs as five balanced groups: `settings` (dry runs to Collect Logs),
+  `sessions` (the `CALL_LIMIT` self-test plus Steam in the background to My loader and Metal's
+  cache), `addons` (ReShade to Uninstall on its own `fixture_install`, plus the ArenaNet route, a
+  failed first install and Stop waiting), `rest` (existing game files and `dev-switches.conf`) and
+  `move` (the move of 0.1's install). Without `GROUP`, the suite still runs every section in file
+  order. The stand-in engine's `ok` isn't a pass in `move` or `addons`, so the five pass counts
+  still add up to two more than a full run's. Each job's limit stays near 1.7 times its run
+  (19 min for `settings` and `rest`, 16 min for `sessions` and `addons`, 20 min for `move`).
 
 ## Alternatives I rejected
 

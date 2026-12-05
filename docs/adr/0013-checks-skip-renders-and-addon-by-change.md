@@ -41,6 +41,15 @@ a contents-only token reads its pull requests' files. Giving `devbuild.yml`'s `c
   `prebuilt.lock`, or a line of `src/gw2om.sh` that starts with `ENGINE_URL=` or `ENGINE_SHA256=`
   (read from the file's patch; a patch GitHub leaves out runs it). A dev build still skips it, and
   its `components` job doesn't run the stress test.
+- Amended 2026-12-05 (#471): `changes` also outputs `app`, which gates `build`, `sandbox` and
+  `renders`. On a pull request (not a dev build `workflow_call`, not a push to `main`, and failing
+  safe to `app=1` when the file list can't be read), `app` is `0` when every changed file is
+  unreachable by `build.sh` and `scripts/test-sandbox.sh`: `docs/*`, `release-notes/*`, `*.md`
+  other than `THIRD_PARTY_NOTICES.md` (which `build.sh` copies into the bundle), `addon/*` other
+  than `addon/ui-scale/gw2-ui-scale.ini` (which `build.sh` checks against the staged addon), and
+  `scripts/build-addon.sh`. Pure docs and pure addon pull requests then run `lint`, `compatdb` and
+  (for addon changes) `addon`, skipping the macOS app build and sandbox jobs. A dev build always
+  sets `app=1`.
 
 Source: `advisor-plans/2026-11-17-ci/005-app-renders-addon-only-when-reached.md` in my
 workspace, for #236.

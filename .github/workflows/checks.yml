@@ -26,7 +26,7 @@ on:
         type: string
         default: ""
       groups:
-        description: The sandbox groups to run as a JSON array, such as ["settings"]; empty is all four
+        description: The sandbox groups to run as a JSON array, such as ["settings"]; empty is all five
         type: string
         default: ""
       renders:
@@ -83,15 +83,18 @@ jobs:
       - name: compatdb-core reads each rules text and writes it back byte for byte
         run: cargo run --locked --manifest-path scripts/compatdb-check/Cargo.toml -- scripts/compatdb-check/rules/*.rules
 
-  # What this run's change can reach, so two macOS jobs don't run for nothing
+  # What this run's change can reach, so macOS jobs don't run for nothing
   # (docs/adr/0013-checks-skip-renders-and-addon-by-change.md).
-  # renders: skipped when every file of the pull request is one the pictures and the Swift model
-  #   can't depend on (the list below). scripts/ui-render.swift starts no gw2om.sh.
+  # app: controls build and sandbox; skipped when every file of the pull request is unreachable by
+  #   build.sh and test-sandbox.sh (docs/*, release-notes/*, *.md except THIRD_PARTY_NOTICES.md,
+  #   addon/* except addon/ui-scale/gw2-ui-scale.ini, and scripts/build-addon.sh).
+  # renders: skipped when app is 0 or when every file of the pull request is one the pictures and
+  #   the Swift model can't depend on (the list below). scripts/ui-render.swift starts no gw2om.sh.
   # addon: run only when the pull request touches addon/, scripts/build-addon.sh or this file, or
   #   changes what its stress test runs on: prebuilt.lock (my FEX) or a line of src/gw2om.sh that
   #   pins the engine (ENGINE_URL, ENGINE_SHA256). In a dev build the components job has run
   #   build-addon.sh on the same commit.
-  # Anything else (a push, a list that can't be read) runs both.
+  # Anything else (a push, a list that can't be read) runs all three.
   # A caller's renders false skips renders whatever changed (a pull request's dry run, ADR 0022).
   # The token has only contents: read. devbuild.yml calls this file with no more, and a called
   # job can't ask for more than its caller. The repository is public, so that reads the list.
@@ -99,6 +102,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      app: ${{ steps.look.outputs.app }}
       renders: ${{ steps.look.outputs.renders }}
       addon: ${{ steps.look.outputs.addon }}
     env:
@@ -112,39 +116,46 @@ jobs:
       - name: Which jobs this change can reach
         id: look
         run: |
-          renders=1 addon=1 read="no list"
+          app=1 renders=1 addon=1 read="no list"
           if [[ $DEV_BUILD == true ]]; then
             addon=0 read="a dev build"
           elif [[ $GITHUB_EVENT_NAME == pull_request && -n $PR ]]; then
             # (a rename counts with both names)
             if files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | .filename, (.previous_filename // empty)') && [[ -n $files ]] &&
               engine=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | select(.filename == "src/gw2om.sh") | (.patch // "PATCH MISSING")'); then
-              renders=0 addon=0 read="$(wc -l <<<"$files") file names"
+              app=0 renders=0 addon=0 read="$(wc -l <<<"$files") file names"
               while IFS= read -r f; do
                 case "$f" in
                   addon/*|scripts/build-addon.sh|.github/workflows/checks.yml|prebuilt.lock) addon=1 ;;
                 esac
                 case "$f" in
+                  THIRD_PARTY_NOTICES.md|addon/ui-scale/gw2-ui-scale.ini) app=1 ;;
+                  docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
+                  *) app=1 ;;
+                esac
+                case "$f" in
                   src/gw2om.sh|src/collect-logs.sh|scripts/test-sandbox.sh|scripts/session-report.sh) ;;
-                  scripts/compatdb-check/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
+                  scripts/compatdb-check/*|docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
                   *) renders=1 ;;
                 esac
               done <<<"$files"
               # (GitHub leaves out the patch of a very large diff: then the addon runs)
               if grep -qE '^[-+]ENGINE_(URL|SHA256)=|^PATCH MISSING$' <<<"$engine"; then addon=1; fi
             else
-              echo "::warning::Couldn't read pull request #$PR's files, so renders and addon run"
+              echo "::warning::Couldn't read pull request #$PR's files, so app, renders and addon run"
             fi
           fi
           if [[ $RENDERS == false ]]; then renders=0 read="$read, renders false"; fi
-          echo "renders=$renders addon=$addon ($read)" | tee -a "$GITHUB_STEP_SUMMARY"
-          { echo "renders=$renders"; echo "addon=$addon"; } >>"$GITHUB_OUTPUT"
+          echo "app=$app renders=$renders addon=$addon ($read)" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "app=$app"; echo "renders=$renders"; echo "addon=$addon"; } >>"$GITHUB_OUTPUT"
 
   build:
     # build.sh needs the macOS 27 SDK. GitHub has no macos-27 label; its macOS 27 image with
     # Xcode 27 is xcode-27, a public preview (actions/runner-images#14404;
     # .github/actionlint.yaml lists it). Its default Xcode is 27.1; DEVELOPER_DIR picks 27.2,
     # the one I build releases with, so the runner's app is the same as mine.
+    needs: changes
+    if: needs.changes.outputs.app != '0'
     runs-on: xcode-27
     timeout-minutes: 30
     env:
@@ -527,30 +538,23 @@ jobs:
           if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a changed archive"; exit 1; fi
           grep 'does not match the sha256 in prebuilt.lock' "$RUNNER_TEMP/stage.txt"
 
-  # The suite as four groups side by side (scripts/test-sandbox.sh, GROUP): settings is the dry
-  # runs to Collect Logs on one Steam install, sessions is Steam in the background to Uninstall on
-  # an install it makes itself, rest is what starts from nothing but the move of 0.1's install, and
-  # move is that move. Each limit is about 1.7 times the group's slowest job. For settings, move
-  # and rest that is in the 0.2.0-rc.1 dev build (run 44464935469), whose runners were slower than
-  # a pull request's; for sessions it is a pull request run, slower than the dev build's:
-  #   settings: 11 min 8 s there, so 19
-  #   move: its section took 7 min 39 s there inside rest, about 8 min as a job. #291 adds
-  #     renames, Rollback, Move in and the kills: 435 s against 287 s on the rented M1, 1.52 times,
-  #     so about 12 min, an estimate, and 20
-  #   rest: never finished there. Its part before the move took 2 min 26 s, and dev-switches.conf
-  #     onwards ran about 3.2 times slower than the 182 s of pull request run 44462903934, so about
-  #     12 min, an estimate, and 21
-  #   sessions: 10 min there, but 13 min 58 s in pull request run 44448554814, so 24 from that one
-  # A caller's groups names fewer: a pull request's dry run runs settings alone (ADR 0022).
+  # The suite as five groups side by side (scripts/test-sandbox.sh, GROUP): settings is the dry
+  # runs to Collect Logs on one Steam install, sessions is Steam in the background to My loader and
+  # Metal's cache on an install it makes itself (plus the CALL_LIMIT self-test), addons is ReShade
+  # to Uninstall on an install it makes itself plus the ArenaNet route, failed first install and
+  # Stop waiting, rest is existing game files and dev-switches.conf, and move is the move of 0.1's
+  # install. Each limit is about 1.7 times the group's slowest run (~8-10 min after #471's split
+  # and trims). A caller's groups names fewer: a pull request's dry run runs settings alone (ADR 0022).
   sandbox:
-    needs: build
+    needs: [build, changes]
+    if: needs.changes.outputs.app != '0'
     runs-on: xcode-27
     name: sandbox (${{ matrix.group }})
-    timeout-minutes: ${{ fromJSON('{"settings":19,"sessions":24,"rest":21,"move":20}')[matrix.group] }}
+    timeout-minutes: ${{ fromJSON('{"settings":19,"sessions":16,"addons":16,"rest":19,"move":20}')[matrix.group] }}
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(inputs.groups || '["settings","sessions","rest","move"]') }}
+        group: ${{ fromJSON(inputs.groups || '["settings","sessions","addons","rest","move"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -593,7 +597,7 @@ jobs:
 
   renders:
     needs: [build, changes]
-    if: needs.changes.outputs.renders != '0'
+    if: needs.changes.outputs.app != '0' && needs.changes.outputs.renders != '0'
     runs-on: xcode-27
     timeout-minutes: 20
     env:

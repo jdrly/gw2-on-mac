@@ -5,6 +5,7 @@
  *   cc -I addon/ui-scale/test/win -o t addon/ui-scale/test/test.c && ./t */
 #include "../ui_scale.c"
 #include <pthread.h>
+#include <sched.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -797,19 +798,25 @@ static BOOL barge_try_enter(CRITICAL_SECTION *cs, DWORD tid)
   return 0;
 }
 
-static void barge_enter(CRITICAL_SECTION *cs, DWORD tid)
+static int barge_enter_contended(CRITICAL_SECTION *cs, DWORD tid)
 {
-  if ((*(volatile uintptr_t *)&cs->SpinCount & PROTO_MASK) != BARGE_TAG) { barge_cs_untagged_enter(cs, tid); return; }
+  if ((*(volatile uintptr_t *)&cs->SpinCount & PROTO_MASK) != BARGE_TAG) { barge_cs_untagged_enter(cs, tid); return 0; }
   if (barge_cs_try_lock(&cs->LockCount)) {
     cs->OwningThread = (HANDLE)(uintptr_t)tid;
     cs->RecursionCount = 1;
-    return;
+    return 0;
   }
   if (cs->OwningThread == (HANDLE)(uintptr_t)tid) {
     cs->RecursionCount++;
-    return;
+    return 0;
   }
   barge_cs_enter_slow(cs, tid);
+  return 1;
+}
+
+static void barge_enter(CRITICAL_SECTION *cs, DWORD tid)
+{
+  (void)barge_enter_contended(cs, tid);
 }
 
 static void barge_leave(CRITICAL_SECTION *cs)
@@ -1448,17 +1455,36 @@ static int gw2_prio_hook(DWORD tid)
   return THREAD_PRIORITY_NORMAL;
 }
 
+#define GW2_MT_MIN_ROUNDS  1500
+#define GW2_MT_MAX_ROUNDS  200000
+#define GW2_MT_MIN_SLOW    ((int)BARGE_PROMOTE_MIN + 16)
 static CRITICAL_SECTION gw2_mt_cs;
-static volatile LONG gw2_mt_ready;
+static volatile LONG gw2_mt_ready, gw2_mt_stop, gw2_mt_game_slow;
 static void *gw2_mt_thread(void *arg)
 {
   DWORD tid = (DWORD)(uintptr_t)arg;
+  int is_game = (tid == 0x640);
   InterlockedIncrement(&gw2_mt_ready);
-  while (__atomic_load_n(&gw2_mt_ready, __ATOMIC_ACQUIRE) < BARGE_THREADS) YieldProcessor();
-  for (int r = 0; r < 1500; r++) {
-    barge_enter(&gw2_mt_cs, tid);
-    for (int j = 0; j < 4; j++) YieldProcessor();
-    barge_leave(&gw2_mt_cs);
+  while (__atomic_load_n(&gw2_mt_ready, __ATOMIC_ACQUIRE) < BARGE_THREADS) sched_yield();
+  if (is_game) {
+    int slow = 0;
+    for (int r = 0; r < GW2_MT_MAX_ROUNDS; r++) {
+      slow += barge_enter_contended(&gw2_mt_cs, tid);
+      for (int j = 0; j < 16; j++) YieldProcessor();
+      barge_leave(&gw2_mt_cs);
+      if (r + 1 >= GW2_MT_MIN_ROUNDS && slow >= GW2_MT_MIN_SLOW) break;
+      if ((r & 15) == 0) sched_yield();
+    }
+    __atomic_store_n(&gw2_mt_game_slow, slow, __ATOMIC_RELEASE);
+    __atomic_store_n(&gw2_mt_stop, 1, __ATOMIC_RELEASE);
+  } else {
+    for (int r = 0; !__atomic_load_n(&gw2_mt_stop, __ATOMIC_ACQUIRE); r++) {
+      barge_enter(&gw2_mt_cs, tid);
+      for (int j = 0; j < 32; j++) YieldProcessor();
+      if ((r & 3) == 0) sched_yield();
+      barge_leave(&gw2_mt_cs);
+      if ((r & 7) == 0) sched_yield();
+    }
   }
   return NULL;
 }
@@ -1584,6 +1610,8 @@ static void test_barge_cs_game_tid(void)
   reset_log_cap();
   barge_init_cs(&gw2_mt_cs);
   gw2_mt_ready = 0;
+  gw2_mt_stop = 0;
+  gw2_mt_game_slow = 0;
   pthread_t mt_w[BARGE_WORKERS], mt_g;
   for (int i = 0; i < BARGE_WORKERS; i++)
     CHECK(pthread_create(&mt_w[i], NULL, gw2_mt_thread, (void *)(uintptr_t)(0x5e4 + i * 4)) == 0,
@@ -1593,6 +1621,9 @@ static void test_barge_cs_game_tid(void)
   pthread_join(mt_g, NULL);
   CHECK(gw2_mt_cs.LockCount == -1 && gw2_mt_cs.RecursionCount == 0 && gw2_mt_cs.OwningThread == NULL,
         "GW2 mt CS not free at end (lc=%d)", gw2_mt_cs.LockCount);
+  CHECK(gw2_mt_game_slow >= (int)BARGE_PROMOTE_MIN,
+        "concurrent GW2-shaped test saw too few contended enters on 0x640 (%ld < %u)",
+        (long)gw2_mt_game_slow, (unsigned)BARGE_PROMOTE_MIN);
   CHECK(imp_main_tid == 0x640,
         "concurrent GW2-shaped test did not promote spawned game thread 0x640 (got %x)", (unsigned)imp_main_tid);
   CHECK(strstr(log_cap, "barge_cs: game thread 0640 (was 0538,") != NULL,
