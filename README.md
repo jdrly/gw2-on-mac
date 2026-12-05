@@ -1369,10 +1369,18 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   pop and check), `FEX_INDIRECTCALLCACHE=1` (#394: armed-once monomorphic indirect call and jump
   cache), and `FEX_SUSPENDWITHOUTPOLL=1` (#410: omits per-block suspend doorbell polls and steps
   interrupted threads out of line on `SIGUSR1`); and the interface addon's
-  `GW2_UI_SCALE_BARGE_CS=1` (#451: barging 3-state critical section import bodies) and
+  `GW2_UI_SCALE_BARGE_CS=1` (#451, #464: barging futex critical section import bodies with exact
+  sleeper tracking on `LockCount`) and
   `GW2_UI_SCALE_FAST_QPC=1` (#452: user-space `QueryPerformanceCounter` from `rdtsc` in
   `imports.S`). The addon's lines go in whenever the addon's `version.dll` is in the game folder
   (whether for *Larger interface*, import bodies alone or *Launcher size*) and names the variable.
+  Version 26 adds the two switches of 0.2.3-dev.7 (#466): my `ntdll.so`'s `WINE_HEAT_APFLG=1`
+  (#463: keeps Apple hardware AF, NZCV bit 27, in saved and restored ARM64 flags across signals,
+  exceptions, APCs and thread context switches) and my FEX's `FEX_HOSTFEATURES=enableapflg` (#397:
+  keeps x86 PF and AF in Apple hardware NZCV bits 26 and 27 when `thread_set_x86_64_compat(1)`
+  succeeds and Wine preserves PF and AF, reclaiming `REG_PF` and `REG_AF` for ARM64EC register
+  allocation, joined after the game rule's `disableavx` into
+  `FEX_HOSTFEATURES=disableavx,enableapflg`).
   A row whose variable a line of the file sets, *Faster locks* with the file's
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,
@@ -1391,7 +1399,11 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   which the sampler reads. A `FEX_ENTRYHEADERLOOKUP` line of the file stays out then. Version 6 adds
   `FEX_LEA32BITADDS=1`, `FEX_SIGNEXTENDINGLOADS=1` (#164), `FEX_ENTRYCOMPILELOCK=1` (#165),
   `FEX_HOSTFEATURES=disableavx` (#118) and `DXMT_RENAME_TRIM=600` (jdrly/dxmt#265). My FEX's
-  `VERSION` names the last FEX one as `FEX_HOSTFEATURES=disableavx`, and the name is what counts.
+  `VERSION` names fork-added `FEX_HOSTFEATURES` values on its `switches:` line
+  (`FEX_HOSTFEATURES=disableavx` and, from #397 on, `FEX_HOSTFEATURES=enableapflg`): each
+  fork-gated feature requires its own word there (so an older FEX build without `enableapflg`
+  leaves `enableapflg` and `disableapflg` out while still accepting `disableavx`, `enableavx` and
+  upstream items such as `enableafp`).
   FEX reads `FEX_HOSTFEATURES` as a comma list, but in the rules a later entry for a variable
   replaces the earlier one. So the file's `FEX_HOSTFEATURES` lines go in as one entry, their items
   joined in order (`disableavx,enableafp`); of `enableavx` and `disableavx` the later one stays,
