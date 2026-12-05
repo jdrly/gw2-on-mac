@@ -1411,7 +1411,8 @@ LONG WINAPI barge_cs_enter_slow(CRITICAL_SECTION *cs, DWORD tid)
     /* Unregister (-BARGE_S_SLEEPER). If unlocked, acquire in the same CAS (arming WAKE only if
      * we entered RtlWaitOnAddress or already carried need_wake and other sleepers remain). If
      * locked, preserve WAKE instead of waking another sleeper while we are awake spinning, and
-     * carry need_wake forward so we arm WAKE on acquire or re-sleep (zero lost wakeups). */
+     * carry need_wake forward so we arm WAKE on acquire or re-sleep: RtlWaitOnAddress returns 0
+     * identically on wake and mismatch, so conservatively re-arming guarantees zero lost wakeups. */
     int carry = need_wake | waited;
     int got = 0;
     for (;;) {
