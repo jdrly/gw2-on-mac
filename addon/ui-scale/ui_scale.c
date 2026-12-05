@@ -1308,18 +1308,28 @@ static int qpc_calibrate(char *why, size_t whylen, const char **src_out, int *mo
   return 1;
 }
 
-/* ---- barging 3-state critical section slow paths (barge_cs=1, #451, docs/adr/0037) ----
- * LockCount holds -1 (unlocked), 0 (locked, no waiters) or 1 (locked, waiters may sleep on
- * &cs->LockCount via RtlWaitOnAddress). imports.S runs the uncontended and recursive fast paths
- * inline and tail-calls these two helpers on contention or wake. */
+/* ---- barging exact-sleeper critical section slow paths (barge_cs=1, #451, #464, docs/adr/0037) ----
+ * LockCount = S - 1, where S = (sleepers << 2) | (wake << 1) | locked:
+ *   -1 (S=0): unlocked, wake=0, 0 sleepers; 0 (S=1): locked, wake=0, 0 sleepers;
+ *   4*k - 1 (odd, S=4k): unlocked, wake=0, k sleepers;
+ *   4*k (even, S=4k+1): locked, wake=0, k sleepers (a wake is already in flight);
+ *   4*k + 2 (even, S=4k+3): locked, wake=1, k sleepers (next Leave wakes one and clears wake).
+ * LockSemaphore is never touched (stays NULL for DeleteCriticalSection safety). imports.S runs the
+ * uncontended, odd-barging and recursive fast paths inline and tail-calls these helpers on
+ * contention or non-zero release. */
 typedef LONG (WINAPI *wait_addr_fn)(const volatile void *addr, const void *cmp, SIZE_T size,
                                     const LARGE_INTEGER *timeout);
 typedef void (WINAPI *wake_addr_fn)(const volatile void *addr);
 static wait_addr_fn imp_wait_addr;
 static wake_addr_fn imp_wake_single;
 
-#define BARGE_SPIN_MAIN   2048  /* longer spin bound for the game thread (imp_main_tid) */
-#define BARGE_SPIN_WORKER 128   /* brief spin for workers: catches ~150 ns holds without starving the game thread */
+#define BARGE_SPIN_MAIN        2048  /* bounded spin for the game thread (imp_main_tid) before sleeping */
+#define BARGE_SPIN_WORKER      768   /* covers ~150 ns holds while staying well below BARGE_SPIN_MAIN */
+#define BARGE_SPIN_WAKE_MAIN   256   /* post-wake barging spin for the game thread before re-sleeping */
+#define BARGE_SPIN_WAKE_WORKER 128   /* brief post-wake barging spin for workers before re-sleeping */
+#define BARGE_S_LOCKED         1u
+#define BARGE_S_WAKE           2u
+#define BARGE_S_SLEEPER        4u
 /* Protocol bits in SpinCount[63:62] (byte +39, mask 0xc0): 00 undecided, 11 claiming (transient),
  * 10 barging (permanent), 01 Wine (permanent). Wine's InitializeCriticalSectionEx masks SpinCount
  * to 31 bits (so 00 on init) and DeleteCriticalSection ignores SpinCount. */
@@ -1334,32 +1344,113 @@ _Static_assert(offsetof(CRITICAL_SECTION, OwningThread) == 16, "OwningThread off
 _Static_assert(offsetof(CRITICAL_SECTION, SpinCount) == 32 && sizeof(((CRITICAL_SECTION *)0)->SpinCount) == 8,
                "SpinCount layout");
 
+/* Attempts to acquire from any unlocked (odd) LockCount (-1 -> 0, 3 -> 4, 7 -> 8, ...), preserving
+ * wake and exact sleeper count (and arming BARGE_S_WAKE when arm_wake != 0 and sleepers remain).
+ * Plain load first so spinners avoid cache-line writes while held. */
+static inline int barge_cs_try_lock_ex(volatile LONG *lock, int arm_wake)
+{
+  LONG c = __atomic_load_n(lock, __ATOMIC_RELAXED);
+  while ((c & 1) != 0) {
+    uint32_t s = (uint32_t)c + 1u;
+    uint32_t next_s = (s | BARGE_S_LOCKED) | (arm_wake && (s & ~3u) ? BARGE_S_WAKE : 0u);
+    LONG prev = InterlockedCompareExchange(lock, (LONG)(next_s - 1u), c);
+    if (prev == c) return 1;
+    c = prev;
+  }
+  return 0;
+}
+
+static inline int barge_cs_try_lock(volatile LONG *lock)
+{
+  return barge_cs_try_lock_ex(lock, 0);
+}
+
 LONG WINAPI barge_cs_enter_slow(CRITICAL_SECTION *cs, DWORD tid)
 {
   volatile LONG *lock = &cs->LockCount;
-  int spins = tid == imp_main_tid ? BARGE_SPIN_MAIN : BARGE_SPIN_WORKER;
-  for (int i = 0; i < spins; i++) {
-    /* Preserve contended state (1) so sleeping waiters are still woken on release. */
-    if (*lock == -1 && InterlockedCompareExchange(lock, 1, -1) == -1) goto acquired;
-    YieldProcessor();
+  int is_main = tid == imp_main_tid;
+  int spins = is_main ? BARGE_SPIN_MAIN : BARGE_SPIN_WORKER;
+  int wake_spins = is_main ? BARGE_SPIN_WAKE_MAIN : BARGE_SPIN_WAKE_WORKER;
+  int need_wake = 0;
+
+  for (;;) {
+    for (int i = 0; i < spins; i++) {
+      if (barge_cs_try_lock_ex(lock, need_wake)) goto acquired;
+      YieldProcessor();
+    }
+
+    /* Register as a sleeper (+BARGE_S_SLEEPER) and arm BARGE_S_WAKE only from a locked (even)
+     * state. If unlocked (odd), acquire directly without incrementing sleepers. */
+    LONG expected;
+    for (;;) {
+      LONG c = __atomic_load_n(lock, __ATOMIC_RELAXED);
+      if ((c & 1) != 0) {
+        uint32_t s = (uint32_t)c + 1u;
+        uint32_t next_s = (s | BARGE_S_LOCKED) | (need_wake && (s & ~3u) ? BARGE_S_WAKE : 0u);
+        if (InterlockedCompareExchange(lock, (LONG)(next_s - 1u), c) == c) goto acquired;
+        continue;
+      }
+      uint32_t s = (uint32_t)c + 1u;
+      if ((s & ~3u) >= 0x7ffffffcu) {
+        YieldProcessor();
+        continue;
+      }
+      uint32_t next_s = (s + BARGE_S_SLEEPER) | BARGE_S_WAKE;
+      expected = (LONG)(next_s - 1u);
+      if (InterlockedCompareExchange(lock, expected, c) == c) break;
+    }
+
+    /* Park only while *lock still equals expected (which has LOCKED=1 and WAKE=1, guaranteeing
+     * the current holder clears WAKE and calls RtlWakeAddressSingle on release: zero lost wakeups). */
+    int waited = 0;
+    if (__atomic_load_n(lock, __ATOMIC_RELAXED) == expected) {
+      imp_wait_addr(lock, &expected, sizeof(LONG), NULL);
+      waited = 1;
+    }
+
+    /* Unregister (-BARGE_S_SLEEPER). If unlocked, acquire in the same CAS (arming WAKE only if
+     * we entered RtlWaitOnAddress or already carried need_wake and other sleepers remain). If
+     * locked, preserve WAKE instead of waking another sleeper while we are awake spinning, and
+     * carry need_wake forward so we arm WAKE on acquire or re-sleep: RtlWaitOnAddress returns 0
+     * identically on wake and mismatch, so conservatively re-arming guarantees zero lost wakeups. */
+    int carry = need_wake | waited;
+    int got = 0;
+    for (;;) {
+      LONG c = __atomic_load_n(lock, __ATOMIC_RELAXED);
+      uint32_t s = (uint32_t)c + 1u;
+      uint32_t rem = (s & ~3u) - BARGE_S_SLEEPER;
+      int unlocked = (s & BARGE_S_LOCKED) == 0;
+      uint32_t wake_bit = rem ? ((unlocked && carry) ? BARGE_S_WAKE : (s & BARGE_S_WAKE)) : 0u;
+      uint32_t next_s = rem | wake_bit | BARGE_S_LOCKED;
+      if (InterlockedCompareExchange(lock, (LONG)(next_s - 1u), c) == c) {
+        got = unlocked;
+        break;
+      }
+    }
+    if (got) goto acquired;
+    need_wake = carry;
+    spins = wake_spins;
   }
-  LONG c = *lock;
-  if (c != 1) c = InterlockedExchange(lock, 1);
-  LONG expected = 1;
-  while (c != -1) {
-    imp_wait_addr(lock, &expected, sizeof(LONG), NULL);
-    c = InterlockedExchange(lock, 1);
-  }
+
 acquired:
   cs->OwningThread = (HANDLE)(uintptr_t)tid;
   cs->RecursionCount = 1;
   return 0;
 }
 
-LONG WINAPI barge_cs_leave_wake(CRITICAL_SECTION *cs)
+LONG WINAPI barge_cs_leave_slow(CRITICAL_SECTION *cs)
 {
-  imp_wake_single(&cs->LockCount);
-  return 0;
+  volatile LONG *lock = &cs->LockCount;
+  for (;;) {
+    LONG c = __atomic_load_n(lock, __ATOMIC_RELAXED);
+    uint32_t s = (uint32_t)c + 1u;
+    int wake = (s & BARGE_S_WAKE) != 0;
+    uint32_t next_s = s & ~(BARGE_S_LOCKED | BARGE_S_WAKE);
+    if (InterlockedCompareExchange(lock, (LONG)(next_s - 1u), c) == c) {
+      if (wake) imp_wake_single(lock);
+      return 0;
+    }
+  }
 }
 
 /* Fixes an undecided CS's permanent protocol via 00 -> 11 (CLAIM_TAG) before any thread can take
@@ -1401,7 +1492,7 @@ BOOL WINAPI barge_cs_untagged_try_enter(CRITICAL_SECTION *cs, DWORD tid)
   if (r > 0) return 1;
   if (r == -2) return 0;
   if (r == -1) return imp_old[IMP_CS_FIRST] ? ((BOOL (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_CS_FIRST])(cs) : 0;
-  if (InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
+  if (barge_cs_try_lock(&cs->LockCount)) {
     cs->OwningThread = (HANDLE)(uintptr_t)tid;
     cs->RecursionCount = 1;
     return 1;
@@ -1421,7 +1512,7 @@ LONG WINAPI barge_cs_untagged_enter(CRITICAL_SECTION *cs, DWORD tid)
     if (imp_old[IMP_ENTER]) ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_ENTER])(cs);
     return 0;
   }
-  if (InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
+  if (barge_cs_try_lock(&cs->LockCount)) {
     cs->OwningThread = (HANDLE)(uintptr_t)tid;
     cs->RecursionCount = 1;
     return 0;

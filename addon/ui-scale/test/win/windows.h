@@ -66,6 +66,7 @@ BOOL test_qpc(LARGE_INTEGER *c);
 void test_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx);
 uint64_t test_rdtsc(void);
 void test_yield(void);
+void test_after_cas(volatile LONG *p, LONG v, LONG cmp);
 BOOL test_protect(void *a, size_t n);
 BOOL test_cs_init(void *cs, DWORD spin);
 /* imports=: the environment, the modules kernel32 and ntdll, ntdll's export, the vectored handler */
@@ -112,7 +113,12 @@ static inline BOOL QueryPerformanceFrequency(LARGE_INTEGER *f) { return test_qpf
 static inline BOOL QueryPerformanceCounter(LARGE_INTEGER *c) { return test_qpc(c); }
 static inline void YieldProcessor(void) { test_yield(); }
 static inline LONG InterlockedCompareExchange(volatile LONG *p, LONG v, LONG cmp)
-{ __atomic_compare_exchange_n(p, &cmp, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return cmp; }
+{
+  LONG orig = cmp;
+  int ok = __atomic_compare_exchange_n(p, &cmp, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+  if (ok) test_after_cas(p, v, orig);
+  return cmp;
+}
 static inline LONG64 InterlockedExchange64(volatile LONG64 *p, LONG64 v)
 { return __atomic_exchange_n(p, v, __ATOMIC_SEQ_CST); }
 static inline LONG64 InterlockedCompareExchange64(volatile LONG64 *p, LONG64 v, LONG64 cmp)
