@@ -5702,7 +5702,8 @@ dev_files
 check "the rule's own DXMT entries of version 24 with the app's tree: those it names (${DXAPP:-none}), in their order, unset for CefHost.exe, not in status" rule_dx "$DXAPP"
 dg set dxmt engine >/dev/null
 dev_files
-check "  the engine's own DXMT: none of them" rule_dx ""
+check "  the engine's own DXMT: none of them, and version 28's DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 out, saying why" \
+  eval 'rule_dx "" && ! grep -q DXMT_MTL4_RENDER_FENCE_ALL_STAGES "$SANDBOX/dev-rules.txt" && ! in_status DXMT_MTL4_RENDER_FENCE_ALL_STAGES && out_status "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 (my DXMT fork isn'"'"'t in the engine)"'
 dg set dxmt fork >/dev/null
 rm -rf "$SANDBOX/dtree.keep" && cp -Rp "$DTREE" "$SANDBOX/dtree.keep"
 for f in "$DTREE"/*.dll; do echo "an earlier build" >"$f"; done
@@ -5747,10 +5748,11 @@ dg status >"$SANDBOX/dev-status.txt" 2>&1; dg rules >"$SANDBOX/dev-rules.txt" 2>
 check "  a DXMT_MTL4_PRESENT=done line of mine: in the rule after the rule's own entry, and in status" \
   eval 'sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=DXMT_METAL4=1;env=DXMT_MTL4_PRESENT=mtl3;(.*;)?env=DXMT_MTL4_PRESENT=done(;|\$)" && grep -q "^dev_switches=.*DXMT_MTL4_PRESENT=done" "$SANDBOX/dev-status.txt"'
 sed -i '' '/^DXMT_MTL4_PRESENT=done$/d' "$DEVF"
+printf 'DXMT_MTL4_RENDER_FENCE_ALL_STAGES\0' >>"$DTREE/d3d11.dll"
 dg set metal 3 >/dev/null
 dg status >"$SANDBOX/dev-status.txt" 2>&1; dg rules >"$SANDBOX/dev-rules.txt" 2>&1
-check "  at Metal 3: no DXMT_MTL4_PRESENT and no DXMT_MTL4_PRESENT_FENCES, status says why; DXMT_DRAIN_SPLITS=1 still in, right after DXMT_METAL4=0" \
-  eval 'sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=DXMT_METAL4=0;env=DXMT_DRAIN_SPLITS=1(;|\$)" && ! grep -q -e DXMT_MTL4_PRESENT= -e DXMT_MTL4_PRESENT_FENCES "$SANDBOX/dev-rules.txt" && grep -qxF "metal_present_out=DXMT_MTL4_PRESENT=mtl3 (the Metal row is at Metal 3)" "$SANDBOX/dev-status.txt"'
+check "  at Metal 3: no DXMT_MTL4_PRESENT, no DXMT_MTL4_PRESENT_FENCES and no DXMT_MTL4_RENDER_FENCE_ALL_STAGES, status says why; DXMT_DRAIN_SPLITS=1 still in, right after DXMT_METAL4=0" \
+  eval 'sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=DXMT_METAL4=0;env=DXMT_DRAIN_SPLITS=1(;|\$)" && ! grep -q -e DXMT_MTL4_PRESENT= -e DXMT_MTL4_PRESENT_FENCES -e DXMT_MTL4_RENDER_FENCE_ALL_STAGES "$SANDBOX/dev-rules.txt" && grep -qxF "metal_present_out=DXMT_MTL4_PRESENT=mtl3 (the Metal row is at Metal 3)" "$SANDBOX/dev-status.txt" && ! in_status DXMT_MTL4_RENDER_FENCE_ALL_STAGES && out_status "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 (the Metal row is at Metal 3)"'
 dg set metal 4 >/dev/null
 # (with a DXMT DLL naming #442's Metal 4 bisect switches, bisect entries follow dev_entries on both
 # lines; the dev-switches tail checks still hold at step 1 alone and at step 2 with a Play mark)
@@ -5778,16 +5780,6 @@ dev_files
 check "  and at bisect stop: DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 stays in and DXMT_MTL4_SERIALIZE=1 stays out" \
   eval 'rule_has DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 && ! grep -q DXMT_MTL4_SERIALIZE "$SANDBOX/dev-rules.txt"'
 rm -f "$DAD/bisect.conf"
-dg set metal 3 >/dev/null
-dev_files
-check "  at Metal 3: DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 out of rule and status, saying why" \
-  eval '! grep -q DXMT_MTL4_RENDER_FENCE_ALL_STAGES "$SANDBOX/dev-rules.txt" && ! in_status DXMT_MTL4_RENDER_FENCE_ALL_STAGES && out_status "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 (the Metal row is at Metal 3)"'
-dg set metal 4 >/dev/null
-dg set dxmt engine >/dev/null
-dev_files
-check "  with the engine's own DXMT: DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 out of rule and status, saying why" \
-  eval '! grep -q DXMT_MTL4_RENDER_FENCE_ALL_STAGES "$SANDBOX/dev-rules.txt" && ! in_status DXMT_MTL4_RENDER_FENCE_ALL_STAGES && out_status "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 (my DXMT fork isn'"'"'t in the engine)"'
-dg set dxmt fork >/dev/null
 rm -rf "$DTREE" && cp -Rp "$SANDBOX/dtree.keep" "$DTREE"
 if mine; then
   # (a VERSION without a switches: line names nothing for a development build's lines)
