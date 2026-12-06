@@ -55,12 +55,20 @@ struct MainView: View {
       .frame(maxHeight: .infinity, alignment: .top)
       Footer(repo: installer.credits["repo"] ?? "https://github.com/jdrly/gw2-on-mac")
     }
-    .background { WindowBackground() }
-    .ignoresSafeArea()
-    .frame(minWidth: MainView.designSize.width, minHeight: MainView.designSize.height)
     .animation(.smooth, value: installer.phase)
     .animation(.smooth, value: installer.panel)
     .animation(.smooth, value: installer.status)
+    .background { WindowBackground() }
+    // Pin both the minimum and ideal size to the design size inside ignoresSafeArea() (#429, #310).
+    // Without idealWidth/idealHeight, NSHostingController.preferredContentSize walks the subtree
+    // (Footer and RightColumn's ViewThatFits) and varies by state. With .frame outside
+    // .ignoresSafeArea(), safe-area insets add to the window's minimum height and couple window
+    // constraints to NSHostingView.invalidateSafeAreaCornerInsets() during layout passes. Keeping
+    // the animations inside the fixed frame stops status refreshes from animating the window root.
+    // With maxWidth/maxHeight at .infinity, the player can still resize the window larger.
+    .frame(minWidth: MainView.designSize.width, idealWidth: MainView.designSize.width, maxWidth: .infinity,
+           minHeight: MainView.designSize.height, idealHeight: MainView.designSize.height, maxHeight: .infinity)
+    .ignoresSafeArea()
     .sheet(isPresented: $showLogSheet) { LogSheet(installer: installer) }
     .sheet(isPresented: $showRollbackSheet) {
       RollbackSheet(version: installer.rollbackVersion, dmg: installer.rollbackDMG, isPresented: $showRollbackSheet)
@@ -205,25 +213,26 @@ struct WindowBackground: View {
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
-    GeometryReader { geo in
-      let w = geo.size.width
-      ZStack(alignment: .topLeading) {
-        Brand.bg
-        if scheme == .dark {
-          LinearGradient(colors: [Color(hex: 0x1E1813), Color(hex: 0x14110E)], startPoint: .top, endPoint: .bottom)
-            .frame(width: w, height: 132)
-        }
-        ArtImage(name: scheme == .dark ? "header-dark.png" : "header-light.png")
-          .frame(width: w + 60, height: 190)
-          .clipped()
-          .offset(x: -30, y: -34)
-          .blendMode(scheme == .dark ? .lighten : .multiply)
-        LinearGradient(colors: [Brand.bg.opacity(0), Brand.bg], startPoint: .top, endPoint: .bottom)
-          .frame(width: w, height: 62)
-          .offset(y: 96)
+    ZStack(alignment: .topLeading) {
+      Brand.bg
+      if scheme == .dark {
+        LinearGradient(colors: [Color(hex: 0x1E1813), Color(hex: 0x14110E)], startPoint: .top, endPoint: .bottom)
+          .frame(height: 132)
       }
-      .compositingGroup()
+      // Extend 30 pt past each horizontal edge without a GeometryReader. A root GeometryReader
+      // subscribes the view graph to transform and safe-area updates during constraint passes (#429).
+      ArtImage(name: scheme == .dark ? "header-dark.png" : "header-light.png")
+        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, minHeight: 190, idealHeight: 190, maxHeight: 190)
+        .clipped()
+        .padding(.horizontal, -30)
+        .offset(y: -34)
+        .blendMode(scheme == .dark ? .lighten : .multiply)
+      LinearGradient(colors: [Brand.bg.opacity(0), Brand.bg], startPoint: .top, endPoint: .bottom)
+        .frame(height: 62)
+        .offset(y: 96)
     }
+    .compositingGroup()
+    .clipped()
   }
 }
 

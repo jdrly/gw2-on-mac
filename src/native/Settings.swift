@@ -344,8 +344,11 @@ struct SettingsView: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .background { SettingsBackground() }
+    // Pin both the minimum and ideal size to the design size inside ignoresSafeArea(), as
+    // MainView does (#429), so preferredContentSize stays fixed across panes and safe-area changes.
+    .frame(minWidth: SettingsView.designSize.width, idealWidth: SettingsView.designSize.width, maxWidth: .infinity,
+           minHeight: SettingsView.designSize.height, idealHeight: SettingsView.designSize.height, maxHeight: .infinity)
     .ignoresSafeArea()
-    .frame(minWidth: SettingsView.designSize.width, minHeight: SettingsView.designSize.height)
     // (presets, zips and folders dropped anywhere on the window: into the ReShade folder, and the
     // pane whose row shows the report)
     .dropDestination(for: URL.self) { urls, _ in
