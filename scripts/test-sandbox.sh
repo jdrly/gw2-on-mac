@@ -2044,7 +2044,7 @@ EOF
       -v c="$(fexl 900.000 8000 2000 '')" '
     { print }
     /^requests thread 00a4 / { n++; print (n == 1 ? a : n == 2 ? b : c) }
-    /^requests thread 0024 / { print "fex has no slot of 36" }' "$LOGS/heat-requests-4242.log" >"$SANDBOX/requests.fex"
+    /^requests thread 0024 / { print "fex has no slot of 227" }' "$LOGS/heat-requests-4242.log" >"$SANDBOX/requests.fex"
   mv -f "$SANDBOX/requests.fex" "$LOGS/heat-requests-4242.log"
   cat >"$SANDBOX/fex.want" <<'EOF'
 FEX's counters of thread 00a4, the game thread, in heat-requests-4242.log from 0.0 to 10.0 s: 2 blocks, covering 10.0 s
@@ -2052,7 +2052,7 @@ FEX's counters of thread 00a4, the game thread, in heat-requests-4242.log from 0
   A second, the median and the highest 5 s: compiling 252.000 and 500.000 ms, lookup cache misses 950 and 1800
   Compile bursts, compiling over 10% of the time: at 0.0 s for 5.0 s, 30000 blocks
   Also, in all: sigbus 0, float 4, dcache_hit 0, dcache_miss 0, dcache_ms 0.000, tso_switches 4, native_exits 120, code_buffer_moves 1, l1_resizes 0
-FEX's counters of thread 0024, another thread: none, FEX had no slot left for it (36 in use). Its stats have room for about 36 threads and can't grow on macOS.
+FEX's counters of thread 0024, another thread: none, FEX had no slot for it (227 in use)
 EOF
   fex() { "$APP/Contents/Resources/session-report.sh" "$@" 2>&1 | awk '/^FEX.s counters/ { p = 1; print; next } p && /^  / { print; next } { p = 0 }'; }
   check "  with fex lines: the request table as before" diff "$SANDBOX/requests.want" <(table)
@@ -2062,7 +2062,7 @@ EOF
     has <(fex --from 0 --to 15) "^  Compile bursts, compiling over 10% of the time: at 0.0 s for 5.0 s, 30000 blocks; at 10.0 s for 5.0 s, 8000 blocks$"
   # (the game thread's second block without counters, between its two bursts, and a header my
   # ntdll.so can't read for the other thread)
-  sed -i '' -e 's/^fex jit_ms 20\.000 .*/fex stats version 3 slot 96/' -e 's/^fex has no slot of 36$/fex stats version 3 slot 96/' "$LOGS/heat-requests-4242.log"
+  sed -i '' -e 's/^fex jit_ms 20\.000 .*/fex stats version 3 slot 96/' -e 's/^fex has no slot of 227$/fex stats version 3 slot 96/' "$LOGS/heat-requests-4242.log"
   out=$(fex --from 0 --to 15)
   check "  a block without counters ends a burst, and its line stays in sight, whole" \
     eval 'has <(echo "$out") "^  Compile bursts, compiling over 10% of the time: at 0.0 s for 5.0 s, 30000 blocks; at 10.0 s for 5.0 s, 8000 blocks$" &&
@@ -2242,6 +2242,52 @@ check "the session report of the engine's DXMT: says which, and that it writes n
   eval 'echo "$out" | grep -q "^DXMT that ran: the engine.s own DXMT, athei/dxmt 10e27aed3f5$" && echo "$out" | grep -q "writes no STATS lines"'
 check "  a session with raw mouse-look off: the pointer's movement" has <(echo "$out") "^Mouse the game had: the pointer's movement, as Wine does it (gcmouse=false)$"
 mv -f "$SANDBOX/session.env.keep" "$LOGS/session.env"; rm -f "$LOGS/engine-only_d3d11.log"
+# (vmmap regions under 16 MB are suspend scratch buffers, not FEX code buffers; code_buffer_moves
+# in the request log wins over the buffer count when present, jdrly/gw2-on-mac#486)
+cp -p "$LOGS/session.env" "$SANDBOX/session.env.keep"
+touch -t 202601010000 "$LOGS/session.env"
+cat >"$LOGS/vmmap-64k.txt" <<'EOF'
+Gw2-64.exe pid 18522, running 324 s, vmmap took 2.121 s (the game stood still for at most that long)
+Physical footprint:         8.9G
+Physical footprint (peak):  10.8G
+Untagged                 7feb4c5d0000-7feb4c5e0000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
+Untagged                 7febb0000000-7febb0010000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
+Untagged                 7febb2ff0000-7febb3000000 [   64K    16K    16K     0K] rwx/rwx SM=PRV
+Untagged                 7febb3200000-7febb3210000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
+Untagged                 7febb6c60000-7febb6c70000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
+Untagged                 7fecb0620000-7fecb0630000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
+Untagged                 7fecb0630000-7fecb0640000 [   64K    16K    16K     0K] rwx/rwx SM=PRV
+Untagged                 7fef70060000-7fef70070000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
+Untagged                 7feff6b40000-7feffeb3f000 [128.0M  52.8M  52.8M  5504K] rwx/rwx SM=PRV
+EOF
+out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
+check "vmmap with eight 64K suspend scratch buffers and one 128M buffer: 0 discards, scratch buffers counted separately" \
+  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-64k\.txt): footprint 8\.9G, peak 10\.8G; code buffers 128M 52\.8M resident; 8 suspend scratch buffers of 64K; FEX has thrown its code away 0 times$"
+rm -f "$LOGS/vmmap-64k.txt"
+cat >"$LOGS/vmmap-2buf.txt" <<'EOF'
+Gw2-64.exe pid 18522, running 324 s, vmmap took 1.500 s (the game stood still for at most that long)
+Physical footprint:         8.4G
+Physical footprint (peak):  9.0G
+Untagged                 7fea91b90000-7fea93b8f000 [ 32.0M  24.8M  24.8M  7392K] rwx/rwx SM=PRV
+Untagged                 7feffdb40000-7feffeb3f000 [ 16.0M  9280K  9280K  7100K] rwx/rwx SM=PRV
+EOF
+out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
+check "  with a 16M and a 32M buffer and no request log: thrown away once" \
+  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-2buf\.txt): footprint 8\.4G, peak 9\.0G; code buffers 16M full, 32M 24\.8M resident; FEX has thrown its code away once$"
+printf 'requests thread 063c from 0.0 to 5.0 time 1796561685\nfex jit_ms 1.000 jit 10 miss 20 rlock_ms 0.000 wlock_ms 0.000 smc 0 sigbus 0 float 0 signal_ms 0.000 dcache_hit 0 dcache_miss 0 dcache_ms 0.000 tso_switches 0 native_exits 10 code_buffer_moves 0 l1_resizes 0\n' >"$LOGS/heat-requests-18522.log"
+out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
+check "  with code_buffer_moves 0 in the request log: 0 times even with two buffers" \
+  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-2buf\.txt): footprint 8\.4G, peak 9\.0G; code buffers 16M full, 32M 24\.8M resident; FEX has thrown its code away 0 times$"
+printf 'requests thread 063c from 0.0 to 5.0 time 1796561685\nfex jit_ms 1.000 jit 10 miss 20 rlock_ms 0.000 wlock_ms 0.000 smc 0 sigbus 0 float 0 signal_ms 0.000 dcache_hit 0 dcache_miss 0 dcache_ms 0.000 tso_switches 0 native_exits 10 code_buffer_moves 1 l1_resizes 0\nrequests thread 0580 from 0.0 to 5.0 time 1796561685\nfex jit_ms 1.000 jit 10 miss 20 rlock_ms 0.000 wlock_ms 0.000 smc 0 sigbus 0 float 0 signal_ms 0.000 dcache_hit 0 dcache_miss 0 dcache_ms 0.000 tso_switches 0 native_exits 10 code_buffer_moves 1 l1_resizes 0\n' >"$LOGS/heat-requests-18522.log"
+out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
+check "  two threads each moving once to a new buffer: once, not 2 times" \
+  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-2buf\.txt): footprint 8\.4G, peak 9\.0G; code buffers 16M full, 32M 24\.8M resident; FEX has thrown its code away once$"
+printf 'requests thread 063c from 5.0 to 10.0 time 1796561690\nfex jit_ms 1.000 jit 10 miss 20 rlock_ms 0.000 wlock_ms 0.000 smc 0 sigbus 0 float 0 signal_ms 0.000 dcache_hit 0 dcache_miss 0 dcache_ms 0.000 tso_switches 0 native_exits 10 code_buffer_moves 1 l1_resizes 0\n' >>"$LOGS/heat-requests-18522.log"
+out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
+check "  one thread moving twice across blocks: 2 times" \
+  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-2buf\.txt): footprint 8\.4G, peak 9\.0G; code buffers 16M full, 32M 24\.8M resident; FEX has thrown its code away 2 times$"
+rm -f "$LOGS/vmmap-2buf.txt" "$LOGS/heat-requests-18522.log"
+mv -f "$SANDBOX/session.env.keep" "$LOGS/session.env"
 check "  the Steam account name is gone" sh -c "! grep -rq zz_acct_name '$Z'"
 check "  the persona name is gone" sh -c "! grep -rqi 'Zz Persona Q' '$Z'"
 check "  the Steam ID is gone" sh -c "! grep -rqE '7656119[0-9]{10}|U:1:39734314' '$Z'"
