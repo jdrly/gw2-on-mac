@@ -9,14 +9,14 @@
 # https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-<commit>.tar.xz and
 # its sha256, as GitHub reports it. Without them the checks add a stand-in for each
 # (scripts/stage-components.sh --standin).
-tag=components-2026-11-16
-file=gw2-on-mac-components-2026-11-16.tar.xz
-sha256=f89e06724e26ac886e6ac634e99f1aad2f5c87b50872a4d48d403b303cd9709f
-ntdll_url=https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-acfd77f359dc238586826ff250d7924a762ced5e.tar.xz
-ntdll_sha256=ac5d5c223e37eb15e59407ad02f8097de33be0014c63b7ae429e2b17cb2fcaa1
-macdrv_url=https://github.com/jdrly/wine/releases/download/arm64-builds/macdrv-arm64-e989d6c41196e039f409609c9e10d82784f80c9b.tar.xz
-macdrv_sha256=90b22fabfd950852df2830d46501687ff6c318e2e14ae82c2aef86d4cd567678
+tag=components-2026-12-06
+file=gw2-on-mac-components-2026-12-06.tar.xz
+sha256=6f11142b5cd086e177415ecda585b92d9d5063b2a6edb7fb782b66f7733aac3a
+ntdll_url=https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-664b86cf3495c8c87b61a031d6b440b8c93ba939.tar.xz
+ntdll_sha256=df6cf97428c5c2b835f18a0a1c3307f3602900371522421e812bfcd0a7176c68
+macdrv_url=https://github.com/jdrly/wine/releases/download/arm64-builds/macdrv-arm64-664b86cf3495c8c87b61a031d6b440b8c93ba939.tar.xz
+macdrv_sha256=4d2e59de899df8f4ba1ff55f2a896d526c8a94b9d77df7798f67eb10c21bdce5
 kosmickrisp_url=https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-9d08aebd96a01203d1a086fbbbfdf5e5e8db6d75.tar.xz
 kosmickrisp_sha256=4bc3d7c4ea5c06ef0398da7a65410fc44257329dba3197d78fcc6cd6ac551a47
-fex_url=https://github.com/jdrly/FEX/releases/download/arm64-builds/fex-arm64-f39e65aea27531b6487709055747f5ea43a8cac1.tar.xz
-fex_sha256=09b46359ae1f95ba058d1a2c28cc9da31fde6c935fcf770ed49b366815c61361
+fex_url=https://github.com/jdrly/FEX/releases/download/arm64-builds/fex-arm64-d8fab21bfaab831b7e66a8440614a4c8f7bbe2a3.tar.xz
+fex_sha256=3bda8cf028780a68c661507f72b965ab72d14149ac7f8bded78742dd4ac31099
