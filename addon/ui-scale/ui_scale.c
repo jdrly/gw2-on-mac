@@ -1333,6 +1333,7 @@ static wake_addr_fn imp_wake_single;
 #define BARGE_TID_SLOTS        256u  /* power of 2; GW2 has ~30 threads hitting exe CS imports */
 #define BARGE_TID_MASK         (BARGE_TID_SLOTS - 1u)
 #define BARGE_RECHECK_MASK     1023u /* re-check thread priority every 1024 contended enters */
+#define BARGE_SETTLE_HITS      64u   /* contended enters at HIGHEST before logging barge_cs: game thread */
 /* Protocol bits in SpinCount[63:62] (byte +39, mask 0xc0): 00 undecided, 11 claiming (transient),
  * 10 barging (permanent), 01 Wine (permanent). Wine's InitializeCriticalSectionEx masks SpinCount
  * to 31 bits (so 00 on init) and DeleteCriticalSection ignores SpinCount. */
@@ -1348,13 +1349,20 @@ _Static_assert(offsetof(CRITICAL_SECTION, SpinCount) == 32 && sizeof(((CRITICAL_
                "SpinCount layout");
 _Static_assert(BARGE_TID_SLOTS == 256u, "barge_tid_find_or_add shift assumes 256 slots");
 
-/* Game-thread identification for barge_cs (#469, #473): DllMain runs on Gw2-64.exe's idle startup
- * thread (start 0, NORMAL), the 17 job workers run at THREAD_PRIORITY_ABOVE_NORMAL (+1), minor
- * helpers (such as CrBrowserMain and 0a78) run at THREAD_PRIORITY_NORMAL (0), and GW2 sets its
- * real game thread (start 0x140e6e7b0, EvtApi.cpp interactive context) to THREAD_PRIORITY_HIGHEST
- * (+2). Cache per-thread priority eligibility in a cache-line-aligned table keyed by tid so the
- * hot path does zero syscalls, rechecking every 1024 contended enters to pick up late priority
- * changes. Keep the single-thread / DllMain fallback until a HIGHEST thread is seen. */
+/* Game-thread identification for barge_cs (#469, #473, #485): DllMain runs on Gw2-64.exe's idle
+ * startup thread (NORMAL), the 17 job workers run at THREAD_PRIORITY_ABOVE_NORMAL (+1), minor
+ * helpers run at THREAD_PRIORITY_NORMAL (0), and GW2 runs its game thread plus a few light helper
+ * threads at THREAD_PRIORITY_HIGHEST (+2). Cache per-thread priority eligibility in a
+ * cache-line-aligned table keyed by tid so the hot path does zero syscalls, rechecking every 1024
+ * contended enters to pick up late priority changes. Keep the single-thread / DllMain fallback
+ * until a HIGHEST thread is seen.
+ *
+ * Every HIGHEST thread keeps BARGE_SPIN_MAIN / BARGE_SPIN_WAKE_MAIN (2048/256): in played sessions
+ * only two or three helpers run at HIGHEST and they rarely contend on locks, so the extra spin is
+ * negligible, while the real game thread gets the long spin from its first contended enter without
+ * waiting for barge_highest_tid to settle or risking a helper briefly taking its spin. Only the
+ * HIGHEST thread with the most contended enters settles into barge_highest_tid / imp_main_tid and
+ * logs "barge_cs: game thread <tid>". */
 enum {
   BARGE_ELIG_UNKNOWN = 0,
   BARGE_ELIG_WORKER  = 1,  /* prio < THREAD_PRIORITY_HIGHEST (NORMAL, ABOVE_NORMAL, etc.) */
@@ -1364,6 +1372,7 @@ enum {
 typedef struct __attribute__((aligned(64))) {
   DWORD tid;
   uint32_t hits;
+  uint32_t high_hits;
   uint8_t elig;
 } barge_tid_slot_t;
 
@@ -1371,7 +1380,10 @@ _Static_assert(sizeof(barge_tid_slot_t) == 64, "barge_tid_slot_t aligned to cach
 
 static barge_tid_slot_t barge_tid_tab[BARGE_TID_SLOTS];
 static DWORD barge_init_tid;
+/* High 32 bits: leading HIGHEST thread's contended enters at HIGHEST; low 32 bits: its tid. */
+static uint64_t barge_highest_leader;
 static DWORD barge_highest_tid;
+static DWORD barge_settled_tid;
 static volatile LONG barge_highest_seen;
 static volatile LONG barge_state_lock;
 
@@ -1391,7 +1403,9 @@ static void barge_tid_reset(DWORD init_tid)
   memset(barge_tid_tab, 0, sizeof barge_tid_tab);
   __atomic_store_n(&barge_state_lock, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&barge_init_tid, init_tid, __ATOMIC_RELAXED);
+  __atomic_store_n(&barge_highest_leader, 0ull, __ATOMIC_RELAXED);
   __atomic_store_n(&barge_highest_tid, 0, __ATOMIC_RELAXED);
+  __atomic_store_n(&barge_settled_tid, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&barge_highest_seen, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&imp_main_tid, init_tid, __ATOMIC_RELEASE);
 }
@@ -1413,26 +1427,72 @@ static inline barge_tid_slot_t *barge_tid_find_or_add(DWORD tid)
   return NULL;
 }
 
-static void barge_cs_mark_highest(DWORD tid, int prio)
+static inline uint64_t barge_cs_overtake_need(DWORD leader_tid, uint32_t leader_hits, DWORD settled_tid)
 {
-  while (InterlockedCompareExchange(&barge_state_lock, 1, 0) != 0) YieldProcessor();
+  if (!leader_tid) return 1u;
+  if (!settled_tid) return (uint64_t)leader_hits + 1u;
+  return (uint64_t)leader_hits + (leader_hits >> 2) + BARGE_SETTLE_HITS;
+}
+
+static void barge_cs_mark_highest(DWORD tid)
+{
   __atomic_store_n(&barge_highest_seen, 1, __ATOMIC_RELEASE);
-  if (__atomic_load_n(&barge_highest_tid, __ATOMIC_RELAXED) == 0) {
-    __atomic_store_n(&barge_highest_tid, tid, __ATOMIC_RELEASE);
-    __atomic_store_n(&imp_main_tid, tid, __ATOMIC_RELEASE);
+  ui_log("barge_cs: thread %04lx at HIGHEST, spin %d/%d",
+         (unsigned long)tid, BARGE_SPIN_MAIN, BARGE_SPIN_WAKE_MAIN);
+}
+
+static void barge_cs_update_leader(DWORD tid, uint32_t high_hits)
+{
+  int log_game = 0;
+  while (InterlockedCompareExchange(&barge_state_lock, 1, 0) != 0) YieldProcessor();
+  uint64_t cur = __atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE);
+  for (;;) {
+    DWORD leader_tid = (DWORD)cur;
+    uint32_t leader_hits = (uint32_t)(cur >> 32);
+    DWORD settled_tid = __atomic_load_n(&barge_settled_tid, __ATOMIC_RELAXED);
+    if (leader_tid == tid) {
+      if (high_hits > leader_hits) {
+        uint64_t next = ((uint64_t)high_hits << 32) | tid;
+        if (!__atomic_compare_exchange_n(&barge_highest_leader, &cur, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+          continue;
+      }
+      if (high_hits >= BARGE_SETTLE_HITS && settled_tid != tid) {
+        __atomic_store_n(&barge_settled_tid, tid, __ATOMIC_RELEASE);
+        log_game = 1;
+      }
+      break;
+    }
+    if ((uint64_t)high_hits < barge_cs_overtake_need(leader_tid, leader_hits, settled_tid))
+      break;
+    uint64_t next = ((uint64_t)high_hits << 32) | tid;
+    if (__atomic_compare_exchange_n(&barge_highest_leader, &cur, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+      __atomic_store_n(&barge_highest_tid, tid, __ATOMIC_RELEASE);
+      __atomic_store_n(&imp_main_tid, tid, __ATOMIC_RELEASE);
+      if (high_hits >= BARGE_SETTLE_HITS && settled_tid != tid) {
+        __atomic_store_n(&barge_settled_tid, tid, __ATOMIC_RELEASE);
+        log_game = 1;
+      }
+      break;
+    }
   }
   __atomic_store_n(&barge_state_lock, 0, __ATOMIC_RELEASE);
-  ui_log("barge_cs: game thread %04lx (prio %d, spin %d/%d)",
-         (unsigned long)tid, prio, BARGE_SPIN_MAIN, BARGE_SPIN_WAKE_MAIN);
+  if (log_game)
+    ui_log("barge_cs: game thread %04lx", (unsigned long)tid);
 }
 
 static void barge_cs_unmark_highest(DWORD tid, int prio)
 {
   while (InterlockedCompareExchange(&barge_state_lock, 1, 0) != 0) YieldProcessor();
-  if (__atomic_load_n(&barge_highest_tid, __ATOMIC_RELAXED) == tid) {
-    __atomic_store_n(&barge_highest_tid, 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&imp_main_tid, 0, __ATOMIC_RELEASE);
+  uint64_t cur = __atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE);
+  while ((DWORD)cur == tid) {
+    if (__atomic_compare_exchange_n(&barge_highest_leader, &cur, 0ull, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+      __atomic_store_n(&barge_highest_tid, 0, __ATOMIC_RELEASE);
+      __atomic_store_n(&imp_main_tid, 0, __ATOMIC_RELEASE);
+      break;
+    }
   }
+  if (__atomic_load_n(&barge_settled_tid, __ATOMIC_RELAXED) == tid)
+    __atomic_store_n(&barge_settled_tid, 0, __ATOMIC_RELEASE);
   __atomic_store_n(&barge_state_lock, 0, __ATOMIC_RELEASE);
   ui_log("barge_cs: thread %04lx left highest priority (prio %d); using worker spin",
          (unsigned long)tid, prio);
@@ -1451,8 +1511,9 @@ static int barge_cs_is_main(CRITICAL_SECTION *cs, DWORD tid)
     uint8_t next_elig = barge_prio_is_main(prio) ? BARGE_ELIG_HIGHEST : BARGE_ELIG_WORKER;
     if (next_elig != elig) {
       slot->elig = next_elig;
+      slot->high_hits = 0;
       if (next_elig == BARGE_ELIG_HIGHEST)
-        barge_cs_mark_highest(tid, prio);
+        barge_cs_mark_highest(tid);
       else if (elig == BARGE_ELIG_HIGHEST)
         barge_cs_unmark_highest(tid, prio);
     }
@@ -1460,13 +1521,26 @@ static int barge_cs_is_main(CRITICAL_SECTION *cs, DWORD tid)
   }
 
   if (elig == BARGE_ELIG_HIGHEST) {
-    if (__atomic_load_n(&barge_highest_tid, __ATOMIC_RELAXED) == 0) {
-      while (InterlockedCompareExchange(&barge_state_lock, 1, 0) != 0) YieldProcessor();
-      if (__atomic_load_n(&barge_highest_tid, __ATOMIC_RELAXED) == 0) {
-        __atomic_store_n(&barge_highest_tid, tid, __ATOMIC_RELEASE);
-        __atomic_store_n(&imp_main_tid, tid, __ATOMIC_RELEASE);
+    uint32_t high_hits = slot->high_hits;
+    if (high_hits < UINT32_MAX) slot->high_hits = ++high_hits;
+
+    uint64_t cur = __atomic_load_n(&barge_highest_leader, __ATOMIC_RELAXED);
+    DWORD leader_tid = (DWORD)cur;
+    uint32_t leader_hits = (uint32_t)(cur >> 32);
+
+    if (tid == leader_tid) {
+      while (tid == (DWORD)cur && high_hits > (uint32_t)(cur >> 32)) {
+        uint64_t next = ((uint64_t)high_hits << 32) | tid;
+        if (__atomic_compare_exchange_n(&barge_highest_leader, &cur, next, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+          break;
       }
-      __atomic_store_n(&barge_state_lock, 0, __ATOMIC_RELEASE);
+      if (tid == (DWORD)cur && high_hits >= BARGE_SETTLE_HITS &&
+          __atomic_load_n(&barge_settled_tid, __ATOMIC_RELAXED) != tid)
+        barge_cs_update_leader(tid, high_hits);
+    } else {
+      DWORD settled_tid = __atomic_load_n(&barge_settled_tid, __ATOMIC_RELAXED);
+      if ((uint64_t)high_hits >= barge_cs_overtake_need(leader_tid, leader_hits, settled_tid))
+        barge_cs_update_leader(tid, high_hits);
     }
     return 1;
   }
