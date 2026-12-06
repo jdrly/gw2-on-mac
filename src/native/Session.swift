@@ -432,7 +432,7 @@ struct LimiterHint: View {
 
   private var text: String {
     value == "60"
-      ? "The in-game Frame Limiter is set to 60 with Vsync on, which dips to about 58 FPS. Set "
+      ? "The in-game Frame Limiter is set to 60 with Vsync on, which runs at about 58 FPS. Set "
         + "Options › Graphics › Frame Limiter to Unlimited for a steady 60."
       : "The in-game Frame Limiter is set to \(value) with Vsync on, which can dip below your display rate. "
         + "Set Options › Graphics › Frame Limiter to Unlimited for smoother frames."

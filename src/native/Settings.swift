@@ -415,7 +415,7 @@ struct SettingsView: View {
         ? "Moves Guild Wars 2 back to GW2 on Mac 0.1 and removes this setup so you can install a fresh copy. Your ReShade presets stay."
         : "Skips moving your GW2 on Mac 0.1 install so you can install a fresh copy instead. Your 0.1 install stays untouched."
     case "rollback":
-      "Moves Guild Wars 2 and its previous addon files back to GW2 on Mac 0.1 instantly, with no download. You can move the game back here later from the main window."
+      "Moves Guild Wars 2 and its previous addon files back to GW2 on Mac 0.1 with no download. You can move the game back here later from the main window."
     default:
       "Reinstalls the game engine from a fresh copy. Guild Wars 2 and your settings stay untouched."
     }
@@ -491,7 +491,7 @@ struct SettingsView: View {
         SettingRow("Retina", "Renders at full Retina resolution for a sharper image, at a lower frame rate.") {
           InkSwitch(isOn: settings.toggle("retina"))
         }
-        SettingRow("Frame cap", "Caps the frame rate to a steady limit. Ignored above your display's refresh rate while Vsync is on.") {
+        SettingRow("Frame cap", "Caps the frame rate to a steady limit. Ignored at or above your display's refresh rate when both Vsync settings are on.") {
           InkPopup(selection: settings.choice("fpscap", "off"), options: GameSettings.frameCaps)
         }
         // (my DXMT fork's display sync: DXMT_DISPLAY_SYNC=0 in the game's rule when off)
@@ -516,7 +516,7 @@ struct SettingsView: View {
         SettingRow("Shader warming", "Pre-compiles shaders from recent sessions for fewer stutters on busy maps. Experimental.", off: off("warm")) {
           InkSwitch(isOn: settings.toggle("warm"))
         }
-        SettingRow("CPUs the game sees", "Limits how many CPU cores the game can use.") {
+        SettingRow("CPUs the game sees", "Sets how many CPUs the game detects, which controls how many worker threads it starts.") {
           InkPopup(selection: settings.choice("ncpu", "8"), options: settings.cpuCounts)
         }
       }
@@ -595,7 +595,7 @@ struct SettingsView: View {
       // launcher already shows at its Windows size, and with an addon from before launcher=:
       // docs/adr/0035)
       SettingsGroup {
-        SettingRow("Launcher size", "Scales the game launcher larger and sharper on Retina displays.", off: off("launcher")) {
+        SettingRow("Launcher size", "Scales the game launcher larger and sharper with Retina on.", off: off("launcher")) {
           InkPopup(selection: settings.choice("launcher", "off"), options: GameSettings.launcherSizes)
         }
       }
@@ -614,7 +614,7 @@ struct SettingsView: View {
             .disabled(settings.values["route"] == "arenanet")
         }
         if settings.values["route"] != "arenanet", settings.values["steambg"] == "on" {
-          SettingRow("Quit Steam when the game quits", "Closes Steam automatically after you quit the game, unless you opened Steam yourself.") {
+          SettingRow("Quit Steam when the game quits", "Closes Steam automatically after you quit the game, unless Steam's window was open.") {
             InkSwitch(isOn: settings.toggle("quitsteam"))
           }
         }
@@ -666,7 +666,7 @@ struct SettingsView: View {
         SettingsGroup {
           // (Rollback: while the game a move renamed in is in this app's bottle)
           if settings.installed && settings.values["move_game"] == "here" && !rollbackVersion.isEmpty {
-            SettingRow("Rollback to \(rollbackVersion)", "Moves Guild Wars 2 back to GW2 on Mac 0.1 instantly so you can switch back to version \(rollbackVersion).") {
+            SettingRow("Rollback to \(rollbackVersion)", "Moves Guild Wars 2 back to GW2 on Mac 0.1 with no download, so you can install GW2 on Mac \(rollbackVersion) over this app.") {
               SmallButton(settings.action == "rollback" ? "Rolling back…" : "Rollback…", icon: "undo-2") {
                 confirmAction = "rollback"
               }
@@ -757,8 +757,8 @@ struct SettingsView: View {
     switch settings.values["arcdps_state"] {
     case "foreign":
       switch settings.values["reshade_state"] {
-      case "foreign": return "Another ReShade (\(foreign)) is already in the game folder. Remove it to manage arcdps here."
-      default: return "Another \(foreign) is already in the game folder (such as Nexus). Remove it to manage arcdps here."
+      case "foreign": return "Another ReShade (\(foreign)) is already in the game folder, so arcdps can't be added here."
+      default: return "Another \(foreign) (maybe Nexus) is already in the game folder, so arcdps can't be added here."
       }
     case "nogame":
       return "Install Guild Wars 2 before turning on arcdps."
@@ -1007,7 +1007,7 @@ struct RollbackSheet: View {
       VStack(alignment: .leading, spacing: 8) {
         bullet("Download GW2 on Mac \(version) and open the downloaded file.")
         bullet("Quit \(appName), then drag GW2 on Mac into Applications and replace this app.")
-        bullet("Your game files and updates stay intact, and GW2 on Mac \(version) picks up right where it left off.")
+        bullet("Your game files and updates stay intact, ready to play in GW2 on Mac \(version).")
         bullet("If you upgrade again later, the main window can move the game back in.")
       }
       HStack {
@@ -1058,7 +1058,7 @@ struct AddonWarning: View {
     let version = version.flatMap { $0.isEmpty ? nil : " " + $0 } ?? ""
     return AddonWarning(title: "Turn on ReShade?", bullets: [
       "ReShade is a third-party tool by crosire. Neither ArenaNet nor I support or endorse it. Use it at your own risk.",
-      "Downloads ReShade\(version) from reshade.me along with two default shader packs from GitHub.",
+      "Downloads ReShade\(version) from reshade.me along with two effect packs from GitHub.",
       "Your presets and shaders stay saved in their own folder even if you turn ReShade off.",
       "Depth-based effects like ambient occlusion and depth of field stay disabled in online games.",
     ], isPresented: isPresented, confirm: confirm)

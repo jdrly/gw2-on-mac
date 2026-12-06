@@ -592,10 +592,10 @@ struct CheckCell: View {
 
 struct WhatItDoes: View {
   private let features: [(String, String, String)] = [
-    ("zap", "Metal graphics", "Renders Guild Wars 2 directly on Apple's Metal graphics engine."),
-    ("cpu", "Built for Apple silicon", "Runs natively on Apple silicon without Rosetta."),
-    ("type", "Sharp text at 4K", "Optional larger interface with crisp scaling on high-resolution screens."),
-    ("undo-2", "Clean and reversible", "Uses your own Steam or ArenaNet install. Uninstall removes it cleanly."),
+    ("zap", "Metal graphics", "Renders Guild Wars 2 through Apple's Metal engine."),
+    ("cpu", "Built for Apple silicon", "No Rosetta. Only the game's own code is translated."),
+    ("type", "Sharp text at 4K", "Optional larger interface with crisp 4K scaling."),
+    ("undo-2", "Clean and reversible", "Uses your Steam or ArenaNet account. Uninstall removes everything."),
   ]
 
   var body: some View {
@@ -717,7 +717,7 @@ struct ChoosePanel: View {
       }
       RouteCard(selected: installer.route == .existing, icon: "hard-drive", title: "Game files I already have",
                 summary: "No download",
-                detail: "Reuse an install from CrossOver, Whisky, or another app without downloading again.") {
+                detail: "Reuse an install from CrossOver, Whisky, or another app.") {
         installer.route = .existing
       } extra: {
         ExistingGames(installer: installer)
@@ -1137,7 +1137,7 @@ struct MoveNote: View {
         note("Steam is updating Guild Wars 2 and may ask you to sign in once. This window tracks progress.")
         ResumeSteamButton(installer: installer)
       case .working:
-        note("Moves the game instantly without using extra disk space. You can switch back anytime with "
+        note("Moves the game without using extra disk space. You can switch back anytime with "
              + "Rollback in Settings › Troubleshooting."
              + (installer.status["move_route"] == "arenanet" ? "" : " Steam may ask you to sign in once."))
       default:
@@ -1308,7 +1308,7 @@ struct RolledBackPanel: View {
     VStack(alignment: .leading, spacing: 12) {
       InkHeading(title: "The game is in GW2 on Mac 0.1", size: 17, alignment: .center) { EmptyView() }
       Text("Guild Wars 2 was moved back to GW2 on Mac 0.1. Install GW2 on Mac \(installer.rollbackVersion) "
-           + "to play there, or move the game back here instantly with no download.")
+           + "to play there, or move the game back here with no download.")
         .font(.body(13)).bodyBox(13, 1.3).foregroundStyle(Brand.fg2).fixedSize(horizontal: false, vertical: true)
       Button { installer.start(.moveIn) } label: {
         HStack(spacing: 10) {
