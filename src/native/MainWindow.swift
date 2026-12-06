@@ -95,10 +95,8 @@ struct MainView: View {
       Button("Uninstall", role: .destructive) { installer.start(.uninstall) }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("This removes everything \(appName) created: the Wine engine and the game's bottle. The "
-           + "game's files are in the bottle, so they go with it: Guild Wars 2 has to download again if "
-           + "you install it later. Its caches go too, DXMT's shader cache with them. Your account, "
-           + "characters and Steam library are not affected. The logs are kept.")
+      Text("Removes \(appName)'s game files, engine, and caches. You will need to download Guild Wars 2 again if "
+           + "you reinstall later. Your account, characters, and logs stay untouched.")
     }
     .alert("Copy Guild Wars 2 into \(appName)?",
            isPresented: Binding(get: { confirmCopy != nil }, set: { if !$0 { confirmCopy = nil } }),
@@ -106,8 +104,8 @@ struct MainView: View {
       Button("Copy \(Installer.gigabytes(game.bytes))") { installer.start(.install, copying: game) }
       Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
     } message: { game in
-      Text("\(game.path) is copied into \(appName)'s bottle. This may take up to \(Installer.gigabytes(game.bytes)) "
-           + "on this disk (\(Installer.gigabytes(installer.diskFree)) free). The original stays as it is.")
+      Text("Copies \(game.path) into \(appName). This may take up to \(Installer.gigabytes(game.bytes)) "
+           + "on this disk (\(Installer.gigabytes(installer.diskFree)) free). Your original files stay untouched.")
     }
     .alert(blocked?.title ?? "", isPresented: Binding(get: { blocked != nil }, set: { if !$0 { blocked = nil } }),
            presenting: blocked) { _ in
@@ -159,8 +157,8 @@ struct MainView: View {
       } else if installer.status["move_game"] == "here" {
         // (gw2om.sh uninstall refuses too: the game moved from 0.1 is its only copy)
         blocked = Blocked(title: "Can't uninstall yet",
-                          message: "The game in \(appName)'s bottle is the one moved from GW2 on Mac 0.1, and its only copy. "
-                            + "Choose Rollback to \(installer.rollbackVersion) in Settings › Troubleshooting first; then Uninstall removes the rest.")
+                          message: "This is your only copy of Guild Wars 2, moved from GW2 on Mac 0.1. "
+                            + "Use Rollback to \(installer.rollbackVersion) in Settings › Troubleshooting first, then uninstall.")
       } else {
         confirmUninstall = true
       }
@@ -172,9 +170,9 @@ struct MainView: View {
     let detail = installer.status["busy_detail"].map { $0.isEmpty ? "" : " (\($0))" } ?? ""
     switch installer.busy {
     case "game": return "Guild Wars 2 is running. Quit it first."
-    case "steam": return "Steam is running in the game's bottle. Quit Steam first (Steam > Exit)."
+    case "steam": return "Steam is running. Quit Steam first (Steam › Exit)."
     case "installer": return "ArenaNet's installer is running. Let it finish or quit it first."
-    case "session": return "The game's Wine is still running\(detail). It ends by itself a few seconds after Steam and the game have quit; try again then."
+    case "session": return "The game engine is still shutting down\(detail). Wait a few seconds and try again."
     default: return nil
     }
   }
@@ -270,7 +268,7 @@ struct Header: View {
         }
         .buttonStyle(.plain)
         .pointerStyle(.link)
-        .help("Help, arcdps and addon questions, and bug reports: Pharaphobia on Discord")
+        .help("Get help and report bugs on Discord")
         .accessibilityLabel("Discord")
         .accessibilityHint("Opens the Discord server for help in your browser")
         Button { showNotice.toggle() } label: {
@@ -282,8 +280,8 @@ struct Header: View {
         .accessibilityLabel("Unofficial fan project")
         .accessibilityHint("Shows the notice")
         .popover(isPresented: $showNotice, arrowEdge: .bottom) {
-          Text("\(appName) is an unofficial fan project. " + disclaimer + " It installs nothing of the "
-               + "game itself: Steam or ArenaNet's own installer downloads it.")
+          Text("\(appName) is an unofficial fan project. " + disclaimer + " Game files are downloaded directly "
+               + "from Steam or ArenaNet.")
             .font(.body(13)).bodyBox(13)
             .fixedSize(horizontal: false, vertical: true)
             .padding(18)
@@ -472,7 +470,7 @@ struct ThisMac: View {
             tone: s["graphics"] == "yes" ? .good : s["graphics"] == "switch" ? .pending
               : s["graphics"] == "other" ? .bad : .off),
       // (every Wine process runs as the engine's loader, a Game Mode app: nothing to set up)
-      Check(id: "Game Mode", icon: "gamepad-2", value: "The engine's loader",
+      Check(id: "Game Mode", icon: "gamepad-2", value: "Automatic",
             tone: s["gamemode"] == "engine" ? .good : .off),
       game,
       disk,
@@ -594,10 +592,10 @@ struct CheckCell: View {
 
 struct WhatItDoes: View {
   private let features: [(String, String, String)] = [
-    ("zap", "Direct3D 11 straight to Metal", "My DXMT fork draws the game through Metal."),
-    ("cpu", "Wine for Apple silicon", "Wine runs natively. FEX translates only the game's own x86 code."),
-    ("type", "Sharp text at 4K", "A larger interface drawn from the game's own crisp fonts."),
-    ("undo-2", "Yours, and reversible", "Your own Steam or ArenaNet install. Uninstall removes everything."),
+    ("zap", "Metal graphics", "Renders Guild Wars 2 directly on Apple's Metal graphics engine."),
+    ("cpu", "Built for Apple silicon", "Runs natively on Apple silicon without Rosetta."),
+    ("type", "Sharp text at 4K", "Optional larger interface with crisp scaling on high-resolution screens."),
+    ("undo-2", "Clean and reversible", "Uses your own Steam or ArenaNet install. Uninstall removes it cleanly."),
   ]
 
   var body: some View {
@@ -707,7 +705,7 @@ struct ChoosePanel: View {
       InkHeading(title: "Install Guild Wars 2 from", size: 17, alignment: .center) { EmptyView() }
         .padding(.bottom, 2)
       RouteCard(selected: installer.route == .steam, icon: "store", title: "Steam", summary: "Valve's installer",
-                detail: "Downloads Valve's Steam installer from Valve. You sign in and install the game in it.") {
+                detail: "Downloads Steam directly from Valve. Sign in and install Guild Wars 2 there.") {
         installer.route = .steam
       }
       RouteCard(selected: installer.route == .arenanet, icon: "download", title: "ArenaNet installer",
@@ -719,7 +717,7 @@ struct ChoosePanel: View {
       }
       RouteCard(selected: installer.route == .existing, icon: "hard-drive", title: "Game files I already have",
                 summary: "No download",
-                detail: "From CrossOver, Whisky or an app wrapper. No download.") {
+                detail: "Reuse an install from CrossOver, Whisky, or another app without downloading again.") {
         installer.route = .existing
       } extra: {
         ExistingGames(installer: installer)
@@ -736,8 +734,8 @@ struct ChoosePanel: View {
       HStack(alignment: .top, spacing: 7) {
         LucideIcon(name: "info", size: 13).foregroundStyle(Brand.fg3)
         Text(installer.route == .existing
-             ? "Cloned or copied into \(appName)'s bottle once you say yes to its size. The originals stay as they are."
-             : "Every download comes from Valve or ArenaNet. \(appName) hosts nothing of the game.")
+             ? "Copies your files into \(appName) after you confirm the size. Your originals stay untouched."
+             : "Game files download directly from Valve or ArenaNet. \(appName) never hosts them.")
           .font(.body(12)).bodyBox(12, 1.3).foregroundStyle(Brand.fg3)
           .fixedSize(horizontal: false, vertical: true)
       }
@@ -831,21 +829,21 @@ struct ExistingGames: View {
           }
         }
         .buttonStyle(QuietButtonStyle(color: Brand.accent))
-        .help("A Guild Wars 2 folder, or a bottle or app with one in it")
+        .help("Select a Guild Wars 2 folder, or a wrapper app containing one")
         Spacer(minLength: 4)
         InkCheckbox(title: "Also bring my game settings",
                     isOn: Binding(get: { installer.bringSettings && (installer.chosenGame?.hasSettings ?? false) },
                                   set: { installer.bringSettings = $0 }))
           .disabled(!(installer.chosenGame?.hasSettings ?? false))
           .help(installer.chosenGame?.hasSettings == false
-                ? "There are no game settings next to these files"
-                : "Your graphics options and the remembered login (GFXSettings.Gw2-64.exe.xml, Local.dat). The bottle's own are kept in a backup folder.")
+                ? "No game settings found with these files"
+                : "Copies your graphics settings and remembered login. Any existing settings are backed up.")
       }
       if let game = installer.chosenGame {
         HStack(alignment: .top, spacing: 6) {
           LucideIcon(name: game.sameDisk ? "zap" : "hard-drive", size: 13).foregroundStyle(Brand.gold).padding(.top, 1)
-          Text("\(game.sameDisk ? "Same disk: cloned with APFS." : "Another disk: copied.") "
-               + "This may take up to \(Installer.gigabytes(game.bytes)) on this disk.")
+          Text("\(game.sameDisk ? "Same disk, fast clone." : "Different disk, full copy.") "
+               + "May use up to \(Installer.gigabytes(game.bytes)) of disk space.")
             .font(.body(12)).bodyBox(12, 1.3).foregroundStyle(Brand.fg2)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -867,7 +865,7 @@ struct ExistingGames: View {
           Text("Looking for Guild Wars 2 on this Mac…")
         } else {
           LucideIcon(name: "info", size: 14)
-          Text("None found in CrossOver, Whisky or app wrappers. Choose its folder below.")
+          Text("No installs found automatically. Use Choose folder… below.")
             .fixedSize(horizontal: false, vertical: true)
         }
       }
@@ -944,7 +942,7 @@ struct ExistingGames: View {
     panel.canChooseFiles = true
     panel.allowedContentTypes = [.folder, .application]
     panel.allowsMultipleSelection = false
-    panel.message = "Choose the Guild Wars 2 folder (the one with Gw2-64.exe), or a bottle or app that has it"
+    panel.message = "Choose your Guild Wars 2 folder (containing Gw2-64.exe), or an app wrapper"
     panel.prompt = "Use"
     if panel.runModal() == .OK, let url = panel.url { installer.choose(gameFolder: url) }
   }
@@ -1018,7 +1016,7 @@ struct DropZone: View {
         Text("Official download ↗").font(.body(12.5, .bold)).bodyBox(12.5).foregroundStyle(Brand.accent)
       }
       .pointerStyle(.link)
-      .help("ArenaNet's download page for Gw2Setup-64.exe")
+      .help("Open ArenaNet's download page for Gw2Setup-64.exe")
     }
     .padding(.vertical, 9)
     .padding(.horizontal, 12)
@@ -1035,7 +1033,7 @@ struct DropZone: View {
   private func chooseFile() {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [UTType(filenameExtension: "exe") ?? .data]
-    panel.message = "Choose Gw2Setup-64.exe, downloaded from ArenaNet's site"
+    panel.message = "Choose Gw2Setup-64.exe downloaded from ArenaNet's site"
     if panel.runModal() == .OK, let url = panel.url { installer.choose(setup: url) }
   }
 }
@@ -1063,7 +1061,7 @@ struct InstallingPanel: View {
           Button("Try again") { installer.start(.move) }
             .buttonStyle(QuietButtonStyle(color: Brand.accent))
             .font(.body(13, .semibold)).bodyBox(13)
-            .help("Runs the move again. It starts from nothing: the last one left nothing behind.")
+            .help("Retry moving your GW2 on Mac 0.1 install")
         } else if installer.phase == .waitingForOld {
           EmptyView()
         } else if installer.operation != .uninstall {
@@ -1071,8 +1069,8 @@ struct InstallingPanel: View {
             .buttonStyle(QuietButtonStyle(color: Brand.fg3))
             .font(.body(13, .semibold)).bodyBox(13)
             .help(installer.phase == .waitingForGame
-                  ? "Stops following the game's download. The engine and the bottle stay; Install picks up from there."
-                  : "Stops the install and removes what it set up so far")
+                  ? "Stops watching the download. Your setup stays ready to resume later."
+                  : "Cancels the install and cleans up partial files")
         }
       }
       .padding(.bottom, 10)
@@ -1088,10 +1086,10 @@ struct InstallingPanel: View {
         })
       } else if installer.phase == .waitingForGame {
         Text(installer.imported
-             ? "Sign in to Steam: it brings your Guild Wars 2 up to date. This window follows it."
+             ? "Sign in to Steam to update Guild Wars 2. This window tracks progress automatically."
              : installer.installedRoute == .arenanet
-             ? "Pick a folder in ArenaNet's installer and let it download. This window follows it."
-             : "Sign in to Steam and install Guild Wars 2 there. This window follows the download.")
+             ? "Choose an install folder in ArenaNet's installer and let it download. This window tracks progress automatically."
+             : "Sign in to Steam and install Guild Wars 2. This window tracks the download automatically.")
           .font(.body(12)).bodyBox(12).foregroundStyle(Brand.fg3).fixedSize(horizontal: false, vertical: true)
           .padding(.top, 2)
         ResumeSteamButton(installer: installer)
@@ -1136,15 +1134,15 @@ struct MoveNote: View {
       }
       switch installer.phase {
       case .waitingForGame:
-        note("Steam brings your Guild Wars 2 up to date, and may ask you to sign in once. This window follows it.")
+        note("Steam is updating Guild Wars 2 and may ask you to sign in once. This window tracks progress.")
         ResumeSteamButton(installer: installer)
       case .working:
-        note("The game moves on this disk, so it takes no extra space. GW2 on Mac 0.1 keeps its settings, "
-             + "and Rollback in Settings › Troubleshooting gives the game back to it."
+        note("Moves the game instantly without using extra disk space. You can switch back anytime with "
+             + "Rollback in Settings › Troubleshooting."
              + (installer.status["move_route"] == "arenanet" ? "" : " Steam may ask you to sign in once."))
       default:
         HStack(spacing: 6) {
-          Text("Or skip the move and install anew:").font(.body(12)).bodyBox(12, 1.3).foregroundStyle(Brand.fg3)
+          Text("Or skip the move:").font(.body(12)).bodyBox(12, 1.3).foregroundStyle(Brand.fg3)
           Button("Start fresh…", action: startFresh)
             .buttonStyle(QuietButtonStyle(color: Brand.accent))
             .font(.body(12, .bold)).bodyBox(12)
@@ -1177,7 +1175,7 @@ struct ResumeSteamButton: View {
       }
       .buttonStyle(.crimson)
       .disabled(installer.launching)
-      .help("Starts Steam, which finishes the game's download")
+      .help("Opens Steam to finish downloading Guild Wars 2")
       .padding(.top, 6)
     }
   }
@@ -1274,7 +1272,7 @@ struct ReadyPanel: View {
       .buttonStyle(.crimsonPlay)
       // (not while the watcher closes Steam after the game: Play starts it again once it's gone)
       .disabled(installer.launching || closing)
-      .help(closing ? "Steam is closing after the game. Play again once it has." : "")
+      .help(closing ? "Wait for Steam to finish closing before playing again." : "")
       SecondaryActions(installer: installer, actions: actions)
       Rectangle().fill(Brand.border).frame(height: 1)
       if closing {
@@ -1282,10 +1280,10 @@ struct ReadyPanel: View {
       } else {
         PanelTip(icon: installer.installedRoute == .arenanet ? "download" : "store",
                  text: installer.installedRoute == .arenanet
-                   ? "Starts ArenaNet's launcher, then the game. Your login stays in it."
-                   : "Starts Steam, then the game. After your first sign-in, Steam stays in the background.")
+                   ? "Opens ArenaNet's launcher. Your login stays inside the launcher."
+                   : "Starts Steam in the background after your first sign-in, then launches the game.")
       }
-      PanelTip(icon: "sparkles", text: "The first minutes on each map may hitch while shaders compile and FEX translates the game's code.")
+      PanelTip(icon: "sparkles", text: "New maps may stutter briefly on your first visit while shaders compile.")
     }
     .padding(.top, 14)
     .padding(.horizontal, 16)
@@ -1309,9 +1307,8 @@ struct RolledBackPanel: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       InkHeading(title: "The game is in GW2 on Mac 0.1", size: 17, alignment: .center) { EmptyView() }
-      Text("Rollback put Guild Wars 2 back where GW2 on Mac 0.1 had it. To play it there, install "
-           + "GW2 on Mac \(installer.rollbackVersion) over this app. To play it here, move it in again: "
-           + "a rename on this disk, with no download.")
+      Text("Guild Wars 2 was moved back to GW2 on Mac 0.1. Install GW2 on Mac \(installer.rollbackVersion) "
+           + "to play there, or move the game back here instantly with no download.")
         .font(.body(13)).bodyBox(13, 1.3).foregroundStyle(Brand.fg2).fixedSize(horizontal: false, vertical: true)
       Button { installer.start(.moveIn) } label: {
         HStack(spacing: 10) {
@@ -1357,7 +1354,7 @@ struct LogSheet: View {
       .padding(10)
       .background(Brand.bgRaised, in: .rect(cornerRadius: 8))
       HStack {
-        Text("The full log is in ~/Library/Logs/\(appFolder).").font(.body(12)).bodyBox(12).foregroundStyle(Brand.fg3)
+        Text("Full logs are saved in ~/Library/Logs/\(appFolder).").font(.body(12)).bodyBox(12).foregroundStyle(Brand.fg3)
         Spacer()
         Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
       }
