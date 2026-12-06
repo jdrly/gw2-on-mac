@@ -3860,9 +3860,23 @@ rm -f "$BR/gw2om.sh" "$BR/app.properties"
 cp "$APP/Contents/Resources/gw2om.sh" "$BR/gw2om.sh"
 { grep -v '^channel=' "$APP/Contents/Resources/app.properties"; echo channel=dev; } >"$BR/app.properties"
 bdev() { GW2OM="$BR/gw2om.sh" GW2_ON_MAC_DEV_SWITCHES='' "$G" "$@"; }
-BDC="$COMP/dxmt/aarch64-windows/d3d11.dll" BDE="$ENG/lib/wine/dxgi/dxmt/aarch64-windows/d3d11.dll"
-cp -p "$BDC" "$SANDBOX/bdc.keep"; cp -p "$BDE" "$SANDBOX/bde.keep"; cp -p "$AD/settings.conf" "$SANDBOX/bsettings.keep"
-printf 'x\0DXMT_MTL4_SERIALIZE\0DXMT_DEPENDENCY_COMPRESSION\0' >>"$BDC" && cp -p "$BDC" "$BDE"
+BDCD="$COMP/dxmt/aarch64-windows" BDED="$ENG/lib/wine/dxgi/dxmt/aarch64-windows"
+rm -rf "$SANDBOX/bdcd.keep" "$SANDBOX/bded.keep"
+cp -Rp "$BDCD" "$SANDBOX/bdcd.keep"; cp -Rp "$BDED" "$SANDBOX/bded.keep"; cp -p "$AD/settings.conf" "$SANDBOX/bsettings.keep"
+# bdxmt <names...>: replace every DLL in both DXMT trees so real DXMT builds (e.g. devbuild.yml's
+# 6986d2c7, which already names DXMT_MTL4_RENDER_FENCE_ALL_STAGES) and stand-in builds behave the
+# same here, and dxmt_tree keeps seeing fork.
+bdxmt() {
+  local f
+  for f in "$BDCD"/*.dll; do printf 'stand-in\n' >"$f"; done
+  { printf 'x'; for f in "$@"; do printf '\0%s' "$f"; done; printf '\0'; } >"$BDCD/d3d11.dll"
+  for f in "$BDCD"/*.dll; do cp -p "$f" "$BDED/${f##*/}"; done
+}
+bdxmt DXMT_MTL4_SERIALIZE DXMT_DEPENDENCY_COMPRESSION DXMT_MTL4_RENDER_FENCE_ALL_STAGES
+# (version 28 turns DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 on in dev-switches.conf, which stands the
+# bisect aside when the DXMT fork names it; comment it out while exercising the bisect plan itself,
+# then re-enable it below to verify the stand-aside behaviour)
+printf 'version=0\n#DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1\n' >"$AD/dev-switches.conf"
 g set metal 4 >/dev/null
 # bplay: a Play of the development build, its watcher done (no Steam comes, so it gives up at its
 # first look); what it printed in bplay.txt
@@ -4020,6 +4034,50 @@ dxlog clean
 "$APP/Contents/Resources/session-report.sh" >"$SANDBOX/breport.txt" 2>&1
 check "  session.env and the session report say where it ended" \
   eval 'grep -qxF "BISECT=ended after 8 froze; the game'"'"'s rule keeps DXMT_MTL4_SERIALIZE=1" "$LOGS/session.env" && grep -qxF "Metal 4 bisect (jdrly/dxmt#384): ended after 8 froze; the game'"'"'s rule keeps DXMT_MTL4_SERIALIZE=1" "$SANDBOX/breport.txt"'
+# When DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active (version 28, #475) and the DXMT fork names it,
+# the bisect stands aside at every step and at stop (so a finished bisect does not force
+# DXMT_MTL4_SERIALIZE=1), and bisect_ran refuses any log whose startup line ran with it.
+sed -i '' 's/^#DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1$/DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1/' "$AD/dev-switches.conf"
+bplay
+dxlog clean "DXMT_DEPENDENCY_COMPRESSION=1 DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1"
+"$APP/Contents/Resources/session-report.sh" >"$SANDBOX/breport.txt" 2>&1
+check "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 active in dev-switches.conf at stop: bisect stands aside (no DXMT_MTL4_SERIALIZE=1), rule has DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1, log and session report say why" \
+  eval 'brule none && sed -n 1p "$AD/compatdb.rules" | grep -qE ";env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1(;|\$)" && sed -n 2p "$AD/compatdb.rules" | grep -qE ";env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=(;|\$)" && [ "$(bconf step)" = stop ] && [ -z "$(bconf since)" ] && grep -qF "Metal 4 bisect: the plan'"'"'s end (DXMT_MTL4_SERIALIZE=1) stands aside: DXMT_MTL4_SERIALIZE=1 (DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active in dev-switches.conf)" "$LOGS/install.log" && grep -qxF "BISECT=ended after 8 froze; not in the game'"'"'s rule: DXMT_MTL4_SERIALIZE=1 (DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active in dev-switches.conf)" "$LOGS/session.env" && grep -qxF "Metal 4 bisect (jdrly/dxmt#384): ended after 8 froze; not in the game'"'"'s rule: DXMT_MTL4_SERIALIZE=1 (DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active in dev-switches.conf)" "$SANDBOX/breport.txt"'
+rm -f "$AD/bisect.conf"
+bplay
+dxlog clean "DXMT_DEPENDENCY_COMPRESSION=1 DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1"
+"$APP/Contents/Resources/session-report.sh" >"$SANDBOX/breport.txt" 2>&1
+check "  at step 1: bisect stands aside (no DXMT_DEPENDENCY_COMPRESSION=0, no Play mark), bisect.conf stays at step 1 with since= empty, log and session report say why" \
+  eval 'brule none && ! grep -q DXMT_BISECT_PLAY "$AD/compatdb.rules" && sed -n 1p "$AD/compatdb.rules" | grep -qE ";env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1(;|\$)" && [ "$(bconf step)" = 1 ] && [ -z "$(bconf since)" ] && ! grep -qE "^[1-8] " "$AD/bisect.conf" && grep -qF "Metal 4 bisect: step 1 (DXMT_DEPENDENCY_COMPRESSION=0) stands aside, and this session doesn'"'"'t count: DXMT_DEPENDENCY_COMPRESSION=0 (DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active in dev-switches.conf)" "$LOGS/install.log" && grep -qxF "BISECT=step 1, DXMT_DEPENDENCY_COMPRESSION=0 (DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active in dev-switches.conf), so this session doesn'"'"'t count; outcomes so far: none" "$LOGS/session.env" && grep -qxF "Metal 4 bisect (jdrly/dxmt#384): step 1, DXMT_DEPENDENCY_COMPRESSION=0 (DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active in dev-switches.conf), so this session doesn'"'"'t count; outcomes so far: none" "$SANDBOX/breport.txt"'
+printf 'step=2\nsince=99\n' >"$AD/bisect.conf"
+dxlog froze "DXMT_DEPENDENCY_COMPRESSION=1 DXMT_MTL4_SERIALIZE=barriers DXMT_BISECT_PLAY=99 DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1"
+bplay
+check "  a log whose startup line ran with DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 does not count or advance bisect.conf" \
+  eval '[ "$(bconf step)" = 2 ] && [ -z "$(bconf since)" ] && ! grep -qE "^[1-8] " "$AD/bisect.conf"'
+printf 'step=1\nsince=5\n' >"$AD/bisect.conf"
+printf 'exe=Gw2-64.exe;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=0\n' >"$AD/compatdb.local"
+check "  overridden off in compatdb.local (Gw2-64.exe =0): bisect runs again with Play mark" \
+  eval 'bdev rules | sed -n 1p | grep -q ";env=DXMT_DEPENDENCY_COMPRESSION=0" && bmark'
+rm -f "$AD/compatdb.local"
+sed -i '' 's/^DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1$/DXMT_MTL4_RENDER_FENCE_ALL_STAGES=0/' "$AD/dev-switches.conf"
+check "  set to =0 in dev-switches.conf: bisect runs again with Play mark" \
+  eval 'bdev rules | sed -n 1p | grep -q ";env=DXMT_DEPENDENCY_COMPRESSION=0" && bmark'
+sed -i '' 's/^DXMT_MTL4_RENDER_FENCE_ALL_STAGES=0$/#DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1/' "$AD/dev-switches.conf"
+check "  commented out in dev-switches.conf, active via compatdb.local (Gw2-64.exe, uppercase CRLF, exe=*, exe=steam:1284210): stands aside without Play mark" \
+  eval '! blocal "exe=Gw2-64.exe;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1" && ! bmark && ! blocal "EXE=gw2-64.exe;ENV=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1$(printf "\r")" && ! blocal "exe=*;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1" && ! blocal "exe=steam:1284210;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1"'
+bplay
+check "  and compatdb.local stand-aside logs and records compatdb.local as the reason" \
+  eval 'grep -qF "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active in compatdb.local" "$LOGS/install.log" && grep -qF "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active in compatdb.local" "$LOGS/session.env"'
+printf 'step=1\nsince=5\n' >"$AD/bisect.conf"
+check "  compatdb.local for CefHost.exe only: bisect still runs with Play mark" \
+  eval 'blocal "exe=CefHost.exe;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1" && bmark'
+rm -f "$AD/compatdb.local"
+sed -i '' 's/^#DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1$/DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1/' "$AD/dev-switches.conf"
+bdxmt DXMT_MTL4_SERIALIZE DXMT_DEPENDENCY_COMPRESSION
+rm -f "$AD/bisect.conf"
+bplay
+check "  with an older DXMT fork that does not name DXMT_MTL4_RENDER_FENCE_ALL_STAGES: bisect still runs even while dev-switches.conf has it" \
+  eval 'brule DXMT_DEPENDENCY_COMPRESSION=0 && ! grep -q DXMT_MTL4_RENDER_FENCE_ALL_STAGES "$AD/compatdb.rules" && [ "$(bconf step)" = 1 ] && bconf since | grep -qE "^[0-9]+\$"'
 # A release: the copy's app.properties without a channel line, with a bisect.conf a development
 # build left at step 2
 grep -v '^channel=' "$APP/Contents/Resources/app.properties" >"$BR/app.properties"
@@ -4030,7 +4088,8 @@ bplay
 check "a release build's Play: bisect.conf as it was, none of the plan's entries in the rule, no BISECT line in session.env" \
   eval 'same "$AD/bisect.conf" "$SANDBOX/bisect.keep" && brule none && ! grep -q "^BISECT=" "$LOGS/session.env"'
 rm -f "$AD/bisect.conf" "$AD/dev-switches.conf"
-cp -p "$SANDBOX/bdc.keep" "$BDC"; cp -p "$SANDBOX/bde.keep" "$BDE"; cp -p "$SANDBOX/bsettings.keep" "$AD/settings.conf"
+rm -rf "$BDCD" "$BDED" && cp -Rp "$SANDBOX/bdcd.keep" "$BDCD" && cp -Rp "$SANDBOX/bded.keep" "$BDED"
+cp -p "$SANDBOX/bsettings.keep" "$AD/settings.conf"
 rm -rf "$BR"
 
 section "Uninstall"
@@ -5005,6 +5064,8 @@ V25FEXN="$(printf '%s ' $V25FEX | sed 's/=[^ ]*//g')"
 V26WINE="WINE_HEAT_APFLG=1"
 V26FEX="FEX_HOSTFEATURES=enableapflg"
 V26ON="$V26WINE $V26FEX"
+# Version 28's row of DEV_SWITCHES: my DXMT fork's jdrly/dxmt#384 (#475)
+V28DXMT="DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1"
 # Of versions 23's and 24's, my FEX's that the game's rule has right after FEX_INITIALCODEBUFFERMB=128
 # in this order while my FEX's record names them (gw2om.sh's FEX_DEFAULTS), all but FEX_INLINECALLS,
 # which needs the game build's call-site list. RULEFEXT has FEX_DYNAMICL1CACHE=0 in its place too:
@@ -5083,14 +5144,14 @@ check "  in build b: C1's and C2's sites where they moved to, 0x30 on, and not C
 check "  in build c: not C1's, whose call no function of .pdata holds" \
   eval '[ "$("$CSH" resolve "$CS/c.exe" "$CS/a.patterns" "$CS/c.found")" = "1 4" ] && [ "$(cat "$CS/c.found")" = 10c0 ]'
 check "  not a PE: exit 1" eval 'echo "stand-in game" >"$CS/x.exe" && { "$CSH" resolve "$CS/x.exe" "$CS/a.patterns" "$CS/x.found" >/dev/null 2>&1; [ $? = 1 ]; }'
-# (version 27 has WINE_HEAT_SPIN, version 25's eight remaining rows and version 26's two: wine, fex and addon, #473)
+# (version 28 has WINE_HEAT_SPIN, version 25's eight remaining rows, version 26's two and version 28's DXMT row: wine, fex, addon and dxmt, #475)
 table_pieces() {
   local p
-  [ "$DEVVER" = 27 ] && [ "$(printf '%s\n' "$DEVTABLE" | wc -l | tr -d ' ')" = 11 ] || return 1
-  for p in wine fex addon; do printf '%s\n' "$DEVTABLE" | grep -q "^$p " || return 1; done
-  ! printf '%s\n' "$DEVTABLE" | grep -q -e "^macdrv " -e "^win32u " -e "^dxmt " -e "^fexany "
+  [ "$DEVVER" = 28 ] && [ "$(printf '%s\n' "$DEVTABLE" | wc -l | tr -d ' ')" = 12 ] || return 1
+  for p in wine fex addon dxmt; do printf '%s\n' "$DEVTABLE" | grep -q "^$p " || return 1; done
+  ! printf '%s\n' "$DEVTABLE" | grep -q -e "^macdrv " -e "^win32u " -e "^fexany "
 }
-check "the table at version 27 has eleven rows across wine, fex and addon (none for macdrv, win32u, dxmt or fexany)" table_pieces
+check "the table at version 28 has twelve rows across wine, fex, addon and dxmt (none for macdrv, win32u or fexany)" table_pieces
 # The components' records, narrowed: my ntdll.so names WINE_HEAT_SPIN, my winemac.so
 # WINE_MACDRV_SURFACE alone, my FEX FEX_INITIALCODEBUFFERMB alone, which is the rule's own since
 # version 16, so a FEX line of mine and the rule's other own FEX switches stay out but
@@ -5702,7 +5763,31 @@ printf 'step=2\nsince=1700000001\n' >"$DAD/bisect.conf"
 dev_files
 check "  and at bisect step 2 with a Play mark (DXMT_MTL4_SERIALIZE=barriers, DXMT_BISECT_PLAY): the same" \
   eval 'sed -n 1p "$SANDBOX/dev-rules.txt" | grep -q ";env=MY_OWN_SWITCH=1;env=DXMT_MTL4_SERIALIZE=barriers;env=DXMT_BISECT_PLAY=1700000001\$" && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -q ";env=MY_OWN_SWITCH=;env=DXMT_MTL4_SERIALIZE=;env=DXMT_BISECT_PLAY=\$" && ends_with "$(sed -n 1p "$SANDBOX/dev-rules.txt" | no_bisect_tail)" ";env=MY_OWN_SWITCH=1" && ends_with "$(sed -n 2p "$SANDBOX/dev-rules.txt" | no_bisect_tail)" ";env=MY_OWN_SWITCH=" && grep -qE "^dev_switches=(.* )?MY_OWN_SWITCH=1\$" "$SANDBOX/dev-status.txt"'
+check "  and without DXMT_MTL4_RENDER_FENCE_ALL_STAGES in that DLL: version 28's switch stays out, saying so" \
+  eval '! grep -q DXMT_MTL4_RENDER_FENCE_ALL_STAGES "$SANDBOX/dev-rules.txt" && ! in_status DXMT_MTL4_RENDER_FENCE_ALL_STAGES && out_status "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 (my DXMT fork doesn'"'"'t have it)"'
+# Version 28's DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 (jdrly/dxmt#384, #475): in at Metal 4 when my
+# DXMT fork names it (and stands aside the Metal 4 bisect, both at step 1 and at stop), out at
+# Metal 3 and with the engine's own DXMT.
+printf 'x\0DXMT_DEPENDENCY_COMPRESSION\0DXMT_MTL4_SERIALIZE\0DXMT_MTL4_RENDER_FENCE_ALL_STAGES\0' >"$DTREE/d3d11.dll"
 rm -f "$DAD/bisect.conf"
+dev_files
+check "version 28's DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 with a DXMT DLL naming it at Metal 4: in the rule and status, unset for CefHost.exe, and Metal 4 bisect stands aside at step 1" \
+  eval 'rule_has DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -qE ";env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=(;|\$)" && in_status DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 && ! out_status DXMT_MTL4_RENDER_FENCE_ALL_STAGES && ! grep -qE "DXMT_DEPENDENCY_COMPRESSION|DXMT_MTL4_SERIALIZE" "$SANDBOX/dev-rules.txt" && sed -n 1p "$SANDBOX/dev-rules.txt" | grep -q ";env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1;env=MY_OWN_SWITCH=1\$"'
+printf 'step=stop\nsince=\n5 clean 2026-12-06 00:00:00\n' >"$DAD/bisect.conf"
+dev_files
+check "  and at bisect stop: DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 stays in and DXMT_MTL4_SERIALIZE=1 stays out" \
+  eval 'rule_has DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 && ! grep -q DXMT_MTL4_SERIALIZE "$SANDBOX/dev-rules.txt"'
+rm -f "$DAD/bisect.conf"
+dg set metal 3 >/dev/null
+dev_files
+check "  at Metal 3: DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 out of rule and status, saying why" \
+  eval '! grep -q DXMT_MTL4_RENDER_FENCE_ALL_STAGES "$SANDBOX/dev-rules.txt" && ! in_status DXMT_MTL4_RENDER_FENCE_ALL_STAGES && out_status "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 (the Metal row is at Metal 3)"'
+dg set metal 4 >/dev/null
+dg set dxmt engine >/dev/null
+dev_files
+check "  with the engine's own DXMT: DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 out of rule and status, saying why" \
+  eval '! grep -q DXMT_MTL4_RENDER_FENCE_ALL_STAGES "$SANDBOX/dev-rules.txt" && ! in_status DXMT_MTL4_RENDER_FENCE_ALL_STAGES && out_status "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 (my DXMT fork isn'"'"'t in the engine)"'
+dg set dxmt fork >/dev/null
 rm -rf "$DTREE" && cp -Rp "$SANDBOX/dtree.keep" "$DTREE"
 if mine; then
   # (a VERSION without a switches: line names nothing for a development build's lines)
@@ -5924,7 +6009,7 @@ v22_file() { # <version> <rows, "label|ref|line" a line>: devf.now23 at <version
 v22_file 22 "$V22ROWS" >"$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 22 with the nine lines the rule has now: Play would switch nothing on and say they left the list (dry run)" \
-  eval '[ "$DEVVER" = 27 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE23 $GONE24 $GONE27"'
+  eval '[ "$DEVVER" = 28 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE23 $GONE24 $GONE27"'
 dg repair >/dev/null 2>&1
 check "  updated: the nine lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now23"
 v22_file 22 "" >"$DEVF"
@@ -5978,7 +6063,7 @@ v23_file() { # <version> <rows, "label|ref|line" a line>: devf.now24 at <version
 v23_file 23 "$V23ROWS" >"$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 23 with the twelve lines the rule has now: Play would switch nothing on and say they left the list (dry run)" \
-  eval '[ "$DEVVER" = 27 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE24 $GONE27"'
+  eval '[ "$DEVVER" = 28 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE24 $GONE27"'
 dg repair >/dev/null 2>&1
 check "  updated: the twelve lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now24"
 v23_file 23 "" >"$DEVF"
@@ -6039,7 +6124,7 @@ drop_rows "$SANDBOX/devf.now25" $V25NAMES | sed 's/^version=.*/version=24/' >"$S
 cp "$SANDBOX/devf.v24base" "$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 24: Play would switch version 25's eight remaining lines on (dry run)" \
-  eval '[ "$DEVVER" = 27 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: $V25ON; out of the list: $GONE27"'
+  eval '[ "$DEVVER" = 28 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: $V25ON; out of the list: $GONE27"'
 dg repair >/dev/null 2>&1
 n=$(wc -l <"$DEVF" | tr -d ' ')
 awk -v n="$n" 'NR > 1 && NR <= n - 24' "$DEVF" >"$SANDBOX/devf.v24keep"
@@ -6067,7 +6152,7 @@ drop_rows "$SANDBOX/devf.now26" WINE_HEAT_APFLG FEX_HOSTFEATURES | sed 's/^versi
 cp "$SANDBOX/devf.v25base" "$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 25: Play would switch version 26's two lines on (dry run)" \
-  eval '[ "$DEVVER" = 27 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: $V26ON; out of the list: $GONE27"'
+  eval '[ "$DEVVER" = 28 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: $V26ON; out of the list: $GONE27"'
 dg repair >/dev/null 2>&1
 n=$(wc -l <"$DEVF" | tr -d ' ')
 awk -v n="$n" 'NR > 1 && NR <= n - 6' "$DEVF" >"$SANDBOX/devf.v25keep"
@@ -6116,9 +6201,9 @@ v26_prio() { # <line, or nothing>: devf.now27 at version 26, with WINE_HEAT_GAME
 v26_prio WINE_HEAT_GAME_PRIO=1
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 26 with WINE_HEAT_GAME_PRIO=1: Play would switch nothing on and say it left the list (dry run)" \
-  eval '[ "$DEVVER" = 27 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE27"'
+  eval '[ "$DEVVER" = 28 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE27"'
 dg repair >/dev/null 2>&1
-check "  updated: WINE_HEAT_GAME_PRIO=1, its comment and the empty line above it gone, version 27, the rest as it was" \
+check "  updated: WINE_HEAT_GAME_PRIO=1, its comment and the empty line above it gone, version $DEVVER, the rest as it was" \
   same "$DEVF" "$SANDBOX/devf.now27"
 v26_prio WINE_HEAT_GAME_PRIO=0
 sed 1d "$DEVF" >"$SANDBOX/devf.v26hand"
@@ -6132,9 +6217,35 @@ check "  #WINE_HEAT_GAME_PRIO=1 (commented out): kept as it is (no rewrite, off 
   eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && [ "$(sed 1d "$DEVF")" = "$(cat "$SANDBOX/devf.v26off")" ] && ! grep -q "Commented out before version 27" "$DEVF"'
 v26_prio ""
 dg repair >/dev/null 2>&1
-check "  without WINE_HEAT_GAME_PRIO (deleted): version 27, nothing added" \
+check "  without WINE_HEAT_GAME_PRIO (deleted): version $DEVVER, nothing added" \
   same "$DEVF" "$SANDBOX/devf.now27"
 cp "$SANDBOX/devf.now27" "$DEVF"
+# A file at version 27 (without version 28's DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1, #475): dev_update
+# adds it at the end under its comment, and preserves a commented-out or edited line without adding
+# another.
+cp "$DEVF" "$SANDBOX/devf.now28"
+drop_rows "$SANDBOX/devf.now28" DXMT_MTL4_RENDER_FENCE_ALL_STAGES | sed 's/^version=.*/version=27/' >"$SANDBOX/devf.v27base"
+cp "$SANDBOX/devf.v27base" "$DEVF"
+out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
+check "a file at version 27: Play would switch version 28's DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 on (dry run)" \
+  eval '[ "$DEVVER" = 28 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: $V28DXMT"'
+dg repair >/dev/null 2>&1
+n=$(wc -l <"$DEVF" | tr -d ' ')
+awk -v n="$n" 'NR > 1 && NR <= n - 3' "$DEVF" >"$SANDBOX/devf.v27keep"
+sed 1d "$SANDBOX/devf.v27base" >"$SANDBOX/devf.v27rest"
+tail -3 "$DEVF" >"$SANDBOX/devf.v28added"
+check "  updated: DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 added at the end under its comment, the rest as it was" \
+  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && same "$SANDBOX/devf.v27rest" "$SANDBOX/devf.v27keep" && added_ok "$SANDBOX/devf.v28added" "my DXMT fork|jdrly/dxmt#384|DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1"'
+for hand in '#DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1' 'DXMT_MTL4_RENDER_FENCE_ALL_STAGES=0'; do
+  { cat "$SANDBOX/devf.v27base"; echo; echo "$hand"; } >"$DEVF"
+  sed 1d "$DEVF" >"$SANDBOX/devf.v27hand"
+  out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
+  dg repair >/dev/null 2>&1
+  sed 1d "$DEVF" >"$SANDBOX/devf.v27handkeep"
+  check "  with $hand already there: kept, nothing added" \
+    eval 'echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing" && [ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && same "$SANDBOX/devf.v27hand" "$SANDBOX/devf.v27handkeep"'
+done
+cp "$SANDBOX/devf.now28" "$DEVF"
 
 # A release: no file, its defaults; a file there anyway changes nothing
 out=$(rg install steam 2>&1) && rc=0 || rc=$?
@@ -6194,7 +6305,7 @@ echo "the release's stand-in game" >"$RGD/Gw2-64.exe"
 printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0' >"$RGD/version.dll"
 RSITES="$APP/Contents/Resources/callsites/$(shasum -a 256 "$RGD/Gw2-64.exe" | cut -d' ' -f1).txt"
 cp "$SHIPPED" "$RSITES"
-printf 'x\0DXMT_MTL4_PRESENT\0DXMT_MTL4_PRESENT_FENCES\0DXMT_WARM_JOBS\0DXMT_SKIP_SAME_SRV\0DXMT_COMPILE_DEMAND\0DXMT_RENAME_TRIM\0DXMT_PRESENT_SKIP_NIL\0DXMT_DRAIN_SPLITS\0DXMT_REFRESH_REQUERY\0DXMT_STEADY_SLEEP\0' >"$RTREE/d3d11.dll"
+printf 'x\0DXMT_MTL4_PRESENT\0DXMT_MTL4_PRESENT_FENCES\0DXMT_MTL4_RENDER_FENCE_ALL_STAGES\0DXMT_WARM_JOBS\0DXMT_SKIP_SAME_SRV\0DXMT_COMPILE_DEMAND\0DXMT_RENAME_TRIM\0DXMT_PRESENT_SKIP_NIL\0DXMT_DRAIN_SPLITS\0DXMT_REFRESH_REQUERY\0DXMT_STEADY_SLEEP\0' >"$RTREE/d3d11.dll"
 rg rules >"$SANDBOX/rel-rules.txt" 2>&1
 rg status >"$SANDBOX/rel-status.txt" 2>&1
 # (rule_dx reads dev-rules.txt and dev-status.txt: the release's there for it)
@@ -6208,8 +6319,8 @@ rel_fex() {
     sed -n 2p "$SANDBOX/rel-rules.txt" | grep -qE ";env=${e%%=*}=(;|\$)" || return 1
   done
 }
-rel_nov25() { ! grep -qE "$(printf '%s|' $V25ON | sed 's/=[^|]*//g')WINE_HEAT_GAME_PRIO|WINE_HEAT_APFLG|enableapflg" "$SANDBOX/rel-rules.txt"; }
-check "  with a tree that names DXMT_MTL4_PRESENT_FENCES and the eight of #418, my FEX whose record names the rule's own FEX switches, a game build with a call-site list, and no dev-switches.conf: DXMT_MTL4_PRESENT_FENCES=1 right after DXMT_MTL4_PRESENT=mtl3, then the eight DXMT entries; FEX_INITIALCODEBUFFERMB=128, the ten, FEX_DYNAMICL1CACHE=0 and the inline pair; each unset for CefHost.exe; callsites=shipped; none of version 25's or version 26's switches" \
+rel_nov25() { ! grep -qE "$(printf '%s|' $V25ON | sed 's/=[^|]*//g')WINE_HEAT_GAME_PRIO|WINE_HEAT_APFLG|enableapflg|DXMT_MTL4_RENDER_FENCE_ALL_STAGES" "$SANDBOX/rel-rules.txt"; }
+check "  with a tree that names DXMT_MTL4_PRESENT_FENCES, DXMT_MTL4_RENDER_FENCE_ALL_STAGES and the eight of #418, my FEX whose record names the rule's own FEX switches, a game build with a call-site list, and no dev-switches.conf: DXMT_MTL4_PRESENT_FENCES=1 right after DXMT_MTL4_PRESENT=mtl3, then the eight DXMT entries; FEX_INITIALCODEBUFFERMB=128, the ten, FEX_DYNAMICL1CACHE=0 and the inline pair; each unset for CefHost.exe; callsites=shipped; none of version 25's, 26's or 28's switches" \
   eval 'sed -n 1p "$SANDBOX/rel-rules.txt" | grep -qE ";env=DXMT_MTL4_PRESENT=mtl3;env=DXMT_MTL4_PRESENT_FENCES=1(;|\$)" && sed -n 2p "$SANDBOX/rel-rules.txt" | grep -qE ";env=DXMT_MTL4_PRESENT=;env=DXMT_MTL4_PRESENT_FENCES=(;|\$)" && sed -n 1p "$SANDBOX/rel-rules.txt" | grep -qE ";env=DXMT_MTL4_PRESENT_FENCES=1$(printf ";env=%s" $RULEDX)(;|\$)" && rule_dx "$(printf "%s " $RULEDX | sed "s/=[^ ]*//g")" && { ! fexb || { grep -qx fex_file=mine "$SANDBOX/rel-status.txt" && rel_fex && grep -qx callsites=shipped "$SANDBOX/rel-status.txt"; }; } && rel_nov25'
 # (prebuilt.lock's FEX, when it is the one the app carries: its record names each of them)
 PINNED=$(sed -n 's|^fex_url=.*/fex-arm64-\([0-9a-f]\{40\}\)\.tar\.xz$|\1|p' "$ROOT/prebuilt.lock")

@@ -1533,8 +1533,8 @@ hf_local_out() {
 #   dxmt    my DXMT fork. Its build carries no record of its switches: the app looks for the
 #           variable's name in the DLLs of the fork's tree in the engine (dxmt_names), where each
 #           switch it reads is a string. That tree can be an earlier build of mine while Steam
-#           still runs with it, so it's the one read, not this app's. Since version 24 no row is
-#           my DXMT fork's
+#           still runs with it, so it's the one read, not this app's. DXMT_MTL4_RENDER_FENCE_ALL_STAGES
+#           also needs the Metal row at Metal 4 (dev_lines)
 #   addon   the interface addon (addon/ui-scale), which reads the variable in the game's process:
 #           while its version.dll is in the game folder (UI_MARK, whether for the larger interface,
 #           the import bodies alone or the launcher's size) and names the variable as a string, as
@@ -1554,9 +1554,10 @@ hf_local_out() {
 # mouse speed, DXMT_CHUNKS), a switch that brings back upstream's behaviour (DXMT_DEPTH_PFV,
 # DXMT_STENCIL_PFV), and the rows' own variables. A row whose variable a line of the file sets is
 # greyed while the line is there (dev_sets): the file's entry comes later in the rule and wins. A fork's issues are
-# jdrly/<fork>#n, the app's #n. Unplayed: no session of the game has run with it. A DXMT switch
-# that acts on one Metal only (DXMT_DRAIN_SPLITS on Metal 3) stays in with the Metal row at the other,
-# where it does nothing, so my lines last through a switch of Metal; its comment says so. DXMT_MTL4_PRESENT=mtl3 left the table at
+# jdrly/<fork>#n, the app's #n. Unplayed: no session of the game has run with it. DXMT_DRAIN_SPLITS
+# acts on Metal 3 only and stays in at Metal 4, where it does nothing, as its row did before version
+# 24; DXMT_MTL4_RENDER_FENCE_ALL_STAGES (version 28) is gated to Metal 4 and stays out at Metal 3.
+# DXMT_MTL4_PRESENT=mtl3 left the table at
 # version 4: the game's rule has it at Metal 4 in every build (metal_present). DXMT_MTL4_PRESENT_FENCES=1
 # and FEX_INITIALCODEBUFFERMB=128 left it at version 16: the rule has them in every build too
 # (rules_text, fex_entries), as it has the nine lines that left at version 23 (fex_entries,
@@ -1585,6 +1586,7 @@ DEV_SWITCHES="
 25 addon #452 unplayed GW2_UI_SCALE_FAST_QPC=1 my addon runs the game's QueryPerformanceCounter import in x86 code from rdtsc scaled to QPC ticks, so I avoid leaving FEX for Wine's syscall. Acts only while imports is on.
 26 wine #463 unplayed WINE_HEAT_APFLG=1 my ntdll.so keeps Apple hardware AF (NZCV bit 27) in saved and restored ARM64 flags across signals, exceptions, APCs and thread context switches
 26 fex #397 unplayed FEX_HOSTFEATURES=enableapflg my FEX keeps x86 PF and AF in Apple hardware NZCV bits 26 and 27 when thread_set_x86_64_compat(1) succeeds and Wine preserves PF and AF, reclaiming REG_PF and REG_AF for ARM64EC register allocation. Joins after the rule's disableavx into one FEX_HOSTFEATURES entry.
+28 dxmt jdrly/dxmt#384 unplayed DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 at Metal 4 only, every Metal 4 render pass widens render fence waits and updates to all render stages (jdrly/dxmt ADR 0025). While this switch is active, the Metal 4 bisect (docs/adr/0034) stands aside.
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and
@@ -1973,8 +1975,8 @@ callsite_state() {
 # value first (hf_join): they come after the rule's entry and replace it.
 dev_lines() {
   [ -n "$DEV_ON" ] && [ -f "$DEV_FILE" ] || return 0
-  local l row piece wine macdrv fex dxmt dnames="" why sampler hf lhf hfdone="" addon_dll="" addon_checked=""
-  wine=$(lib_in_use wine) macdrv=$(lib_in_use macdrv) fex=$(fex_in_use) dxmt=$(dxmt_in_use)
+  local l row piece wine macdrv fex dxmt metal dnames="" why sampler hf lhf hfdone="" addon_dll="" addon_checked=""
+  wine=$(lib_in_use wine) macdrv=$(lib_in_use macdrv) fex=$(fex_in_use) dxmt=$(dxmt_in_use) metal=$(setting metal)
   [ "$dxmt" != fork ] || dnames=$(dxmt_names)
   sampler=$(sampler_fex)
   # (the file's accepted FEX_HOSTFEATURES lines joined after the rule's own disableavx, and
@@ -2017,6 +2019,7 @@ dev_lines() {
         fi ;;
       dxmt)
         if [ "$dxmt" != fork ]; then why="$(dev_piece_label dxmt) isn't in the engine"
+        elif [ "${l%%=*}" = DXMT_MTL4_RENDER_FENCE_ALL_STAGES ] && [ "$metal" != 4 ]; then why="the Metal row is at Metal 3"
         elif ! printf '%s\n' "$dnames" | grep -qx "${l%%=*}"; then why="$(dev_piece_label dxmt) doesn't have it"
         fi ;;
       addon)
@@ -2095,13 +2098,64 @@ bisect_entry() {
 }
 # bisect_label <step>: what the log and the session report call it
 bisect_label() { if [ "$1" = stop ]; then echo "the plan's end ($(bisect_entry stop))"; else echo "step $1 ($(bisect_entry "$1"))"; fi; }
+# bisect_render_fence_source: "compatdb.local" or "dev-switches.conf" when
+# DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active for Gw2-64.exe, else nothing. Follows compatdb
+# precedence: a Gw2-64.exe or steam:1284210 rule in compatdb.local wins over dev-switches.conf
+# (inside the app's Gw2-64.exe rule), which wins over an exe=* rule in compatdb.local. Only =1
+# enables the switch in my DXMT fork (jdrly/dxmt#388, ADR 0025).
+bisect_render_fence_source() {
+  local local_res="" dev_res=""
+  if [ -f "$RULES_LOCAL" ]; then
+    local_res=$(awk -F';' '
+      /^[[:space:]]*#/ { next }
+      { sub(/\r$/, ""); scope = ""; set = 0; val = "0"
+        for (i = 1; i <= NF; i++) {
+          f = tolower($i)
+          if (f == "exe=gw2-64.exe" || f == "exe=steam:1284210") scope = "named"
+          else if (f == "exe=*") scope = "star"
+          else if (f ~ /^env=dxmt_mtl4_render_fence_all_stages(=|$)/) {
+            set = 1
+            val = (f == "env=dxmt_mtl4_render_fence_all_stages=1") ? "1" : "0"
+          }
+        }
+        if (scope == "named" && set) { named_set = 1; named_val = val }
+        else if (scope == "star" && set) { star_set = 1; star_val = val }
+      }
+      END {
+        if (named_set) printf "named:%s\n", named_val
+        if (star_set) printf "star:%s\n", star_val
+      }' "$RULES_LOCAL")
+  fi
+  case "$NL$local_res$NL" in
+    *"${NL}named:1$NL"*) echo "compatdb.local"; return 0 ;;
+    *"${NL}named:0$NL"*) return 0 ;;
+  esac
+  if [ -f "$DEV_FILE" ]; then
+    dev_res=$(awk '
+      { sub(/\r$/, "") }
+      /^DXMT_MTL4_RENDER_FENCE_ALL_STAGES=/ {
+        set = 1
+        val = ($0 == "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1") ? "1" : "0"
+      }
+      END { if (set) print val }' "$DEV_FILE")
+  fi
+  case "$dev_res" in
+    1) echo "dev-switches.conf"; return 0 ;;
+    0) return 0 ;;
+  esac
+  case "$NL$local_res$NL" in
+    *"${NL}star:1$NL"*) echo "compatdb.local" ;;
+  esac
+}
 # bisect_lines [<step>]: in a development build, "in <entry>" for the game's rule, or "out <entry>
 # (<why>)" when it stands aside: at Metal 3, without my DXMT fork or with a fork that doesn't read
-# the variable, and when a line of compatdb.local or dev-switches.conf sets either variable of the
-# plan (that line wins, as the player wrote it). Nothing in a release.
+# the variable, when a line of compatdb.local or dev-switches.conf sets either variable of the
+# plan (that line wins, as the player wrote it), or when DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is
+# active in dev-switches.conf or compatdb.local for a fork that names it (jdrly/dxmt#384, #475).
+# Nothing in a release.
 bisect_lines() {
   [ -n "$DEV_ON" ] || return 0
-  local e n why="" dnames
+  local e n why="" dnames rf_src=""
   e=$(bisect_entry "${1:-}") && n=${e%%=*}
   if [ "$(dxmt_in_use)" != fork ]; then why="$(dev_piece_label dxmt) isn't in the engine"
   elif [ "$(setting metal)" != 4 ]; then why="the Metal row is at Metal 3"
@@ -2125,6 +2179,12 @@ bisect_lines() {
           why="compatdb.local sets $BISECT_VARS, and its line wins"
         elif [ -f "$DEV_FILE" ] && grep -qE '^(DXMT_MTL4_SERIALIZE|DXMT_DEPENDENCY_COMPRESSION)=' "$DEV_FILE"; then
           why="dev-switches.conf sets $BISECT_VARS, and its line wins"
+        else
+          case "$NL$dnames$NL" in
+            *"${NL}DXMT_MTL4_RENDER_FENCE_ALL_STAGES$NL"*)
+              rf_src=$(bisect_render_fence_source)
+              [ -z "$rf_src" ] || why="DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active in $rf_src" ;;
+          esac
         fi ;;
       *) why="$(dev_piece_label dxmt) doesn't have it" ;;
     esac
@@ -2157,7 +2217,11 @@ bisect_ran() {
     !seen && / set: / && index($0, "GW2 fork ") {
       seen = 1
       n = split(want, w, " "); for (i = 1; i <= n; i++) need[w[i]] = 1
-      for (i = 1; i <= NF; i++) { if ($i in need) delete need[$i]; if (absent != "" && index($i, absent) == 1) bad = 1 }
+      for (i = 1; i <= NF; i++) {
+        if ($i in need) delete need[$i]
+        if (absent != "" && index($i, absent) == 1) bad = 1
+        if ($i == "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1") bad = 1
+      }
       for (k in need) bad = 1
     }
     END { exit !(seen && !bad) }' "$1"
@@ -2213,7 +2277,12 @@ bisect_play() {
   case "$l" in
     # (a mark the last Play didn't have, in the same second too)
     "in "*) [ "$step" = stop ] || { since=$(date +%s); [ "$since" -gt "$was" ] || since=$((was + 1)); } ;;
-    *) [ "$step" = stop ] || log "Metal 4 bisect: $(bisect_label "$step") stands aside, and this session doesn't count: ${l#out }" ;;
+    *)
+      if [ "$step" = stop ]; then
+        log "Metal 4 bisect: $(bisect_label "$step") stands aside: ${l#out }"
+      else
+        log "Metal 4 bisect: $(bisect_label "$step") stands aside, and this session doesn't count: ${l#out }"
+      fi ;;
   esac
   l=$(printf '%s\n' "# The Metal 4 bisect of this development build of $APP_NAME (jdrly/dxmt#384), written at each Play" \
     "step=$step" "since=$since" ${outcomes:+"$outcomes"})

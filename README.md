@@ -347,7 +347,7 @@ entry and the Play's mark (`DXMT_BISECT_PLAY`), rotated logs included: a `Device
 frames) without one mean clean, anything shorter runs the step again. Once the plan stops, the rule
 keeps `DXMT_MTL4_SERIALIZE=1`. The step and the outcomes so far are in `bisect.conf`, and the
 session report prints them. A `compatdb.local` rule that reaches the game (`Gw2-64.exe`, `*` or
-`steam:1284210`) or a `dev-switches.conf` line that sets either variable wins, and that session doesn't count; neither does a session at Metal 3.
+`steam:1284210`) or a `dev-switches.conf` line that sets either variable wins, and that session doesn't count; neither does a session at Metal 3. The plan also stands aside, including at its end (`stop`) so `DXMT_MTL4_SERIALIZE=1` stays out of the rule, whenever `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` is active in `dev-switches.conf` or `compatdb.local` for a DXMT fork that names it (#475).
 
 Five keys have no row. Four of them: `dxmt`, `wine` and `macdrv` pick my DXMT fork, my `ntdll.so` and my
 `winemac.so` (`fork`, `mine`, `mine`) or the engine's own (`engine`), and `fex` picks my FEX
@@ -1204,8 +1204,9 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   has every switch of my forks that is off by default, at the value that turns its new behaviour
   on, apart from diagnostics, anything that can cap the frame rate below 60 (DXMT's lower thread
   priorities and `DXMT_BG_POLICY=occlusion` among them), values only I can choose and the rows'
-  own variables. A DXMT line that acts on one Metal only, `DXMT_DRAIN_SPLITS` on Metal 3, stays in
-  with the *Metal* row at the other, where it does nothing.
+  own variables. `DXMT_DRAIN_SPLITS` acts on Metal 3 only and stays in at Metal 4, where it does
+  nothing, as its row did before version 24. `DXMT_MTL4_RENDER_FENCE_ALL_STAGES` (version 28) is
+  gated to Metal 4 and stays out at Metal 3.
   `DXMT_MTL4_LAYER_SET` (jdrly/dxmt#226) stays out: I turn that one on by hand, never with
   another present switch, so a change in play has one cause. `DXMT_MTL4_PRESENT=mtl3` left the
   table at version 4, since the rule has it at Metal 4 now. Version 4 changes a file of an older
@@ -1385,6 +1386,13 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   its game thread to `THREAD_PRIORITY_HIGHEST` (Mach importance 9), so the watcher skipped it and
   promoted a minor background thread instead. A line as version 25 wrote it goes with its comment,
   and a changed or commented-out line stays as it is.
+  Version 28 adds `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` (jdrly/dxmt#384, jdrly/dxmt ADR 0025,
+  #475). At Metal 4 only, with my DXMT fork in the engine and its DLLs naming the switch, every
+  Metal 4 render pass widens render fence waits and updates to all render stages. It stays out at
+  Metal 3, with the engine's own DXMT, or with an older DXMT fork that does not name it. While it is
+  active in `dev-switches.conf` or `compatdb.local` for a fork that names it, ADR 0034's Metal 4
+  bisect stands aside at every step and at `stop`, so `DXMT_DEPENDENCY_COMPRESSION=0` and
+  `DXMT_MTL4_SERIALIZE=1` stay out of the game's rule.
   A row whose variable a line of the file sets, *Faster locks* with the file's
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,
@@ -2079,9 +2087,12 @@ Without one, those checks are skipped. It covers:
   *Larger interface* off while the addon sits in the game folder for `imports`), a file at version
   24 updated (all eight added, and edited or commented-out lines kept with only the rest added), a
   file at version 26 updated (version 27 dropping `WINE_HEAT_GAME_PRIO=1` while keeping a changed or
-  commented-out line), the fences, the eight DXMT entries, the code buffer, the ten,
-  `FEX_DYNAMICL1CACHE=0` and the inline pair in a release's rule (and none of version 25's or
-  version 26's switches), the log
+  commented-out line), version 28's `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` (in at Metal 4 when my
+  DXMT fork names it, standing aside the Metal 4 bisect at every step and at `stop`, out at Metal 3,
+  with the engine's own DXMT, or with an older DXMT fork, and a file at version 27 updated), the
+  fences, the eight DXMT entries, the code buffer, the ten,
+  `FEX_DYNAMICL1CACHE=0` and the inline pair in a release's rule (and none of version 25's, 26's or
+  28's switches), the log
   line for `compatdb.local`'s `FEX_HOSTFEATURES` there, and the pinned FEX's record naming them, a
   line commented out or added, a second start
   that changes nothing, an update that adds a newer switch and keeps the rest, a row turned off
