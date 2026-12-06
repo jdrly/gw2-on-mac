@@ -10,10 +10,11 @@
 #   Contents/Resources/session-report.sh  a game session in short (scripts/session-report.sh)
 #   Contents/Resources/components/     dxmt/ (my DXMT fork, jdrly/dxmt, built for the engine),
 #                                      which gw2om.sh puts into the engine's DXMT tree, ntdll/ (my
-#                                      ntdll.so, jdrly/wine, built for the engine; only if staged)
-#                                      and macdrv/ (my Mac driver's winemac.so, and win32u.so when
-#                                      its build has one, the same; only if staged), which it puts
-#                                      into the engine next to the engine's own, fex/ (my FEX,
+#                                      ntdll.so, jdrly/wine, built for the engine; only if staged),
+#                                      macdrv/ (my Mac driver's winemac.so, and win32u.so when
+#                                      its build has one, the same; only if staged) and mmdevapi/
+#                                      (my mmdevapi.dll, jdrly/wine, ARM64X PE; only if staged),
+#                                      which it puts into the engine next to the engine's own, fex/ (my FEX,
 #                                      jdrly/FEX, built for the engine; only if staged), which it
 #                                      puts there unless `fex` is `engine`, kosmickrisp/ (my
 #                                      KosmicKrisp, the Vulkan driver from jdrly/mesa, built for the
@@ -35,9 +36,9 @@
 #   Contents/Resources/Licenses/       licences of the app and everything bundled
 # The Wine engine is not bundled: gw2om.sh downloads athei's Mach9 release at install time (an arm64
 # Wine with FEX and his DXMT build; pinned URL, size and sha256 in src/gw2om.sh) and uses it as it
-# ships, but for its DXMT tree, its ntdll.so and its winemac.so (mine, the engine's own kept next
-# to each), its FEX unless `fex` is `engine`, and its KosmicKrisp. Steam and the game come from Valve or
-# ArenaNet.
+# ships, but for its DXMT tree, its ntdll.so, its winemac.so and its mmdevapi.dll (mine, the
+# engine's own kept next to each), its FEX unless `fex` is `engine`, and its KosmicKrisp. Steam and
+# the game come from Valve or ArenaNet.
 #
 # Built with the macOS 27 SDK (Xcode 27) for macOS 26.0 and later, as 0.1.x: below 26.5, what the
 # engine's loader needs (gw2om.sh's MACOS_MIN), the app opens only to say so (docs/adr/0021).
@@ -131,10 +132,10 @@ sdk="$(xcrun --sdk macosx --show-sdk-version)"
 case "$sdk" in 2[7-9]*|[3-9]*) ;; *) echo "Needs the macOS 27 SDK (Xcode 27); found $sdk" >&2; exit 1 ;; esac
 
 # The bundled components (scripts/stage-components.sh): my DXMT fork for the engine and, if staged,
-# my ntdll.so and my Mac driver's winemac.so, each checked against the record staging wrote
-# (SHA256SUMS: every file, and nothing else), and the interface addon. 0.1.x's Wine builds
-# (prebuilt/heat, winemac) aren't used on this line. A build without prebuilt/ntdll or
-# prebuilt/macdrv leaves the engine's own file in place.
+# my ntdll.so, my Mac driver's winemac.so and my mmdevapi.dll, each checked against the record
+# staging wrote (SHA256SUMS: every file, and nothing else), and the interface addon. 0.1.x's Wine
+# builds (prebuilt/heat, winemac) aren't used on this line. A build without prebuilt/ntdll,
+# prebuilt/macdrv or prebuilt/mmdevapi leaves the engine's own file in place.
 P=prebuilt
 # check_record <dir>: its files are the ones its SHA256SUMS names, with those hashes
 check_record() {
@@ -184,7 +185,8 @@ wine_build() {
 }
 NTDLL_BUILD="$(wine_build ntdll ntdll.so)"
 MACDRV_BUILD="$(wine_build macdrv winemac.so)"
-NTDLL_COMMIT="${NTDLL_BUILD%% *}" MACDRV_COMMIT="${MACDRV_BUILD%% *}"
+MMDEVAPI_BUILD="$(wine_build mmdevapi mmdevapi.dll)"
+NTDLL_COMMIT="${NTDLL_BUILD%% *}" MACDRV_COMMIT="${MACDRV_BUILD%% *}" MMDEVAPI_COMMIT="${MMDEVAPI_BUILD%% *}"
 # My FEX, optional too (prebuilt/fex: its ARM64EC half, VERSION, LICENSE, NOTICES): FEX_BUILD is
 # "<commit> <libarm64ecfex.dll's sha256>", or nothing
 FEX_FILES="aarch64-windows/libarm64ecfex.dll aarch64-unix/libarm64ecfex.so VERSION LICENSE NOTICES"
@@ -291,6 +293,11 @@ if [ -n "$MACDRV_COMMIT" ]; then
   # (win32u.so, when my Mac driver's build has one: gw2om.sh switches the two as one set)
   if [ -f "$P/macdrv/win32u.so" ]; then cp "$P/macdrv/win32u.so" "$C/macdrv/" && chmod 755 "$C/macdrv/win32u.so"; fi
 fi
+if [ -n "$MMDEVAPI_COMMIT" ]; then
+  mkdir -p "$C/mmdevapi"
+  cp "$P/mmdevapi/mmdevapi.dll" "$P/mmdevapi/VERSION" "$P/mmdevapi/LICENSE" "$P/mmdevapi/COPYING.LIB" "$C/mmdevapi/"
+  chmod 644 "$C/mmdevapi/mmdevapi.dll" "$C/mmdevapi/VERSION" "$C/mmdevapi/LICENSE" "$C/mmdevapi/COPYING.LIB"
+fi
 if [ -n "$FEX_BUILD" ]; then
   for f in $FEX_FILES; do mkdir -p "$C/fex/$(dirname "$f")" && cp "$P/fex/$f" "$C/fex/$f" && chmod 644 "$C/fex/$f"; done
   chmod 755 "$C/fex/aarch64-unix/libarm64ecfex.so"
@@ -333,6 +340,15 @@ of athei/wine) for the engine below, https://github.com/jdrly/wine/tree/$MACDRV_
 LGPL-2.1-or-later (macdrv/COPYING.LIB, macdrv/LICENSE). Its complete source is that commit of the
 fork."
 fi
+MMDEVAPI_NOTE="This build has no mmdevapi.dll of mine: the engine's own stays in place."
+if [ -n "$MMDEVAPI_COMMIT" ]; then
+  mkdir -p "$L/mmdevapi"
+  cp "$P/mmdevapi/LICENSE" "$P/mmdevapi/COPYING.LIB" "$P/mmdevapi/VERSION" "$L/mmdevapi/"
+  MMDEVAPI_NOTE="components/mmdevapi: mmdevapi.dll (ARM64X PE), built from my Wine fork jdrly/wine (a fork
+of athei/wine) for the engine below, https://github.com/jdrly/wine/tree/$MMDEVAPI_COMMIT:
+LGPL-2.1-or-later (mmdevapi/COPYING.LIB, mmdevapi/LICENSE). Its complete source is that commit of
+the fork."
+fi
 FEX_NOTE="This build has no FEX of mine: the engine's own stays in place."
 if [ -n "$FEX_BUILD" ]; then
   mkdir -p "$L/fex"
@@ -369,6 +385,8 @@ $NTDLL_NOTE
 
 $MACDRV_NOTE
 
+$MMDEVAPI_NOTE
+
 $FEX_NOTE
 
 $KK_NOTE
@@ -385,9 +403,10 @@ licence, see lucide/LICENSE.txt.
 Not included in this app: the Wine engine, athei's Mach9 ($ENGINE_NAME: Wine with his patches,
 FEX, DXMT, Mesa, vkd3d-proton, GStreamer and the rest its release page lists, each under its own
 licence), is downloaded at install time from $ENGINE_URL
-and used as it ships, but for its DXMT tree, its ntdll.so, its winemac.so, its FEX and its
-KosmicKrisp: components/dxmt, components/ntdll, components/macdrv, components/fex and
-components/kosmickrisp go there, the engine's own next to each. Its sources and that list: https://github.com/athei/mach9/releases.
+and used as it ships, but for its DXMT tree, its ntdll.so, its winemac.so, its mmdevapi.dll, its
+FEX and its KosmicKrisp: components/dxmt, components/ntdll, components/macdrv, components/mmdevapi,
+components/fex and components/kosmickrisp go there, the engine's own next to each. Its sources and
+that list: https://github.com/athei/mach9/releases.
 Steam comes from Valve, Guild Wars 2 from Valve (Steam) or ArenaNet.
 ReShade (by crosire, BSD-3-Clause), two effect packs and, when the game has none, Microsoft's
 d3dcompiler_47.dll are downloaded from their publishers only when the ReShade switch is turned on:
@@ -397,10 +416,10 @@ EOF
 # channel: release, or dev (development build; gw2om.sh and the app read it)
 printf 'version=%s\nbuild=%s\nchannel=%s\nauthor=%s\ngithub=%s\nrepo=%s\nfeed=%s\n' "$APP_VERSION" "$BUNDLE_VERSION" \
   "$CHANNEL" "$APP_AUTHOR" "$GITHUB_URL" "$REPO_URL" "$(plutil -extract SUFeedURL raw "$APP/Contents/Info.plist" 2>/dev/null || true)" >"$R/app.properties"
-# (ntdll, macdrv, fex and kosmickrisp: my ntdll.so's, my winemac.so's, my libarm64ecfex.dll's and my
-# libvulkan_kosmickrisp.dylib's commit and sha256 as built, or none)
-printf 'app %s\ndxmt %s %s\nntdll %s\nmacdrv %s\nfex %s\nkosmickrisp %s\nengine %s wine %s fex %s dxmt %s mesa %s\nui-scale %s\nsparkle %s\nsdk %s\n' \
-  "$APP_VERSION" "$DXMT_COMMIT" "$DXMT_VERSION" "${NTDLL_BUILD:-none}" "${MACDRV_BUILD:-none}" "${FEX_BUILD:-none}" "${KK_BUILD:-none}" \
+# (ntdll, macdrv, mmdevapi, fex and kosmickrisp: my ntdll.so's, my winemac.so's, my mmdevapi.dll's,
+# my libarm64ecfex.dll's and my libvulkan_kosmickrisp.dylib's commit and sha256 as built, or none)
+printf 'app %s\ndxmt %s %s\nntdll %s\nmacdrv %s\nmmdevapi %s\nfex %s\nkosmickrisp %s\nengine %s wine %s fex %s dxmt %s mesa %s\nui-scale %s\nsparkle %s\nsdk %s\n' \
+  "$APP_VERSION" "$DXMT_COMMIT" "$DXMT_VERSION" "${NTDLL_BUILD:-none}" "${MACDRV_BUILD:-none}" "${MMDEVAPI_BUILD:-none}" "${FEX_BUILD:-none}" "${KK_BUILD:-none}" \
   "$ENGINE_NAME" "$(engine_pin ENGINE_WINE)" "$(engine_pin ENGINE_FEX)" "$(engine_pin ENGINE_DXMT)" "$(engine_pin ENGINE_MESA)" \
   "$(sha "$P/ui-scale/version.dll" | cut -c1-12)" "$SPARKLE_VERSION" "$sdk" >"$R/VERSIONS"
 

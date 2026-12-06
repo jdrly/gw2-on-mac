@@ -19,8 +19,10 @@
 #               Wine commit, my ntdll.so: the release asset ntdll-arm64-<commit>.tar.xz of
 #               jdrly/wine's arm64-builds, checked against the digest GitHub reports, which
 #               stage-components.sh refuses for another commit, another base or engine, a file its
-#               VERSION doesn't name or no valid signature, proved on copies too. Without one the app
-#               has no ntdll.so of mine and leaves the engine's own in place. The same for my
+#               VERSION doesn't name or no valid signature, proved on copies too; and my
+#               mmdevapi.dll (mmdevapi-arm64-<commit>.tar.xz) when arm64-builds has it for that
+#               commit, checked the same way (no signature check: it is a PE DLL). Without one the
+#               app has no ntdll.so or mmdevapi.dll of mine and leaves the engine's own in place. The same for my
 #               winemac.so with a Mac driver commit: the asset macdrv-arm64-<commit>.tar.xz, and
 #               its win32u.so when the archive has one, refused too when it isn't the file VERSION
 #               names or is missing while VERSION names it. With a
@@ -61,7 +63,7 @@ on:
         type: string
         default: ""
       wine_commit:
-        description: A full sha on jdrly/wine's gw2-on-mac for my ntdll.so; empty is none (the engine's own)
+        description: A full sha on jdrly/wine's gw2-on-mac for my ntdll.so (and mmdevapi.dll when published); empty is none (the engine's own)
         type: string
         default: ""
       macdrv_commit:
@@ -208,6 +210,8 @@ jobs:
     needs: plan
     runs-on: xcode-27
     timeout-minutes: 30
+    outputs:
+      mmdevapi_commit: ${{ steps.wine.outputs.mmdevapi_commit }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       DXMT_COMMIT: ${{ needs.plan.outputs.dxmt_commit }}
@@ -291,22 +295,32 @@ jobs:
           refuse "VERSION names another engine" "$other"
           grep -q 'names another engine than ENGINE_SHA256' "$RUNNER_TEMP/stage.txt"
 
-      # Unpacked where stage-components.sh looks (work/ntdll-arm64/install, work/macdrv-arm64/install);
-      # with WINE_COMMIT or MACDRV_COMMIT set it stages that build or fails
-      - name: My ntdll.so and winemac.so for their commits
+      # Unpacked where stage-components.sh looks (work/ntdll-arm64/install,
+      # work/mmdevapi-arm64/install, work/macdrv-arm64/install); with WINE_COMMIT or MACDRV_COMMIT
+      # set it stages those builds or fails (mmdevapi is optional for older Wine commits without
+      # the asset)
+      - name: My ntdll.so, mmdevapi.dll and winemac.so for their commits
+        id: wine
         if: env.WINE_COMMIT != '' || env.MACDRV_COMMIT != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           fail() { echo "::error::$*"; exit 1; }
-          # fetch <kind> <commit> <file> <variables' prefix>: jdrly/wine's asset <kind>-arm64-<commit>.tar.xz
+          # fetch <kind> <commit> <file> <variables' prefix> [optional]: jdrly/wine's asset
+          # <kind>-arm64-<commit>.tar.xz
           fetch() {
             local name="$1-arm64-$2" dl="$RUNNER_TEMP/$1" dir="work/$1-arm64/install" asset url digest sha
-            mkdir -p "$dl" "$dir"
             asset="$(gh api "repos/$WINE_REPO/releases/tags/arm64-builds" \
               --jq ".assets[] | select(.name == \"$name.tar.xz\") | [.browser_download_url, .digest] | @tsv")" ||
               fail "Could not read $WINE_REPO's arm64-builds release"
-            [ -n "$asset" ] || fail "$WINE_REPO's arm64-builds has no asset $name.tar.xz"
+            if [ -z "$asset" ]; then
+              if [ "${5:-}" = optional ]; then
+                echo "::notice title=$1::$WINE_REPO's arm64-builds has no asset $name.tar.xz; leaving the engine's own $3 in place"
+                return 1
+              fi
+              fail "$WINE_REPO's arm64-builds has no asset $name.tar.xz"
+            fi
+            mkdir -p "$dl" "$dir"
             IFS=$'\t' read -r url digest <<<"$asset"
             [[ $digest == sha256:* ]] || fail "GitHub reports no sha256 for $url"
             curl -fL --retry 3 --no-progress-meter -o "$dl/$name.tar.xz" "$url"
@@ -314,10 +328,18 @@ jobs:
             [ "sha256:$sha" = "$digest" ] || fail "$url is $sha, GitHub reports $digest"
             tar -xJf "$dl/$name.tar.xz" -C "$dir"
             find "$dir" -type f | LC_ALL=C sort
-            grep -E "^(wine-|commit:|switches:|base:|engine:|$3:|win32u\.so:)" "$dir/VERSION"
+            grep -E "^(wine-|commit:|file:|switches:|base:|engine:|$3:|win32u\.so:)" "$dir/VERSION"
             { echo "$4_FROM=$WINE_REPO $2, release asset $url"; echo "$4_ARCHIVE_SHA256=$sha"; } >>"$GITHUB_ENV"
           }
-          [ -z "$WINE_COMMIT" ] || fetch ntdll "$WINE_COMMIT" ntdll.so WINE
+          mm=""
+          if [ -n "$WINE_COMMIT" ]; then
+            fetch ntdll "$WINE_COMMIT" ntdll.so WINE
+            if fetch mmdevapi "$WINE_COMMIT" mmdevapi.dll MMDEVAPI optional; then
+              mm="$WINE_COMMIT"
+              echo "MMDEVAPI_COMMIT=$mm" >>"$GITHUB_ENV"
+            fi
+          fi
+          echo "mmdevapi_commit=$mm" >>"$GITHUB_OUTPUT"
           [ -z "$MACDRV_COMMIT" ] || fetch macdrv "$MACDRV_COMMIT" winemac.so MACDRV
 
       # Unpacked where stage-components.sh looks (work/fex-arm64/install); with FEX_COMMIT set it
@@ -376,7 +398,7 @@ jobs:
 
       # On copies, with the addon there: stage-components.sh checks my Wine builds after the DXMT and
       # the addon, and before it writes anything
-      - name: stage-components.sh refuses an ntdll.so or winemac.so of another commit, base or engine, another file or no valid signature
+      - name: stage-components.sh refuses an ntdll.so, mmdevapi.dll or winemac.so of another commit, base or engine, another file or no valid signature
         if: env.WINE_COMMIT != '' || env.MACDRV_COMMIT != ''
         run: |
           zero=0000000000000000000000000000000000000000
@@ -405,11 +427,15 @@ jobs:
             c="$(copy "$1")"
             printf x >>"$c/$2"
             refuse "is not the file its VERSION names" "$3" "$c" "with a $2 that isn't the file its VERSION names"
-            # (VERSION names the unsigned file, so only the signature is wrong)
-            c="$(copy "$1")"
-            codesign --remove-signature "$c/$2"
-            sed -i '' "s/^$2: sha256 .*/$2: sha256 $(shasum -a 256 "$c/$2" | cut -d' ' -f1)/" "$c/VERSION"
-            refuse "has no valid signature" "$3" "$c" "with a $2 that codesign --verify rejects"
+            # (Mach-O only: VERSION names the unsigned file, so only the signature is wrong)
+            case "$2" in
+              *.dll) ;;
+              *)
+                c="$(copy "$1")"
+                codesign --remove-signature "$c/$2"
+                sed -i '' "s/^$2: sha256 .*/$2: sha256 $(shasum -a 256 "$c/$2" | cut -d' ' -f1)/" "$c/VERSION"
+                refuse "has no valid signature" "$3" "$c" "with a $2 that codesign --verify rejects" ;;
+            esac
             # (my Mac driver's win32u.so, when its build has one: changed, and missing)
             if [ "$1" = macdrv ] && [ -f work/macdrv-arm64/install/win32u.so ]; then
               c="$(copy macdrv)"
@@ -421,6 +447,7 @@ jobs:
             fi
           }
           [ -z "$WINE_COMMIT" ] || refusals ntdll ntdll.so NTDLL_BUILD "$WINE_COMMIT"
+          [ -z "${MMDEVAPI_COMMIT:-}" ] || refusals mmdevapi mmdevapi.dll MMDEVAPI_BUILD "$MMDEVAPI_COMMIT"
           [ -z "$MACDRV_COMMIT" ] || refusals macdrv winemac.so MACDRV_BUILD "$MACDRV_COMMIT"
 
       # The same on copies of my FEX, after the DXMT, the addon and my Wine builds
@@ -478,7 +505,7 @@ jobs:
           refuse "has no valid signature" "$c" "with a $f that codesign --verify rejects"
       - name: Stage
         run: |
-          GW2_ON_MAC_WORKSPACE="$PWD" STAGED_FROM="$DXMT_FROM; ${WINE_FROM:+$WINE_FROM; }${MACDRV_FROM:+$MACDRV_FROM; }${FEX_FROM:+$FEX_FROM; }${KK_FROM:+$KK_FROM; }the addon built on this runner" scripts/stage-components.sh
+          GW2_ON_MAC_WORKSPACE="$PWD" STAGED_FROM="$DXMT_FROM; ${WINE_FROM:+$WINE_FROM; }${MMDEVAPI_FROM:+$MMDEVAPI_FROM; }${MACDRV_FROM:+$MACDRV_FROM; }${FEX_FROM:+$FEX_FROM; }${KK_FROM:+$KK_FROM; }the addon built on this runner" scripts/stage-components.sh
           mkdir -p "$RUNNER_TEMP/components"
           tar -cf "$RUNNER_TEMP/components/prebuilt.tar" prebuilt
           { echo "dxmt $DXMT_COMMIT"
@@ -490,6 +517,13 @@ jobs:
               echo "wine archive sha256 $WINE_ARCHIVE_SHA256"
             else
               echo "wine none: the engine's own ntdll.so"
+            fi
+            if [ -n "${MMDEVAPI_COMMIT:-}" ]; then
+              echo "mmdevapi $MMDEVAPI_COMMIT"
+              echo "mmdevapi from $MMDEVAPI_FROM"
+              echo "mmdevapi archive sha256 $MMDEVAPI_ARCHIVE_SHA256"
+            else
+              echo "mmdevapi none: the engine's own mmdevapi.dll"
             fi
             if [ -n "$MACDRV_COMMIT" ]; then
               echo "macdrv $MACDRV_COMMIT"
@@ -534,7 +568,7 @@ jobs:
       renders: ${{ github.event_name != 'pull_request' }}
 
   package:
-    needs: [plan, checks]
+    needs: [plan, components, checks]
     runs-on: xcode-27
     timeout-minutes: 30
     # The one job that may write, for the pre-release. plan allows publishing only for a manual run on
@@ -545,6 +579,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       DXMT_COMMIT: ${{ needs.plan.outputs.dxmt_commit }}
       WINE_COMMIT: ${{ needs.plan.outputs.wine_commit }}
+      MMDEVAPI_COMMIT: ${{ needs.components.outputs.mmdevapi_commit }}
       MACDRV_COMMIT: ${{ needs.plan.outputs.macdrv_commit }}
       FEX_COMMIT: ${{ needs.plan.outputs.fex_commit }}
       KK_COMMIT: ${{ needs.plan.outputs.kosmickrisp_commit }}
@@ -599,6 +634,13 @@ jobs:
             else
               wine="" ntdll="None in this build: the engine's own \`ntdll.so\` stays in place."
             fi
+            if [ -n "${MMDEVAPI_COMMIT:-}" ]; then
+              mmshort="${MMDEVAPI_COMMIT:0:7}"
+              wine="$wine and my \`mmdevapi.dll\` at \`$mmshort\`"
+              mmdevapi="[\`$mmshort\`](https://github.com/$WINE_REPO/commit/$MMDEVAPI_COMMIT) of my Wine fork's \`$WINE_BRANCH\`, in place of the engine's own (\`set wine engine\` switches back)."
+            else
+              mmdevapi="None in this build: the engine's own \`mmdevapi.dll\` stays in place."
+            fi
             if [ -n "$MACDRV_COMMIT" ] && [ -f prebuilt/macdrv/win32u.so ]; then
               wine="$wine and my \`winemac.so\` and \`win32u.so\` at \`$mshort\`"
               macdrv="[\`$mshort\`](https://github.com/$WINE_REPO/commit/$MACDRV_COMMIT) of my Wine fork's \`$WINE_BRANCH\`, its \`winemac.so\` and \`win32u.so\` in place of the engine's own, as one set."
@@ -645,6 +687,9 @@ jobs:
           ### My ntdll.so
           $ntdll
 
+          ### My mmdevapi.dll
+          $mmdevapi
+
           ### My Mac driver
           $macdrv
 
@@ -685,6 +730,7 @@ jobs:
             echo
             if [ -f prebuilt/ntdll/SHA256SUMS ]; then echo "prebuilt/ntdll/SHA256SUMS:"; cat prebuilt/ntdll/SHA256SUMS; echo; fi
             if [ -f prebuilt/macdrv/SHA256SUMS ]; then echo "prebuilt/macdrv/SHA256SUMS:"; cat prebuilt/macdrv/SHA256SUMS; echo; fi
+            if [ -f prebuilt/mmdevapi/SHA256SUMS ]; then echo "prebuilt/mmdevapi/SHA256SUMS:"; cat prebuilt/mmdevapi/SHA256SUMS; echo; fi
             if [ -f prebuilt/fex/SHA256SUMS ]; then echo "prebuilt/fex/SHA256SUMS:"; cat prebuilt/fex/SHA256SUMS; echo; fi
             if [ -f prebuilt/kosmickrisp/SHA256SUMS ]; then echo "prebuilt/kosmickrisp/SHA256SUMS:"; cat prebuilt/kosmickrisp/SHA256SUMS; echo; fi
             echo "VERSIONS:"; cat "$app/Contents/Resources/VERSIONS"
@@ -721,6 +767,11 @@ jobs:
           mkdir -p "$n" && echo "stand-in wine-11.21-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
           refuse "the stand-in winemac.so" "bundles the stand-in winemac.so" --adhoc --no-release
           rm -rf "$n" && if [ -d "$RUNNER_TEMP/macdrv" ]; then cp -R "$RUNNER_TEMP/macdrv" "$n"; fi
+          n="$copy/dist/$APP_NAME.app/Contents/Resources/components/mmdevapi"
+          rm -rf "$RUNNER_TEMP/mmdevapi" && if [ -d "$n" ]; then cp -R "$n" "$RUNNER_TEMP/mmdevapi"; fi
+          mkdir -p "$n" && echo "stand-in wine-11.21-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
+          refuse "the stand-in mmdevapi.dll" "bundles the stand-in mmdevapi.dll" --adhoc --no-release
+          rm -rf "$n" && if [ -d "$RUNNER_TEMP/mmdevapi" ]; then cp -R "$RUNNER_TEMP/mmdevapi" "$n"; fi
           n="$copy/dist/$APP_NAME.app/Contents/Resources/components/fex"
           rm -rf "$RUNNER_TEMP/fex" && if [ -d "$n" ]; then cp -R "$n" "$RUNNER_TEMP/fex"; fi
           mkdir -p "$n" && echo "stand-in FEX-2610-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"

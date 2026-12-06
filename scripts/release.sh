@@ -56,6 +56,9 @@
 #                                    WINE_COMMIT and MACDRV_COMMIT, if set, the commit the
 #                                    bundled ntdll.so's and winemac.so's VERSION names, with the
 #                                    file's sha256 (and win32u.so's when that VERSION names one),
+#                                    MMDEVAPI_COMMIT, if set, the commit my bundled mmdevapi.dll's
+#                                    VERSION names, with its sha256 (and with WINE_COMMIT, any
+#                                    bundled mmdevapi.dll must match WINE_COMMIT),
 #                                    FEX_COMMIT, if set, the commit my bundled
 #                                    FEX's VERSION names, with its DLL's sha256, and KK_COMMIT,
 #                                    if set, the commit my bundled KosmicKrisp's VERSION names,
@@ -388,6 +391,8 @@ package() {
     { echo "The app bundles the stand-in ntdll.so (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/macdrv/VERSION" 2>/dev/null ||
     { echo "The app bundles the stand-in winemac.so (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
+  ! grep -q '^stand-in' "$APP/Contents/Resources/components/mmdevapi/VERSION" 2>/dev/null ||
+    { echo "The app bundles the stand-in mmdevapi.dll (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/fex/VERSION" 2>/dev/null ||
     { echo "The app bundles the stand-in FEX (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
   # From 0.2.2 on a release starts on my FEX (docs/adr/0025), so it has to carry it, of the commit
@@ -480,8 +485,8 @@ package() {
 
 # --adhoc: the app in the finished DMG is the one build.sh made, file for file, with a valid
 # signature, and it is a dev build of this app: its bundle id, the dev channel, no feed. With
-# DXMT_COMMIT, WINE_COMMIT, MACDRV_COMMIT, FEX_COMMIT and KK_COMMIT, it bundles those commits' DXMT,
-# ntdll.so, winemac.so, FEX and KosmicKrisp.
+# DXMT_COMMIT, WINE_COMMIT, MACDRV_COMMIT, MMDEVAPI_COMMIT, FEX_COMMIT and KK_COMMIT, it bundles
+# those commits' DXMT, ntdll.so, winemac.so, mmdevapi.dll, FEX and KosmicKrisp.
 check_dmg() {
   local mnt a n err=""
   echo "[release] checking the app in the disk image"
@@ -511,6 +516,15 @@ check_dmg() {
   [ -n "$err" ] || [ -z "${MACDRV_COMMIT:-}" ] || ! grep -q '^win32u\.so: sha256 ' "$n/VERSION" ||
     { [ -f "$n/win32u.so" ] && grep -qx "win32u.so: sha256 $(shasum -a 256 "$n/win32u.so" | cut -d' ' -f1)" "$n/VERSION"; } ||
     err="The DMG's app bundles no win32u.so with the sha256 its VERSION names"
+  n="$a/Contents/Resources/components/mmdevapi"
+  [ -n "$err" ] || [ -z "${MMDEVAPI_COMMIT:-}" ] ||
+    { grep -qx "commit: $MMDEVAPI_COMMIT" "$n/VERSION" 2>/dev/null && [ -f "$n/mmdevapi.dll" ] &&
+      grep -qx "mmdevapi.dll: sha256 $(shasum -a 256 "$n/mmdevapi.dll" | cut -d' ' -f1)" "$n/VERSION"; } ||
+    err="The DMG's app bundles no mmdevapi.dll of commit $MMDEVAPI_COMMIT with the sha256 its VERSION names"
+  [ -n "$err" ] || [ -z "${WINE_COMMIT:-}" ] || [ ! -d "$n" ] ||
+    { grep -qx "commit: $WINE_COMMIT" "$n/VERSION" 2>/dev/null && [ -f "$n/mmdevapi.dll" ] &&
+      grep -qx "mmdevapi.dll: sha256 $(shasum -a 256 "$n/mmdevapi.dll" | cut -d' ' -f1)" "$n/VERSION"; } ||
+    err="The DMG's app bundles an mmdevapi.dll that is not commit $WINE_COMMIT with the sha256 its VERSION names"
   n="$a/Contents/Resources/components/fex"
   [ -n "$err" ] || [ -z "${FEX_COMMIT:-}" ] ||
     { grep -qx "commit: $FEX_COMMIT" "$n/VERSION" 2>/dev/null && [ -f "$n/aarch64-windows/libarm64ecfex.dll" ] &&

@@ -21,6 +21,12 @@
 #                       sha256" line when the build has one (jdrly/wine#61). gw2om.sh puts the two
 #                       into the engine as one set, the engine's own kept next to each. Optional, as
 #                       ntdll/ is.
+#   prebuilt/mmdevapi/  my mmdevapi.dll (jdrly/wine, LGPL-2.1-or-later, ARM64X PE) built for this
+#                       line's engine (#388): mmdevapi.dll, VERSION ("commit:", "base:", "engine:"
+#                       and "mmdevapi.dll: sha256", no "switches:" line), LICENSE and COPYING.LIB,
+#                       and SHA256SUMS. gw2om.sh puts it into the engine's lib/wine/aarch64-windows
+#                       with the wine setting, the engine's own kept next to it. Optional, as
+#                       ntdll/ is.
 #   prebuilt/fex/       my FEX (jdrly/FEX, MIT, with the notices of what it links) built for
 #                       this line's engine (#110), its ARM64EC half in the engine's layout:
 #                       aarch64-windows/libarm64ecfex.dll and aarch64-unix/libarm64ecfex.so, with
@@ -46,7 +52,9 @@
 # DXMT_BUILD=work/dxmt-arm64/install (the fork's CI artifact, unpacked),
 # NTDLL_BUILD=work/ntdll-arm64/install (jdrly/wine's asset ntdll-arm64-<commit>.tar.xz, unpacked;
 # without it no ntdll/), MACDRV_BUILD=work/macdrv-arm64/install (its asset
-# macdrv-arm64-<commit>.tar.xz, unpacked; without it no macdrv/) and
+# macdrv-arm64-<commit>.tar.xz, unpacked; without it no macdrv/),
+# MMDEVAPI_BUILD=work/mmdevapi-arm64/install (its asset mmdevapi-arm64-<commit>.tar.xz, unpacked;
+# without it no mmdevapi/),
 # FEX_BUILD=work/fex-arm64/install (jdrly/FEX's asset fex-arm64-<commit>.tar.xz, unpacked; without
 # it no fex/), KK_BUILD=work/kosmickrisp-arm64/install (jdrly/mesa's asset
 # kosmickrisp-arm64-<commit>.tar.xz, unpacked; without it no kosmickrisp/) and
@@ -55,24 +63,26 @@
 # src/gw2om.sh's ENGINE_SHA256 (its VERSION's engine: line; without one, Mach9 0.3.1), a Wine
 # build on another base than its ENGINE_WINE, a FEX build on another base than its ENGINE_FEX, a
 # KosmicKrisp build on another base than its ENGINE_MESA,
-# a winemetal.so, ntdll.so, winemac.so, libarm64ecfex.so or libvulkan_kosmickrisp.dylib without a valid signature, an ntdll.so, winemac.so, FEX or KosmicKrisp file that isn't the file its VERSION
-# names, and, with DXMT_COMMIT, WINE_COMMIT (ntdll.so), MACDRV_COMMIT (winemac.so), FEX_COMMIT or
-# KK_COMMIT set, a build of another commit (or, for the Wine, FEX and KosmicKrisp ones, none). STAGED_FROM replaces "the development workspace" in the first line of
+# a winemetal.so, ntdll.so, winemac.so, libarm64ecfex.so or libvulkan_kosmickrisp.dylib without a valid signature, an ntdll.so, winemac.so, mmdevapi.dll, FEX or KosmicKrisp file that isn't the file its VERSION
+# names, and, with DXMT_COMMIT, WINE_COMMIT (ntdll.so, and mmdevapi.dll when present), MMDEVAPI_COMMIT
+# (mmdevapi.dll), MACDRV_COMMIT (winemac.so), FEX_COMMIT or
+# KK_COMMIT set, a build of another commit (or, for ntdll, macdrv, mmdevapi with MMDEVAPI_COMMIT,
+# FEX and KosmicKrisp, none). STAGED_FROM replaces "the development workspace" in the first line of
 # prebuilt/STAGED (the dev build workflow names the fork's commit and where its files came from).
 #
 # Without the workspace (GitHub's runners), or with --fetch, it downloads the files instead, each
 # checked against its sha256 in prebuilt.lock before anything is unpacked: one archive, a
 # pre-release of this repository pinned by tag, file name and sha256, of which only ui-scale/ and
 # an arm64 dxmt/ are kept (0.1.x's archives have an x86_64 dxmt/, which isn't), and the archives of
-# my ntdll.so, my Mac driver, my FEX and my KosmicKrisp, pinned by ntdll_url and ntdll_sha256,
-# macdrv_url and macdrv_sha256, fex_url and fex_sha256, kosmickrisp_url and kosmickrisp_sha256 when
-# prebuilt.lock has them, checked as above. --pack <tag>
-# makes that one archive from prebuilt/ as staged, without ntdll/, macdrv/, fex/ and kosmickrisp/,
-# into release/<tag>/, and writes prebuilt.lock for it, keeping its ntdll_, macdrv_, fex_ and
-# kosmickrisp_ lines;
+# my ntdll.so, my Mac driver, my mmdevapi.dll, my FEX and my KosmicKrisp, pinned by ntdll_url and
+# ntdll_sha256, macdrv_url and macdrv_sha256, mmdevapi_url and mmdevapi_sha256, fex_url and
+# fex_sha256, kosmickrisp_url and kosmickrisp_sha256 when prebuilt.lock has them, checked as above.
+# --pack <tag> makes that one archive from prebuilt/ as staged, without ntdll/, macdrv/, mmdevapi/,
+# fex/ and kosmickrisp/, into release/<tag>/, and writes prebuilt.lock for it, keeping its ntdll_,
+# macdrv_, mmdevapi_, fex_ and kosmickrisp_ lines;
 # README.md (Building) says how I publish it.
 #
-# --standin adds a stand-in for each of dxmt/, ntdll/, macdrv/, fex/ and kosmickrisp/ that prebuilt/ lacks (files
+# --standin adds a stand-in for each of dxmt/, ntdll/, macdrv/, mmdevapi/, fex/ and kosmickrisp/ that prebuilt/ lacks (files
 # in the layout of the fork's build that only name themselves, and a VERSION whose engine: line
 # names src/gw2om.sh's engine, as gw2om.sh asks of my files before they go into it), for the
 # checks and the sandbox until prebuilt.lock pins the real ones. build.sh takes them;
@@ -92,15 +102,19 @@ WS="${GW2_ON_MAC_WORKSPACE:-$ROOT/../gw2-on-mac}"
 DXMT_FILES="aarch64-windows/d3d11.dll aarch64-windows/dxgi.dll aarch64-windows/d3d10core.dll aarch64-windows/winemetal.dll
 i386-windows/d3d11.dll i386-windows/dxgi.dll i386-windows/d3d10core.dll i386-windows/winemetal.dll
 aarch64-unix/winemetal.so VERSION LICENSE COPYING.LIB"
-# My Wine builds, each an archive of jdrly/wine with its files at the root: ntdll (ntdll.so) and
-# macdrv (my Mac driver, winemac.so, and win32u.so when its build has one)
-WINE_KINDS="ntdll macdrv"
-# wine_kind <kind>: WK_FILE, the library; WK_COMMIT, the commit asked for (WINE_COMMIT or
-# MACDRV_COMMIT, or none); WK_BUILD, the unpacked build in the workspace
+# My Wine builds, each an archive of jdrly/wine with its files at the root: ntdll (ntdll.so),
+# macdrv (my Mac driver, winemac.so, and win32u.so when its build has one) and mmdevapi
+# (mmdevapi.dll, ARM64X PE)
+WINE_KINDS="ntdll macdrv mmdevapi"
+# wine_kind <kind>: WK_FILE, the library; WK_COMMIT, the commit checked when the build is present;
+# WK_REQ, the commit that requires the build to exist (WINE_COMMIT allows mmdevapi to be absent for
+# older Wine commits without the asset, while MMDEVAPI_COMMIT requires it); WK_BUILD, the unpacked
+# build in the workspace
 wine_kind() {
   case "$1" in
-    ntdll) WK_FILE=ntdll.so WK_COMMIT="${WINE_COMMIT:-}" WK_BUILD="${NTDLL_BUILD:-work/ntdll-arm64/install}" ;;
-    macdrv) WK_FILE=winemac.so WK_COMMIT="${MACDRV_COMMIT:-}" WK_BUILD="${MACDRV_BUILD:-work/macdrv-arm64/install}" ;;
+    ntdll) WK_FILE=ntdll.so WK_COMMIT="${WINE_COMMIT:-}" WK_REQ="${WINE_COMMIT:-}" WK_BUILD="${NTDLL_BUILD:-work/ntdll-arm64/install}" ;;
+    macdrv) WK_FILE=winemac.so WK_COMMIT="${MACDRV_COMMIT:-}" WK_REQ="${MACDRV_COMMIT:-}" WK_BUILD="${MACDRV_BUILD:-work/macdrv-arm64/install}" ;;
+    mmdevapi) WK_FILE=mmdevapi.dll WK_COMMIT="${MMDEVAPI_COMMIT:-${WINE_COMMIT:-}}" WK_REQ="${MMDEVAPI_COMMIT:-}" WK_BUILD="${MMDEVAPI_BUILD:-work/mmdevapi-arm64/install}" ;;
   esac
 }
 
@@ -153,7 +167,11 @@ check_wine() {
   [ -z "$WK_COMMIT" ] || grep -qx "commit: $WK_COMMIT" "$2/VERSION" || die "$2/VERSION is not commit $WK_COMMIT"
   for f in $libs; do
     grep -qx "$f: sha256 $(sha "$2/$f")" "$2/VERSION" || die "$2/$f is not the file its VERSION names"
-    codesign --verify "$2/$f" || die "$2/$f has no valid signature"
+    # (PE DLLs like mmdevapi.dll are not Mach-O and carry no Apple code signature)
+    case "$f" in
+      *.dll) ;;
+      *) codesign --verify "$2/$f" || die "$2/$f has no valid signature" ;;
+    esac
   done
 }
 # copy_wine <kind> <from> <to>: its files and their record
@@ -248,11 +266,11 @@ if [ "${1:-}" = --pack ]; then
   ! grep -q '^stand-in' "$P/dxmt/VERSION" 2>/dev/null || die "$P/dxmt is the stand-in; stage the real one first"
   file="gw2-on-mac-$tag.tar.xz"
   mkdir -p "$ROOT/release/$tag"
-  # (my Wine builds, my FEX and my KosmicKrisp are downloads of their own: the ntdll_, macdrv_, fex_
-  # and kosmickrisp_ lines stay)
-  wine_lines="$(grep -E '^(ntdll|macdrv|fex|kosmickrisp)_' "$LOCK" 2>/dev/null || true)"
+  # (my Wine builds, my FEX and my KosmicKrisp are downloads of their own: the ntdll_, macdrv_,
+  # mmdevapi_, fex_ and kosmickrisp_ lines stay)
+  wine_lines="$(grep -E '^(ntdll|macdrv|mmdevapi|fex|kosmickrisp)_' "$LOCK" 2>/dev/null || true)"
   COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --uid 0 --gid 0 --uname root --gname wheel \
-    --exclude ./ntdll --exclude ./macdrv --exclude ./fex --exclude ./kosmickrisp -cJf "$ROOT/release/$tag/$file" -C "$P" .
+    --exclude ./ntdll --exclude ./macdrv --exclude ./mmdevapi --exclude ./fex --exclude ./kosmickrisp -cJf "$ROOT/release/$tag/$file" -C "$P" .
   { sed -n '/^#/p' "$LOCK" 2>/dev/null || true
     echo "tag=$tag"
     echo "file=$file"
@@ -405,13 +423,14 @@ check_engine "$DXMT_BUILD/VERSION"
 codesign --verify "$DXMT_BUILD/aarch64-unix/winemetal.so" || die "$DXMT_BUILD/aarch64-unix/winemetal.so has no valid signature"
 need "$UISCALE_BUILD/version.dll" "$UISCALE_BUILD/gw2-ui-scale.ini"
 grep -aq 'gw2-on-mac ui-scale' "$UISCALE_BUILD/version.dll" || die "$UISCALE_BUILD/version.dll is not the ui-scale addon"
-# My ntdll.so and my Mac driver, each if there is a build of it (WINE_COMMIT and MACDRV_COMMIT ask
-# for one)
+# My ntdll.so, my Mac driver and my mmdevapi.dll, each if there is a build of it (WINE_COMMIT,
+# MACDRV_COMMIT and MMDEVAPI_COMMIT ask for one; WINE_COMMIT allows mmdevapi to be absent for
+# older Wine commits without the asset)
 for k in $WINE_KINDS; do
   wine_kind "$k"
   b="$(in_ws "$WK_BUILD")"
   if [ -e "$b" ]; then check_wine "$k" "$b"
-  elif [ -n "$WK_COMMIT" ]; then die "no $WK_FILE build at $b for commit $WK_COMMIT"
+  elif [ -n "$WK_REQ" ]; then die "no $WK_FILE build at $b for commit $WK_REQ"
   fi
 done
 # My FEX, if there is a build of it (FEX_COMMIT asks for one)

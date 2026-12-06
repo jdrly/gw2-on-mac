@@ -147,6 +147,11 @@ if [ -f "$COMP/kosmickrisp/libvulkan_kosmickrisp.dylib" ]; then MYKK=yes; else M
 MYKK_COMMIT="$(sed -n 's/^commit: //p' "$COMP/kosmickrisp/VERSION" 2>/dev/null || true)"
 ENGINE_MESA=d62ee13d18
 kkb() { [ "$MYKK" = yes ]; }
+# My mmdevapi.dll (components/mmdevapi): in the app or not. Switched by the wine setting (#388)
+if [ -f "$COMP/mmdevapi/mmdevapi.dll" ]; then MYMM=yes; else MYMM=no; fi
+MYMM_COMMIT="$(sed -n 's/^commit: //p' "$COMP/mmdevapi/VERSION" 2>/dev/null || true)"
+mmb() { [ "$MYMM" = yes ]; }
+skipmm() { echo "  skip   $* (this app has no mmdevapi.dll of mine)"; }
 # The interface addon as one from before #404: it goes in only for the larger interface, and no
 # GW2_UI_SCALE_IMPORTS follows it into the rule. One built from this commit (a dev build's) also
 # goes in for its import bodies alone and names the variable (#415, docs/adr/0030), which would
@@ -395,6 +400,21 @@ kk_is() {
   fi
   same "$COMP/kosmickrisp/libvulkan_kosmickrisp.dylib" "$KKF" && same "$S/lib/external/libvulkan_kosmickrisp.dylib" "$KKF.engine"
 }
+# mmdevapi_is mine|engine: mmdevapi.dll as the app leaves it. mine: the app's
+# components/mmdevapi/mmdevapi.dll (mode 644), the engine's own next to it as mmdevapi.dll.engine.
+# engine: the engine's own, nothing next to it. Never an unfinished mmdevapi.dll.new, and the i386
+# file stays the engine's.
+MMDEVF="$ENG/lib/wine/aarch64-windows/mmdevapi.dll"
+mmdevapi_is() {
+  same "$S/lib/wine/i386-windows/mmdevapi.dll" "$ENG/lib/wine/i386-windows/mmdevapi.dll" || return 1
+  [ ! -e "$MMDEVF.new" ] || return 1
+  [ "$(stat -f %Lp "$MMDEVF" 2>/dev/null)" = 644 ] || return 1
+  if [ "$1" = engine ]; then
+    same "$S/lib/wine/aarch64-windows/mmdevapi.dll" "$MMDEVF" && [ ! -e "$MMDEVF.engine" ]
+    return
+  fi
+  same "$COMP/mmdevapi/mmdevapi.dll" "$MMDEVF" && same "$S/lib/wine/aarch64-windows/mmdevapi.dll" "$MMDEVF.engine"
+}
 fex_is() {
   local f
   same "$S/lib/wine/aarch64-windows/xtajit.dll" "$FW/aarch64-windows/xtajit.dll" || return 1
@@ -409,15 +429,19 @@ fex_is() {
 }
 
 # (the engine as it ships: every file the stand-in's, minus the SDK, plus the app's record of the
-# archive; nothing of the app's in it but its DXMT trees, ntdll.so, winemac.so, win32u.so, FEX's
-# three files and KosmicKrisp, which dxgi_is, ntdll_is, winemac_is, win32u_is, fex_is and kk_is check)
+# archive; nothing of the app's in it but its DXMT trees, ntdll.so, winemac.so, win32u.so,
+# mmdevapi.dll, FEX's three files and KosmicKrisp, which dxgi_is, ntdll_is, winemac_is, win32u_is,
+# mmdevapi_is, fex_is and kk_is check)
 engine_diff() {
-  diff -rq -x dxgi -x 'ntdll.so*' -x 'winemac.so*' -x 'win32u.so*' -x 'xtajit64.dll*' -x 'libarm64ecfex.*' -x 'libvulkan_kosmickrisp.dylib*' "$S" "$ENG" 2>&1 | sed -e "s|$S|S|g" -e "s|$ENG|E|g" | LC_ALL=C sort | tr '\n' '|'
-  # (FEX's three files as settings.conf asks, since the diff leaves them out)
+  diff -rq -x dxgi -x 'ntdll.so*' -x 'winemac.so*' -x 'win32u.so*' -x 'mmdevapi.dll*' -x 'xtajit64.dll*' -x 'libarm64ecfex.*' -x 'libvulkan_kosmickrisp.dylib*' "$S" "$ENG" 2>&1 | sed -e "s|$S|S|g" -e "s|$ENG|E|g" | LC_ALL=C sort | tr '\n' '|'
+  # (FEX's three files and mmdevapi.dll as settings.conf asks, since the diff leaves them out)
   fex_as_set || printf 'FEX not as settings.conf asks|'
+  mmdevapi_as_set || printf 'mmdevapi.dll not as settings.conf asks|'
 }
 # fex_as_set: fex_is mine when the app has my FEX and fex is mine, fex_is engine otherwise
 fex_as_set() { if fexb && [ "$(sett fex)" = mine ]; then fex_is mine; else fex_is engine; fi; }
+# mmdevapi_as_set: mmdevapi_is mine when the app has my mmdevapi.dll and wine is mine, engine otherwise
+mmdevapi_as_set() { if mmb && [ "$(sett wine)" = mine ]; then mmdevapi_is mine; else mmdevapi_is engine; fi; }
 SDK_DIFF="Only in E: .gw2om-source|Only in S/lib/wine: tests|Only in S/lib/wine: x86_64-windows|Only in S/share: man|Only in S: include|"
 # the game's folder in the bottle
 GD="$STEAM/steamapps/common/Guild Wars 2"
@@ -473,6 +497,12 @@ echo "engine's xtajit.dll" >"$S/lib/wine/aarch64-windows/xtajit.dll"
 # (KosmicKrisp, the engine's Vulkan driver)
 mkdir -p "$S/lib/external"
 echo "engine's libvulkan_kosmickrisp.dylib" >"$S/lib/external/libvulkan_kosmickrisp.dylib"
+# (mmdevapi.dll: ARM64X PE, and the i386 file, which stays the engine's)
+mkdir -p "$S/lib/wine/i386-windows"
+echo "engine's aarch64 mmdevapi.dll" >"$S/lib/wine/aarch64-windows/mmdevapi.dll"
+chmod 644 "$S/lib/wine/aarch64-windows/mmdevapi.dll"
+echo "engine's i386 mmdevapi.dll" >"$S/lib/wine/i386-windows/mmdevapi.dll"
+chmod 644 "$S/lib/wine/i386-windows/mmdevapi.dll"
 echo "<plist/>" >"$S/lib/wine/aarch64-unix/wine.app/Contents/Info.plist"
 ln -s ../lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine "$S/bin/wine"
 ln -s wine.app/Contents/MacOS/wine "$S/lib/wine/aarch64-unix/wine"
@@ -537,6 +567,8 @@ GW2_ON_MAC_ENGINE_FEX_SO_SHA256="$(shasum -a 256 "$S/lib/wine/aarch64-unix/libar
 export GW2_ON_MAC_ENGINE_FEX_DLL_SHA256 GW2_ON_MAC_ENGINE_FEX_SO_SHA256
 GW2_ON_MAC_ENGINE_KK_SHA256="$(shasum -a 256 "$S/lib/external/libvulkan_kosmickrisp.dylib" | cut -d' ' -f1)"
 export GW2_ON_MAC_ENGINE_KK_SHA256
+GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256="$(shasum -a 256 "$S/lib/wine/aarch64-windows/mmdevapi.dll" | cut -d' ' -f1)"
+export GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256
 export GW2_ON_MAC_STEAMSETUP_URL="file://$SANDBOX/SteamSetup.exe"
 unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER GW2_ON_MAC_MACOS GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_FEX_SWITCHES
 # the session's watcher (play starts it), with its times shortened: a 2 s grace, 2 s for Steam to
@@ -732,6 +764,11 @@ if mine; then
 else
   check "  with the engine's own ntdll.so (this app has none of mine)" has <(echo "$out") "^\[dry-run\] the engine's own ntdll.so (athei/wine $ENGINE_WINE) in the engine$"
 fi
+if mmb; then
+  check "  with my mmdevapi.dll for the engine" has <(echo "$out") "^\[dry-run\] my mmdevapi.dll (jdrly/wine ${MYMM_COMMIT:0:11}) in the engine$"
+else
+  check "  with the engine's own mmdevapi.dll (this app has none of mine)" has <(echo "$out") "^\[dry-run\] the engine's own mmdevapi.dll (athei/wine $ENGINE_WINE) in the engine$"
+fi
 if drv; then
   check "  with my $DRVNAME for the engine" eval 'echo "$out" | grep -qxF "[dry-run] my $DRVNAME (jdrly/wine ${MYDRV_COMMIT:0:11}) in the engine"'
 else
@@ -809,6 +846,14 @@ if mine; then
 else
   check "no ntdll.so of mine in this app: the engine's own stays in place" ntdll_is engine
   check "  status names it and the engine's Wine" [ "$(st wine_ready wine_file wine_commit wine_build wine_release)" = "yes/engine/$ENGINE_WINE//" ]
+fi
+if mmb; then
+  check "my mmdevapi.dll in the engine (mode 644, i386 untouched), the engine's own next to it as mmdevapi.dll.engine" mmdevapi_is mine
+  check "  status names it and its commit" [ "$(st mmdevapi_bundled mmdevapi_ready mmdevapi_file mmdevapi_commit mmdevapi_build)" = "yes/yes/mine/$MYMM_COMMIT/$MYMM_COMMIT" ]
+  check "  the install says so" has <(echo "$out") "^mmdevapi.dll: my mmdevapi.dll (jdrly/wine ${MYMM_COMMIT:0:11}) is in the engine, the engine's own kept next to it as mmdevapi.dll.engine$"
+else
+  check "no mmdevapi.dll of mine in this app: the engine's own stays in place" mmdevapi_is engine
+  check "  status names it and the engine's Wine" [ "$(st mmdevapi_bundled mmdevapi_ready mmdevapi_file mmdevapi_commit mmdevapi_build)" = "no/yes/engine/$ENGINE_WINE/" ]
 fi
 if drv; then
   check "my winemac.so in the engine, the engine's own next to it as winemac.so.engine" winemac_is mine
@@ -1109,6 +1154,34 @@ if mine; then
     eval 'same "$S/lib/wine/aarch64-unix/ntdll.so" "$NT/ntdll.so.engine" && [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]'
 else
   skip "set wine engine and mine, and the switches cut short"
+fi
+# My mmdevapi.dll: controlled by the wine setting, its switches cut short, and a build without the
+# asset leaving (or restoring) the engine's own (#388)
+if mmb; then
+  out=$(g set wine engine 2>&1) && rc=0 || rc=$?
+  check "set wine engine: the engine's own mmdevapi.dll back in place (i386 untouched), nothing next to it" \
+    eval '[ "$rc" = 0 ] && mmdevapi_is engine && [ "$(st mmdevapi_ready mmdevapi_file mmdevapi_commit)" = "yes/engine/$ENGINE_WINE" ] && echo "$out" | grep -qxF "mmdevapi.dll: the engine'"'"'s own mmdevapi.dll (athei/wine $ENGINE_WINE) is in the engine"'
+  out=$(g set wine mine 2>&1) && rc=0 || rc=$?
+  check "set wine mine: my mmdevapi.dll back in place (mode 644), the engine's own next to it" \
+    eval '[ "$rc" = 0 ] && mmdevapi_is mine && [ "$(st mmdevapi_ready mmdevapi_file mmdevapi_commit)" = "yes/mine/$MYMM_COMMIT" ] && echo "$out" | grep -qxF "mmdevapi.dll: my mmdevapi.dll (jdrly/wine ${MYMM_COMMIT:0:11}) is in the engine, the engine'"'"'s own kept next to it as mmdevapi.dll.engine"'
+  mv "$MMDEVF" "$MMDEVF.new"
+  check "cut short between the renames (no mmdevapi.dll): mmdevapi_ready=switch, mmdevapi_file=none" [ "$(st mmdevapi_ready mmdevapi_file)" = switch/none ]
+  check "  the next set wine mine puts it in" eval 'g set wine mine >/dev/null && mmdevapi_is mine && [ "$(st mmdevapi_ready)" = yes ]'
+  echo "an earlier mmdevapi.dll of mine" >"$MMDEVF"
+  check "an earlier build of my mmdevapi.dll in place: mmdevapi_ready=switch, mmdevapi_file=other" [ "$(st mmdevapi_ready mmdevapi_file mmdevapi_commit)" = switch/other/ ]
+  check "  set wine engine puts the engine's own back, set wine mine this build's" \
+    eval 'g set wine engine >/dev/null && mmdevapi_is engine && g set wine mine >/dev/null && mmdevapi_is mine'
+  # A build without the mmdevapi.dll asset: leaves (or puts back) the engine's own mmdevapi.dll
+  mv "$COMP/mmdevapi" "$SANDBOX/mmdevapi.keep"
+  check "a build without mmdevapi.dll over one with it: mmdevapi_bundled=no, mmdevapi_ready=switch, mmdevapi_file=other" \
+    [ "$(st mmdevapi_bundled mmdevapi_ready mmdevapi_file)" = no/switch/other ]
+  check "  applying engine files puts the engine's own mmdevapi.dll back while ntdll.so stays $MYWINE" \
+    eval 'g set wine mine >/dev/null && mmdevapi_is engine && ntdll_is $MYWINE && [ "$(st mmdevapi_bundled mmdevapi_ready mmdevapi_file mmdevapi_commit)" = "no/yes/engine/$ENGINE_WINE" ]'
+  mv "$SANDBOX/mmdevapi.keep" "$COMP/mmdevapi"
+  g set wine mine >/dev/null
+  check "  back to this app's build with mmdevapi.dll: mine in place again" eval 'mmdevapi_is mine && [ "$(st mmdevapi_ready)" = yes ]'
+else
+  skipmm "set wine engine and mine for mmdevapi.dll, and a build without the asset"
 fi
 # My winemac.so and the engine's own, and back, apart from ntdll.so (nothing runs: it switches at
 # once)
@@ -1863,6 +1936,13 @@ else
   check "  and which ntdll.so: the engine's own, no WINE_HEAT_* in the rules" \
     eval '[ "$(sed -n "s/^LIB_wine=//p" "$LOGS/session.env")" = "ntdll.so engine $ENGINE_WINE $GW2_ON_MAC_ENGINE_NTDLL_SHA256" ] && ! grep -q WINE_HEAT_ "$LOGS/session.env"'
 fi
+if mmb; then
+  check "  and which mmdevapi.dll: mine, its commit and the sha256 of the file in the engine" \
+    eval '[ "$(sed -n "s/^LIB_mmdevapi=//p" "$LOGS/session.env")" = "mmdevapi.dll mine $MYMM_COMMIT $(shasum -a 256 "$COMP/mmdevapi/mmdevapi.dll" | cut -d" " -f1)" ]'
+else
+  check "  and which mmdevapi.dll: the engine's own, with its commit and sha256" \
+    eval '[ "$(sed -n "s/^LIB_mmdevapi=//p" "$LOGS/session.env")" = "mmdevapi.dll engine $ENGINE_WINE $GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256" ]'
+fi
 if drv; then
   check "  and which winemac.so: mine, its commit and the sha256 of the file in the engine; launcher frames in the game's rule" \
     eval '[ "$(sed -n "s/^LIB_macdrv=//p" "$LOGS/session.env")" = "winemac.so mine $MYDRV_COMMIT $(shasum -a 256 "$COMP/macdrv/winemac.so" | cut -d" " -f1)" ] && grep -qE "^RULE=exe=Gw2-64.exe;.*;env=WINE_MACDRV_SURFACE=copy,skip(;|$)" "$LOGS/session.env"'
@@ -2195,6 +2275,8 @@ check "  and which FEX ran: the engine's own, with compatdb.local's switch" \
   eval '[ "$(grep -A1 "^FEX that ran: " "$Z/session-report.txt" | tr "\n" "|")" = "FEX that ran: the engine'"'"'s own, athei/FEX $ENGINE_FEX|Its switches: FEX_HOSTFEATURES=disableavx|" ]'
 check "  system-info names my KosmicKrisp in the app (or none) and the one in the engine" \
   eval 'has "$Z/system-info.txt" "^Versions: .* kosmickrisp $(kkb && echo "$MYKK_COMMIT" || echo none) " && has "$Z/system-info.txt" "^  KosmicKrisp libvulkan_kosmickrisp.dylib: [0-9a-f]\{12\}.* (the engine.s own [0-9a-f]\{12\}, this app.s " && grep -q "^kosmickrisp " "$Z/VERSIONS"'
+check "  Collect Logs names my mmdevapi.dll in the app (or none), the one in the engine, and the one that ran in session.env" \
+  eval 'has "$Z/system-info.txt" "^Versions: .* mmdevapi $(mmb && echo "$MYMM_COMMIT" || echo none) " && has "$Z/system-info.txt" "^  mmdevapi mmdevapi.dll: $(mmb && echo "mine ${MYMM_COMMIT:0:12}" || echo "engine $ENGINE_WINE"), [0-9a-f]\{12\}.* (the engine.s own [0-9a-f]\{12\}, this app.s " && grep -q "^mmdevapi " "$Z/VERSIONS" && has "$Z/logs/session.env" "^LIB_mmdevapi=mmdevapi.dll $(mmb && echo "mine $MYMM_COMMIT" || echo "engine $ENGINE_WINE") "'
 check "  system-info names my FEX build in the app (or none) and FEX's files in the engine" \
   eval 'has "$Z/system-info.txt" "^Versions: .* fex $(fexb && echo "$MYFEX_COMMIT" || echo none) " && has "$Z/system-info.txt" "^  FEX xtajit64.dll: ${GW2_ON_MAC_ENGINE_FEX_DLL_SHA256:0:12} (the engine.s own " && [ -f "$Z/VERSIONS" ] && grep -q "^fex " "$Z/VERSIONS"'
 # (DXMT's wait field is count, the window's total and its longest: two windows with waits and one
@@ -2392,16 +2474,31 @@ if mine; then
   "$ENG/bin/wineserver" 60 & sp=$!
   sleep 0.3
   check "set wine engine while a session runs: saved, and my ntdll.so stays (every process of the session has it loaded)" \
-    eval '"$G" set wine engine | grep -q "after Steam has quit" && [ "$(sett wine)" = engine ] && ntdll_is mine && [ "$(st wine_ready)" = switch ]'
+    eval '"$G" set wine engine | grep -q "after Steam has quit" && [ "$(sett wine)" = engine ] && ntdll_is mine && [ "$(st wine_ready)" = switch ] && { ! mmb || { mmdevapi_is mine && [ "$(st mmdevapi_ready)" = switch ]; }; }'
   kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
   mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
   : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
   check "  once it has ended, the next Play puts the engine's own in before Wine starts" \
-    eval 'ntdll_is engine && has "$LOGS/session.env" "^LIB_wine=ntdll.so engine $ENGINE_WINE "'
+    eval 'ntdll_is engine && mmdevapi_is engine && has "$LOGS/session.env" "^LIB_wine=ntdll.so engine $ENGINE_WINE " && has "$LOGS/session.env" "^LIB_mmdevapi=mmdevapi.dll engine $ENGINE_WINE $GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256$"'
   watch_done
   g set wine mine >/dev/null
 else
   skip "set wine engine while a session runs"
+fi
+if mmb; then
+  mv "$MMDEVF" "$MMDEVF.new"
+  mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
+  "$ENG/bin/wineserver" 60 & sp=$!
+  sleep 0.3
+  : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?
+  check "Play while Steam runs with a missing mmdevapi.dll (switch cut short): refused, no Wine started" \
+    eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine'\''s mmdevapi.dll is missing, a switch cut short. Quit Steam, then click Play again to finish it." && ! has "$STANDIN_LOG" "^wine " && [ "$(st mmdevapi_ready mmdevapi_file)" = switch/none ]'
+  kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
+  mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
+  : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?; started
+  check "  once Steam has quit, Play puts my mmdevapi.dll back before Wine starts" \
+    eval '[ "$rc" = 0 ] && has "$STANDIN_LOG" "^wine " && mmdevapi_is mine && has "$LOGS/session.env" "^LIB_mmdevapi=mmdevapi.dll mine $MYMM_COMMIT "'
+  watch_done
 fi
 if drv; then
   mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
@@ -3050,6 +3147,20 @@ out=$(g repair 2>&1) && rc=0 || rc=$?
 check "  repair unpacks the engine again and puts the winemac.so Settings asks for in: $MYDRV, and the ntdll.so: $MYWINE" \
   eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again" && winemac_is $MYDRV && ntdll_is $MYWINE && [ "$(st macdrv_ready)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ]'
 check "  wine.app untouched" [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]
+# An mmdevapi.dll that is neither the engine's own nor mine, and no engine's own next to it
+echo "something else" >"$MMDEVF" && rm -f "$MMDEVF.engine"
+check "mmdevapi_ready=other: an mmdevapi.dll that is neither the engine's own nor mine, and none next to it" [ "$(st mmdevapi_ready mmdevapi_file)" = other/other ]
+: >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
+check "  Play says Repair and leaves it as it is" eval 'echo "$out" | grep -q "^@warn The engine.s mmdevapi.dll is neither its own nor mine. Click Repair." && has "$MMDEVF" "something else"'
+watch_done
+if mine || mmb; then
+  out=$(g set wine engine 2>&1)
+  check "  set wine says Repair for mmdevapi.dll too, and changes nothing" eval 'echo "$out" | grep -q "^@warn .*mmdevapi.dll .*Click Repair" && has "$MMDEVF" "something else"'
+  g set wine mine >/dev/null
+fi
+out=$(g repair 2>&1) && rc=0 || rc=$?
+check "  repair unpacks the engine again and puts the mmdevapi.dll Settings asks for in" \
+  eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again" && mmdevapi_is $(mmb && echo mine || echo engine) && [ "$(st mmdevapi_ready)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ]'
 check "the game and the settings stay" [ "$(st game)/$(sett launchopts)" = yes/-maploadinfo ]
 
 MF="$AD/install-manifest.json"

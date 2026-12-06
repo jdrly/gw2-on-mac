@@ -658,7 +658,7 @@ nothing in `/Applications` besides itself.
 
 | Path | What | Uninstall |
 |---|---|---|
-| `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships, without its SDK, about 1 GB, with my DXMT fork's tree in `lib/wine/dxgi/dxmt` and my `ntdll.so` and `winemac.so` (with `win32u.so` when my driver's build has one) in `lib/wine/aarch64-unix`, my FEX's three files unless `fex` is `engine`, and in a release my loader as `lib/wine/aarch64-unix/wine.app`, the engine's own next to each | removed |
+| `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships, without its SDK, about 1 GB, with my DXMT fork's tree in `lib/wine/dxgi/dxmt`, my `ntdll.so` and `winemac.so` (with `win32u.so` when my driver's build has one) in `lib/wine/aarch64-unix`, my `mmdevapi.dll` in `lib/wine/aarch64-windows`, my FEX's three files unless `fex` is `engine`, and in a release my loader as `lib/wine/aarch64-unix/wine.app`, the engine's own next to each | removed |
 | `…/GW2 on Mac arm64/bottle/` | the game's Wine prefix with Steam, the game's files and the game's settings. About 75 GB, or no extra space for a clone of files on the same disk or a game moved from 0.1 | removed, with the game |
 | `…/GW2 on Mac arm64/settings.conf`, `state`, `install-manifest.json`, `dxmt.conf`, `compatdb.rules`, `compatdb.local`, `dev-switches.conf`, `bisect.conf`, `session`, `session.req`, `reshade-compiler` | settings, install state, what was installed, DXMT's options, the game's compatdb rules and my own, a development build's switches and its Metal 4 bisect, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
 | `…/GW2 on Mac arm64/callsites/` | the call-site list the app found in an installed game build it has no list for, `<sha256>.txt`, and how many sites it found, `<sha256>.found` | removed |
@@ -772,13 +772,13 @@ file. The loader is notarized and would pass, the engine's ad hoc signed librari
 it removes the SDK, which nothing reads at run time: `include/`, `lib/wine/tests/`,
 `lib/wine/x86_64-windows/` and `share/man/`. Last it checks the build, which means the sha256 of the loader
 `lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine`, of `ntdll.so`, of `winemac.so`, of
-`win32u.so` and of FEX's three files, and `codesign --verify --strict` on `wine.app` with Mach9's team `WLKUUJD25W`
+`win32u.so`, of `mmdevapi.dll` and of FEX's three files, and `codesign --verify --strict` on `wine.app` with Mach9's team `WLKUUJD25W`
 and the identifier `app.mach9.loader`. That reads the signature and starts nothing.
 
 The app writes nothing into the engine afterwards but its DXMT tree, `ntdll.so`, `winemac.so`,
-`win32u.so`, FEX's three files and, in a release, my loader, and nothing at all inside `wine.app`.
+`win32u.so`, `mmdevapi.dll`, FEX's three files, KosmicKrisp and, in a release, my loader, and nothing at all inside `wine.app`.
 The loader is signed with an embedded provisioning profile, and a re-signed or edited loader exits.
-The check of the engine's `ntdll.so`, `winemac.so`, `win32u.so`, FEX files and loader takes each
+The check of the engine's `ntdll.so`, `winemac.so`, `win32u.so`, `mmdevapi.dll`, FEX files, KosmicKrisp and loader takes each
 where it is, in place or next to mine as `<file>.engine`. With my loader in place, the check also
 reads its signature: valid, by my team `3JT82CY6ZK`, with the identifier `cz.jandrly.gw2onmac.game`.
 
@@ -907,6 +907,19 @@ and greys the switches that need my file.
 The code is written for more than one file: `unix_lib` in `gw2om.sh` has one row per file, with its
 setting, its folder in `components/` and the engine's pinned sha256. The second row is my Mac
 driver's.
+
+### My mmdevapi.dll
+
+Blish HUD dies within seconds of attaching to a window on the engine's own `mmdevapi.dll`: NAudio's
+`AudioSessionManager` gets `E_NOTIMPL` when it unregisters a session notification (#388). My Wine
+fork fixes it in `lib/wine/aarch64-windows/mmdevapi.dll` (ARM64X PE, mode 644; the i386 file stays
+the engine's), in the app as `components/mmdevapi`. The `wine` setting switches it alongside
+`ntdll.so`, the engine's own kept next to it as `mmdevapi.dll.engine` after matching the pin
+(`0ee403a0…`). `set wine engine` puts the engine's own back, and a build without
+`components/mmdevapi` leaves the engine's own in place. `status` prints `mmdevapi_bundled`,
+`mmdevapi_ready`, `mmdevapi_file`, `mmdevapi_commit` and `mmdevapi_build`, `session.env` gets
+`LIB_mmdevapi`, `VERSIONS` gets `mmdevapi <commit> <sha256>`, and Collect Logs's `system-info.txt`
+names the file in the engine against the engine's own and the app's.
 
 ### My winemac.so
 
@@ -1829,6 +1842,15 @@ file, refuses a `VERSION` that names a `win32u.so` the archive lacks, and `MACDR
 a commit as `WINE_COMMIT` does. `build.sh` refuses a `prebuilt/macdrv`
 that doesn't match its record.
 
+**Where my mmdevapi.dll comes from.** The same workflow builds it from the same commit and
+publishes it as `mmdevapi-arm64-<commit>.tar.xz` (#387, #388): `mmdevapi.dll` (ARM64X PE),
+`VERSION` (with `commit:`, `base:`, `engine:` and `mmdevapi.dll: sha256`, no `switches:` line),
+`COPYING.LIB` and `LICENSE`. Staging takes them from `work/mmdevapi-arm64/install`
+(`MMDEVAPI_BUILD`) into `prebuilt/mmdevapi` with the same commit, base, engine and sha256 checks
+(no `codesign` check: it is a PE DLL). `WINE_COMMIT` checks its commit when present and allows it
+to be absent for older Wine commits without the asset; `MMDEVAPI_COMMIT` requires it. `build.sh`
+refuses a `prebuilt/mmdevapi` that doesn't match its record.
+
 **Where my FEX comes from.** My FEX fork's `GW2` workflow builds it for this engine (#109) and
 publishes each push to its `gw2-on-mac` as the asset `fex-arm64-<commit>.tar.xz` of jdrly/FEX's
 pre-release `arm64-builds`: `aarch64-windows/` with `libarm64ecfex.dll` and `libwow64fex.dll`,
@@ -1865,18 +1887,19 @@ pins its tag, file name and sha256, and the script refuses a download or cached 
 sha256 before it unpacks anything. My `ntdll.so` is a download of its own: with `ntdll_url=` and
 `ntdll_sha256=` in `prebuilt.lock`, the script fetches jdrly/wine's asset, checks its sha256 the
 same way and stages it as from the workspace. My `winemac.so` is the same with `macdrv_url=` and
-`macdrv_sha256=`, my FEX with `fex_url=` and `fex_sha256=`, and my KosmicKrisp with
-`kosmickrisp_url=` and `kosmickrisp_sha256=`. `prebuilt.lock` pins all five today:
+`macdrv_sha256=`, my `mmdevapi.dll` with `mmdevapi_url=` and `mmdevapi_sha256=`, my FEX with
+`fex_url=` and `fex_sha256=`, and my KosmicKrisp with `kosmickrisp_url=` and `kosmickrisp_sha256=`.
+`prebuilt.lock` pins all six today:
 `components-2026-12-06` (real signed arm64 DXMT `6986d2c7` and `ui-scale` `version.dll`
-`f9ceed78486c` with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, #450), my `ntdll.so`
-and `winemac.so` at jdrly/wine `664b86cf349`, my FEX at jdrly/FEX `d8fab21bfaa`, and my KosmicKrisp
+`f9ceed78486c` with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, #450), my `ntdll.so`,
+`winemac.so` and `mmdevapi.dll` at jdrly/wine `664b86cf349`, my FEX at jdrly/FEX `d8fab21bfaa`, and my KosmicKrisp
 at jdrly/mesa `9d08aebd96a` ([ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)). A
 release from 0.2.2 on carries the FEX it pins: `scripts/release.sh` refuses one without it or with
 another commit ([ADR 0025](docs/adr/0025-releases-start-on-my-fex-from-0.2.2.md)). `build.sh` then checks `prebuilt/` like any other.
 
-`--pack <tag>` makes such an archive from `prebuilt/` without `ntdll/`, `macdrv/`, `fex/` and
-`kosmickrisp/` and writes `prebuilt.lock` for it, keeping its `ntdll_`, `macdrv_`, `fex_` and
-`kosmickrisp_` lines; README.md on
+`--pack <tag>` makes such an archive from `prebuilt/` without `ntdll/`, `macdrv/`, `mmdevapi/`,
+`fex/` and `kosmickrisp/` and writes `prebuilt.lock` for it, keeping its `ntdll_`, `macdrv_`,
+`mmdevapi_`, `fex_` and `kosmickrisp_` lines; README.md on
 `main` says how I publish one.
 
 **In a dev build.** The Dev build workflow ([Releasing](#releasing)) takes neither my workspace nor
@@ -2237,8 +2260,11 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
   names that commit and, when it isn't the head, the head's run and its state.
 - My `ntdll.so` comes only with `wine_commit`, a commit on my Wine fork's `gw2-on-mac`: the
   release asset `ntdll-arm64-<commit>.tar.xz` of jdrly/wine's `arm64-builds`, checked against
-  GitHub's digest. A commit that isn't on the branch or has no asset is refused. Without
-  `wine_commit` the app has no `ntdll.so` of mine and leaves the engine's own in place.
+  GitHub's digest. A commit that isn't on the branch or has no asset is refused. When
+  `arm64-builds` also has `mmdevapi-arm64-<commit>.tar.xz` for that commit, the run fetches and
+  stages it too; older commits without that asset leave the engine's own `mmdevapi.dll` in place.
+  Without `wine_commit` the app has no `ntdll.so` or `mmdevapi.dll` of mine and leaves the
+  engine's own in place.
 - My `winemac.so` comes only with `macdrv_commit`, the same way: the asset
   `macdrv-arm64-<commit>.tar.xz`, with my `win32u.so` when the archive has one. The two commits are
   separate inputs, so a build can carry my `ntdll.so` or my Mac driver without the other.
