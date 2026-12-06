@@ -568,7 +568,7 @@ func renderAll(_ dir: URL, exports: URL?) async {
         win.layoutIfNeeded()
         try? await Task.sleep(for: .milliseconds(30))
       }
-      let windowMin = win.contentMinSize, contentSize = win.contentView?.bounds.size ?? .zero
+      let windowMin = win.contentMinSize, contentSize = hosting.frame.size
       let ok = hosting.sizingOptions.isEmpty && hosting.safeAreaRegions.isEmpty
         && same(minimum, size) && same(preferred, size) && same(probedMin, size)
         && same(windowMin, size) && same(contentSize, size)
@@ -616,7 +616,7 @@ func renderAll(_ dir: URL, exports: URL?) async {
           win.layoutIfNeeded()
           try? await Task.sleep(for: .milliseconds(30))
         }
-        let windowMin = win.contentMinSize, contentSize = win.contentView?.bounds.size ?? .zero
+        let windowMin = win.contentMinSize, contentSize = hosting.frame.size
         let ok = hosting.sizingOptions.isEmpty && hosting.safeAreaRegions.isEmpty
           && same(windowMin, size) && same(contentSize, targetSize)
         print("\(ok ? "ok" : "FAIL") main window live transition, \(label): content \(text(contentSize)), "
@@ -636,7 +636,7 @@ func renderAll(_ dir: URL, exports: URL?) async {
         win.layoutIfNeeded()
         try? await Task.sleep(for: .milliseconds(30))
       }
-      let windowMin = win.contentMinSize, contentSize = win.contentView?.bounds.size ?? .zero
+      let windowMin = win.contentMinSize, contentSize = hosting.frame.size
       let ok = hosting.sizingOptions.isEmpty && hosting.safeAreaRegions.isEmpty
         && same(minimum, settingsSize) && same(preferred, settingsSize) && same(probedMin, settingsSize)
         && same(windowMin, settingsSize) && same(contentSize, settingsSize)

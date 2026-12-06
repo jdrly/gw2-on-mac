@@ -782,7 +782,6 @@ final class LogCollector {
 struct AppCommands: Commands {
   let installer: Installer
   let updates: Updates
-  let settings: GameSettings
   let logs: LogCollector
   let openSettings: () -> Void
 
@@ -812,21 +811,32 @@ struct AppCommands: Commands {
 // MARK: - App
 
 // Hosts a SwiftUI root view in a hidden-titlebar NSWindow whose minimum size AppKit owns directly
-// (#429, #310). Empty sizingOptions and safeAreaRegions keep NSHostingView out of the NSWindow
-// constraint-resize and safe-area corner-inset display-cycle loop on macOS 26.
+// (#429, #310). Wrapping the NSHostingView in a plain NSView container with empty sizingOptions
+// and safeAreaRegions keeps SwiftUI out of the NSWindow constraint-resize and safe-area
+// corner-inset display-cycle loop on macOS 26 without clearing window.contentMinSize.
 @MainActor
-func makeAppWindow<V: View>(title: String, size: CGSize, rootView: V) -> (NSHostingController<V>, NSWindow) {
-  let hosting = NSHostingController(rootView: rootView)
-  hosting.sizingOptions = []
-  hosting.safeAreaRegions = []
-  let window = NSWindow(contentViewController: hosting)
+func makeAppWindow<V: View>(title: String, size: CGSize, rootView: V) -> (NSHostingView<V>, NSWindow) {
+  let window = NSWindow(
+    contentRect: NSRect(origin: .zero, size: size),
+    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+    backing: .buffered,
+    defer: false
+  )
   window.title = title
-  window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
   window.titlebarAppearsTransparent = true
   window.titleVisibility = .hidden
   window.isReleasedWhenClosed = false
   window.isRestorable = false
   window.tabbingMode = .disallowed
+
+  let container = NSView(frame: NSRect(origin: .zero, size: size))
+  let hosting = NSHostingView(rootView: rootView)
+  hosting.sizingOptions = []
+  hosting.safeAreaRegions = []
+  hosting.frame = container.bounds
+  hosting.autoresizingMask = [.width, .height]
+  container.addSubview(hosting)
+  window.contentView = container
   window.contentMinSize = size
   window.setContentSize(size)
   return (hosting, window)
@@ -941,12 +951,11 @@ struct GW2onMacApp: App {
 
   var body: some Scene {
     // Main and Settings windows are AppKit NSWindows created in AppDelegate via makeAppWindow
-    // so NSHostingController keeps empty sizingOptions and safeAreaRegions (#429, #310).
+    // so NSHostingView keeps empty sizingOptions and safeAreaRegions (#429, #310).
     Settings { EmptyView() }
       .commands {
         AppCommands(installer: delegate.installer, updates: delegate.updates,
-                    settings: delegate.settings, logs: delegate.logs,
-                    openSettings: { delegate.showSettings() })
+                    logs: delegate.logs, openSettings: { delegate.showSettings() })
       }
   }
 }
