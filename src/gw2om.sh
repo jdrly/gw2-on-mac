@@ -3,10 +3,10 @@
 # on Mac it changes no existing install: it creates its own Wine engine and bottle and installs the
 # game through Steam or ArenaNet's own installer. On this line the engine is Mach9's arm64 Wine as
 # it ships, with three exceptions: its DXMT tree is my DXMT fork's (components/dxmt), its ntdll.so
-# is my Wine build's (components/ntdll), and its winemac.so, with win32u.so when the build has one,
-# my Mac driver's (components/macdrv), the engine's own kept next to each (`set dxmt engine`, `set
-# wine engine` and `set macdrv engine` switch back, for comparisons from Terminal; the Settings
-# window has no row for them). A fourth,
+# (components/ntdll) and mmdevapi.dll (components/mmdevapi) are my Wine build's, and its winemac.so,
+# with win32u.so when the build has one, my Mac driver's (components/macdrv), the engine's own kept
+# next to each (`set dxmt engine`, `set wine engine` and `set macdrv engine` switch back, for
+# comparisons from Terminal; the Settings window has no row for them). A fourth,
 # my FEX (components/fex), goes in too when the app carries it, the engine's own kept next to it
 # (`set fex engine` switches back; docs/adr/0025). A fifth, my KosmicKrisp (components/kosmickrisp,
 # the engine's Vulkan driver built from my Mesa fork, #339), goes in whenever the app carries it, with no setting: the
@@ -141,11 +141,11 @@
 #                              archive (a stand-in whose bin/wine only pretends)
 #   GW2_ON_MAC_ENGINE_CHECKS=0 don't check the unpacked engine's files against the real engine's
 #   GW2_ON_MAC_ENGINE_LOADER_SHA256, GW2_ON_MAC_ENGINE_NTDLL_SHA256, GW2_ON_MAC_ENGINE_WINEMAC_SHA256,
-#   GW2_ON_MAC_ENGINE_WIN32U_SHA256, GW2_ON_MAC_ENGINE_D3D11_SHA256,
+#   GW2_ON_MAC_ENGINE_WIN32U_SHA256, GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256, GW2_ON_MAC_ENGINE_D3D11_SHA256,
 #   GW2_ON_MAC_ENGINE_WINEMETAL_SHA256,
 #   GW2_ON_MAC_ENGINE_FEX_DLL_SHA256, GW2_ON_MAC_ENGINE_FEX_SO_SHA256,
 #   GW2_ON_MAC_ENGINE_KK_SHA256   a stand-in engine's own files (engine_matches, graphics,
-#                              unix_lib, fex_file, kk_file)
+#                              unix_lib, mmdevapi_file, fex_file, kk_file)
 #   GW2_ON_MAC_FEX_SWITCHES    rows for FEX_SWITCHES, whose table is empty until a switch of mine
 #                              has one (the rules check's fork and any rows)
 #   GW2_ON_MAC_DXMT_DEFAULTS   another DXMT_DEFAULTS, empty for the rules' pinned texts, which
@@ -229,6 +229,9 @@ ENGINE_TEAM=WLKUUJD25W
 ENGINE_NTDLL_SHA256=2b7972a767126f85557915383a3c33ffaaac265441a4141d25267826176c8f11
 ENGINE_WINEMAC_SHA256=19c5ff04d31d2b5016b30bcba7b0793ab2805fb14c5aeaf9939498fe2d980f76
 ENGINE_WIN32U_SHA256=1ac94b076bd2d60e41a34af3dcb138218c29389020a7d0192ffdd45413293b0c
+# mmdevapi.dll (ARM64X PE, lib/wine/aarch64-windows/mmdevapi.dll), which tells the engine's own
+# from mine (mmdevapi_file); the i386 file stays the engine's
+ENGINE_MMDEVAPI_SHA256=0ee403a0a99418680b6243539642b68ac3c14b9e3e5daae4d9ddfe9f42b0c484
 ENGINE_D3D11_SHA256=89119817edc2e7b152d6245d18d41ef6965cdede9cc8c75a6adeea79825fa02c
 ENGINE_WINEMETAL_SHA256=1ad9bf4d38726c00c7484aae70ea253f3b73976a20e06fc9c5894612a4251b77
 # FEX's ARM64EC half, which tells the engine's own from mine (fex_file): lib/wine/aarch64-windows/
@@ -281,6 +284,7 @@ if [ -n "$ROOT" ]; then
   ENGINE_NTDLL_SHA256="${GW2_ON_MAC_ENGINE_NTDLL_SHA256:-$ENGINE_NTDLL_SHA256}"
   ENGINE_WINEMAC_SHA256="${GW2_ON_MAC_ENGINE_WINEMAC_SHA256:-$ENGINE_WINEMAC_SHA256}"
   ENGINE_WIN32U_SHA256="${GW2_ON_MAC_ENGINE_WIN32U_SHA256:-$ENGINE_WIN32U_SHA256}"
+  ENGINE_MMDEVAPI_SHA256="${GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256:-$ENGINE_MMDEVAPI_SHA256}"
   ENGINE_D3D11_SHA256="${GW2_ON_MAC_ENGINE_D3D11_SHA256:-$ENGINE_D3D11_SHA256}"
   ENGINE_WINEMETAL_SHA256="${GW2_ON_MAC_ENGINE_WINEMETAL_SHA256:-$ENGINE_WINEMETAL_SHA256}"
   ENGINE_FEX_DLL_SHA256="${GW2_ON_MAC_ENGINE_FEX_DLL_SHA256:-$ENGINE_FEX_DLL_SHA256}"
@@ -1006,7 +1010,7 @@ setting_state() {
   fi
   case "$1" in
     metal|metalfx|warm|vsync) if [ "$(setting dxmt)" = fork ]; then echo ok; else echo "off:Needs my DXMT fork, and the engine's own DXMT is chosen."; fi ;;
-    wine) if lib_bundled wine; then echo ok; else echo "off:This build of the app has no Wine build of mine."; fi ;;
+    wine) if lib_bundled wine || mmdevapi_bundled; then echo ok; else echo "off:This build of the app has no Wine build of mine."; fi ;;
     macdrv) if lib_bundled macdrv; then echo ok; else echo "off:This build of the app has no Mac driver of mine."; fi ;;
     fex) if fex_bundled; then echo ok; else echo "off:This build carries no FEX of mine."; fi ;;
     *)
@@ -2382,10 +2386,10 @@ engine_refusal() {
     echo "The engine here is $(engine_label "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)"), and my files are built for $ENGINE_TITLE, so they stay out of it. Click Repair to put $ENGINE_TITLE in place."
     return
   fi
-  for d in dxmt ntdll macdrv fex kosmickrisp; do
+  for d in dxmt ntdll macdrv mmdevapi fex kosmickrisp; do
     [ -f "$COMP/$d/VERSION" ] || continue
     [ "$(record_engine "$COMP/$d/VERSION")" != "$ENGINE_PIN_SHA256" ] || continue
-    case $d in dxmt) n="My DXMT fork" ;; ntdll) n="My ntdll.so" ;; macdrv) n="My Mac driver" ;; fex) n="My FEX" ;; *) n="My KosmicKrisp" ;; esac
+    case $d in dxmt) n="My DXMT fork" ;; ntdll) n="My ntdll.so" ;; macdrv) n="My Mac driver" ;; mmdevapi) n="My mmdevapi.dll" ;; fex) n="My FEX" ;; *) n="My KosmicKrisp" ;; esac
     echo "$n in this app is built for $(engine_label "$(record_engine "$COMP/$d/VERSION")"), not for $ENGINE_TITLE, so none of my files go into the engine."
     return
   done
@@ -2410,6 +2414,7 @@ engine_matches() {
       [ "$(sha256 "$u/$f" 2>/dev/null)" = "$(lib_pin "$f")" ] || [ "$(sha256 "$u/$f.engine" 2>/dev/null)" = "$(lib_pin "$f")" ] || return 1
     done
   done
+  [ "$(sha256 "$1/$MMDEVAPI_FILE" 2>/dev/null)" = "$ENGINE_MMDEVAPI_SHA256" ] || [ "$(sha256 "$1/$MMDEVAPI_FILE.engine" 2>/dev/null)" = "$ENGINE_MMDEVAPI_SHA256" ] || return 1
   for k in $FEX_FILES; do
     [ "$(sha256 "$1/lib/wine/$k" 2>/dev/null)" = "$(fex_pin "$k")" ] || [ "$(sha256 "$1/lib/wine/$k.engine" 2>/dev/null)" = "$(fex_pin "$k")" ] || return 1
   done
@@ -2719,6 +2724,83 @@ lib_switch() {
   elif [ "$LIB_SET" = "$LIB" ]; then say "$LIB: $(lib_label "$1" mine) is in the engine, the engine's own kept next to it as $LIB.engine"
   else say "$LIB_NAME: $(lib_label "$1" mine) are in the engine, the engine's own kept next to each as <file>.engine"
   fi
+}
+
+# --- My mmdevapi.dll: ARM64X PE DLL (components/mmdevapi, jdrly/wine built for this engine) or the
+# engine's own
+#
+# Blish HUD's NAudio gets E_NOTIMPL unregistering an audio session notification on Mach9's own
+# mmdevapi.dll (#388). My Wine fork fixes it in lib/wine/aarch64-windows/mmdevapi.dll (mode 644);
+# the i386 file stays the engine's. The wine setting (mine|engine) switches it alongside ntdll.so
+# (its only off switch, fork ADR 0006): mine goes in whenever this app carries it and wine=mine,
+# the engine's own moved aside once as mmdevapi.dll.engine after matching ENGINE_MMDEVAPI_SHA256,
+# and a build without components/mmdevapi leaves the engine's own in place (or puts it back).
+MMDEVAPI_FILE=lib/wine/aarch64-windows/mmdevapi.dll
+MMDEVAPI_COMP="$COMP/mmdevapi"
+MMDEVAPI_PATH="$ENG/$MMDEVAPI_FILE"
+# mmdevapi_bundled: this app carries my mmdevapi.dll
+mmdevapi_bundled() { [ -f "$MMDEVAPI_COMP/mmdevapi.dll" ]; }
+# mmdevapi_commit: the commit of my mmdevapi.dll in this app (its VERSION's "commit:" line)
+mmdevapi_commit() { sed -n 's/^commit: //p' "$MMDEVAPI_COMP/VERSION" 2>/dev/null | head -1; }
+# mmdevapi_file <path>: what <path> is: mine (this app's build), engine (the engine's own, by the
+# pin), other (another build of mine, from an earlier version of the app, or anything else), none
+mmdevapi_file() {
+  if [ ! -f "$1" ]; then echo none
+  elif mmdevapi_bundled && cmp -s "$MMDEVAPI_COMP/mmdevapi.dll" "$1"; then echo mine
+  elif [ "$(sha256 "$1")" = "$ENGINE_MMDEVAPI_SHA256" ]; then echo engine
+  else echo other
+  fi
+}
+# mmdevapi_want: mine when this app carries it and wine=mine, else the engine's own
+mmdevapi_want() { if mmdevapi_bundled && [ "$(setting wine)" = mine ]; then echo mine; else echo engine; fi; }
+# mmdevapi_label <mine|engine|other>: what the log and notices call it
+mmdevapi_label() {
+  case "$1" in
+    mine) echo "my mmdevapi.dll (jdrly/wine $(mmdevapi_commit | cut -c1-11))" ;;
+    engine) echo "the engine's own mmdevapi.dll (athei/wine $ENGINE_WINE)" ;;
+    *) echo "another mmdevapi.dll" ;;
+  esac
+}
+# mmdevapi_kept: the engine's own file is in place or next to it as mmdevapi.dll.engine
+mmdevapi_kept() { [ "$(mmdevapi_file "$MMDEVAPI_PATH")" = engine ] || [ "$(mmdevapi_file "$MMDEVAPI_PATH.engine")" = engine ]; }
+# mmdevapi_state: yes (the mmdevapi.dll mmdevapi_want names is in place), switch (it is not, and
+# the engine's own file is there to make it from: apply_engine_files puts it in at the next
+# chance), other (the engine's own is nowhere: Repair unpacks the engine again), no (no engine)
+mmdevapi_state() {
+  [ -x "$ENG/bin/wine" ] || { echo no; return; }
+  if [ "$(mmdevapi_file "$MMDEVAPI_PATH")" = "$(mmdevapi_want)" ]; then echo yes
+  elif mmdevapi_kept; then echo switch
+  else echo other
+  fi
+}
+# mmdevapi_switch: the mmdevapi.dll mmdevapi_want names into place (the caller has made sure that
+# no session runs or starts). To mine: my file copied next to theirs (mmdevapi.dll.new, mode 644)
+# first, then the engine's own aside as mmdevapi.dll.engine when it is the one in place, and mine
+# in. To the engine's own: a rename.
+mmdevapi_switch() {
+  local want cur
+  want=$(mmdevapi_want)
+  cur=$(mmdevapi_file "$MMDEVAPI_PATH")
+  # (a copy a switch to mine cut short left, whichever way this one goes)
+  [ ! -e "$MMDEVAPI_PATH.new" ] || run rm -f "$MMDEVAPI_PATH.new"
+  [ "$cur" != "$want" ] || return 0
+  if ! mmdevapi_kept; then
+    # (mmdevapi_state says other: Play, set wine and Repair say so)
+    log "mmdevapi.dll: the engine's own is neither in place nor next to it; $(mmdevapi_label "$want") waits for Repair"
+    return 0
+  fi
+  if [ "$want" = engine ]; then
+    run mv -f "$MMDEVAPI_PATH.engine" "$MMDEVAPI_PATH"
+    say "mmdevapi.dll: $(mmdevapi_label engine) is in the engine"
+    return 0
+  fi
+  run cp -p "$MMDEVAPI_COMP/mmdevapi.dll" "$MMDEVAPI_PATH.new"
+  run chmod 644 "$MMDEVAPI_PATH.new"
+  # (cp -p copies the quarantine attribute of an app copied out of a browser's download)
+  [ -n "$DRY" ] || xattr -d com.apple.quarantine "$MMDEVAPI_PATH.new" 2>/dev/null || true
+  [ "$cur" != engine ] || run mv -f "$MMDEVAPI_PATH" "$MMDEVAPI_PATH.engine"
+  run mv -f "$MMDEVAPI_PATH.new" "$MMDEVAPI_PATH"
+  say "mmdevapi.dll: $(mmdevapi_label mine) is in the engine, the engine's own kept next to it as ${MMDEVAPI_FILE##*/}.engine"
 }
 
 # --- FEX: my build (components/fex, jdrly/FEX built for this engine) or the engine's own
@@ -3123,6 +3205,7 @@ apply_engine_files() {
     if [ -n "$DRY" ]; then
       echo "[dry-run] $(dxmt_label "$(setting dxmt)") as the engine's DXMT tree"
       for k in $UNIX_LIBS; do echo "[dry-run] $(lib_label "$k" "$(lib_want "$k")") in the engine"; done
+      echo "[dry-run] $(mmdevapi_label "$(mmdevapi_want)") in the engine"
       echo "[dry-run] $(fex_label "$(fex_want)") in the engine"
       echo "[dry-run] $(kk_label "$(kk_want)") in the engine"
       ! loader_bundled || echo "[dry-run] my loader ($LOADER_ID) in the engine"
@@ -3145,6 +3228,7 @@ apply_engine_files() {
   fi
   dxmt_switch
   for k in $UNIX_LIBS; do lib_switch "$k"; done
+  mmdevapi_switch
   fex_switch
   kk_switch
   # (the loader and Metal's cache only while nothing of the engine runs, leftovers too: they run
@@ -5722,6 +5806,17 @@ status() {
   unix_lib macdrv
   echo "win32u_bundled=$(in_list win32u.so "$LIB_SET" && echo yes || echo no)"
   echo "win32u_file=$(lib_one win32u.so "$UNIX_DIR/win32u.so")"
+  # (my Wine build's mmdevapi.dll: whether this app carries it, its state, the one in the engine
+  # now (mine, engine, other, none) with its commit, and my build's commit in this app; switched by
+  # the wine setting)
+  f=$(mmdevapi_file "$MMDEVAPI_PATH")
+  echo "mmdevapi_bundled=$(mmdevapi_bundled && echo yes || echo no)"
+  echo "mmdevapi_ready=$(mmdevapi_state)"
+  echo "mmdevapi_file=$f"
+  b=""
+  if [ "$f" = mine ]; then b=$(mmdevapi_commit); elif [ "$f" = engine ]; then b=$ENGINE_WINE; fi
+  echo "mmdevapi_commit=$b"
+  echo "mmdevapi_build=$(mmdevapi_commit)"
   # (FEX the same way: the setting, its state, the FEX in the engine now (mine, engine, mix, other)
   # with its commit, and my build's commit in this app)
   f=$(fex_in_use)
@@ -5843,6 +5938,7 @@ cmd_set() {
   if in_list "$key" "$UNIX_LIBS"; then
     apply_engine_files
     [ "$(lib_state "$key")" != other ] || warn "$(lib_neither "$key")"
+    [ "$key" != wine ] || [ "$(mmdevapi_state)" != other ] || warn "The engine's mmdevapi.dll is neither its own nor mine. Click Repair."
   fi
   if [ "$key" = fex ]; then
     apply_engine_files
@@ -5957,6 +6053,7 @@ write_manifest() {
   "ntdll_sha256": "$ENGINE_NTDLL_SHA256",
   "winemac_sha256": "$ENGINE_WINEMAC_SHA256",
   "win32u_sha256": "$ENGINE_WIN32U_SHA256",
+  "mmdevapi_sha256": "$ENGINE_MMDEVAPI_SHA256",
   "dxmt_d3d11_sha256": "$ENGINE_D3D11_SHA256",
   "winemetal_sha256": "$ENGINE_WINEMETAL_SHA256",
   "fex_dll_sha256": "$ENGINE_FEX_DLL_SHA256",
@@ -6134,6 +6231,11 @@ launch() {
       # (and my Mac driver's other file, win32u.so: <mine|engine|other|none> <sha256>)
       unix_lib macdrv
       echo "LIB_win32u=win32u.so $(lib_one win32u.so "$UNIX_DIR/win32u.so") $(sha256 "$UNIX_DIR/win32u.so" 2>/dev/null || true)"
+      # (my Wine build's mmdevapi.dll: mmdevapi.dll <mine|engine|other|none> <commit> <sha256>)
+      f=$(mmdevapi_file "$MMDEVAPI_PATH")
+      b=""
+      if [ "$f" = mine ]; then b=$(mmdevapi_commit); elif [ "$f" = engine ]; then b=$ENGINE_WINE; fi
+      echo "LIB_mmdevapi=mmdevapi.dll $f $b $(sha256 "$MMDEVAPI_PATH" 2>/dev/null || true)"
       # (the FEX it loads: mine <commit> <sha256 of xtajit64.dll in the engine>, or engine; Play
       # starts no session on anything else)
       if [ "$(fex_in_place)" = mine ]; then
@@ -6708,11 +6810,12 @@ cmd_repair() {
   log "repair complete"
   echo "@done Repaired: the engine and the bottle's settings are set up again. The game draws with $(dxmt_label "$(dxmt_in_use)")$(for k in $UNIX_LIBS; do printf ', with %s' "$(lib_label "$k" "$(lib_in_use "$k")")"; done), and runs on $(fex_label "$(fex_in_use)")."
 }
-# libs_other: one of my unix libraries, FEX or KosmicKrisp has lost the engine's own file
-# (lib_state, fex_state or kk_state other)
+# libs_other: one of my unix libraries, mmdevapi.dll, FEX or KosmicKrisp has lost the engine's own
+# file (lib_state, mmdevapi_state, fex_state or kk_state other)
 libs_other() {
   local k
   for k in $UNIX_LIBS; do [ "$(lib_state "$k")" != other ] || return 0; done
+  [ "$(mmdevapi_state)" != other ] || return 0
   [ "$(fex_state)" != other ] || return 0
   [ "$(kk_state)" = other ]
 }
@@ -6898,6 +7001,13 @@ cmd_play() {
         other/*) warn "$(lib_neither "$k")" ;;
       esac
     done
+    # (mmdevapi.dll: never a session on a missing DLL from a switch cut short; warn when neither
+    # the engine's own nor mine; notice when Steam still runs with the other one)
+    case "$(mmdevapi_state)/$(mmdevapi_file "$MMDEVAPI_PATH")" in
+      switch/none) die "The engine's mmdevapi.dll is missing, a switch cut short. Quit Steam, then click Play again to finish it." ;;
+      other/*) warn "The engine's mmdevapi.dll is neither its own nor mine. Click Repair." ;;
+      switch/*) echo "@notice Steam is still running with $(mmdevapi_label "$(mmdevapi_file "$MMDEVAPI_PATH")"); quit Steam to switch to $(mmdevapi_label "$(mmdevapi_want)")." ;;
+    esac
     # (FEX runs every instruction of the game: never a session on a mix of two builds' files)
     case "$(fex_state)/$(fex_in_place)" in
       */mix) die "The engine's FEX files are a mix of mine and its own. Click Repair." ;;

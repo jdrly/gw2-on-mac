@@ -313,8 +313,8 @@ jobs:
         run: scripts/stage-components.sh --fetch
 
       # Stand-ins in the layout of any component prebuilt.lock does not pin (dxmt/, ntdll/,
-      # macdrv/, fex/, kosmickrisp/), for the sandbox; never a release (scripts/release.sh refuses
-      # them). When prebuilt.lock pins all five, this is a no-op.
+      # macdrv/, mmdevapi/, fex/, kosmickrisp/), for the sandbox; never a release (scripts/release.sh
+      # refuses them). When prebuilt.lock pins all six, this is a no-op.
       - name: Stand-ins for the components prebuilt.lock doesn't pin
         if: inputs.components == ''
         run: scripts/stage-components.sh --standin
@@ -380,6 +380,13 @@ jobs:
             grep 'prebuilt/macdrv does not match its record' "$RUNNER_TEMP/build.txt"
             rm -rf prebuilt/macdrv && cp -R "$RUNNER_TEMP/macdrv" prebuilt/macdrv
           fi
+          if [ -d prebuilt/mmdevapi ]; then
+            cp -R prebuilt/mmdevapi "$RUNNER_TEMP/mmdevapi"
+            printf x >>prebuilt/mmdevapi/mmdevapi.dll
+            if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took an mmdevapi.dll that isn't its record's"; exit 1; fi
+            grep 'prebuilt/mmdevapi does not match its record' "$RUNNER_TEMP/build.txt"
+            rm -rf prebuilt/mmdevapi && cp -R "$RUNNER_TEMP/mmdevapi" prebuilt/mmdevapi
+          fi
           if [ -d prebuilt/fex ]; then
             cp -R prebuilt/fex "$RUNNER_TEMP/fex"
             printf x >>prebuilt/fex/aarch64-unix/libarm64ecfex.so
@@ -407,10 +414,11 @@ jobs:
           if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a changed version.dll"; exit 1; fi
           grep 'version.dll is not the addon' "$RUNNER_TEMP/build.txt"
           [ "$ARCHIVE" = true ] || exit 0
-          # My ntdll.so and my winemac.so as pinned downloads (prebuilt.lock's ntdll_url and
-          # ntdll_sha256, macdrv_url and macdrv_sha256), each in the layout of its jdrly/wine asset:
-          # a signed dylib in place of the real file, and my Mac driver's with win32u.so, as a build
-          # that has one lays it out. Staged with the right sha256s, refused with another for either.
+          # My ntdll.so, my winemac.so and my mmdevapi.dll as pinned downloads (prebuilt.lock's
+          # ntdll_url and ntdll_sha256, macdrv_url and macdrv_sha256, mmdevapi_url and
+          # mmdevapi_sha256), each in the layout of its jdrly/wine asset: a signed dylib for each
+          # .so, a plain file for the PE mmdevapi.dll, and my Mac driver's with win32u.so, as a build
+          # that has one lays it out. Staged with the right sha256s, refused with another for each.
           engine_sha="$(sed -n 's/^ENGINE_SHA256=\([0-9a-f]*\).*/\1/p' src/gw2om.sh)"
           engine_wine="$(sed -n 's/^ENGINE_WINE=\([0-9a-f]*\).*/\1/p' src/gw2om.sh)"
           commit=1111111111111111111111111111111111111111
@@ -419,7 +427,12 @@ jobs:
             local d="$RUNNER_TEMP/$1-asset" k=$1 f
             shift
             mkdir -p "$d/files"
-            for f in "$@"; do echo 'int gw2om_check;' | clang -x c -dynamiclib -o "$d/files/$f" -; done
+            for f in "$@"; do
+              case "$f" in
+                *.dll) echo "fixture $f" >"$d/files/$f" ;;
+                *) echo 'int gw2om_check;' | clang -x c -dynamiclib -o "$d/files/$f" - ;;
+              esac
+            done
             { echo "wine-11.21-0-g0000000"; echo "commit: $commit"; echo "base: $engine_wine"
               echo "engine: Mach9 v0.4.0 (wine-v0.4.0-macos-arm64.tar.xz, sha256 $engine_sha)"
               for f in "$@"; do echo "$f: sha256 $(sum "$d/files/$f")"; done; } >"$d/files/VERSION"
@@ -429,6 +442,7 @@ jobs:
           }
           nt="$(asset ntdll ntdll.so)"
           md="$(asset macdrv winemac.so win32u.so)"
+          mm="$(asset mmdevapi mmdevapi.dll)"
           other="$(echo other | shasum -a 256 | cut -d' ' -f1)"
           # My FEX as jdrly/FEX's asset fex-arm64-<commit>.tar.xz lays it out (its ARM64EC and WoW64
           # halves, VERSION, LICENSE, NOTICES): a signed dylib for each .so, a few bytes for each DLL
@@ -458,11 +472,12 @@ jobs:
           echo "Mesa's licences" >"$kd/files/LICENSE.rst" && echo '{"ICD":{}}' >"$kd/files/kosmickrisp_mesa_icd.aarch64.json"
           tar -cJf "$kd/kosmickrisp-arm64-$commit.tar.xz" -C "$kd/files" libvulkan_kosmickrisp.dylib kosmickrisp_mesa_icd.aarch64.json LICENSE.rst VERSION
           kx="$kd/kosmickrisp-arm64-$commit.tar.xz"
-          lock() { # <ntdll sha256> <macdrv sha256> <fex sha256> [<kosmickrisp sha256>]
-            # (without prebuilt.lock's own ntdll_, macdrv_, fex_ and kosmickrisp_ lines, which the
-            # fixture's replace)
-            grep -v -e '^ntdll_' -e '^macdrv_' -e '^fex_' -e '^kosmickrisp_' "$RUNNER_TEMP/prebuilt.lock"
+          lock() { # <ntdll sha256> <macdrv sha256> <fex sha256> [<kosmickrisp sha256>] [<mmdevapi sha256>]
+            # (without prebuilt.lock's own ntdll_, macdrv_, mmdevapi_, fex_ and kosmickrisp_ lines,
+            # which the fixture's replace)
+            grep -v -e '^ntdll_' -e '^macdrv_' -e '^mmdevapi_' -e '^fex_' -e '^kosmickrisp_' "$RUNNER_TEMP/prebuilt.lock"
             echo "ntdll_url=file://$nt"; echo "ntdll_sha256=$1"; echo "macdrv_url=file://$md"; echo "macdrv_sha256=$2"
+            echo "mmdevapi_url=file://$mm"; echo "mmdevapi_sha256=${5:-$(sum "$mm")}"
             echo "fex_url=file://$fx"; echo "fex_sha256=$3"
             echo "kosmickrisp_url=file://$kx"; echo "kosmickrisp_sha256=${4:-$(sum "$kx")}"
           }
@@ -472,6 +487,7 @@ jobs:
           cmp "$RUNNER_TEMP/ntdll-asset/files/ntdll.so" prebuilt/ntdll/ntdll.so
           cmp "$RUNNER_TEMP/macdrv-asset/files/winemac.so" prebuilt/macdrv/winemac.so
           cmp "$RUNNER_TEMP/macdrv-asset/files/win32u.so" prebuilt/macdrv/win32u.so
+          cmp "$RUNNER_TEMP/mmdevapi-asset/files/mmdevapi.dll" prebuilt/mmdevapi/mmdevapi.dll
           cmp "$fd/files/aarch64-windows/libarm64ecfex.dll" prebuilt/fex/aarch64-windows/libarm64ecfex.dll
           cmp "$fd/files/aarch64-unix/libarm64ecfex.so" prebuilt/fex/aarch64-unix/libarm64ecfex.so
           cmp "$kd/files/libvulkan_kosmickrisp.dylib" prebuilt/kosmickrisp/libvulkan_kosmickrisp.dylib
@@ -480,9 +496,10 @@ jobs:
           # (its ARM64EC half only: the WoW64 half stays the engine's)
           [ "$(cd prebuilt/fex && find . -type f | LC_ALL=C sort | tr '\n' ' ')" = "./LICENSE ./NOTICES ./SHA256SUMS ./VERSION ./aarch64-unix/libarm64ecfex.so ./aarch64-windows/libarm64ecfex.dll " ]
           # (each staged copy's own VERSION: one grep over all would pass on any one of them)
-          for k in ntdll macdrv fex kosmickrisp; do grep -qx "commit: $commit" "prebuilt/$k/VERSION"; done
+          for k in ntdll macdrv mmdevapi fex kosmickrisp; do grep -qx "commit: $commit" "prebuilt/$k/VERSION"; done
           grep "^ntdll $commit ntdll.so " prebuilt/STAGED
           grep "^macdrv $commit winemac.so [0-9a-f]* win32u.so " prebuilt/STAGED
+          grep "^mmdevapi $commit mmdevapi.dll " prebuilt/STAGED
           grep "^fex $commit libarm64ecfex.dll " prebuilt/STAGED
           grep "^kosmickrisp $commit libvulkan_kosmickrisp.dylib " prebuilt/STAGED
           lock "$other" "$(sum "$md")" "$(sum "$fx")" >prebuilt.lock
@@ -491,6 +508,16 @@ jobs:
           lock "$(sum "$nt")" "$other" "$(sum "$fx")" >prebuilt.lock
           if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a winemac.so archive with another sha256"; exit 1; fi
           grep "macdrv-arm64-$commit.tar.xz does not match the sha256 in prebuilt.lock" "$RUNNER_TEMP/stage.txt"
+          lock "$(sum "$nt")" "$(sum "$md")" "$(sum "$fx")" "$(sum "$kx")" "$other" >prebuilt.lock
+          if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took an mmdevapi.dll archive with another sha256"; exit 1; fi
+          grep "mmdevapi-arm64-$commit.tar.xz does not match the sha256 in prebuilt.lock" "$RUNNER_TEMP/stage.txt"
+          # An mmdevapi archive whose mmdevapi.dll isn't the file VERSION names, pinned by its own sha256: refused
+          mma="$RUNNER_TEMP/mmdevapi-asset"
+          rm -rf "$mma/odd" && cp -R "$mma/files" "$mma/odd" && printf x >>"$mma/odd/mmdevapi.dll"
+          mkdir -p "$mma/file" && tar -cJf "$mma/file/mmdevapi-arm64-$commit.tar.xz" -C "$mma/odd" mmdevapi.dll VERSION COPYING.LIB LICENSE
+          { lock "$(sum "$nt")" "$(sum "$md")" "$(sum "$fx")" "$(sum "$kx")" "$(sum "$mma/file/mmdevapi-arm64-$commit.tar.xz")" | sed "s|^mmdevapi_url=.*|mmdevapi_url=file://$mma/file/mmdevapi-arm64-$commit.tar.xz|"; } >prebuilt.lock
+          if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took an mmdevapi.dll that isn't the file its VERSION names"; exit 1; fi
+          grep "mmdevapi.dll is not the file its VERSION names" "$RUNNER_TEMP/stage.txt"
           lock "$(sum "$nt")" "$(sum "$md")" "$other" >prebuilt.lock
           if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a FEX archive with another sha256"; exit 1; fi
           grep "fex-arm64-$commit.tar.xz does not match the sha256 in prebuilt.lock" "$RUNNER_TEMP/stage.txt"

@@ -653,6 +653,12 @@ pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$RES/gw2om.sh"; }
   if [ -f "$E/$f" ] || [ -f "$E/$f.engine" ]; then
     echo "  KosmicKrisp ${f##*/}: $(sha12 "$E/$f")$([ ! -f "$E/$f.engine" ] || echo ", ${f##*/}.engine next to it $(sha12 "$E/$f.engine")") (the engine's own $(pin ENGINE_KK_SHA256 | cut -c1-12), this app's $([ -f "$RES/components/kosmickrisp/libvulkan_kosmickrisp.dylib" ] && sha12 "$RES/components/kosmickrisp/libvulkan_kosmickrisp.dylib" || echo none))"
   fi
+  # (mmdevapi.dll, ARM64X PE, and the engine's own next to it while mine is in: gw2om.sh's
+  # MMDEVAPI_FILE; mine is the app's components/mmdevapi)
+  f=lib/wine/aarch64-windows/mmdevapi.dll
+  if [ -f "$E/$f" ] || [ -f "$E/$f.engine" ]; then
+    echo "  mmdevapi ${f##*/}: $(key mmdevapi_file)$([ -z "$(key mmdevapi_commit)" ] || echo " $(key mmdevapi_commit | cut -c1-12)"), $(sha12 "$E/$f")$([ ! -f "$E/$f.engine" ] || echo ", ${f##*/}.engine next to it $(sha12 "$E/$f.engine")") (the engine's own $(pin ENGINE_MMDEVAPI_SHA256 | cut -c1-12), this app's $([ -f "$RES/components/mmdevapi/mmdevapi.dll" ] && sha12 "$RES/components/mmdevapi/mmdevapi.dll" || echo none))"
+  fi
   echo "Game: $([ -n "$GAME_DIR" ] && [ -f "$GAME_DIR/Gw2-64.exe" ] && echo "installed, Gw2-64.exe $(stat -f '%z bytes, %Sm' "$GAME_DIR/Gw2-64.exe")" || echo "not found")"
   [ -z "$GAME_DIR" ] || echo "  interface addon (version.dll): $([ -f "$GAME_DIR/version.dll" ] && { grep -aq 'gw2-on-mac ui-scale' "$GAME_DIR/version.dll" && echo "$APP_NAME's" || echo "another program's"; } || echo none)"
   # d3d11.dll and dxgi.dll addons (ReShade, arcdps, Nexus), and the file ReShade loads arcdps from:

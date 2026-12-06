@@ -4,7 +4,8 @@
 # My ntdll.so is a download of its own when ntdll_url= and ntdll_sha256= are here: jdrly/wine's
 # asset https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-<commit>.tar.xz
 # and its sha256. My winemac.so the same with macdrv_url= and macdrv_sha256=, the asset
-# macdrv-arm64-<commit>.tar.xz. My FEX the same with fex_url= and fex_sha256=, and my KosmicKrisp
+# macdrv-arm64-<commit>.tar.xz, and my mmdevapi.dll with mmdevapi_url= and mmdevapi_sha256=, the
+# asset mmdevapi-arm64-<commit>.tar.xz. My FEX the same with fex_url= and fex_sha256=, and my KosmicKrisp
 # with kosmickrisp_url= and kosmickrisp_sha256=: jdrly/mesa's asset
 # https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-<commit>.tar.xz and
 # its sha256, as GitHub reports it. Without them the checks add a stand-in for each
@@ -16,6 +17,8 @@ ntdll_url=https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm
 ntdll_sha256=df6cf97428c5c2b835f18a0a1c3307f3602900371522421e812bfcd0a7176c68
 macdrv_url=https://github.com/jdrly/wine/releases/download/arm64-builds/macdrv-arm64-664b86cf3495c8c87b61a031d6b440b8c93ba939.tar.xz
 macdrv_sha256=4d2e59de899df8f4ba1ff55f2a896d526c8a94b9d77df7798f67eb10c21bdce5
+mmdevapi_url=https://github.com/jdrly/wine/releases/download/arm64-builds/mmdevapi-arm64-664b86cf3495c8c87b61a031d6b440b8c93ba939.tar.xz
+mmdevapi_sha256=ab610f1009b1e9c42341d730c945af940f86398087eedc7c13b56881dd86a41e
 kosmickrisp_url=https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-9d08aebd96a01203d1a086fbbbfdf5e5e8db6d75.tar.xz
 kosmickrisp_sha256=4bc3d7c4ea5c06ef0398da7a65410fc44257329dba3197d78fcc6cd6ac551a47
 fex_url=https://github.com/jdrly/FEX/releases/download/arm64-builds/fex-arm64-d8fab21bfaab831b7e66a8440614a4c8f7bbe2a3.tar.xz
