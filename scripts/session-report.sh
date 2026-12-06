@@ -562,17 +562,16 @@ nativefs_report() {
 
 # vmmap_report: a line for each vmmap file of the session, in the order they were taken
 vmmap_report() {
-  local f req pid r
-  req=$(ls -t "$LOGS"/heat-requests-[0-9]*.log 2>/dev/null | head -1 || true)
-  [ -n "$req" ] && [ "$req" -nt "$LOGS/session.env" ] || req=""
+  local f pid r ftime
   for f in "$LOGS"/vmmap-*.txt; do
     [ -f "$f" ] && [ "$f" -nt "$LOGS/session.env" ] || continue
-    r=$req
+    r=""
     pid=$(awk '{ for (i = 1; i < NF; i++) if ($i == "pid") { sub(/[^0-9].*/, "", $(i + 1)); print $(i + 1); break } exit }' "$f")
     if [ -n "$pid" ] && [ -f "$LOGS/heat-requests-$pid.log" ] && [ "$LOGS/heat-requests-$pid.log" -nt "$LOGS/session.env" ]; then
       r="$LOGS/heat-requests-$pid.log"
     fi
-    LC_ALL=C awk -v name="${f##*/}" '
+    ftime=$(date -r "$f" +%s)
+    LC_ALL=C awk -v name="${f##*/}" -v ftime="$ftime" '
       BEGIN { max_moves = 0 }
       FILENAME == ARGV[1] && FNR == 1 { for (i = 1; i < NF; i++) if ($i == "running") secs = $(i + 1) }
       FILENAME == ARGV[1] && /^vmmap failed/ { failed = $0 }
@@ -587,7 +586,14 @@ vmmap_report() {
         else sother++
       }
       FILENAME == ARGV[1] { next }
-      $1 == "requests" { tid = ($2 == "thread" ? $3 : ""); next }
+      $1 == "requests" {
+        tid = ""
+        if ($2 == "thread") {
+          if (secs ~ /^[0-9]+$/) { if ($5 + 0 <= secs + 0) tid = $3 }
+          else if ($9 ~ /^[0-9]+$/ && $9 + 0 <= ftime + 0) tid = $3
+        }
+        next
+      }
       $1 == "fex" && $2 != "has" && $2 != "stats" && tid != "" {
         for (i = 2; i < NF; i += 2) if ($i == "code_buffer_moves") {
           has_moves = 1

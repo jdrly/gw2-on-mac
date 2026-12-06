@@ -2242,52 +2242,6 @@ check "the session report of the engine's DXMT: says which, and that it writes n
   eval 'echo "$out" | grep -q "^DXMT that ran: the engine.s own DXMT, athei/dxmt 10e27aed3f5$" && echo "$out" | grep -q "writes no STATS lines"'
 check "  a session with raw mouse-look off: the pointer's movement" has <(echo "$out") "^Mouse the game had: the pointer's movement, as Wine does it (gcmouse=false)$"
 mv -f "$SANDBOX/session.env.keep" "$LOGS/session.env"; rm -f "$LOGS/engine-only_d3d11.log"
-# (vmmap regions under 16 MB are suspend scratch buffers, not FEX code buffers; code_buffer_moves
-# in the request log wins over the buffer count when present, jdrly/gw2-on-mac#486)
-cp -p "$LOGS/session.env" "$SANDBOX/session.env.keep"
-touch -t 202601010000 "$LOGS/session.env"
-cat >"$LOGS/vmmap-64k.txt" <<'EOF'
-Gw2-64.exe pid 18522, running 324 s, vmmap took 2.121 s (the game stood still for at most that long)
-Physical footprint:         8.9G
-Physical footprint (peak):  10.8G
-Untagged                 7feb4c5d0000-7feb4c5e0000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
-Untagged                 7febb0000000-7febb0010000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
-Untagged                 7febb2ff0000-7febb3000000 [   64K    16K    16K     0K] rwx/rwx SM=PRV
-Untagged                 7febb3200000-7febb3210000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
-Untagged                 7febb6c60000-7febb6c70000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
-Untagged                 7fecb0620000-7fecb0630000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
-Untagged                 7fecb0630000-7fecb0640000 [   64K    16K    16K     0K] rwx/rwx SM=PRV
-Untagged                 7fef70060000-7fef70070000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
-Untagged                 7feff6b40000-7feffeb3f000 [128.0M  52.8M  52.8M  5504K] rwx/rwx SM=PRV
-EOF
-out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
-check "vmmap with eight 64K suspend scratch buffers and one 128M buffer: 0 discards, scratch buffers counted separately" \
-  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-64k\.txt): footprint 8\.9G, peak 10\.8G; code buffers 128M 52\.8M resident; 8 suspend scratch buffers of 64K; FEX has thrown its code away 0 times$"
-rm -f "$LOGS/vmmap-64k.txt"
-cat >"$LOGS/vmmap-2buf.txt" <<'EOF'
-Gw2-64.exe pid 18522, running 324 s, vmmap took 1.500 s (the game stood still for at most that long)
-Physical footprint:         8.4G
-Physical footprint (peak):  9.0G
-Untagged                 7fea91b90000-7fea93b8f000 [ 32.0M  24.8M  24.8M  7392K] rwx/rwx SM=PRV
-Untagged                 7feffdb40000-7feffeb3f000 [ 16.0M  9280K  9280K  7100K] rwx/rwx SM=PRV
-EOF
-out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
-check "  with a 16M and a 32M buffer and no request log: thrown away once" \
-  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-2buf\.txt): footprint 8\.4G, peak 9\.0G; code buffers 16M full, 32M 24\.8M resident; FEX has thrown its code away once$"
-printf 'requests thread 063c from 0.0 to 5.0 time 1796561685\nfex jit_ms 1.000 jit 10 miss 20 rlock_ms 0.000 wlock_ms 0.000 smc 0 sigbus 0 float 0 signal_ms 0.000 dcache_hit 0 dcache_miss 0 dcache_ms 0.000 tso_switches 0 native_exits 10 code_buffer_moves 0 l1_resizes 0\n' >"$LOGS/heat-requests-18522.log"
-out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
-check "  with code_buffer_moves 0 in the request log: 0 times even with two buffers" \
-  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-2buf\.txt): footprint 8\.4G, peak 9\.0G; code buffers 16M full, 32M 24\.8M resident; FEX has thrown its code away 0 times$"
-printf 'requests thread 063c from 0.0 to 5.0 time 1796561685\nfex jit_ms 1.000 jit 10 miss 20 rlock_ms 0.000 wlock_ms 0.000 smc 0 sigbus 0 float 0 signal_ms 0.000 dcache_hit 0 dcache_miss 0 dcache_ms 0.000 tso_switches 0 native_exits 10 code_buffer_moves 1 l1_resizes 0\nrequests thread 0580 from 0.0 to 5.0 time 1796561685\nfex jit_ms 1.000 jit 10 miss 20 rlock_ms 0.000 wlock_ms 0.000 smc 0 sigbus 0 float 0 signal_ms 0.000 dcache_hit 0 dcache_miss 0 dcache_ms 0.000 tso_switches 0 native_exits 10 code_buffer_moves 1 l1_resizes 0\n' >"$LOGS/heat-requests-18522.log"
-out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
-check "  two threads each moving once to a new buffer: once, not 2 times" \
-  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-2buf\.txt): footprint 8\.4G, peak 9\.0G; code buffers 16M full, 32M 24\.8M resident; FEX has thrown its code away once$"
-printf 'requests thread 063c from 5.0 to 10.0 time 1796561690\nfex jit_ms 1.000 jit 10 miss 20 rlock_ms 0.000 wlock_ms 0.000 smc 0 sigbus 0 float 0 signal_ms 0.000 dcache_hit 0 dcache_miss 0 dcache_ms 0.000 tso_switches 0 native_exits 10 code_buffer_moves 1 l1_resizes 0\n' >>"$LOGS/heat-requests-18522.log"
-out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
-check "  one thread moving twice across blocks: 2 times" \
-  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-2buf\.txt): footprint 8\.4G, peak 9\.0G; code buffers 16M full, 32M 24\.8M resident; FEX has thrown its code away 2 times$"
-rm -f "$LOGS/vmmap-2buf.txt" "$LOGS/heat-requests-18522.log"
-mv -f "$SANDBOX/session.env.keep" "$LOGS/session.env"
 check "  the Steam account name is gone" sh -c "! grep -rq zz_acct_name '$Z'"
 check "  the persona name is gone" sh -c "! grep -rqi 'Zz Persona Q' '$Z'"
 check "  the Steam ID is gone" sh -c "! grep -rqE '7656119[0-9]{10}|U:1:39734314' '$Z'"
@@ -2601,6 +2555,53 @@ touch -t 202601010000 "$LOGS/session.env"
 check "  the session report: the footprint, three buffers by size, two discards" \
   has <("$APP/Contents/Resources/session-report.sh" 2>&1) "^vmmap at [0-9.]* min (${vf##*/}): footprint 8.4G, peak 9.0G; code buffers 16M full, 32M full, 64M 25.4M resident; FEX has thrown its code away 2 times$"
 rm -f "$vf" "$SANDBOX/vmmap.args"
+# (vmmap regions under 16 MB are suspend scratch buffers, not FEX code buffers; code_buffer_moves
+# in the pid's request log up to the vmmap's time wins over the buffer count, jdrly/gw2-on-mac#486)
+cat >"$LOGS/vmmap-64k.txt" <<'EOF'
+Gw2-64.exe pid 18522, running 324 s, vmmap took 2.121 s (the game stood still for at most that long)
+Physical footprint:         8.9G
+Physical footprint (peak):  10.8G
+Untagged                 7feb4c5d0000-7feb4c5e0000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
+Untagged                 7febb0000000-7febb0010000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
+Untagged                 7febb2ff0000-7febb3000000 [   64K    16K    16K     0K] rwx/rwx SM=PRV
+Untagged                 7febb3200000-7febb3210000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
+Untagged                 7febb6c60000-7febb6c70000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
+Untagged                 7fecb0620000-7fecb0630000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
+Untagged                 7fecb0630000-7fecb0640000 [   64K    16K    16K     0K] rwx/rwx SM=PRV
+Untagged                 7fef70060000-7fef70070000 [   64K     0K     0K    16K] rwx/rwx SM=PRV
+Untagged                 7feff6b40000-7feffeb3f000 [128.0M  52.8M  52.8M  5504K] rwx/rwx SM=PRV
+EOF
+out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
+check "  eight 64K suspend scratch buffers and one 128M buffer: 0 discards, scratch buffers counted separately" \
+  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-64k\.txt): footprint 8\.9G, peak 10\.8G; code buffers 128M 52\.8M resident; 8 suspend scratch buffers of 64K; FEX has thrown its code away 0 times$"
+printf 'requests thread 063c from 0.0 to 5.0 time 1796561364\nfex jit_ms 1.000 code_buffer_moves 2\n' >"$LOGS/heat-requests-999.log"
+out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
+check "  a request log for another pid is ignored" \
+  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-64k\.txt): footprint 8\.9G, peak 10\.8G; code buffers 128M 52\.8M resident; 8 suspend scratch buffers of 64K; FEX has thrown its code away 0 times$"
+rm -f "$LOGS/vmmap-64k.txt" "$LOGS/heat-requests-999.log"
+cat >"$LOGS/vmmap-2buf.txt" <<'EOF'
+Gw2-64.exe pid 18522, running 324 s, vmmap took 1.500 s (the game stood still for at most that long)
+Physical footprint:         8.4G
+Physical footprint (peak):  9.0G
+Untagged                 7fea91b90000-7fea93b8f000 [ 32.0M  24.8M  24.8M  7392K] rwx/rwx SM=PRV
+Untagged                 7feffdb40000-7feffeb3f000 [ 16.0M  9280K  9280K  7100K] rwx/rwx SM=PRV
+EOF
+out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
+check "  a 16M and a 32M buffer with no request log: thrown away once" \
+  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-2buf\.txt): footprint 8\.4G, peak 9\.0G; code buffers 16M full, 32M 24\.8M resident; FEX has thrown its code away once$"
+printf 'requests thread 063c from 0.0 to 5.0 time 1796561364\nfex jit_ms 1.000 code_buffer_moves 0\nrequests thread 063c from 1195.0 to 1200.0 time 1796562564\nfex jit_ms 1.000 code_buffer_moves 1\n' >"$LOGS/heat-requests-18522.log"
+out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
+check "  code_buffer_moves 0 before the vmmap (ignoring a later move): 0 times even with two buffers" \
+  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-2buf\.txt): footprint 8\.4G, peak 9\.0G; code buffers 16M full, 32M 24\.8M resident; FEX has thrown its code away 0 times$"
+printf 'requests thread 063c from 0.0 to 5.0 time 1796561364\nfex jit_ms 1.000 code_buffer_moves 1\nrequests thread 0580 from 0.0 to 5.0 time 1796561364\nfex jit_ms 1.000 code_buffer_moves 1\n' >"$LOGS/heat-requests-18522.log"
+out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
+check "  two threads each moving once to a new buffer: once, not 2 times" \
+  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-2buf\.txt): footprint 8\.4G, peak 9\.0G; code buffers 16M full, 32M 24\.8M resident; FEX has thrown its code away once$"
+printf 'requests thread 063c from 5.0 to 10.0 time 1796561369\nfex jit_ms 1.000 code_buffer_moves 1\n' >>"$LOGS/heat-requests-18522.log"
+out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
+check "  one thread moving twice across blocks: 2 times" \
+  has <(echo "$out") "^vmmap at 5\.4 min (vmmap-2buf\.txt): footprint 8\.4G, peak 9\.0G; code buffers 16M full, 32M 24\.8M resident; FEX has thrown its code away 2 times$"
+rm -f "$LOGS/vmmap-2buf.txt" "$LOGS/heat-requests-18522.log"
 zip=$("$APP/Contents/Resources/collect-logs.sh" "$SANDBOX/zip" 2>>"$SANDBOX/collect.err" | tail -1)
 rm -rf "$SANDBOX/unzipped" && mkdir -p "$SANDBOX/unzipped" && (cd "$SANDBOX/unzipped" && unzip -q "$zip")
 Z="$SANDBOX/unzipped/$(basename "$zip" .zip)"
