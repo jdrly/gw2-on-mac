@@ -312,11 +312,9 @@ jobs:
         if: inputs.components == ''
         run: scripts/stage-components.sh --fetch
 
-      # Until prebuilt.lock pins an archive with my arm64 DXMT (jdrly/dxmt#182), my ntdll.so and my
-      # winemac.so (jdrly/wine's arm64-builds), my FEX (jdrly/FEX's arm64-builds) and my KosmicKrisp
-      # (jdrly/mesa's arm64-builds), stand-ins in
-      # their layout for what it lacks: what the sandbox needs, never a release (scripts/release.sh
-      # refuses them)
+      # Stand-ins in the layout of any component prebuilt.lock does not pin (dxmt/, ntdll/,
+      # macdrv/, fex/, kosmickrisp/), for the sandbox; never a release (scripts/release.sh refuses
+      # them). When prebuilt.lock pins all five, this is a no-op.
       - name: Stand-ins for the components prebuilt.lock doesn't pin
         if: inputs.components == ''
         run: scripts/stage-components.sh --standin

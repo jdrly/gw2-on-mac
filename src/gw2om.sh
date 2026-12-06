@@ -1208,11 +1208,13 @@ cdb_value() {
 #                      (DXMT_METAL4=0 for Metal 3, =1 for Metal 4: the Metal row; the engine's
 #                      DXMT doesn't read it) and at Metal 4 its present (metal_present) with the
 #                      present's fences (DXMT_MTL4_PRESENT_FENCES=1, while the tree names them,
-#                      jdrly/dxmt#358, docs/adr/0028), with Vsync
+#                      jdrly/dxmt#358, docs/adr/0028) and all-stage render fences
+#                      (DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1, while the tree names them,
+#                      jdrly/dxmt#384, jdrly/dxmt ADR 0025, docs/adr/0039), with Vsync
 #                      off DXMT_DISPLAY_SYNC=0 (my fork's display sync is on without it), and
 #                      DXMT_DEFAULTS while the tree names each, then the switches of my ntdll.so
 #                      and my Mac driver (heat_entries), then FEX's (fex_entries), then the addon's import
-#                      bodies (addon_imports), then, in a development build, the lines of
+#                      bodies and their switches (addon_imports), then, in a development build, the lines of
 #                      dev-switches.conf (dev_entries) and the Metal 4 bisect's step
 #                      (bisect_lines) with its Play's mark (bisect_mark)
 # CefHost.exe, which the game starts for its launcher and the Trading Post, inherits the game's
@@ -1226,7 +1228,7 @@ cdb_value() {
 # #209). A line of compatdb.local comes after the rules (write_rules), so its DXMT_METAL4 wins
 # over the row's.
 rules_text() {
-  local game="exe=Gw2-64.exe" cef="exe=CefHost.exe" rundll="" entries="" removed="" e metal="" present="" fences="" sync="" dnames="" dxdef=""
+  local game="exe=Gw2-64.exe" cef="exe=CefHost.exe" rundll="" entries="" removed="" e metal="" present="" fences="" rfence="" sync="" dnames="" dxdef=""
   [ "$(setting rawmouse)" = on ] || game="$game;gcmouse=false"
   if [ "$(setting hud)" = on ]; then game="$game;metal_hud=true" cef="$cef;metal_hud=false"; fi
   arcdps_state
@@ -1250,6 +1252,9 @@ rules_text() {
     if [ -n "$present" ]; then
       case "$NL$dnames$NL" in *"${NL}DXMT_MTL4_PRESENT_FENCES$NL"*) fences=DXMT_MTL4_PRESENT_FENCES=1 ;; esac
     fi
+    if [ "$metal" = DXMT_METAL4=1 ]; then
+      case "$NL$dnames$NL" in *"${NL}DXMT_MTL4_RENDER_FENCE_ALL_STAGES$NL"*) rfence=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 ;; esac
+    fi
     [ "$(setting vsync)" = on ] || sync=DXMT_DISPLAY_SYNC=0
     for e in $DXMT_DEFAULTS; do
       case "$NL$dnames$NL" in *"$NL${e%%=*}$NL"*) dxdef="$dxdef$NL$e" ;; esac
@@ -1261,6 +1266,7 @@ rules_text() {
 $metal
 $present
 $fences
+$rfence
 $sync
 $dxdef
 $(heat_entries)
@@ -1314,6 +1320,10 @@ DXMT_DEFAULTS="DXMT_WARM_JOBS=2 DXMT_SKIP_SAME_SRV=1 DXMT_COMPILE_DEMAND=1 DXMT_
 # also needs that file to have the switch (switch_in_file). An entry ending in = takes the
 # setting's value, and stays out at the setting's default. A row whose setting is - has none: its
 # entry is always in. A new switch is a new row.
+#   -               WINE_HEAT_APFLG=1 (#463, docs/adr/0039): my ntdll.so keeps Apple hardware AF
+#                   (NZCV bit 27) in saved and restored ARM64 flags across signals, exceptions, APCs
+#                   and thread context switches. Only for an ntdll.so whose switches: line names it
+#                   (no line is no)
 #   -               launcher frames: my winemac.so hands Cocoa a copy of each frame of a window it
 #                   draws with GDI, such as the launcher's, and skips a frame equal to the last
 #                   (#57). Its row left Settings in #446 (docs/adr/0035): the game draws through
@@ -1332,6 +1342,7 @@ jobwakes WINE_HEAT_WAKE=one,skip
 eventpool WINE_HEAT_EVPOOL=1
 fastlocks WINE_HEAT_SPIN=lock=20:game,event=30:game
 fex WINE_HEAT_PROF_FEX=
+- WINE_HEAT_APFLG=1
 - WINE_MACDRV_SURFACE=copy,skip
 mousespeed WINE_MACDRV_MOUSE_SCALE=
 "
@@ -1351,6 +1362,9 @@ switch_in_file() {
 }
 switch_named() { in_list "${1%%=*}" "$(sed -n 's/^switches://p' "$(switch_version "$1")" 2>/dev/null | head -1)"; }
 switch_version() { if [ "$(switch_lib "$1")" = macdrv ]; then echo "$COMP/macdrv/VERSION"; else echo "$COMP/ntdll/VERSION"; fi; }
+# wine_apflg_active: my ntdll.so is in the engine and its VERSION's switches: line names
+# WINE_HEAT_APFLG, so the game's rule emits WINE_HEAT_APFLG=1 (heat_entries)
+wine_apflg_active() { [ "$(lib_in_use wine)" = mine ] && switch_named WINE_HEAT_APFLG; }
 # heat_entries: the entries for the game's rule, one a line and already through cdb_value (a
 # newline in the logs folder's path can't split one): the switches that are on and whose file is
 # mine and, with Debug logging and my ntdll.so, its counters (WINE_HEAT_COUNT), which it writes to
@@ -1376,7 +1390,7 @@ heat_entries() {
     fi
     [ "$k" != mousespeed ] || [ "$(setting rawmouse)" = on ] || continue
     if [ "$(switch_lib "$e")" = macdrv ]; then [ "$macdrv" = mine ] || continue; else [ "$wine" = mine ] || continue; fi
-    switch_in_file "$e" || continue
+    if [ "$e" = WINE_HEAT_APFLG=1 ]; then switch_named "$e" || continue; else switch_in_file "$e" || continue; fi
     cdb_value "$e"; echo
   done
   [ "$(setting debug)" = on ] || return 0
@@ -1396,24 +1410,29 @@ FEX_SWITCHES="
 "
 [ -z "$ROOT" ] || FEX_SWITCHES="${GW2_ON_MAC_FEX_SWITCHES:-$FEX_SWITCHES}"
 # The switches of my FEX that the game's rule has in every build while my FEX is in place and its
-# VERSION names them (fex_entries), each once a line of dev-switches.conf, played on 0.2.2-dev.8:
+# VERSION names them (fex_entries), each once a line of dev-switches.conf:
 # FEX_INITIALCODEBUFFERMB=128 (#112, docs/adr/0028), the first code buffer at 128 MB instead of 16,
-# so GW2 doesn't throw its translations away twice in its first minutes; and the eight of #415
+# so GW2 doesn't throw its translations away twice in its first minutes; the eight of #415
 # (docs/adr/0030): a guest address above 4 GB as one ldr of a literal (#391), FPCR read at an exit
 # only while AFP is in use (#392), a compare with zero and its jz or jnz as one cbz or cbnz (#395),
 # no suspend poll where a call in the same unit returns (#389: if the game hangs in SuspendThread,
 # this is the first to turn off, with FEX_SKIPRETURNSITESUSPENDCHECK=0 in compatdb.local), the
 # arithmetic flags dead across a call and a return in Gw2-64.exe's .text (#390), a thread's lookup
 # cache out of FEX's emulated overcommit before it's freed (#406), the suspend doorbell read from
-# the CPU state frame (#407), and hot calls compiled into their caller's unit (#408). And the four
-# of #418 (docs/adr/0031), on in every dev build since 0.2.0: hardware memory ordering kept through
-# Wine's system calls (#113), FEX's own fixed L1 lookup cache instead of the dynamic one (#47: an
-# option of upstream's, so my FEX's record doesn't name it and only my FEX in place counts; it hung
-# once at process start on the runner, #132, so if the game doesn't start, FEX_DYNAMICL1CACHE=1 in
-# compatdb.local is the first thing to try), no AVX, AVX2, BMI, FMA or F16C for the game (#118: if
-# the game crashes, FEX_HOSTFEATURES=enableavx in compatdb.local), and a return's L1 lookup out of
-# line (#343).
-FEX_DEFAULTS="FEX_INITIALCODEBUFFERMB=128 FEX_HARDWARETSOSYSCALLS=keep FEX_DYNAMICL1CACHE=0 FEX_HOSTFEATURES=disableavx FEX_RETURNLOOKUPOUTOFLINE=1 FEX_GUESTADDRESSLITERALS=1 FEX_EXITFPCRCHECK=afp FEX_FOLDBRANCHPASTMARKERS=1 FEX_SKIPRETURNSITESUSPENDCHECK=1 FEX_ABIFLAGS=both FEX_LOOKUPCACHEUNMARKFIRST=1 FEX_EXITDOORBELLFROMFRAME=1 FEX_INLINECALLS=256"
+# the CPU state frame (#407), and hot calls compiled into their caller's unit (#408); the four
+# of #418 (docs/adr/0031): hardware memory ordering kept through Wine's system calls (#113), FEX's
+# own fixed L1 lookup cache instead of the dynamic one (#47: an option of upstream's, so my FEX's
+# record doesn't name it and only my FEX in place counts; it hung once at process start on the
+# runner, #132, so if the game doesn't start, FEX_DYNAMICL1CACHE=1 in compatdb.local is the first
+# thing to try), no AVX, AVX2, BMI, FMA or F16C for the game (#118: if the game crashes,
+# FEX_HOSTFEATURES=enableavx in compatdb.local; joined with enableapflg from #397 whenever
+# WINE_HEAT_APFLG=1 is active too, rule_hostfeatures), and a return's L1 lookup out of line (#343);
+# and the six of #479 (docs/adr/0039): rep movsb trailing-byte ladder (#393), single-bit test/bt/btc
+# jump fold (#454), intra-block copy propagation and shufps broadcast (#455), return-address pop
+# elision on single-site safe read-only inlined leaf calls (#456), armed-once indirect call/jump
+# cache (#394), and polling-free suspend via SIGUSR1 out-of-line step (#410: if the game hangs in
+# SuspendThread, FEX_SUSPENDWITHOUTPOLL=0 in compatdb.local).
+FEX_DEFAULTS="FEX_INITIALCODEBUFFERMB=128 FEX_HARDWARETSOSYSCALLS=keep FEX_DYNAMICL1CACHE=0 FEX_HOSTFEATURES=disableavx FEX_RETURNLOOKUPOUTOFLINE=1 FEX_GUESTADDRESSLITERALS=1 FEX_EXITFPCRCHECK=afp FEX_FOLDBRANCHPASTMARKERS=1 FEX_SKIPRETURNSITESUSPENDCHECK=1 FEX_ABIFLAGS=both FEX_LOOKUPCACHEUNMARKFIRST=1 FEX_EXITDOORBELLFROMFRAME=1 FEX_INLINECALLS=256 FEX_MEMCPYTAIL=1 FEX_BITTESTFOLD=1 FEX_COPYPROP=1 FEX_INLINERETELIDE=1 FEX_INDIRECTCALLCACHE=1 FEX_SUSPENDWITHOUTPOLL=1"
 # fex_switch_row <setting>: its row's entry and needs, or nothing
 fex_switch_row() { printf '%s\n' "$FEX_SWITCHES" | awk -v k="$1" '$1 == k { print $2, $3 }'; }
 # fex_in_version <entry>: my FEX's VERSION names the entry's variable on its switches: line. A
@@ -1421,8 +1440,9 @@ fex_switch_row() { printf '%s\n' "$FEX_SWITCHES" | awk -v k="$1" '$1 == k { prin
 # FEX_HOSTFEATURES=enableapflg (#397: upstream's variable, values only mine honours). With no =
 # (e.g. FEX_HOSTFEATURES for hf_local_out), any word for that variable matches. For
 # FEX_HOSTFEATURES=<comma list>, VERSION must name FEX_HOSTFEATURES, and every item whose feature
-# stem (stripping enable/disable) is a fork-gated FEX_HOSTFEATURES switch (in FEX_DEFAULTS or
-# DEV_SWITCHES) must have a matching FEX_HOSTFEATURES=<enable|disable><stem> word on switches:.
+# stem (stripping enable/disable) is a fork-gated FEX_HOSTFEATURES switch (in FEX_DEFAULTS,
+# enableapflg, or DEV_SWITCHES) must have a matching FEX_HOSTFEATURES=<enable|disable><stem> word
+# on switches:.
 fex_in_version() {
   local sw k val gated
   sw=$(sed -n 's/^switches://p' "$FEX_COMP/VERSION" 2>/dev/null | head -1)
@@ -1435,7 +1455,7 @@ fex_in_version() {
   in_list FEX_HOSTFEATURES "$(printf '%s\n' "$sw" | sed 's/=[^ ]*//g')" || return 1
   val=${1#*=}
   gated=$(
-    { printf '%s\n' $FEX_DEFAULTS
+    { printf '%s\n' $FEX_DEFAULTS FEX_HOSTFEATURES=enableapflg
       printf '%s\n' "$DEV_SWITCHES" | awk 'NF >= 5 { print $5 }'; } |
     sed -n 's/^FEX_HOSTFEATURES=//p' | tr ',' '\n' | sed -e 's/^enable//' -e 's/^disable//' | tr '\n' ' '
   )
@@ -1471,18 +1491,33 @@ fex_switch_state() {
   else echo "off:My FEX in this app (jdrly/FEX $(fex_commit | cut -c1-11)) doesn't have this switch."
   fi
 }
+# rule_hostfeatures: the value of the game rule's own FEX_HOSTFEATURES entry (without the key),
+# or nothing when my FEX isn't in place or its VERSION names neither feature. enableapflg (#397)
+# joins after disableavx only while WINE_HEAT_APFLG=1 is active in the rule too (wine_apflg_active),
+# so FEX never enables Apple hardware PF/AF without Wine preserving AF across signals and thread
+# context switches.
+rule_hostfeatures() {
+  local hf=""
+  [ "$(fex_in_use)" = mine ] || return 0
+  if fex_in_version FEX_HOSTFEATURES=disableavx; then hf=disableavx; fi
+  if fex_in_version FEX_HOSTFEATURES=enableapflg && wine_apflg_active; then
+    hf=$(hf_join ${hf:+"$hf"} enableapflg)
+  fi
+  [ -z "$hf" ] || echo "$hf"
+}
 # fex_entries: the entries of FEX_SWITCHES for the game's rule, one a line, through cdb_value, then
 # FEX_DEFAULTS, each while my FEX is in place and its record names the switch (FEX_DYNAMICL1CACHE,
-# upstream's option, while my FEX is in place). They have no setting, and the engine's own FEX gets
-# none. A compatdb.local rule for the game that sets FEX_HOSTFEATURES comes later and replaces the
-# rule's (hf_local_out says what to write there for both). FEX_INLINECALLS=256 also needs a
-# call-site list for the installed game build, shipped or found by the app's patterns
-# (callsite_list), which FEX_INLINECALLSITES names right after it (inline_sites), and the
-# record to name that one too: without a list FEX would inline every call that qualifies, so neither
-# goes in. Steam may update the game after Play wrote the rule, and that session reads the last
-# build's list: it picks other call sites or none, and FEX checks each callee whatever the list says.
+# upstream's option, while my FEX is in place; FEX_HOSTFEATURES via rule_hostfeatures). They have no
+# setting, and the engine's own FEX gets none. A compatdb.local rule for the game that sets
+# FEX_HOSTFEATURES comes later and replaces the rule's (hf_local_out says what to write there for
+# both). FEX_INLINECALLS=256 also needs a call-site list for the installed game build, shipped or
+# found by the app's patterns (callsite_list), which FEX_INLINECALLSITES names right after it
+# (inline_sites), and the record to name that one too: without a list FEX would inline every call
+# that qualifies, so neither goes in. Steam may update the game after Play wrote the rule, and that
+# session reads the last build's list: it picks other call sites or none, and FEX checks each
+# callee whatever the list says.
 fex_entries() {
-  local k e n v fex sites
+  local k e n v fex sites hf
   fex=$(fex_in_use)
   printf '%s\n' "$FEX_SWITCHES" | while read -r k e n; do
     [ -n "$k" ] && v=$(setting "$k") && [ "$v" != off ] || continue
@@ -1492,6 +1527,11 @@ fex_entries() {
   done
   [ "$fex" = mine ] || return 0
   for e in $FEX_DEFAULTS; do
+    if [ "${e%%=*}" = FEX_HOSTFEATURES ]; then
+      hf=$(rule_hostfeatures)
+      [ -z "$hf" ] || echo "FEX_HOSTFEATURES=$hf"
+      continue
+    fi
     [ "${e%%=*}" = FEX_DYNAMICL1CACHE ] || fex_in_version "$e" || continue
     if [ "${e%%=*}" = FEX_INLINECALLS ]; then
       fex_in_version FEX_INLINECALLSITES || continue
@@ -1502,13 +1542,13 @@ fex_entries() {
     fi
   done
 }
-# hf_local_out: while the rule has its own FEX_HOSTFEATURES (fex_entries) and a compatdb.local rule
-# for the game sets it, which replaces it, a sentence that says so and names the value to write there
-# for both, as a development build's lines do (dev_lines); else nothing
+# hf_local_out: while the rule has its own FEX_HOSTFEATURES (rule_hostfeatures) and a compatdb.local
+# rule for the game sets it, which replaces it, a sentence that says so and names the value to write
+# there for both, as a development build's lines do (dev_lines); else nothing
 hf_local_out() {
   local own lhf
-  own=$(printf '%s\n' $FEX_DEFAULTS | sed -n 's/^FEX_HOSTFEATURES=//p')
-  [ "$(fex_in_use)" = mine ] && fex_in_version FEX_HOSTFEATURES && lhf=$(local_hostfeatures) && [ -n "$lhf" ] || return 0
+  own=$(rule_hostfeatures)
+  [ -n "$own" ] && lhf=$(local_hostfeatures) && [ -n "$lhf" ] || return 0
   echo "compatdb.local's rule for Gw2-64.exe sets $lhf, which replaces the rule's FEX_HOSTFEATURES=$own. For both, write FEX_HOSTFEATURES=$(hf_join "$own" "${lhf#*=}") there"
 }
 
@@ -1533,12 +1573,11 @@ hf_local_out() {
 #   dxmt    my DXMT fork. Its build carries no record of its switches: the app looks for the
 #           variable's name in the DLLs of the fork's tree in the engine (dxmt_names), where each
 #           switch it reads is a string. That tree can be an earlier build of mine while Steam
-#           still runs with it, so it's the one read, not this app's. DXMT_MTL4_RENDER_FENCE_ALL_STAGES
-#           also needs the Metal row at Metal 4 (dev_lines)
+#           still runs with it, so it's the one read, not this app's. Since version 29 no row is one
 #   addon   the interface addon (addon/ui-scale), which reads the variable in the game's process:
 #           while its version.dll is in the game folder (UI_MARK, whether for the larger interface,
 #           the import bodies alone or the launcher's size) and names the variable as a string, as
-#           for my DXMT fork
+#           for my DXMT fork. Since version 29 no row is one
 # A line that isn't in the table (one I added) goes in as it is. What stays out is said once in the
 # log at each start (launch), and status and the session report list what went in.
 #
@@ -1561,7 +1600,8 @@ hf_local_out() {
 # version 4: the game's rule has it at Metal 4 in every build (metal_present). DXMT_MTL4_PRESENT_FENCES=1
 # and FEX_INITIALCODEBUFFERMB=128 left it at version 16: the rule has them in every build too
 # (rules_text, fex_entries), as it has the nine lines that left at version 23 (fex_entries,
-# addon_imports) and the twelve that left at version 24 (fex_entries, rules_text).
+# addon_imports), the twelve that left at version 24 (fex_entries, rules_text), and the eleven that
+# left at version 29 (rules_text, heat_entries, fex_entries, addon_imports).
 # DXMT_MTL4_LAYER_SET
 # (jdrly/dxmt#226), a diagnostic for the same stutter, stays out: I turn it on by hand, so a change
 # in play has one cause. My ntdll.so's other changes
@@ -1569,24 +1609,13 @@ hf_local_out() {
 # WINE_HEAT_PROF_FEX itself (#111); #101 and #104 have no switch. FEX_ENTRYHEADERLOOKUP (#162) is on
 # in my FEX by default, and off while the rule can start my ntdll.so's sampler (sampler_fex); a line
 # of the file that turns it on stays out then.
-# FEX_HOSTFEATURES (#118) is a comma list that FEX ORs into one mask, and in a compatdb rule a later
-# entry for a variable replaces the earlier one. So the file's FEX_HOSTFEATURES lines go into the
-# rule as one entry, joined after the rule's own disableavx (hf_join), and while a rule of
-# compatdb.local for Gw2-64.exe sets it (local_hostfeatures), that rule replaces them: they stay
-# out, saying what to write there instead.
+# FEX_HOSTFEATURES (#118, #397) is a comma list that FEX ORs into one mask, and in a compatdb rule a
+# later entry for a variable replaces the earlier one. So the file's FEX_HOSTFEATURES lines go into
+# the rule as one entry, joined after the rule's own value (rule_hostfeatures, hf_join), and while a
+# rule of compatdb.local for Gw2-64.exe sets it (local_hostfeatures), that rule replaces them: they
+# stay out, saying what to write there instead.
 DEV_SWITCHES="
 1 wine #14,#45,#370 unplayed WINE_HEAT_SPIN=lock=20:game,event=30:game the Faster locks row's two spins, on the game thread only. The job workers stay out of the lock spin (docs/adr/0026). While this line is here, its value replaces the row's.
-25 fex #393 unplayed FEX_MEMCPYTAIL=1 my FEX finishes a rep movsb's 1 to 31 trailing bytes after its 32-byte loop with a 16, 8, 4, 2 and 1 byte tbz ladder in both directions when dst and src are at least 32 bytes apart. Copies closer than 32 bytes keep the byte loop.
-25 fex #454 unplayed FEX_BITTESTFOLD=1 my FEX folds a single-bit test with jz or jnz, and a constant-bit bt or btc with jc or jnc, into one tbz or tbnz when the flags are dead after the jump
-25 fex #455 unplayed FEX_COPYPROP=1 my FEX runs intra-block copy propagation to drop dead copy stores before full-width overwrites and collapses one-source shufps broadcasts into one VDup
-25 fex #456 unplayed FEX_INLINERETELIDE=1 my FEX keeps the return-address push on single-site safe read-only inlined leaf calls for faults and SEH unwind, then jumps straight back to the return site without popping or checking the return address
-25 fex #394 unplayed FEX_INDIRECTCALLCACHE=1 my FEX arms each indirect call or non-indexed memory jump once on its first x86 target into a guarded direct call or jump, falling back to the out-of-line L1 lookup on a miss. ARM64EC targets stay unarmed.
-25 fex #410 unplayed FEX_SUSPENDWITHOUTPOLL=1 my FEX leaves the suspend doorbell poll out of JIT block entries and backward jumps, and FEXUnixLib wraps Wine's SIGUSR1 handler to step an interrupted JIT thread out of line to the next guest block boundary. If the game hangs in SuspendThread, I take this line out first.
-25 addon #451 unplayed GW2_UI_SCALE_BARGE_CS=1 my addon replaces its Wine-compatible critical section import bodies with a barging futex on LockCount (packing exact sleeper count and wake bit) through RtlWaitOnAddress and RtlWakeAddressSingle, with an adaptive pause spin (longer on the game thread). Acts only while imports is on.
-25 addon #452 unplayed GW2_UI_SCALE_FAST_QPC=1 my addon runs the game's QueryPerformanceCounter import in x86 code from rdtsc scaled to QPC ticks, so I avoid leaving FEX for Wine's syscall. Acts only while imports is on.
-26 wine #463 unplayed WINE_HEAT_APFLG=1 my ntdll.so keeps Apple hardware AF (NZCV bit 27) in saved and restored ARM64 flags across signals, exceptions, APCs and thread context switches
-26 fex #397 unplayed FEX_HOSTFEATURES=enableapflg my FEX keeps x86 PF and AF in Apple hardware NZCV bits 26 and 27 when thread_set_x86_64_compat(1) succeeds and Wine preserves PF and AF, reclaiming REG_PF and REG_AF for ARM64EC register allocation. Joins after the rule's disableavx into one FEX_HOSTFEATURES entry.
-28 dxmt jdrly/dxmt#384 unplayed DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 at Metal 4 only, every Metal 4 render pass widens render fence waits and updates to all render stages (jdrly/dxmt ADR 0025). While this switch is active, the Metal 4 bisect (docs/adr/0034) stands aside.
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and
@@ -1631,6 +1660,13 @@ DEV_SWITCHES="
 # already runs its game thread at THREAD_PRIORITY_HIGHEST (Mach importance 9), so the watcher
 # skipped it and promoted a minor background thread to importance 9 instead. It is off without
 # this line, so a line I commented out stays as it is.
+# Version 29: the eleven switches of 0.2.3-dev.8 that the game's rule has in every build now
+# (#479, docs/adr/0039): my FEX's six (FEX_DEFAULTS, fex_entries), the addon's two (addon_imports),
+# my ntdll.so's WINE_HEAT_APFLG=1 (HEAT_SWITCHES, heat_entries), my FEX's
+# FEX_HOSTFEATURES=enableapflg joined after disableavx while WINE_HEAT_APFLG=1 is active
+# (rule_hostfeatures), and my DXMT fork's DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 at Metal 4
+# (rules_text). A line I commented out becomes disableapflg for FEX_HOSTFEATURES=enableapflg and 0
+# for the other ten.
 DEV_GONE="
 4 jdrly/dxmt#227 DXMT_MTL4_PRESENT=mtl3 mtl4
 8 jdrly/dxmt#157 DXMT_PRESENT_QUEUE=pace -
@@ -1679,6 +1715,17 @@ DEV_GONE="
 24 jdrly/dxmt#314 DXMT_STEADY_SLEEP=1 0
 24 #343 FEX_RETURNLOOKUPOUTOFLINE=1 0
 27 #453 WINE_HEAT_GAME_PRIO=1 -
+29 #393 FEX_MEMCPYTAIL=1 0
+29 #454 FEX_BITTESTFOLD=1 0
+29 #455 FEX_COPYPROP=1 0
+29 #456 FEX_INLINERETELIDE=1 0
+29 #394 FEX_INDIRECTCALLCACHE=1 0
+29 #410 FEX_SUSPENDWITHOUTPOLL=1 0
+29 #451 GW2_UI_SCALE_BARGE_CS=1 0
+29 #452 GW2_UI_SCALE_FAST_QPC=1 0
+29 #463 WINE_HEAT_APFLG=1 0
+29 #397 FEX_HOSTFEATURES=enableapflg disableapflg
+29 jdrly/dxmt#384 DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 0
 "
 DEV_SWITCHES_VERSION=$(printf '%s\n' "$DEV_SWITCHES" "$DEV_GONE" | awk 'NF && $1 > v { v = $1 } END { print v + 0 }')
 # dev_piece_label <piece>: what the file and the log call it
@@ -1975,18 +2022,18 @@ callsite_state() {
 # value first (hf_join): they come after the rule's entry and replace it.
 dev_lines() {
   [ -n "$DEV_ON" ] && [ -f "$DEV_FILE" ] || return 0
-  local l row piece wine macdrv fex dxmt metal dnames="" why sampler hf lhf hfdone="" addon_dll="" addon_checked=""
-  wine=$(lib_in_use wine) macdrv=$(lib_in_use macdrv) fex=$(fex_in_use) dxmt=$(dxmt_in_use) metal=$(setting metal)
+  local l row piece wine macdrv fex dxmt dnames="" why sampler hf lhf hfdone="" addon_dll="" addon_checked=""
+  wine=$(lib_in_use wine) macdrv=$(lib_in_use macdrv) fex=$(fex_in_use) dxmt=$(dxmt_in_use)
   [ "$dxmt" != fork ] || dnames=$(dxmt_names)
   sampler=$(sampler_fex)
-  # (the file's accepted FEX_HOSTFEATURES lines joined after the rule's own disableavx, and
+  # (the file's accepted FEX_HOSTFEATURES lines joined after the rule's own value, and
   # compatdb.local's for the game, which replaces them; lines that my FEX doesn't have stay out
   # and never enter the join)
   hf=""
   if [ "$fex" = mine ]; then
     hf=$(
-      own_hf=$(printf '%s\n' $FEX_DEFAULTS | sed -n 's/^FEX_HOSTFEATURES=//p')
-      if [ -n "$own_hf" ] && fex_in_version "FEX_HOSTFEATURES=$own_hf"; then echo "$own_hf"; fi
+      own_hf=$(rule_hostfeatures)
+      [ -z "$own_hf" ] || echo "$own_hf"
       sed -n 's/^FEX_HOSTFEATURES=//p' "$DEV_FILE" | while IFS= read -r v; do
         if fex_in_version "FEX_HOSTFEATURES=$v"; then echo "$v"; fi
       done
@@ -2019,7 +2066,6 @@ dev_lines() {
         fi ;;
       dxmt)
         if [ "$dxmt" != fork ]; then why="$(dev_piece_label dxmt) isn't in the engine"
-        elif [ "${l%%=*}" = DXMT_MTL4_RENDER_FENCE_ALL_STAGES ] && [ "$metal" != 4 ]; then why="the Metal row is at Metal 3"
         elif ! printf '%s\n' "$dnames" | grep -qx "${l%%=*}"; then why="$(dev_piece_label dxmt) doesn't have it"
         fi ;;
       addon)
@@ -2098,11 +2144,13 @@ bisect_entry() {
 }
 # bisect_label <step>: what the log and the session report call it
 bisect_label() { if [ "$1" = stop ]; then echo "the plan's end ($(bisect_entry stop))"; else echo "step $1 ($(bisect_entry "$1"))"; fi; }
-# bisect_render_fence_source: "compatdb.local" or "dev-switches.conf" when
-# DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active for Gw2-64.exe, else nothing. Follows compatdb
-# precedence: a Gw2-64.exe or steam:1284210 rule in compatdb.local wins over dev-switches.conf
-# (inside the app's Gw2-64.exe rule), which wins over an exe=* rule in compatdb.local. Only =1
-# enables the switch in my DXMT fork (jdrly/dxmt#388, ADR 0025).
+# bisect_render_fence_source: "compatdb.local", "dev-switches.conf" or "the game's rule" when
+# DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active for Gw2-64.exe (called at Metal 4 with my DXMT fork
+# naming it, where rules_text emits it in the game's rule), else nothing when overridden off.
+# Follows compatdb precedence: a Gw2-64.exe or steam:1284210 rule in compatdb.local wins over
+# dev-switches.conf (inside the app's Gw2-64.exe rule), which wins over the game's own rule entry
+# (and any exe=* rule in compatdb.local). Only =1 enables the switch in my DXMT fork
+# (jdrly/dxmt#388, ADR 0025).
 bisect_render_fence_source() {
   local local_res="" dev_res=""
   if [ -f "$RULES_LOCAL" ]; then
@@ -2112,18 +2160,15 @@ bisect_render_fence_source() {
         for (i = 1; i <= NF; i++) {
           f = tolower($i)
           if (f == "exe=gw2-64.exe" || f == "exe=steam:1284210") scope = "named"
-          else if (f == "exe=*") scope = "star"
           else if (f ~ /^env=dxmt_mtl4_render_fence_all_stages(=|$)/) {
             set = 1
             val = (f == "env=dxmt_mtl4_render_fence_all_stages=1") ? "1" : "0"
           }
         }
         if (scope == "named" && set) { named_set = 1; named_val = val }
-        else if (scope == "star" && set) { star_set = 1; star_val = val }
       }
       END {
         if (named_set) printf "named:%s\n", named_val
-        if (star_set) printf "star:%s\n", star_val
       }' "$RULES_LOCAL")
   fi
   case "$NL$local_res$NL" in
@@ -2143,16 +2188,14 @@ bisect_render_fence_source() {
     1) echo "dev-switches.conf"; return 0 ;;
     0) return 0 ;;
   esac
-  case "$NL$local_res$NL" in
-    *"${NL}star:1$NL"*) echo "compatdb.local" ;;
-  esac
+  echo "the game's rule"
 }
 # bisect_lines [<step>]: in a development build, "in <entry>" for the game's rule, or "out <entry>
 # (<why>)" when it stands aside: at Metal 3, without my DXMT fork or with a fork that doesn't read
 # the variable, when a line of compatdb.local or dev-switches.conf sets either variable of the
 # plan (that line wins, as the player wrote it), or when DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is
-# active in dev-switches.conf or compatdb.local for a fork that names it (jdrly/dxmt#384, #475).
-# Nothing in a release.
+# active in the game's rule, dev-switches.conf or compatdb.local for a fork that names it
+# (jdrly/dxmt#384, #475, #479). Nothing in a release.
 bisect_lines() {
   [ -n "$DEV_ON" ] || return 0
   local e n why="" dnames rf_src=""
@@ -3252,15 +3295,19 @@ launcher_ini() {
   v=$(setting launcher)
   if [ "$v" = off ] || [ "$(setting retina)" != on ]; then echo 0; else echo "$v"; fi
 }
-# addon_imports: GW2_UI_SCALE_IMPORTS=1 for the game's rule while imports is on and the game folder's
-# version.dll is the addon and names the variable (an addon from before #404 doesn't), else nothing.
-# The ini says imports=1 too: the variable wins over it, and a line of dev-switches.conf over both.
+# addon_imports: GW2_UI_SCALE_IMPORTS=1, GW2_UI_SCALE_BARGE_CS=1 and GW2_UI_SCALE_FAST_QPC=1 for
+# the game's rule while imports is on and the game folder's version.dll is the addon and names each
+# variable (older addons omit the ones they predate), else nothing. The ini says imports=1 too: the
+# variable wins over it, and a line of dev-switches.conf over both.
 addon_imports() {
+  local dll k
   [ "$(setting imports)" = on ] || return 0
   # (game_state in a subshell: it sets the GAME variables)
-  (game_state; [ -n "$GAME_DIR" ] && grep -aq "$UI_MARK" "$GAME_DIR/version.dll" 2>/dev/null &&
-    LC_ALL=C grep -aqF GW2_UI_SCALE_IMPORTS "$GAME_DIR/version.dll") || return 0
-  echo GW2_UI_SCALE_IMPORTS=1
+  dll=$(game_state; [ -n "$GAME_DIR" ] && grep -aq "$UI_MARK" "$GAME_DIR/version.dll" 2>/dev/null && echo "$GAME_DIR/version.dll" || true)
+  [ -n "$dll" ] || return 0
+  for k in GW2_UI_SCALE_IMPORTS GW2_UI_SCALE_BARGE_CS GW2_UI_SCALE_FAST_QPC; do
+    ! LC_ALL=C grep -aqF "$k" "$dll" || echo "$k=1"
+  done
 }
 uiscale_state() {
   local dll

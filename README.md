@@ -347,7 +347,7 @@ entry and the Play's mark (`DXMT_BISECT_PLAY`), rotated logs included: a `Device
 frames) without one mean clean, anything shorter runs the step again. Once the plan stops, the rule
 keeps `DXMT_MTL4_SERIALIZE=1`. The step and the outcomes so far are in `bisect.conf`, and the
 session report prints them. A `compatdb.local` rule that reaches the game (`Gw2-64.exe`, `*` or
-`steam:1284210`) or a `dev-switches.conf` line that sets either variable wins, and that session doesn't count; neither does a session at Metal 3. The plan also stands aside, including at its end (`stop`) so `DXMT_MTL4_SERIALIZE=1` stays out of the rule, whenever `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` is active in `dev-switches.conf` or `compatdb.local` for a DXMT fork that names it (#475).
+`steam:1284210`) or a `dev-switches.conf` line that sets either variable wins, and that session doesn't count; neither does a session at Metal 3. The plan also stands aside, including at its end (`stop`) so `DXMT_MTL4_SERIALIZE=1` stays out of the rule, whenever `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` is active in the game's rule, `dev-switches.conf` or `compatdb.local` for a DXMT fork that names it (#475, #479).
 
 Five keys have no row. Four of them: `dxmt`, `wine` and `macdrv` pick my DXMT fork, my `ntdll.so` and my
 `winemac.so` (`fork`, `mine`, `mine`) or the engine's own (`engine`), and `fex` picks my FEX
@@ -445,8 +445,8 @@ Since 0.2.2 the import bodies are on for every player, with or without *Larger i
 addon is in the game folder all the same, with `enabled=0` and `imports=1` in its ini. At
 `enabled=0` the eight import slots and the launcher's function (*Launcher size*, below) are the only
 memory of the game it writes: no spin count, no font table, no cinema patch. It still writes `gw2-ui-scale.log`, adds the SList pop's fault guard
-with the bodies, and starts the counting thread for `imports=count`. The game's rule also has `GW2_UI_SCALE_IMPORTS=1` while the addon in the game folder
-names it. `gw2om.sh set imports off`, a key with no row in Settings, takes the bodies out: with
+with the bodies, and starts the counting thread for `imports=count`. The game's rule also has `GW2_UI_SCALE_IMPORTS=1` (and since 0.2.3 `GW2_UI_SCALE_BARGE_CS=1` and `GW2_UI_SCALE_FAST_QPC=1`, [ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)) while the addon in the game folder
+names each switch. `gw2om.sh set imports off`, a key with no row in Settings, takes the bodies out: with
 *Larger interface* off the addon leaves the game folder, and with it on the ini says `imports=0`.
 The app puts the addon in with *Larger interface* off only when its `version.dll` has the import
 bodies alone at `enabled=0`, which it says with the string `gw2-on-mac ui-scale imports-only`.
@@ -994,11 +994,15 @@ FEX's options are `FEX_*` variables, and a rule's `env=` sets them for the game.
 `fork` for an option only my FEX has and `any` for one the engine's FEX has too. An entry goes into
 the game's rule while its setting isn't off and, for `fork`, while my FEX is in place and its
 `VERSION`'s `switches:` line names the variable. A setting whose FEX is missing is greyed with the
-reason, and `set` refuses it. The table is empty: each switch of mine adds its row. Thirteen
+reason, and `set` refuses it. The table is empty: each switch of mine adds its row. Nineteen
 options have no setting: with my FEX in place, the game's rule has each of `FEX_DEFAULTS` whenever
-its `VERSION` names it, `FEX_INITIALCODEBUFFERMB=128` (ADR 0028), the eight of 0.2.2 (ADR 0030) and
-`FEX_HARDWARETSOSYSCALLS=keep`, `FEX_HOSTFEATURES=disableavx` and `FEX_RETURNLOOKUPOUTOFLINE=1`
-([ADR 0031](docs/adr/0031-0.2.2-has-every-line-of-dev.8.md)). `FEX_DYNAMICL1CACHE=0`, FEX's own
+its `VERSION` names it, `FEX_INITIALCODEBUFFERMB=128` (ADR 0028), the eight of 0.2.2 (ADR 0030),
+`FEX_HARDWARETSOSYSCALLS=keep`, `FEX_HOSTFEATURES=disableavx` (joined with `enableapflg` when my
+FEX names `FEX_HOSTFEATURES=enableapflg` and `WINE_HEAT_APFLG=1` is active in the rule) and
+`FEX_RETURNLOOKUPOUTOFLINE=1` ([ADR 0031](docs/adr/0031-0.2.2-has-every-line-of-dev.8.md)), and
+the six of 0.2.3 ([ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)):
+`FEX_MEMCPYTAIL=1`, `FEX_BITTESTFOLD=1`, `FEX_COPYPROP=1`, `FEX_INLINERETELIDE=1`,
+`FEX_INDIRECTCALLCACHE=1` and `FEX_SUSPENDWITHOUTPOLL=1`. `FEX_DYNAMICL1CACHE=0`, FEX's own
 option, goes in with my FEX in place, whatever its `VERSION` names. A `compatdb.local` rule for `Gw2-64.exe` that sets
 `FEX_HOSTFEATURES` replaces the rule's, and the log says what to write there for both.
 
@@ -1127,6 +1131,12 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   the present's fences, so the next frame's work waits for what the present waited for. It's the
   candidate fix for the texture flashing at the Lion's Arch aerodrome on macOS 27 and the GPU hang
   on macOS 26. At Metal 3 there is no such present, so it stays out. `CefHost.exe` gets it removed.
+- `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` follows at Metal 4, in every build, while my fork's tree
+  in the engine names it (jdrly/dxmt#384, jdrly/dxmt#388, jdrly/dxmt ADR 0025,
+  [ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)). Every Metal 4 render pass
+  widens render fence waits and updates to all render stages. It stays out at Metal 3, with the
+  engine's own DXMT, or with an older DXMT fork that does not name it. `CefHost.exe` gets it
+  removed.
 - `DXMT_DISPLAY_SYNC=0` follows while my fork is active and *Vsync* is off. My fork reads it in the
   game's process, once per swap chain (`d3d11_swapchain.cpp`), and its display sync is on without
   it. Display sync acts only on a present with a sync interval, which the game asks for while its
@@ -1153,7 +1163,11 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   `WINE_HEAT_PROF_FEX=<build id>:<age>:<SizeOfImage>` tells my file's sampler which FEX it may read: it goes in while my FEX is in place too, with the
   values its `VERSION` gives for `libarm64ecfex.dll`, since a build id can't say that a FEX is mine
   and the app, which installed it, can. It needs my file's `switches:` line to name it; a file
-  without the line doesn't get it. Any other entry whose variable the file's `VERSION`
+  without the line doesn't get it. `WINE_HEAT_APFLG=1` (#463,
+  [ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)) has no row and goes in
+  whenever my `ntdll.so` is in place and its `switches:` line explicitly names it (keeping Apple
+  hardware AF, NZCV bit 27, across signals, exceptions, APCs and thread context switches). Any
+  other entry whose variable the file's `VERSION`
   doesn't list on its `switches:` line stays out. Debug logging adds `WINE_HEAT_COUNT=1` and
   `WINE_HEAT_LOG` with the logs folder, where my file writes `heat-<pid>.log` every 5 seconds,
   and, while my FEX is in place, `FEX_PROFILESTATS=1`, which makes FEX keep its counters per
@@ -1189,11 +1203,18 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   `FEX_LOOKUPCACHEUNMARKFIRST=1`, `FEX_EXITDOORBELLFROMFRAME=1` and `FEX_INLINECALLS=256`, each
   described with its version of the table below. `FEX_INLINECALLS` goes in only while the app has
   a call-site list for the installed `Gw2-64.exe`, with `FEX_INLINECALLSITES=Z:\…\callsites\<sha256>.txt`
-  right after it. If a player's game hangs in `SuspendThread`,
-  `exe=Gw2-64.exe;env=FEX_SKIPRETURNSITESUSPENDCHECK=0` in `compatdb.local` is the first thing to
-  try. After a game update it's `FEX_ABIFLAGS=off`.
-- `GW2_UI_SCALE_IMPORTS=1` comes next while `imports` is on and the addon's `version.dll` in the
-  game folder names it ([Larger interface](#larger-interface)), and `CefHost.exe`'s rule unsets it.
+  right after it. The six switches of 0.2.3 follow after it (#479,
+  [ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)): `FEX_MEMCPYTAIL=1`,
+  `FEX_BITTESTFOLD=1`, `FEX_COPYPROP=1`, `FEX_INLINERETELIDE=1`, `FEX_INDIRECTCALLCACHE=1` and
+  `FEX_SUSPENDWITHOUTPOLL=1`, and `FEX_HOSTFEATURES=disableavx` gains `enableapflg`
+  (`FEX_HOSTFEATURES=disableavx,enableapflg`) only while my FEX names
+  `FEX_HOSTFEATURES=enableapflg` and `WINE_HEAT_APFLG=1` is active in the rule too. If a player's
+  game hangs in `SuspendThread`, `exe=Gw2-64.exe;env=FEX_SUSPENDWITHOUTPOLL=0` and
+  `FEX_SKIPRETURNSITESUSPENDCHECK=0` in `compatdb.local` are the first things to try. After a game
+  update it's `FEX_ABIFLAGS=off`.
+- `GW2_UI_SCALE_IMPORTS=1`, `GW2_UI_SCALE_BARGE_CS=1` and `GW2_UI_SCALE_FAST_QPC=1` come next while
+  `imports` is on and the addon's `version.dll` in the game folder names each switch ([Larger
+  interface](#larger-interface)), and `CefHost.exe`'s rule unsets each.
 - In a development build, the lines of `dev-switches.conf` in the app's folder come next, one
   `env=` field each, and `CefHost.exe`'s rule unsets each. The file has one `NAME=value` a line,
   with a comment above it: the piece that reads it, its issue, and `played` or `unplayed` (whether
@@ -1390,9 +1411,20 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   #475). At Metal 4 only, with my DXMT fork in the engine and its DLLs naming the switch, every
   Metal 4 render pass widens render fence waits and updates to all render stages. It stays out at
   Metal 3, with the engine's own DXMT, or with an older DXMT fork that does not name it. While it is
-  active in `dev-switches.conf` or `compatdb.local` for a fork that names it, ADR 0034's Metal 4
-  bisect stands aside at every step and at `stop`, so `DXMT_DEPENDENCY_COMPRESSION=0` and
-  `DXMT_MTL4_SERIALIZE=1` stay out of the game's rule.
+  active for a fork that names it, ADR 0034's Metal 4 bisect stands aside at every step and at
+  `stop`, so `DXMT_DEPENDENCY_COMPRESSION=0` and `DXMT_MTL4_SERIALIZE=1` stay out of the game's
+  rule.
+  Version 29 takes out all eleven unpromoted switches of 0.2.3-dev.8 (#479,
+  [ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)): my FEX's six
+  (`FEX_MEMCPYTAIL=1`, `FEX_BITTESTFOLD=1`, `FEX_COPYPROP=1`, `FEX_INLINERETELIDE=1`,
+  `FEX_INDIRECTCALLCACHE=1`, `FEX_SUSPENDWITHOUTPOLL=1`), the addon's two
+  (`GW2_UI_SCALE_BARGE_CS=1`, `GW2_UI_SCALE_FAST_QPC=1`), my `ntdll.so`'s `WINE_HEAT_APFLG=1`, my
+  FEX's `FEX_HOSTFEATURES=enableapflg` (now joined onto `FEX_HOSTFEATURES` whenever
+  `WINE_HEAT_APFLG=1` is active too), and my DXMT fork's `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` (at
+  Metal 4, keeping ADR 0034's Metal 4 bisect stood aside unless overridden to `=0`). The game's
+  rule has all eleven in every build now, and the table keeps `WINE_HEAT_SPIN` alone. A line as
+  version 28 wrote it goes with its comment, a changed line stays and wins, and one I commented out
+  becomes `FEX_HOSTFEATURES=disableapflg` or `NAME=0` under a comment, so it stays off.
   A row whose variable a line of the file sets, *Faster locks* with the file's
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,
@@ -1419,7 +1451,8 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   FEX reads `FEX_HOSTFEATURES` as a comma list, but in the rules a later entry for a variable
   replaces the earlier one. So the file's `FEX_HOSTFEATURES` lines go in as one entry, their items
   joined in order (`disableavx,enableafp`); of `enableavx` and `disableavx` the later one stays,
-  since FEX refuses a value with both. Since version 24 the rule's own `disableavx` comes first in
+  since FEX refuses a value with both. Since version 24 the rule's own value (`disableavx`, or
+  `disableavx,enableapflg` since version 29 when `WINE_HEAT_APFLG=1` is active too) comes first in
   that join, and the entry replaces the rule's. A rule of `compatdb.local` for `Gw2-64.exe` that
   sets it comes after the app's and replaces that entry, and the app doesn't write that file. The
   file's `FEX_HOSTFEATURES` lines then stay out, and the reason names the value to write in
@@ -1833,12 +1866,11 @@ sha256 before it unpacks anything. My `ntdll.so` is a download of its own: with 
 `ntdll_sha256=` in `prebuilt.lock`, the script fetches jdrly/wine's asset, checks its sha256 the
 same way and stages it as from the workspace. My `winemac.so` is the same with `macdrv_url=` and
 `macdrv_sha256=`, my FEX with `fex_url=` and `fex_sha256=`, and my KosmicKrisp with
-`kosmickrisp_url=` and `kosmickrisp_sha256=`. `prebuilt.lock` pins all four today. Since 0.2.2.1 it
-pins my `ntdll.so` at jdrly/wine `acfd77f`, the build 0.2.2 shipped (byte for byte before
-`release.sh` signs it), and my `winemac.so` at `e989d6c`, `acfd77f` plus Native fullscreen (#422) and its fix for GW2's
-maximized Fullscreen window (#435), and nothing else. Until then my Wine builds
-came only from the workspace (`work/ntdll-arm64/install`, `work/macdrv-arm64/install`), and
-`release.sh` still checks neither commit. A
+`kosmickrisp_url=` and `kosmickrisp_sha256=`. `prebuilt.lock` pins all five today:
+`components-2026-12-06` (real signed arm64 DXMT `6986d2c7` and `ui-scale` `version.dll`
+`f9ceed78486c` with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, #450), my `ntdll.so`
+and `winemac.so` at jdrly/wine `664b86cf349`, my FEX at jdrly/FEX `d8fab21bfaa`, and my KosmicKrisp
+at jdrly/mesa `9d08aebd96a` ([ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)). A
 release from 0.2.2 on carries the FEX it pins: `scripts/release.sh` refuses one without it or with
 another commit ([ADR 0025](docs/adr/0025-releases-start-on-my-fex-from-0.2.2.md)). `build.sh` then checks `prebuilt/` like any other.
 
@@ -1872,12 +1904,12 @@ into `work/ui-scale/build` and runs its native test. Staging takes the workspace
 same source, which differs only in link timestamps, or this repository's with
 `UISCALE_BUILD="$PWD/work/ui-scale/build"`. `build.sh` refuses an addon older than its source:
 each setting in `addon/ui-scale/gw2-ui-scale.ini` has to be a `key=` line in the bundled ini and a
-string in the bundled `version.dll`. `imports` and `launcher` are read but not yet lines of the
-shipped ini, since the components archive's `version.dll` predates them. gw2om.sh writes both lines
-into the game folder's ini. That archive's addon also predates the import bodies alone at
-`enabled=0` and the launcher's size, so an app built from it puts the addon in only for *Larger
-interface*. `release.sh` refuses a release from
-0.2.2 on with such an addon. The script also builds `imports-stress.exe`,
+string in the bundled `version.dll`. `imports`, `barge_cs`, `fast_qpc` and `launcher` stay commented
+in the shipped ini (gw2om.sh writes `launcher=` and `imports=` into the game folder's ini and sets
+the switch env vars in the game's rule). `components-2026-12-06` ships `version.dll` `f9ceed78486c`
+with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, and `release.sh` refuses a release
+from 0.2.2 on without `imports-only` or from 0.2.3 on without `launcher-size`. The script also
+builds `imports-stress.exe`,
 the stress test of the import bodies (`addon/ui-scale/test/stress.c`), which Checks runs under the
 arm64 engine.
 
@@ -1887,7 +1919,7 @@ staged, the addon, fonts, art and licences. It
 downloads Sparkle at a pinned version and sha256, and compiles the Icon Composer icon
 `src/AppIcon.icon` with actool into `Assets.car` and a fallback `AppIcon.icns`.
 
-- `GW2_ON_MAC_VERSION` sets the version, 0.2.2 by default. `X.Y.Z-dev.N` makes a development build,
+- `GW2_ON_MAC_VERSION` sets the version, 0.2.3 by default. `X.Y.Z-dev.N` makes a development build,
   as in SWTOR on Mac, and `X.Y.Z-rc.N` a release candidate, N below 1000 in both. A release
   candidate is a development build in everything but its name: the chip says "Release candidate ·
   0.2.0-rc.1" and the release's title "(release candidate)". Its `CFBundleVersion` sorts above
@@ -1918,9 +1950,9 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
   back byte for byte. It needs `cargo`, so it runs only there, never in the app's build.
 - `build`: `bash -n` (macOS's 3.2) on the scripts, `stage-components.sh --fetch`, `./build.sh`,
   then the build's `VERSIONS` and component hashes in the run's summary. `build.sh` writes
-  `dist/<name>.files`, every file's sha256, which a dev build's DMG is compared with. Until `prebuilt.lock`
-  pins my arm64 DXMT, my `ntdll.so` and my `winemac.so`, `stage-components.sh --standin` adds a
-  stand-in for each it lacks. It also checks that `build.sh` refuses a DXMT file, an `ntdll.so` or
+  `dist/<name>.files`, every file's sha256, which a dev build's DMG is compared with.
+  `stage-components.sh --standin` adds a stand-in for any component `prebuilt.lock` does not pin (a
+  no-op while `prebuilt.lock` pins all five). It also checks that `build.sh` refuses a DXMT file, an `ntdll.so` or
   a `winemac.so` that doesn't match its record, a file the record doesn't name, a changed
   `version.dll` and an addon older than its source, and `stage-components.sh` a changed archive. It stages an `ntdll.so` and a
   `winemac.so` with a `win32u.so` from pinned downloads in their assets' layout (signed dylibs
@@ -2082,18 +2114,16 @@ Without one, those checks are skipped. It covers:
   or with the addon gone), a file at version 22 updated (the nine lines gone, a changed one kept and
   in the rule as it is, a commented-out one kept off with FEX's default or `=0`, a deleted one
   staying deleted), a file at version 23 updated (the twelve lines gone the same way, a
-  commented-out one kept off with FEX's or my fork's default), version 25's remaining eight lines
-  and version 26's two in and out (my `ntdll.so`, my FEX and the interface addon, including with
-  *Larger interface* off while the addon sits in the game folder for `imports`), a file at version
-  24 updated (all eight added, and edited or commented-out lines kept with only the rest added), a
-  file at version 26 updated (version 27 dropping `WINE_HEAT_GAME_PRIO=1` while keeping a changed or
-  commented-out line), version 28's `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` (in at Metal 4 when my
-  DXMT fork names it, standing aside the Metal 4 bisect at every step and at `stop`, out at Metal 3,
-  with the engine's own DXMT, or with an older DXMT fork, and a file at version 27 updated), the
-  fences, the eight DXMT entries, the code buffer, the ten,
-  `FEX_DYNAMICL1CACHE=0` and the inline pair in a release's rule (and none of version 25's, 26's or
-  28's switches), the log
-  line for `compatdb.local`'s `FEX_HOSTFEATURES` there, and the pinned FEX's record naming them, a
+  commented-out one kept off with FEX's or my fork's default), a file at version 26 updated
+  (version 27 dropping `WINE_HEAT_GAME_PRIO=1` while keeping a changed or commented-out line), a
+  file at version 28 updated (version 29 dropping the eleven promoted 0.2.3-dev.8 switches, keeping
+  edited lines, rewriting commented-out lines to `disableapflg` or `=0`, and re-arming the Metal 4
+  bisect when `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=0`), the eleven promoted switches as the rule's
+  own in both development and release builds (including the `WINE_HEAT_APFLG` + `enableapflg`
+  coupling guard, `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` standing aside the Metal 4 bisect at every
+  step and at `stop`, and all three addon import switches), the log
+  line for `compatdb.local`'s `FEX_HOSTFEATURES` there, and the pinned FEX, `ntdll.so`, real DXMT
+  and real addon naming every promoted switch, a
   line commented out or added, a second start
   that changes nothing, an update that adds a newer switch and keeps the rest, a row turned off
   that stays off, a release that writes no file and reads none, and a release's install updated
@@ -2196,7 +2226,7 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
 ```
 
 - Without `version` the run takes `DEV_VERSION` from `build.sh`, and never `APP_VERSION`, which is
-  0.2.2 while I prepare that release. A version below `DEV_VERSION` is refused, so a number isn't
+  0.2.3 while I prepare that release. A version below `DEV_VERSION` is refused, so a number isn't
   published twice. `DEV_VERSION` is still 0.2.0-dev.5, so a run without `version` stops at its tag.
 - DXMT is my fork's build of a commit on its `gw2-on-mac`: the release asset
   `dxmt-arm64-<commit>.tar.xz` of jdrly/dxmt's `arm64-builds`, checked against GitHub's digest,

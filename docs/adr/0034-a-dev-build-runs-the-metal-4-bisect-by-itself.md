@@ -1,6 +1,6 @@
 # A development build runs the Metal 4 bisect by itself
 
-Decided 2026-12-02. Amended 2026-12-06 (#475). Status: accepted. `arm64` only.
+Decided 2026-12-02. Amended 2026-12-06 (#475, #479). Status: accepted. `arm64` only.
 
 A tester's M2 Max freezes on Metal 4 within seconds to minutes. With `DXMT_MTL4_SERIALIZE=1` the
 same build ran for hours at 75 Hz without a GPU error, so one Metal 4 pass starts before a pass it
@@ -38,11 +38,14 @@ writes the game's rule and can read DXMT's log, so it runs the plan itself.
   without case, with a value or without one, which unsets the variable. A player's `DXMT_MTL4_SERIALIZE` hides the freeze step 1
   looks for, and a player's `DXMT_DEPENDENCY_COMPRESSION` the one the later steps do. The plan
   stands aside, `install.log` says so, and that session doesn't count. Neither does a session at
-  Metal 3. Amended 2026-12-06 (#475): once my DXMT fork names `DXMT_MTL4_RENDER_FENCE_ALL_STAGES`
-  (jdrly/dxmt#384, jdrly/dxmt ADR 0025) and `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` is active in
-  `dev-switches.conf` or `compatdb.local` (following compatdb precedence), the plan stands aside at
-  every step and at `stop`, leaving `DXMT_DEPENDENCY_COMPRESSION=0` and `DXMT_MTL4_SERIALIZE=1` out
-  of the game's rule; `bisect_ran` also rejects any log whose startup line ran with
+  Metal 3. Amended 2026-12-06 (#475, #479): once my DXMT fork names
+  `DXMT_MTL4_RENDER_FENCE_ALL_STAGES` (jdrly/dxmt#384, jdrly/dxmt ADR 0025), the regular Metal 4
+  rule emits `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` (ADR 0039), and the plan stands aside at every
+  step and at `stop` — leaving `DXMT_DEPENDENCY_COMPRESSION=0` and `DXMT_MTL4_SERIALIZE=1` out of
+  the game's rule — whenever `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` is active in the game's rule,
+  `dev-switches.conf` or `compatdb.local` (following compatdb precedence, so an explicit `=0` in
+  `dev-switches.conf` or a `Gw2-64.exe`/`steam:1284210` rule in `compatdb.local` lets the bisect
+  run again); `bisect_ran` also rejects any log whose startup line ran with
   `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1`. A release build never reads or writes `bisect.conf`.
 
 ## Consequences
