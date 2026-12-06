@@ -59,13 +59,8 @@ struct MainView: View {
     .animation(.smooth, value: installer.panel)
     .animation(.smooth, value: installer.status)
     .background { WindowBackground() }
-    // Pin both the minimum and ideal size to the design size inside ignoresSafeArea() (#429, #310).
-    // Without idealWidth/idealHeight, NSHostingController.preferredContentSize walks the subtree
-    // (Footer and RightColumn's ViewThatFits) and varies by state. With .frame outside
-    // .ignoresSafeArea(), safe-area insets add to the window's minimum height and couple window
-    // constraints to NSHostingView.invalidateSafeAreaCornerInsets() during layout passes. Keeping
-    // the animations inside the fixed frame stops status refreshes from animating the window root.
-    // With maxWidth/maxHeight at .infinity, the player can still resize the window larger.
+    // Pin min and ideal to the design size inside ignoresSafeArea() so the window minimum and
+    // preferredContentSize stay constant across states and safe-area updates (#429, #310).
     .frame(minWidth: MainView.designSize.width, idealWidth: MainView.designSize.width, maxWidth: .infinity,
            minHeight: MainView.designSize.height, idealHeight: MainView.designSize.height, maxHeight: .infinity)
     .ignoresSafeArea()
@@ -219,8 +214,7 @@ struct WindowBackground: View {
         LinearGradient(colors: [Color(hex: 0x1E1813), Color(hex: 0x14110E)], startPoint: .top, endPoint: .bottom)
           .frame(height: 132)
       }
-      // Extend 30 pt past each horizontal edge without a GeometryReader. A root GeometryReader
-      // subscribes the view graph to transform and safe-area updates during constraint passes (#429).
+      // Extend 30 pt past each horizontal edge without a root GeometryReader (#429, #310).
       ArtImage(name: scheme == .dark ? "header-dark.png" : "header-light.png")
         .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, minHeight: 190, idealHeight: 190, maxHeight: 190)
         .clipped()

@@ -532,24 +532,14 @@ func renderAll(_ dir: URL, exports: URL?) async {
       }
     }
   }
-  // MainView's and SettingsView's sizes stay fixed across states and panes (#429, #310).
-  // Hosted in a hidden-titlebar window taking both minSize and preferredContentSize,
-  // preferredContentSize matches the window's minimum, never changes across states, panes, or
-  // live transitions and resizes, and the content minimum equals the design size.
+  // Check MainView across all states (and live transitions/resizes) and SettingsView across all
+  // panes in a hidden-titlebar window taking minSize and preferredContentSize (#429, #310).
+  // Content minimum, window minimum, and preferredContentSize must all stay at the design size.
   do {
     func text(_ s: CGSize) -> String { String(format: "%.1f×%.1f", s.width, s.height) }
     func same(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) <= 0.5 && abs(a.height - b.height) <= 0.5 }
-    func inBounds(_ windowMin: CGSize, design: CGSize) -> Bool {
-      abs(windowMin.width - design.width) <= 0.5
-        && windowMin.height >= design.height - 0.5
-        && windowMin.height <= design.height + 40.5
-    }
-    var failed = false
-    var firstMainMin: CGSize?
-    for state in Set(mains.map { $0.1 }).sorted() {
-      let minimum = NSHostingController(rootView: MainView(installer: installer(state), settings: settings()))
-        .sizeThatFits(in: .zero)
-      let hosting = NSHostingController(rootView: MainView(installer: installer(state), settings: settings()))
+    @MainActor func hosted<V: View>(_ view: V, size: CGSize) -> (NSHostingController<V>, NSWindow) {
+      let hosting = NSHostingController(rootView: view)
       hosting.sizingOptions = [.minSize, .preferredContentSize]
       let win = NSWindow(contentViewController: hosting)
       win.isReleasedWhenClosed = false
@@ -557,32 +547,29 @@ func renderAll(_ dir: URL, exports: URL?) async {
       win.titlebarAppearsTransparent = true
       win.titleVisibility = .hidden
       win.setContentSize(size)
+      return (hosting, win)
+    }
+    var failed = false
+    for state in Set(mains.map { $0.1 }).sorted() {
+      let minimum = NSHostingController(rootView: MainView(installer: installer(state), settings: settings()))
+        .sizeThatFits(in: .zero)
+      let (hosting, win) = hosted(MainView(installer: installer(state), settings: settings()), size: size)
       for _ in 0..<5 {
         win.layoutIfNeeded()
         try? await Task.sleep(for: .milliseconds(50))
       }
       let preferred = hosting.preferredContentSize, windowMin = win.contentMinSize
       win.close()
-      if firstMainMin == nil { firstMainMin = windowMin }
-      let ok = same(minimum, size) && same(preferred, windowMin) && inBounds(windowMin, design: size)
-        && same(windowMin, firstMainMin!)
+      let ok = same(minimum, size) && same(windowMin, size) && same(preferred, size)
       print("\(ok ? "ok" : "FAIL") main window sizes, \(state): minimum \(text(minimum)), preferred \(text(preferred)), "
             + "window minimum \(text(windowMin))")
       failed = failed || !ok
     }
     // Cycle states, status refreshes (changing disk_free), and window resizes in one window.
-    // Both preferredContentSize and contentMinSize must stay pinned through every transition.
+    // Both preferredContentSize and contentMinSize must stay pinned to the design size.
     do {
-      let savedRoute = UserDefaults.standard.object(forKey: "route")
       let live = installer("choose")
-      let hosting = NSHostingController(rootView: MainView(installer: live, settings: settings()))
-      hosting.sizingOptions = [.minSize, .preferredContentSize]
-      let win = NSWindow(contentViewController: hosting)
-      win.isReleasedWhenClosed = false
-      win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-      win.titlebarAppearsTransparent = true
-      win.titleVisibility = .hidden
-      win.setContentSize(size)
+      let (hosting, win) = hosted(MainView(installer: live, settings: settings()), size: size)
       let transitions: [(String, CGSize, @MainActor () -> Void)] = [
         ("existing", size, {
           let src = installer("existing")
@@ -617,46 +604,33 @@ func renderAll(_ dir: URL, exports: URL?) async {
           try? await Task.sleep(for: .milliseconds(30))
         }
         let preferred = hosting.preferredContentSize, windowMin = win.contentMinSize
-        let ok = same(preferred, windowMin) && inBounds(windowMin, design: size)
-          && same(windowMin, firstMainMin ?? windowMin)
+        let ok = same(windowMin, size) && same(preferred, size)
         print("\(ok ? "ok" : "FAIL") main window live transition, \(label): preferred \(text(preferred)), "
               + "window minimum \(text(windowMin))")
         failed = failed || !ok
       }
       win.close()
-      if let savedRoute { UserDefaults.standard.set(savedRoute, forKey: "route") }
-      else { UserDefaults.standard.removeObject(forKey: "route") }
     }
-    var firstSettingsMin: CGSize?
     let settingsSize = SettingsView.designSize
     for pane in SettingsPane.allCases {
       UserDefaults.standard.set(pane.rawValue, forKey: SettingsView.selectedPaneKey)
       let minimum = NSHostingController(rootView: SettingsView(settings: settings()))
         .sizeThatFits(in: .zero)
-      let hosting = NSHostingController(rootView: SettingsView(settings: settings()))
-      hosting.sizingOptions = [.minSize, .preferredContentSize]
-      let win = NSWindow(contentViewController: hosting)
-      win.isReleasedWhenClosed = false
-      win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-      win.titlebarAppearsTransparent = true
-      win.titleVisibility = .hidden
-      win.setContentSize(settingsSize)
+      let (hosting, win) = hosted(SettingsView(settings: settings()), size: settingsSize)
       for _ in 0..<5 {
         win.layoutIfNeeded()
         try? await Task.sleep(for: .milliseconds(50))
       }
       let preferred = hosting.preferredContentSize, windowMin = win.contentMinSize
       win.close()
-      if firstSettingsMin == nil { firstSettingsMin = windowMin }
-      let ok = same(minimum, settingsSize) && same(preferred, windowMin) && inBounds(windowMin, design: settingsSize)
-        && same(windowMin, firstSettingsMin!)
+      let ok = same(minimum, settingsSize) && same(windowMin, settingsSize) && same(preferred, settingsSize)
       print("\(ok ? "ok" : "FAIL") settings window sizes, \(pane.rawValue): minimum \(text(minimum)), preferred \(text(preferred)), "
             + "window minimum \(text(windowMin))")
       failed = failed || !ok
     }
     if failed {
-      print("FAIL window sizes follow state or pane (above): minimums must match design sizes and preferred sizes "
-            + "must match the window's minimum")
+      print("FAIL window sizes follow state, pane, or safe area (above): minimum, window minimum, and preferred size "
+            + "must match the design size")
       exit(1)
     }
   }
