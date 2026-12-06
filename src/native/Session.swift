@@ -169,7 +169,7 @@ extension Installer {
       } else {
         // (it waits for the watcher's answer: Steam stays shut while it may still quit Steam)
         session?.showSteamProblem = output.split(separator: "\n").first { $0.hasPrefix("@error ") }.map { String($0.dropFirst(7)) }
-          ?? "Steam's window could not be brought up."
+          ?? "Couldn't open the Steam window."
       }
     }
   }
@@ -260,7 +260,7 @@ struct StartingPanel: View {
           }
           .buttonStyle(.plain)
           .disabled(!session.steamRunning)
-          .help("Brings Steam's window to the front, to sign in or see what it does")
+          .help("Opens the Steam window so you can sign in or check progress")
         }
         Spacer()
         Text(Installer.clock(session.elapsed))
@@ -292,11 +292,11 @@ struct StartingPanel: View {
 
   private var tip: String {
     if let problem = session.showSteamProblem { return problem }
-    if session.arenanet { return "ArenaNet's launcher opens: log in there and press Play. Your login stays in it." }
-    if signInSlow { return "Steam hasn't signed in yet. Show Steam: it may be asking you to sign in again." }
-    if session.steamWindow { return "Sign in to Steam in its window if it asks. This window follows the start." }
+    if session.arenanet { return "Log in and press Play in ArenaNet's launcher. Your login stays inside the launcher." }
+    if signInSlow { return "Steam is taking a while to sign in. Click Show Steam in case it needs your login." }
+    if session.steamWindow { return "Sign in to Steam if prompted. This window tracks the launch." }
     return session.quitsSteam
-      ? "Steam runs in the background and closes again when you quit the game."
+      ? "Steam runs in the background and closes when you quit the game."
       : "Steam runs in the background while you play."
   }
 }
@@ -394,7 +394,7 @@ struct PlayingPanel: View {
       SecondaryActions(installer: installer, actions: actions)
       Rectangle().fill(Brand.border).frame(height: 1)
       if session.quitsSteam {
-        PanelTip(icon: "store", text: "Steam closes by itself when you quit the game.")
+        PanelTip(icon: "store", text: "Steam will close automatically when you quit the game.")
       }
       if session.limiterHint && !hintDismissed {
         LimiterHint(value: session.values["limiter_value"] ?? "") { hintDismissed = true }
@@ -416,7 +416,7 @@ struct LimiterHint: View {
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 8) {
         LucideIcon(name: "gauge", size: 15).foregroundStyle(Brand.gold)
-        Text("A steadier 60").font(.body(13.5, .bold)).bodyBox(13.5).foregroundStyle(Brand.fg)
+        Text("Smoother frame rate").font(.body(13.5, .bold)).bodyBox(13.5).foregroundStyle(Brand.fg)
       }
       Text(text).font(.body(12.5)).bodyBox(12.5, 1.3).foregroundStyle(Brand.fg2)
         .fixedSize(horizontal: false, vertical: true)
@@ -432,10 +432,10 @@ struct LimiterHint: View {
 
   private var text: String {
     value == "60"
-      ? "The game's own Frame Limiter is set to 60 with vsync on. Under Wine it lands at about 58 FPS; set "
-        + "Options › Graphics › Frame Limiter to Unlimited and vsync keeps a steady 60."
-      : "The game's own Frame Limiter is set to \(value) with vsync on. Under Wine the two together land just "
-        + "under the display's rate; set Options › Graphics › Frame Limiter to Unlimited and vsync keeps it steady."
+      ? "The in-game Frame Limiter is set to 60 with Vsync on, which runs at about 58 FPS. Set "
+        + "Options › Graphics › Frame Limiter to Unlimited for a steady 60."
+      : "The in-game Frame Limiter is set to \(value) with Vsync on, which can dip below your display rate. "
+        + "Set Options › Graphics › Frame Limiter to Unlimited for smoother frames."
   }
 }
 
@@ -447,7 +447,7 @@ struct SecondaryActions: View {
   var body: some View {
     HStack {
       secondary("wrench", "Repair", Brand.fg, actions.repair)
-        .help("Sets up the engine and the bottle's settings again; keeps the game and your settings")
+        .help("Rebuilds the game engine and setup without removing Guild Wars 2 or your settings")
       Spacer()
       secondary("sliders-horizontal", "Settings", Brand.fg, actions.settings)
       Spacer()

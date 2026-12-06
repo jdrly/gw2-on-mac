@@ -74,59 +74,59 @@ final class Installer {
 
   // imported: the game's files come from the Mac (a clone or a copy) instead of a download
   static func installSteps(_ route: Route, interface: Bool, imported: Bool = false) -> [Step] {
-    let finishingDetail = interface ? "The sharper interface and the shader cache" : "The shader cache"
-    let finishing = Step(id: 5, title: "Finishing touches", detail: finishingDetail)
+    let finishingDetail = interface ? "Interface scaling and shader cache" : "Shader cache and final setup"
+    let finishing = Step(id: 5, title: "Finishing up", detail: finishingDetail)
     let common = [
-      Step(id: 1, title: "The Wine engine", detail: "athei's Mach9 0.4.0 · as it ships"),
-      Step(id: 2, title: "The game's own bottle", detail: "Retina mode"),
+      Step(id: 1, title: "Game engine", detail: "Downloading and setting up the engine"),
+      Step(id: 2, title: "Game setup", detail: "Preparing the game environment"),
     ]
-    let files = "Cloned or copied; the originals stay as they are"
+    let files = "Copying files while keeping your originals"
     if imported {
       return route == .steam
         ? common + [
-          Step(id: 3, title: "Steam, from Valve", detail: "SteamSetup.exe, Valve's installer"),
+          Step(id: 3, title: "Steam", detail: "Installing Steam from Valve"),
           Step(id: 4, title: "Your game files", detail: files),
           finishing,
         ]
         : common + [
           Step(id: 3, title: "Your game files", detail: files),
-          Step(id: 4, title: "Finishing touches", detail: finishingDetail),
+          Step(id: 4, title: "Finishing up", detail: finishingDetail),
         ]
     }
     switch route {
     case .steam, .existing:
       return common + [
-        Step(id: 3, title: "Steam, from Valve", detail: "SteamSetup.exe, Valve's installer"),
-        Step(id: 4, title: "Sign in, then install Guild Wars 2", detail: "Steam opens. Your login stays in Steam."),
+        Step(id: 3, title: "Steam", detail: "Installing Steam from Valve"),
+        Step(id: 4, title: "Install Guild Wars 2", detail: "Sign in to Steam and install the game"),
         finishing,
       ]
     case .arenanet:
       return common + [
-        Step(id: 3, title: "ArenaNet's installer", detail: "Gw2Setup-64.exe, the file you chose"),
-        Step(id: 4, title: "Install Guild Wars 2", detail: "ArenaNet's installer opens and downloads the game."),
+        Step(id: 3, title: "ArenaNet installer", detail: "Starting the installer you chose"),
+        Step(id: 4, title: "Install Guild Wars 2", detail: "Download the game in ArenaNet's installer"),
         finishing,
       ]
     }
   }
   // The move from GW2 on Mac 0.1 (gw2om.sh install move): as an import, its files from 0.1's install
   static func moveSteps(_ route: Route, interface: Bool) -> [Step] {
-    let finishingDetail = interface ? "Your addons, the sharper interface and the shader cache" : "Your addons and the shader cache"
+    let finishingDetail = interface ? "Addons, interface scaling, and shader cache" : "Addons and shader cache"
     let common = [
-      Step(id: 1, title: "The Wine engine", detail: "athei's Mach9 0.4.0 · as it ships"),
-      Step(id: 2, title: "The game's own bottle", detail: "With 0.1's Windows user and your settings"),
+      Step(id: 1, title: "Game engine", detail: "Downloading and setting up the engine"),
+      Step(id: 2, title: "Game setup", detail: "Preparing the environment and settings"),
     ]
-    let files = Step(id: route == .arenanet ? 3 : 4, title: "Your install, from GW2 on Mac 0.1",
-                     detail: route == .arenanet ? "The game moved on this disk; its settings and ReShade"
-                       : "Steam with your login and the game, moved on this disk; the game's settings and ReShade")
+    let files = Step(id: route == .arenanet ? 3 : 4, title: "Move from GW2 on Mac 0.1",
+                     detail: route == .arenanet ? "Moving the game, settings, and ReShade"
+                       : "Moving Steam, Guild Wars 2, settings, and ReShade")
     return route == .arenanet
-      ? common + [files, Step(id: 4, title: "Finishing touches", detail: finishingDetail)]
-      : common + [Step(id: 3, title: "Steam, from Valve", detail: "SteamSetup.exe, then 0.1's Steam in its place"), files,
-                  Step(id: 5, title: "Finishing touches", detail: finishingDetail)]
+      ? common + [files, Step(id: 4, title: "Finishing up", detail: finishingDetail)]
+      : common + [Step(id: 3, title: "Steam", detail: "Preparing Steam before moving your library"), files,
+                  Step(id: 5, title: "Finishing up", detail: finishingDetail)]
   }
   static let uninstallSteps = [
-    Step(id: 1, title: "Stop the game's Wine", detail: "Steam, the game and their Wine session"),
-    Step(id: 2, title: "Remove the bottle", detail: "With the game's files in it"),
-    Step(id: 3, title: "Remove the engine and caches", detail: "And \(appName)'s settings; the logs stay"),
+    Step(id: 1, title: "Stop the game", detail: "Closing Guild Wars 2 and Steam"),
+    Step(id: 2, title: "Remove game files", detail: "Deleting the installed game and setup"),
+    Step(id: 3, title: "Remove engine and caches", detail: "Cleaning up app settings while keeping logs"),
   ]
 
   var status: [String: String] = [:]
@@ -278,9 +278,9 @@ final class Installer {
   // Why Install can't go ahead, or nil
   var installBlocker: String? {
     if !loaded { return "Checking this Mac…" }
-    if !appleSilicon { return "\(appName) needs a Mac with Apple silicon." }
+    if !appleSilicon { return "\(appName) requires a Mac with Apple silicon." }
     if !macosOK {
-      return "\(appName) needs macOS \(status["macos_min"] ?? "26.5") or later for its Wine engine. This Mac has macOS \(status["macos"] ?? "?")."
+      return "\(appName) requires macOS \(status["macos_min"] ?? "26.5") or later. This Mac is running macOS \(status["macos"] ?? "?")."
     }
     if route == .arenanet {
       switch setupCheck {
@@ -291,8 +291,8 @@ final class Installer {
       }
     }
     if route == .existing && chosenGame == nil {
-      return scanning ? "Still looking for Guild Wars 2 on this Mac…"
-        : "Choose the Guild Wars 2 folder to use (Choose folder… finds it in a bottle or app too)."
+      return scanning ? "Looking for Guild Wars 2 on this Mac…"
+        : "Select a Guild Wars 2 install, or use Choose folder… to locate it."
     }
     return nil
   }
@@ -406,7 +406,7 @@ final class Installer {
         setupCheck = .ok(String(ok.dropFirst(6)))
       } else {
         setupCheck = .bad(output.split(separator: "\n").first { $0.hasPrefix("@error ") }.map { String($0.dropFirst(7)) }
-                          ?? "This is not ArenaNet's Gw2Setup-64.exe.")
+                          ?? "This file isn't ArenaNet's Gw2Setup-64.exe.")
       }
     }
   }
@@ -440,7 +440,7 @@ final class Installer {
         chosenGame = game
       } else {
         folderProblem = output.split(separator: "\n").first { $0.hasPrefix("@error ") }.map { String($0.dropFirst(7)) }
-          ?? "There is no Guild Wars 2 in that folder."
+          ?? "No Guild Wars 2 install found in that folder."
       }
     }
   }
@@ -498,7 +498,7 @@ final class Installer {
       try process.run()
       self.process = process
     } catch {
-      phase = .failed(operation, "Could not start the installer: \(error.localizedDescription)")
+      phase = .failed(operation, "Couldn't start the installer. \(error.localizedDescription)")
     }
   }
 
@@ -542,9 +542,9 @@ final class Installer {
     if status == 0 {
       phase = .succeeded(operation, doneMessage ?? "Done.")
     } else if status == 143 || status == 15 {
-      phase = .failed(operation, "Cancelled. Nothing of this run was kept.")
+      phase = .failed(operation, "Cancelled. Partial files were removed.")
     } else {
-      phase = .failed(operation, lastError ?? "Something went wrong (status \(status)). Details are in the log.")
+      phase = .failed(operation, lastError ?? "Something went wrong (code \(status)). Check the log for details.")
     }
     lastError = nil
     doneMessage = nil
@@ -660,10 +660,10 @@ enum AppActions {
       .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
       .foregroundColor: NSColor.labelColor, .paragraphStyle: centered]
     let text = NSMutableAttributedString(string:
-      "Guild Wars 2 on its own Wine engine, with DXMT (Direct3D 11 on Metal)\n"
+      "Play Guild Wars 2 on Apple silicon\n"
       + "Developed by \(credits["author"] ?? "Jan Drlý")\n\n"
       + "An unofficial fan project. " + disclaimer + "\n"
-      + "For help: Pharaphobia on Discord or a GitHub issue, never ArenaNet's support.\n", attributes: body)
+      + "Get help from Pharaphobia on Discord or on GitHub, not ArenaNet support.\n", attributes: body)
     for link in [Support.discord, Support.issues] {
       var attributes = body
       attributes[.link] = link
@@ -763,17 +763,15 @@ final class LogCollector {
     if let zip {
       let folder = FileManager.default.displayName(atPath: (zip as NSString).deletingLastPathComponent)
       alert.messageText = "Logs collected"
-      alert.informativeText = "\((zip as NSString).lastPathComponent) is in your \(folder) folder. Send it with a "
-        + "short description of the problem to Pharaphobia on Discord or attach it to a GitHub issue, "
-        + "not to ArenaNet's support. It includes "
-        + "the crash reports of the game, Wine and \(appName) from the last 7 days, and contains no "
-        + "account names or passwords."
+      alert.informativeText = "Saved \((zip as NSString).lastPathComponent) to your \(folder) folder. Share it with "
+        + "Pharaphobia on Discord or attach it to a GitHub issue (not ArenaNet support). Includes recent "
+        + "crash reports, with no account names or passwords."
       alert.addButton(withTitle: "Show in Finder")
     } else {
       alert.alertStyle = .warning
-      alert.messageText = "Could not collect the logs"
-      alert.informativeText = "\(problem?.isEmpty == false ? problem! : "collect-logs.sh failed.")\n\n"
-        + "The logs are in ~/Library/Logs/\(appFolder)."
+      alert.messageText = "Couldn't collect logs"
+      alert.informativeText = "\(problem?.isEmpty == false ? problem! : "Log collection failed.")\n\n"
+        + "You can find the logs manually in ~/Library/Logs/\(appFolder)."
     }
     NSApp.activate()
     alert.runModal()
@@ -827,7 +825,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard let installer, installer.isBusy else { return .terminateNow }
     let alert = NSAlert()
     alert.messageText = "\(appName) is still working"
-    alert.informativeText = "Wait until it has finished, or press Cancel in the window first."
+    alert.informativeText = "Wait for the current task to finish, or click Cancel in the window first."
     alert.runModal()
     return .terminateCancel
   }

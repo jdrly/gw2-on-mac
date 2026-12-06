@@ -109,7 +109,7 @@ final class GameSettings {
         values[key] = previous
         if key == "updates" { updates?.automaticChecks = previous == "on" }
         error = output.split(separator: "\n").first { $0.hasPrefix("@error ") }.map { String($0.dropFirst(7)) }
-          ?? "The setting could not be saved."
+          ?? "Couldn't save this setting."
       }
       reload()
     }
@@ -140,7 +140,7 @@ final class GameSettings {
         let presets = lines.filter { $0.hasPrefix("@preset ") }.map { String($0.dropFirst(8)) }
         if presets.count == 1, !running { importedPreset = presets[0] }
       } else {
-        error = lines.first { $0.hasPrefix("@error ") }.map { String($0.dropFirst(7)) } ?? "The presets and shaders could not be added."
+        error = lines.first { $0.hasPrefix("@error ") }.map { String($0.dropFirst(7)) } ?? "Couldn't add the presets or shaders."
       }
       reload()
     }
@@ -155,7 +155,7 @@ final class GameSettings {
       if let done = lines.last(where: { $0.hasPrefix("@done ") }) {
         reshadeReport = [reshadeReport, String(done.dropFirst(6))].compactMap { $0 }.joined(separator: " ")
       } else {
-        error = lines.first { $0.hasPrefix("@error ") }.map { String($0.dropFirst(7)) } ?? "\(name) could not be made ReShade's preset."
+        error = lines.first { $0.hasPrefix("@error ") }.map { String($0.dropFirst(7)) } ?? "Couldn't set \(name) as the active preset."
       }
     }
   }
@@ -205,7 +205,7 @@ final class GameSettings {
           self[keyPath: job] = AddonJob(result: finished.done)
           if finished.done == nil {
             self.values[key] = previous
-            self.error = finished.failure ?? "\(name) could not be turned \(on ? "on" : "off")."
+            self.error = finished.failure ?? "Couldn't turn \(name) \(on ? "on" : "off")."
           }
           self.reload()
         }
@@ -217,7 +217,7 @@ final class GameSettings {
     } catch {
       self[keyPath: job] = AddonJob()
       values[key] = previous
-      self.error = "\(name) could not be turned \(on ? "on" : "off"): \(error.localizedDescription)"
+      self.error = "Couldn't turn \(name) \(on ? "on" : "off"). \(error.localizedDescription)"
     }
   }
 
@@ -263,7 +263,7 @@ final class GameSettings {
   static let launcherSizes: [(String, String)] = [("off", "Off"), ("1.5", "1.5×"), ("1.75", "1.75×"), ("2", "2×")]
   // Mouse-look speed: a factor on the mouse's own counts from GameController (gw2om.sh MOUSE_SPEEDS)
   static let mouseSpeeds: [(String, String)] = ["0.5", "0.75", "1", "1.25", "1.5", "1.75", "2", "2.5", "3"]
-    .map { ($0, $0 == "1" ? "1× (the mouse's own counts)" : "\($0)×") }
+    .map { ($0, $0 == "1" ? "1× (default)" : "\($0)×") }
 }
 
 // The panes, in sidebar order
@@ -409,23 +409,15 @@ struct SettingsView: View {
   private var confirmMessage: String {
     switch confirmAction {
     case "reset-shaders":
-      "This clears \(appName)'s DXMT shader caches for the game (in ~/Library/Caches/\(appFolder)), my fork's and the engine's DXMT's: "
-        + "its compiled shaders, pipeline archives and recorded pipelines. The next sessions build "
-        + "them again, with more hitches at first."
+      "Clears the saved shader cache. The game will rebuild shaders as you play, which may cause brief stutters at first."
     case "start-fresh":
-      (freshMoved
-       ? "Guild Wars 2 goes back to GW2 on Mac 0.1's folder first, as Rollback does. Then this removes \(appName)'s install, "
-         + "the one moved from GW2 on Mac 0.1, as Uninstall does: the engine and the bottle. "
-       : "")
-        + "The main window then shows the install choices, and GW2 on Mac 0.1's install no longer moves by itself. "
-        + "Your ReShade presets stay."
+      freshMoved
+        ? "Moves Guild Wars 2 back to GW2 on Mac 0.1 and removes this setup so you can install a fresh copy. Your ReShade presets stay."
+        : "Skips moving your GW2 on Mac 0.1 install so you can install a fresh copy instead. Your 0.1 install stays untouched."
     case "rollback":
-      "Guild Wars 2 goes back to GW2 on Mac 0.1's folder, as it is now, with its updates: a rename on this disk. "
-        + "The addon files GW2 on Mac 0.1 had in the game folder go back as they were. \(appName) keeps its engine and "
-        + "bottle without the game, and its main window can move the game in again."
+      "Moves Guild Wars 2 and its previous addon files back to GW2 on Mac 0.1 with no download. You can move the game back here later from the main window."
     default:
-      "The Wine engine is unpacked again from the verified download and \(appName)'s graphics and "
-        + "Wine pieces go back in. The bottle, the game and your settings stay."
+      "Reinstalls the game engine from a fresh copy. Guild Wars 2 and your settings stay untouched."
     }
   }
 
@@ -471,7 +463,7 @@ struct SettingsView: View {
         note("info", "Install \(appName) first.", Brand.fg3)
       }
       if selectedPane.appliesAtNextGameStart {
-        note("info", "Changes take effect the next time the game starts.", Brand.fg3)
+        note("info", "Changes apply the next time you start the game.", Brand.fg3)
       }
     }
   }
@@ -496,47 +488,47 @@ struct SettingsView: View {
     switch pane {
     case .graphics:
       SettingsGroup {
-        SettingRow("Retina", "Draws the game at your display's full resolution (Wine's High Resolution Mode). Sharper, at some cost in frame rate.") {
+        SettingRow("Retina", "Renders at full Retina resolution for a sharper image, at a lower frame rate.") {
           InkSwitch(isOn: settings.toggle("retina"))
         }
-        SettingRow("Frame cap", "A steady cap paced by Metal, for a display above 60 Hz or for a lower steady rate. With Vsync and the game's own Vertical Sync on, a cap at or above your display's refresh does nothing.") {
+        SettingRow("Frame cap", "Caps the frame rate to a steady limit. Ignored at or above your display's refresh rate when both Vsync settings are on.") {
           InkPopup(selection: settings.choice("fpscap", "off"), options: GameSettings.frameCaps)
         }
         // (my DXMT fork's display sync: DXMT_DISPLAY_SYNC=0 in the game's rule when off)
-        SettingRow("Vsync", "Metal shows each frame on one of your display's refreshes (display sync). Off, DXMT asks Metal for a minimum time between frames instead: one refresh, or the frame cap's interval. Acts only while the game's own Vertical Sync is on.", off: off("vsync")) {
+        SettingRow("Vsync", "Syncs each frame to your display's refresh rate. Only applies while Vertical Sync is on in game.", off: off("vsync")) {
           InkSwitch(isOn: settings.toggle("vsync"))
         }
       }
       SettingsGroup {
-        SettingRow("Metal", "Metal 4 is the newer path. Switch to Metal 3 for better backwards compatibility.", off: off("metal")) {
+        SettingRow("Metal", "Metal 4 is newer. Switch to Metal 3 for better compatibility.", off: off("metal")) {
           InkPopup(selection: settings.choice("metal", "4"), options: GameSettings.metals)
         }
-        SettingRow("MetalFX for Subsample", "MetalFX upscales the 3D scene and the interface stays sharp. It works only with the game's Render Sampling set to Subsample, and does nothing at Native. Experimental.", off: off("metalfx")) {
+        SettingRow("MetalFX for Subsample", "Upscales the 3D world with MetalFX while keeping the UI sharp. Works with Render Sampling set to Subsample. Experimental.", off: off("metalfx")) {
           InkSwitch(isOn: settings.toggle("metalfx"))
         }
-        SettingRow("Metal HUD", "Apple's overlay with the frame rate and frame times, over the game.") {
+        SettingRow("Metal HUD", "Shows Apple's frame rate and performance overlay over the game.") {
           InkSwitch(isOn: settings.toggle("hud"))
         }
       }
 
     case .performance:
       SettingsGroup {
-        SettingRow("Shader warming", "Builds the pipelines your last sessions used before the game asks for them: fewer hitches on busy maps. Up to 8,192, about 300 MB. Experimental.", off: off("warm")) {
+        SettingRow("Shader warming", "Pre-compiles shaders from recent sessions for fewer stutters on busy maps. Experimental.", off: off("warm")) {
           InkSwitch(isOn: settings.toggle("warm"))
         }
-        SettingRow("CPUs the game sees", "The game starts one job worker per CPU, minus one.") {
+        SettingRow("CPUs the game sees", "Sets how many CPUs the game detects, which controls how many worker threads it starts.") {
           InkPopup(selection: settings.choice("ncpu", "8"), options: settings.cpuCounts)
         }
       }
       // (the switches of my Wine build)
       SettingsGroup {
-        SettingRow("Job wakes", "Each job the game hands out wakes one sleeping worker, and none when no worker sleeps. Without it, every hand-out wakes all of them.", off: off("jobwakes")) {
+        SettingRow("Job wakes", "Wakes one worker thread per task instead of all of them to lower CPU use.", off: off("jobwakes")) {
           InkSwitch(isOn: settings.toggle("jobwakes"))
         }
-        SettingRow("Event pool", "The game creates and closes about 2,500 events a second. The pool reuses closed ones instead of asking the Wine server for each.", off: off("eventpool")) {
+        SettingRow("Event pool", "Reuses internal game events to reduce CPU overhead.", off: off("eventpool")) {
           InkSwitch(isOn: settings.toggle("eventpool"))
         }
-        SettingRow("Faster locks", "Short waits before the game thread sleeps on a busy lock or job group.", off: off("fastlocks")) {
+        SettingRow("Faster locks", "Reduces wait times when game threads share data.", off: off("fastlocks")) {
           InkSwitch(isOn: settings.toggle("fastlocks"))
         }
       }
@@ -588,13 +580,13 @@ struct SettingsView: View {
         note("info", report, Brand.fg3)
       }
       SettingsGroup {
-        SettingRow("Interface Size \"Larger\"", "How large the game's Larger size draws, from the game's own pre-rendered fonts.") {
+        SettingRow("Interface Size \"Larger\"", "Scale used when the game's Interface Size is set to Larger.") {
           InkPopup(selection: settings.choice("uiscale_size", "1.75"), options: GameSettings.interfaceScales)
         }
-        SettingRow("Small text in Cronos", "Chat, the tracker and labels have no larger font of their own: draws them in the game's Cronos face at the larger size, sharp.") {
+        SettingRow("Small text in Cronos", "Draws chat, tracker, and label text sharper using the Cronos font.") {
           InkSwitch(isOn: settings.toggle("uiscale_sans"))
         }
-        SettingRow("Cinematic dialogue", "Story cinematics' dialogue sizes itself apart from the interface. Draws it at the same size as the rest (a small code patch).") {
+        SettingRow("Cinematic dialogue", "Scales story cinematic dialogue to match the larger interface.") {
           InkSwitch(isOn: settings.toggle("uiscale_cinema"))
         }
       }
@@ -603,7 +595,7 @@ struct SettingsView: View {
       // launcher already shows at its Windows size, and with an addon from before launcher=:
       // docs/adr/0035)
       SettingsGroup {
-        SettingRow("Launcher size", "With Retina on the game's launcher shows at half its Windows size. Draws it larger and sharp, at most as large as your screen allows (a small code patch).", off: off("launcher")) {
+        SettingRow("Launcher size", "Scales the game launcher larger and sharper with Retina on.", off: off("launcher")) {
           InkPopup(selection: settings.choice("launcher", "off"), options: GameSettings.launcherSizes)
         }
       }
@@ -611,24 +603,24 @@ struct SettingsView: View {
     case .game:
       SettingsGroup {
         SettingRow("Installed through", settings.values["route"] == "arenanet"
-                   ? "ArenaNet's installer. Play starts the game's own launcher, Gw2-64.exe."
-                   : "Steam. Play starts Steam, which starts the game (steam.exe -applaunch 1284210).") {
+                   ? "Launches Guild Wars 2 through ArenaNet's launcher."
+                   : "Launches Guild Wars 2 through Steam.") {
           Text(settings.values["route"] == "arenanet" ? "ArenaNet" : "Steam").font(.body(13, .semibold)).bodyBox(13).foregroundStyle(Brand.fg2)
         }
         SettingRow("Start Steam in the background", settings.values["route"] == "arenanet"
-                   ? "For the Steam route only: this install starts the game's own launcher."
-                   : "Once Steam remembers your login, Play starts it without its window and it starts the game. Until your first sign-in, Steam's window shows.") {
+                   ? "Only used for Steam installs."
+                   : "Starts Steam without showing its window once you've signed in.") {
           InkSwitch(isOn: settings.toggle("steambg"))
             .disabled(settings.values["route"] == "arenanet")
         }
         if settings.values["route"] != "arenanet", settings.values["steambg"] == "on" {
-          SettingRow("Quit Steam when the game quits", "When Play started Steam in the background, Steam quits by itself once Guild Wars 2 has quit. A Steam that was already running, or whose window showed, stays open.") {
+          SettingRow("Quit Steam when the game quits", "Closes Steam automatically after you quit the game, unless Steam's window was open.") {
             InkSwitch(isOn: settings.toggle("quitsteam"))
           }
         }
       }
       SettingsGroup {
-        SettingRow("Launch options", "Extra arguments for Gw2-64.exe, for example -maploadinfo.") {
+        SettingRow("Launch options", "Extra Guild Wars 2 launch flags, such as -maploadinfo.") {
           LaunchOptionsField(settings: settings)
         }
         SettingRow("Quit \(appName) after launching", "It doesn't need to stay open while you play.") {
@@ -638,8 +630,8 @@ struct SettingsView: View {
       // Native fullscreen (gw2om.sh nativefs), off by default: players opt in (docs/adr/0032)
       SettingsGroup {
         SettingRow("Native fullscreen (own Space)", settings.running
-                   ? "Quit the game and Steam to change it."
-                   : "In fullscreen the game gets its own Space, like native Mac games: Cmd-Tab and swipes slide to it and back. While another app is in front the game isn't drawn, so leave this off if you record or stream it from this Mac. From the next game start.") {
+                   ? "Quit the game and Steam to change this."
+                   : "Gives fullscreen its own macOS Space for Cmd-Tab and trackpad swipes. Leave off if you record or stream.") {
           InkSwitch(isOn: settings.toggle("nativefs"))
             .disabled(settings.running)
         }
@@ -647,10 +639,10 @@ struct SettingsView: View {
 
     case .mouse:
       SettingsGroup {
-        SettingRow("Raw mouse-look", "On, the game's raw mouse input is the mouse's own movement, read from GameController, without the pointer's acceleration. Off, it is the pointer's movement, as Wine usually does it. Takes effect the next time the game starts.", off: off("rawmouse")) {
+        SettingRow("Raw mouse-look", "Reads direct mouse movement for camera turning without macOS pointer acceleration.", off: off("rawmouse")) {
           InkSwitch(isOn: settings.toggle("rawmouse"))
         }
-        SettingRow("Mouse-look speed", "How fast the camera turns with raw mouse-look: a factor on the mouse's own counts, which the game gets at 1×. The game's own camera settings apply on top.", off: off("mousespeed")) {
+        SettingRow("Mouse-look speed", "Adjusts camera turn speed for raw mouse-look. Stacks with the game's camera sensitivity.", off: off("mousespeed")) {
           InkPopup(selection: settings.choice("mousespeed", "1"), options: GameSettings.mouseSpeeds)
         }
         .disabled(settings.values["rawmouse"] != "on")
@@ -659,8 +651,8 @@ struct SettingsView: View {
     case .updates:
       SettingsGroup {
         SettingRow("Check for updates automatically", settings.updates?.available == true
-                   ? "\(appName) looks for a new version once a day. Updates install only when you choose to."
-                   : "Not yet: \(appName) has no update feed so far. Check for Updates… turns on with the first public release.") {
+                   ? "Checks daily for updates. Nothing installs without your confirmation."
+                   : "Automatic updates aren't enabled in this build.") {
           InkSwitch(isOn: settings.toggle("updates"))
             .disabled(settings.updates?.available != true)
         }
@@ -674,7 +666,7 @@ struct SettingsView: View {
         SettingsGroup {
           // (Rollback: while the game a move renamed in is in this app's bottle)
           if settings.installed && settings.values["move_game"] == "here" && !rollbackVersion.isEmpty {
-            SettingRow("Rollback to \(rollbackVersion)", "Puts Guild Wars 2 back where GW2 on Mac 0.1 had it, with no copy and no download, so you can install GW2 on Mac \(rollbackVersion) over this app and play there.") {
+            SettingRow("Rollback to \(rollbackVersion)", "Moves Guild Wars 2 back to GW2 on Mac 0.1 with no download, so you can install GW2 on Mac \(rollbackVersion) over this app.") {
               SmallButton(settings.action == "rollback" ? "Rolling back…" : "Rollback…", icon: "undo-2") {
                 confirmAction = "rollback"
               }
@@ -682,8 +674,8 @@ struct SettingsView: View {
             }
           }
           SettingRow("Start fresh", settings.installed
-                     ? "Gives the game back to GW2 on Mac 0.1, removes the install moved from it and shows the install choices, to install Steam and the game anew."
-                     : "Skips the move and shows the install choices, to install Steam and the game anew. GW2 on Mac 0.1 stays as it is.") {
+                     ? "Moves the game back to GW2 on Mac 0.1 and resets this app so you can install a fresh copy."
+                     : "Skips moving from GW2 on Mac 0.1 so you can install a fresh copy instead. Your 0.1 install stays untouched.") {
             SmallButton(settings.action == "start-fresh" ? "Starting fresh…" : "Start fresh…", icon: "rotate-ccw") {
               freshMoved = settings.installed
               confirmAction = "start-fresh"
@@ -694,23 +686,23 @@ struct SettingsView: View {
       }
       Group {
         SettingsGroup {
-          SettingRow("Debug logging", "Detailed DXMT logs and Wine's errors, for bug reports, at some cost in performance. Turn it on only when asked to.") {
+          SettingRow("Debug logging", "Records detailed logs for bug reports. May reduce performance, so only turn on when asked.") {
             InkSwitch(isOn: settings.toggle("debug"))
           }
         }
         SettingsGroup {
-          SettingRow("Collect Logs", "A zip of \(appName)'s, Wine's, DXMT's and the game's logs for a bug report, without account names or passwords. Also in the \(appName) menu.") {
+          SettingRow("Collect Logs", "Saves a zip of recent logs for bug reports, with no account names or passwords.") {
             SmallButton("Collect…", icon: "file-text") {
               NotificationCenter.default.post(name: .collectLogs, object: nil)
             }
           }
-          SettingRow("Reset the shader cache", "Deletes DXMT's compiled shaders and recorded pipelines for the game. Try it if the game draws wrongly after an update.") {
+          SettingRow("Reset the shader cache", "Clears cached shaders. Try this if graphics look broken after an update.") {
             SmallButton(settings.action == "reset-shaders" ? "Resetting…" : "Reset…", icon: "eraser") {
               confirmAction = "reset-shaders"
             }
             .disabled(settings.action != nil || settings.running)
           }
-          SettingRow("Reinstall the engine", "Unpacks the Wine engine again and puts \(appName)'s pieces back in. The bottle, the game and your settings stay.") {
+          SettingRow("Reinstall the engine", "Reinstalls the game engine. Guild Wars 2 and your settings stay untouched.") {
             SmallButton(settings.action == "reinstall-engine" ? "Reinstalling…" : "Reinstall…", icon: "rotate-ccw") {
               confirmAction = "reinstall-engine"
             }
@@ -719,7 +711,7 @@ struct SettingsView: View {
         }
         if let result = settings.actionResult { note("info", result, Brand.fg3) }
         SettingsGroup {
-          SettingRow("Get help", "Ask Pharaphobia on Discord or open a GitHub issue, with the zip from Collect Logs. Never ArenaNet's support: \(appName) is unofficial.") {
+          SettingRow("Get help", "Ask Pharaphobia on Discord or open a GitHub issue with your log zip. Don't contact ArenaNet support.") {
             HStack(spacing: 8) {
               Link(destination: Support.discord) { Text("Discord ↗").font(.body(13, .bold)).foregroundStyle(Brand.accent) }
               Link(destination: Support.issues) { Text("GitHub ↗").font(.body(13, .bold)).foregroundStyle(Brand.accent) }
@@ -733,19 +725,17 @@ struct SettingsView: View {
   }
 
   private var interfaceDescription: String {
-    "Makes Interface Size \"Larger\" larger and sharp at 4K, from the game's own fonts. An addon "
-      + "(version.dll) that changes the game's memory, which ArenaNet doesn't support."
+    "Makes the \"Larger\" interface bigger and sharper for 4K displays. Modifies game memory, which ArenaNet doesn't support."
   }
 
   // arcdps: what it is, or the download while it runs
   private var arcdpsDescription: String {
     if settings.arcdps.working {
-      if settings.values["arcdps"] != "on" { return "Removing arcdps from the game folder…" }
+      if settings.values["arcdps"] != "on" { return "Removing arcdps…" }
       guard let p = settings.arcdps.progress, p.total > 0 else { return "Downloading arcdps from deltaconnected.com…" }
-      return "Downloading arcdps from deltaconnected.com… \(Installer.megabytes(p.done)) of \(Installer.megabytes(p.total)) MB"
+      return "Downloading arcdps… \(Installer.megabytes(p.done)) of \(Installer.megabytes(p.total)) MB"
     }
-    return "deltaconnected's addon, downloaded from deltaconnected.com; it updates itself. "
-      + "It reads the game's memory, which ArenaNet doesn't support."
+    return "Third-party addon by deltaconnected (auto-updates). Reads game memory, which ArenaNet doesn't support."
   }
 
   private func addonFraction(_ job: GameSettings.AddonJob) -> Double? {
@@ -767,13 +757,13 @@ struct SettingsView: View {
     switch settings.values["arcdps_state"] {
     case "foreign":
       switch settings.values["reshade_state"] {
-      case "foreign": return "The game folder has a ReShade that \(appName) didn't put there (\(foreign)). \(appName) leaves it alone, so it doesn't add arcdps."
-      default: return "The game folder has another \(foreign) (Nexus or another addon?). \(appName) leaves it alone, so it doesn't add arcdps."
+      case "foreign": return "Another ReShade (\(foreign)) is already in the game folder, so arcdps can't be added here."
+      default: return "Another \(foreign) (maybe Nexus) is already in the game folder, so arcdps can't be added here."
       }
     case "nogame":
-      return "The game is not installed yet: arcdps can go in once it is."
+      return "Install Guild Wars 2 before turning on arcdps."
     default:
-      return settings.running && settings.loaded ? "Quit the game and Steam to turn arcdps on or off." : nil
+      return settings.running && settings.loaded ? "Quit the game and Steam to change arcdps." : nil
     }
   }
 
@@ -783,12 +773,10 @@ struct SettingsView: View {
   private func otherAddonNote(arcdps: Bool) -> String? {
     guard settings.values["addons_layout"] == "exclusive" else { return nil }
     if arcdps, !settings.arcdps.working, settings.values["arcdps_state"] == "foreign", settings.values["reshade_state"] == "on" {
-      let dll = names(settings.values["reshade_dll"]) ?? "d3d11.dll"
-      return "ReShade is in the game folder as \(dll). Turn ReShade off first, then turn arcdps on."
+      return "Turn ReShade off first to turn on arcdps."
     }
     if !arcdps, !settings.reshade.working, settings.values["reshade_state"] == "blocked", settings.values["arcdps_state"] == "on" {
-      let dll = names(settings.values["reshade_blocker"]) ?? "d3d11.dll"
-      return "arcdps is in the game folder as \(dll). Turn arcdps off first, then turn ReShade on."
+      return "Turn arcdps off first to turn on ReShade."
     }
     return nil
   }
@@ -803,14 +791,13 @@ struct SettingsView: View {
   // installer from reshade.me; the compiler and the two effect packs from GitHub)
   private var reshadeDescription: String {
     if settings.reshade.working {
-      if settings.values["reshade"] != "on" { return "Removing ReShade from the game folder…" }
+      if settings.values["reshade"] != "on" { return "Removing ReShade…" }
       guard let p = settings.reshade.progress else { return "Downloading ReShade from reshade.me…" }
       let what = "Downloading \(p.label) from \(p.label == "ReShade" ? "reshade.me" : "GitHub")…"
       return p.total > 0 ? "\(what) \(Installer.megabytes(p.done)) of \(Installer.megabytes(p.total)) MB" : what
     }
     let version = settings.values["reshade_version"].flatMap { $0.isEmpty ? nil : " " + $0 } ?? ""
-    return "Post-processing effects by crosire, drawn over the finished picture. Downloads ReShade\(version) "
-      + "from reshade.me. Open its menu in the game with the Home key (fn + Left Arrow on a MacBook)."
+    return "Post-processing shaders (ReShade\(version) from reshade.me). Press Home (fn + Left Arrow on a MacBook) in game to open its menu."
   }
 
   // As gw2om.sh refuses: off goes whenever the player's wish is on (it leaves another ReShade or
@@ -828,15 +815,15 @@ struct SettingsView: View {
     switch settings.values["reshade_state"] {
     case "foreign":
       let dll = settings.values["reshade_dll"].flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
-      return "Another ReShade is in the game folder\(dll). \(appName) leaves it as it is."
+      return "Another ReShade\(dll) is already in the game folder and won't be modified."
     case "blocked":
       let blocker = names(settings.values["reshade_blocker"]) ?? "d3d11.dll"
       let files = blocker.contains(" and ") ? "those files" : "that file"
-      return "The game folder has another \(blocker) (Nexus or another addon?). \(appName) leaves it alone, so it can't add ReShade: remove \(files) first."
+      return "Another \(blocker) is already in the game folder. Remove \(files) first to add ReShade."
     case "nogame":
-      return "The game is not installed yet: ReShade can go in once it is."
+      return "Install Guild Wars 2 before turning on ReShade."
     default:
-      return settings.running && settings.loaded ? "Quit the game and Steam to turn ReShade on or off." : nil
+      return settings.running && settings.loaded ? "Quit the game and Steam to change ReShade." : nil
     }
   }
 
@@ -848,7 +835,7 @@ struct SettingsView: View {
     panel.canChooseFiles = true
     panel.allowsMultipleSelection = true
     panel.allowedContentTypes = [.folder, .zip] + [UTType(filenameExtension: "ini")].compactMap { $0 }
-    panel.message = "Choose ReShade presets (.ini), or zips or folders of presets and shaders"
+    panel.message = "Choose ReShade presets (.ini), shader folders, or zip files"
     panel.prompt = "Add"
     if panel.runModal() == .OK { settings.importReshade(panel.urls) }
   }
@@ -863,9 +850,9 @@ struct SettingsView: View {
 
   private func interfaceStateNote(_ state: String) -> String {
     switch state {
-    case "foreign": return "The game folder has another version.dll (another addon?). \(appName) leaves it alone, so the larger interface is off."
-    case "missing": return "The addon is not in the game folder (a game update or repair may have removed it). Turn it off and on again."
-    case "nogame": return "The game is not installed yet: the addon goes in when it is."
+    case "foreign": return "Another version.dll is already in the game folder, so Larger interface is disabled."
+    case "missing": return "The interface addon is missing from the game folder. Turn this off and on again to restore it."
+    case "nogame": return "Install Guild Wars 2 before turning on Larger interface."
     default: return state
     }
   }
@@ -908,13 +895,13 @@ struct InterfaceWarning: View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 10) {
         LucideIcon(name: "triangle-alert", size: 22).foregroundStyle(Brand.accent)
-        Text("Turn on the larger interface?").font(.head(19)).foregroundStyle(Brand.fg)
+        Text("Turn on Larger interface?").font(.head(19)).foregroundStyle(Brand.fg)
       }
       VStack(alignment: .leading, spacing: 8) {
-        bullet("It changes the game's memory while it runs: the font table, and one piece of the game's code (a small patch so story cinematics' dialogue draws at the same size).")
-        bullet("ArenaNet doesn't support addons that do this. Use it at your own risk.")
-        bullet("It may stop working after a game update. Then turn it off here.")
-        bullet("It uses version.dll and gw2-ui-scale.ini in the game folder. Turning it off sets the interface back. The two files usually stay, for the game's faster calls into Windows.")
+        bullet("Modifies the game's memory while it runs to draw a sharper, larger interface.")
+        bullet("ArenaNet doesn't support addons that modify game memory. Use at your own risk.")
+        bullet("A game update may break it. If that happens, turn it off here.")
+        bullet("You can turn it off anytime to restore the default interface.")
       }
       HStack {
         Spacer()
@@ -981,10 +968,9 @@ struct RollbackSheet: View {
             }
           }
         } else {
-          paragraph("\(appName) \(gate.appVersion) needs macOS \(gate.needs) or later for its Wine engine, and this Mac "
-                    + "has macOS \(gate.macos). \(appName) \(version) runs on this macOS and plays the same game.")
-          paragraph("You can also update macOS in System Settings › General › Software Update. This version works from "
-                    + "macOS \(gate.needs).")
+          paragraph("\(appName) \(gate.appVersion) requires macOS \(gate.needs) or later, and this Mac has macOS \(gate.macos). "
+                    + "Use \(appName) \(version) on this macOS instead.")
+          paragraph("You can also update macOS in System Settings › General › Software Update to run this version.")
         }
       }
       HStack {
@@ -1019,10 +1005,10 @@ struct RollbackSheet: View {
         Text("Guild Wars 2 is back in GW2 on Mac 0.1").font(.head(19)).foregroundStyle(Brand.fg)
       }
       VStack(alignment: .leading, spacing: 8) {
-        bullet("Download GW2 on Mac \(version) and open the DMG.")
-        bullet("Quit \(appName), then drag GW2 on Mac from the DMG to Applications and replace this app.")
-        bullet("GW2 on Mac \(version) finds its install as on the day of the move, with the game as you left it here. Steam or the game's launcher patches it at its next start if it needs to.")
-        bullet("If you update to this version again, its main window can move the game in again.")
+        bullet("Download GW2 on Mac \(version) and open the downloaded file.")
+        bullet("Quit \(appName), then drag GW2 on Mac into Applications and replace this app.")
+        bullet("Your game files and updates stay intact, ready to play in GW2 on Mac \(version).")
+        bullet("If you upgrade again later, the main window can move the game back in.")
       }
       HStack {
         Spacer()
@@ -1060,10 +1046,10 @@ struct AddonWarning: View {
 
   static func arcdps(isPresented: Binding<Bool>, confirm: @escaping () -> Void) -> AddonWarning {
     AddonWarning(title: "Turn on arcdps?", bullets: [
-      "arcdps is a third-party addon by deltaconnected. It is not made or supported by ArenaNet, NCSOFT or \(appName).",
-      "It reads the game's memory while it runs. Use it at your own risk: there is no help or warranty for it from \(appName).",
-      "\(appName) downloads it from deltaconnected.com and puts it into the game folder, next to Gw2-64.exe. From then on arcdps updates itself.",
-      "Turning it off removes arcdps from the game folder and keeps its settings (addons/arcdps).",
+      "arcdps is a third-party addon by deltaconnected. ArenaNet, NCSOFT, and \(appName) don't support it.",
+      "It reads game memory while you play. Use it at your own risk.",
+      "Downloads from deltaconnected.com into your game folder and updates itself from there.",
+      "Turning it off removes arcdps while keeping your settings.",
     ], isPresented: isPresented, confirm: confirm)
   }
 
@@ -1071,18 +1057,18 @@ struct AddonWarning: View {
   static func reshade(isPresented: Binding<Bool>, version: String?, confirm: @escaping () -> Void) -> AddonWarning {
     let version = version.flatMap { $0.isEmpty ? nil : " " + $0 } ?? ""
     return AddonWarning(title: "Turn on ReShade?", bullets: [
-      "ReShade is a third-party program by crosire. ArenaNet doesn't review, approve or endorse third-party programs, and neither ArenaNet nor I support it. You use it at your own risk.",
-      "\(appName) downloads ReShade\(version) from reshade.me and two effect packs from their authors on GitHub. ReShade goes into the game folder as d3d11.dll.",
-      "Your presets and shaders live in a folder of their own, which stays when you turn ReShade off.",
-      "Effects that read the depth buffer (ambient occlusion, depth of field) stay off in online games with this build of ReShade.",
+      "ReShade is a third-party tool by crosire. Neither ArenaNet nor I support or endorse it. Use it at your own risk.",
+      "Downloads ReShade\(version) from reshade.me along with two effect packs from GitHub.",
+      "Your presets and shaders stay saved in their own folder even if you turn ReShade off.",
+      "Depth-based effects like ambient occlusion and depth of field stay disabled in online games.",
     ], isPresented: isPresented, confirm: confirm)
   }
 
   // (name: as gw2om.sh's @preset line gives it)
   static func preset(isPresented: Binding<Bool>, name: String, confirm: @escaping () -> Void) -> AddonWarning {
     AddonWarning(title: "Use this preset now?", bullets: [
-      "ReShade starts with \(name) the next time the game starts.",
-      "Your other presets stay in the Presets folder. ReShade's menu (Home key) switches between them in the game.",
+      "Loads \(name) the next time you start the game.",
+      "Your other presets stay available in ReShade's in-game menu (Home key).",
     ], icon: "sliders-horizontal", confirmTitle: "Use This Preset", isPresented: isPresented, confirm: confirm)
   }
 
