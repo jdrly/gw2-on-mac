@@ -1575,7 +1575,6 @@ hf_local_out() {
 # out, saying what to write there instead.
 DEV_SWITCHES="
 1 wine #14,#45,#370 unplayed WINE_HEAT_SPIN=lock=20:game,event=30:game the Faster locks row's two spins, on the game thread only. The job workers stay out of the lock spin (docs/adr/0026). While this line is here, its value replaces the row's.
-25 wine #453 unplayed WINE_HEAT_GAME_PRIO=1 my ntdll.so raises the game thread's Mach precedence to importance 9 (Wine's HIGHEST, above ABOVE_NORMAL's 5) at start and keeps it at least there across priority and boost changes, leaving the job workers alone
 25 fex #393 unplayed FEX_MEMCPYTAIL=1 my FEX finishes a rep movsb's 1 to 31 trailing bytes after its 32-byte loop with a 16, 8, 4, 2 and 1 byte tbz ladder in both directions when dst and src are at least 32 bytes apart. Copies closer than 32 bytes keep the byte loop.
 25 fex #454 unplayed FEX_BITTESTFOLD=1 my FEX folds a single-bit test with jz or jnz, and a constant-bit bt or btc with jc or jnc, into one tbz or tbnz when the flags are dead after the jump
 25 fex #455 unplayed FEX_COPYPROP=1 my FEX runs intra-block copy propagation to drop dead copy stores before full-width overwrites and collapses one-source shufps broadcasts into one VDup
@@ -1626,6 +1625,10 @@ DEV_SWITCHES="
 # FEX_HARDWARETSOSYSCALLS, 1 for FEX_DYNAMICL1CACHE and DXMT_WARM_JOBS, enableavx for
 # FEX_HOSTFEATURES (FEX's own AVX on an Apple CPU; it joins the rule's disableavx, hf_join, and the
 # later item stays), 0 for the rest.
+# Version 27: WINE_HEAT_GAME_PRIO=1 (#453), dropped in #473. Live 0.2.3-dev.7 logs showed GW2
+# already runs its game thread at THREAD_PRIORITY_HIGHEST (Mach importance 9), so the watcher
+# skipped it and promoted a minor background thread to importance 9 instead. It is off without
+# this line, so a line I commented out stays as it is.
 DEV_GONE="
 4 jdrly/dxmt#227 DXMT_MTL4_PRESENT=mtl3 mtl4
 8 jdrly/dxmt#157 DXMT_PRESENT_QUEUE=pace -
@@ -1673,6 +1676,7 @@ DEV_GONE="
 24 jdrly/dxmt#314 DXMT_REFRESH_REQUERY=1 0
 24 jdrly/dxmt#314 DXMT_STEADY_SLEEP=1 0
 24 #343 FEX_RETURNLOOKUPOUTOFLINE=1 0
+27 #453 WINE_HEAT_GAME_PRIO=1 -
 "
 DEV_SWITCHES_VERSION=$(printf '%s\n' "$DEV_SWITCHES" "$DEV_GONE" | awk 'NF && $1 > v { v = $1 } END { print v + 0 }')
 # dev_piece_label <piece>: what the file and the log call it
