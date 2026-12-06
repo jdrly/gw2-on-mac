@@ -1348,6 +1348,7 @@ _Static_assert(offsetof(CRITICAL_SECTION, OwningThread) == 16, "OwningThread off
 _Static_assert(offsetof(CRITICAL_SECTION, SpinCount) == 32 && sizeof(((CRITICAL_SECTION *)0)->SpinCount) == 8,
                "SpinCount layout");
 _Static_assert(BARGE_TID_SLOTS == 256u, "barge_tid_find_or_add shift assumes 256 slots");
+_Static_assert((BARGE_SETTLE_HITS & (BARGE_SETTLE_HITS - 1u)) == 0, "BARGE_SETTLE_HITS power of 2");
 
 /* Game-thread identification for barge_cs (#469, #473, #485): DllMain runs on Gw2-64.exe's idle
  * startup thread (NORMAL), the 17 job workers run at THREAD_PRIORITY_ABOVE_NORMAL (+1), minor
@@ -1358,11 +1359,11 @@ _Static_assert(BARGE_TID_SLOTS == 256u, "barge_tid_find_or_add shift assumes 256
  * until a HIGHEST thread is seen.
  *
  * Every HIGHEST thread keeps BARGE_SPIN_MAIN / BARGE_SPIN_WAKE_MAIN (2048/256): in played sessions
- * only two or three helpers run at HIGHEST and they rarely contend on locks, so the extra spin is
+ * only a few helpers run at HIGHEST and they rarely contend on locks, so the extra spin is
  * negligible, while the real game thread gets the long spin from its first contended enter without
- * waiting for barge_highest_tid to settle or risking a helper briefly taking its spin. Only the
- * HIGHEST thread with the most contended enters settles into barge_highest_tid / imp_main_tid and
- * logs "barge_cs: game thread <tid>". */
+ * waiting for leadership to settle or risking a helper briefly taking its spin. Only the HIGHEST
+ * thread with the most contended enters leads barge_highest_leader / imp_main_tid and logs
+ * "barge_cs: game thread <tid>". */
 enum {
   BARGE_ELIG_UNKNOWN = 0,
   BARGE_ELIG_WORKER  = 1,  /* prio < THREAD_PRIORITY_HIGHEST (NORMAL, ABOVE_NORMAL, etc.) */
@@ -1378,11 +1379,18 @@ typedef struct __attribute__((aligned(64))) {
 
 _Static_assert(sizeof(barge_tid_slot_t) == 64, "barge_tid_slot_t aligned to cache line");
 
+typedef struct __attribute__((aligned(64))) {
+  uint64_t leader;
+} barge_leader_line_t;
+
+_Static_assert(sizeof(barge_leader_line_t) == 64, "barge_highest_leader isolated to cache line");
+
 static barge_tid_slot_t barge_tid_tab[BARGE_TID_SLOTS];
 static DWORD barge_init_tid;
-/* High 32 bits: leading HIGHEST thread's contended enters at HIGHEST; low 32 bits: its tid. */
-static uint64_t barge_highest_leader;
-static DWORD barge_highest_tid;
+/* Own cache line so leader hit updates never false-share with qpc_* or barge_init_tid.
+ * High 32 bits: leading HIGHEST thread's contended enters at HIGHEST; low 32 bits: its tid. */
+static barge_leader_line_t barge_highest_leader_line;
+#define barge_highest_leader (barge_highest_leader_line.leader)
 static DWORD barge_settled_tid;
 static volatile LONG barge_highest_seen;
 static volatile LONG barge_state_lock;
@@ -1404,7 +1412,6 @@ static void barge_tid_reset(DWORD init_tid)
   __atomic_store_n(&barge_state_lock, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&barge_init_tid, init_tid, __ATOMIC_RELAXED);
   __atomic_store_n(&barge_highest_leader, 0ull, __ATOMIC_RELAXED);
-  __atomic_store_n(&barge_highest_tid, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&barge_settled_tid, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&barge_highest_seen, 0, __ATOMIC_RELAXED);
   __atomic_store_n(&imp_main_tid, init_tid, __ATOMIC_RELEASE);
@@ -1466,7 +1473,6 @@ static void barge_cs_update_leader(DWORD tid, uint32_t high_hits)
       break;
     uint64_t next = ((uint64_t)high_hits << 32) | tid;
     if (__atomic_compare_exchange_n(&barge_highest_leader, &cur, next, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-      __atomic_store_n(&barge_highest_tid, tid, __ATOMIC_RELEASE);
       __atomic_store_n(&imp_main_tid, tid, __ATOMIC_RELEASE);
       if (high_hits >= BARGE_SETTLE_HITS && settled_tid != tid) {
         __atomic_store_n(&barge_settled_tid, tid, __ATOMIC_RELEASE);
@@ -1486,7 +1492,6 @@ static void barge_cs_unmark_highest(DWORD tid, int prio)
   uint64_t cur = __atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE);
   while ((DWORD)cur == tid) {
     if (__atomic_compare_exchange_n(&barge_highest_leader, &cur, 0ull, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-      __atomic_store_n(&barge_highest_tid, 0, __ATOMIC_RELEASE);
       __atomic_store_n(&imp_main_tid, 0, __ATOMIC_RELEASE);
       break;
     }
@@ -1529,13 +1534,15 @@ static int barge_cs_is_main(CRITICAL_SECTION *cs, DWORD tid)
     uint32_t leader_hits = (uint32_t)(cur >> 32);
 
     if (tid == leader_tid) {
-      while (tid == (DWORD)cur && high_hits > (uint32_t)(cur >> 32)) {
-        uint64_t next = ((uint64_t)high_hits << 32) | tid;
-        if (__atomic_compare_exchange_n(&barge_highest_leader, &cur, next, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
-          break;
+      DWORD settled_tid = __atomic_load_n(&barge_settled_tid, __ATOMIC_RELAXED);
+      if (settled_tid != tid || (high_hits & (BARGE_SETTLE_HITS - 1u)) == 0) {
+        while (tid == (DWORD)cur && high_hits > (uint32_t)(cur >> 32)) {
+          uint64_t next = ((uint64_t)high_hits << 32) | tid;
+          if (__atomic_compare_exchange_n(&barge_highest_leader, &cur, next, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            break;
+        }
       }
-      if (tid == (DWORD)cur && high_hits >= BARGE_SETTLE_HITS &&
-          __atomic_load_n(&barge_settled_tid, __ATOMIC_RELAXED) != tid)
+      if (tid == (DWORD)cur && high_hits >= BARGE_SETTLE_HITS && settled_tid != tid)
         barge_cs_update_leader(tid, high_hits);
     } else {
       DWORD settled_tid = __atomic_load_n(&barge_settled_tid, __ATOMIC_RELAXED);

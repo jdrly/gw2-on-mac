@@ -1540,7 +1540,7 @@ static void test_barge_cs_game_tid(void)
 
   /* 2. GW2-shaped layout (dev7-0020): idle DllMain startup thread 0x53c (NORMAL), 17 ABOVE_NORMAL (+1)
    * workers (0x5e8..0x628), contending NORMAL (0) helpers (0x680 CrBrowserMain, 0x0a78), and spawned
-   * THREAD_PRIORITY_HIGHEST (+2) game thread 0x644 (0x140e6e7b0). */
+   * THREAD_PRIORITY_HIGHEST (+2) game thread 0x644. */
   barge_tid_reset(0x53c);
   reset_log_cap();
   prio_calls = 0;
@@ -1592,9 +1592,9 @@ static void test_barge_cs_game_tid(void)
    * line once it reaches BARGE_SETTLE_HITS; idle DllMain 0x53c drops to worker spin. */
   LONG prio_before_game = prio_calls;
   drive_contended_enters(0x644, 1);
-  CHECK(imp_main_tid == 0x644 && barge_highest_tid == 0x644,
-        "HIGHEST game thread 0x644 was not identified (main=%x highest=%x)",
-        (unsigned)imp_main_tid, (unsigned)barge_highest_tid);
+  CHECK(imp_main_tid == 0x644 && (DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE) == 0x644,
+        "HIGHEST game thread 0x644 was not identified (main=%x leader=%x)",
+        (unsigned)imp_main_tid, (unsigned)(DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE));
   CHECK(strstr(log_cap, "barge_cs: thread 0644 at HIGHEST, spin 2048/256") != NULL,
         "ui_log did not record HIGHEST thread 0644: %s", log_cap);
   CHECK(count_substr(log_cap, "barge_cs: game thread ") == 0,
@@ -1631,9 +1631,9 @@ static void test_barge_cs_game_tid(void)
   drive_contended_enters(0x644, 100);
   drive_contended_enters(0x0a74, 20);
   drive_contended_enters(0x0a7c, 5);
-  CHECK(barge_highest_tid == 0x644 && imp_main_tid == 0x644,
-        "busy HIGHEST 0x644 did not keep leader over 0x0a74/0x0a7c (highest=%x main=%x)",
-        (unsigned)barge_highest_tid, (unsigned)imp_main_tid);
+  CHECK((DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE) == 0x644 && imp_main_tid == 0x644,
+        "busy HIGHEST 0x644 did not keep leader over 0x0a74/0x0a7c (leader=%x main=%x)",
+        (unsigned)(DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE), (unsigned)imp_main_tid);
   CHECK(strstr(log_cap, "barge_cs: thread 0644 at HIGHEST, spin 2048/256") != NULL &&
         strstr(log_cap, "barge_cs: thread 0a74 at HIGHEST, spin 2048/256") != NULL &&
         strstr(log_cap, "barge_cs: thread 0a7c at HIGHEST, spin 2048/256") != NULL,
@@ -1651,9 +1651,9 @@ static void test_barge_cs_game_tid(void)
   reset_log_cap();
   drive_contended_enters(0x0a74, 20);
   drive_contended_enters(0x644, 100);
-  CHECK(barge_highest_tid == 0x644 && imp_main_tid == 0x644,
-        "busier HIGHEST 0x644 did not overtake quieter 0x0a74 (highest=%x main=%x)",
-        (unsigned)barge_highest_tid, (unsigned)imp_main_tid);
+  CHECK((DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE) == 0x644 && imp_main_tid == 0x644,
+        "busier HIGHEST 0x644 did not overtake quieter 0x0a74 (leader=%x main=%x)",
+        (unsigned)(DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE), (unsigned)imp_main_tid);
   CHECK(strstr(log_cap, "barge_cs: thread 0a74 at HIGHEST, spin 2048/256") != NULL &&
         strstr(log_cap, "barge_cs: thread 0644 at HIGHEST, spin 2048/256") != NULL,
         "missing HIGHEST thread lines when 0a74 started first: %s", log_cap);
@@ -1662,18 +1662,32 @@ static void test_barge_cs_game_tid(void)
         "expected exactly one game thread line (for 0644) when 0a74 started first, got %d: %s",
         count_substr(log_cap, "barge_cs: game thread "), log_cap);
 
-  /* If one HIGHEST thread settles first and another decisively overtakes it, leadership moves. */
+  /* Post-settle overtake margin: after 0x0a74 settles at 128 enters (published hits=128,
+   * overtake threshold 128 + 32 + 64 = 224), 0x644 at 150 enters must not overtake it, and
+   * reaching 250 enters must overtake it and log "barge_cs: game thread 0644". */
   barge_tid_reset(0x53c);
   reset_log_cap();
-  drive_contended_enters(0x0a74, (int)BARGE_SETTLE_HITS + 6);
-  CHECK(barge_highest_tid == 0x0a74 && barge_settled_tid == 0x0a74,
-        "0x0a74 did not settle after %u enters", (unsigned)BARGE_SETTLE_HITS + 6);
-  drive_contended_enters(0x644, 200);
-  CHECK(barge_highest_tid == 0x644 && imp_main_tid == 0x644 && barge_settled_tid == 0x644,
-        "decisively busier 0x644 did not overtake settled 0x0a74 (highest=%x main=%x settled=%x)",
-        (unsigned)barge_highest_tid, (unsigned)imp_main_tid, (unsigned)barge_settled_tid);
-  CHECK(strstr(log_cap, "barge_cs: game thread 0644") != NULL,
-        "overtaking HIGHEST 0x644 did not log game thread: %s", log_cap);
+  drive_contended_enters(0x0a74, 128);
+  CHECK((DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE) == 0x0a74 && barge_settled_tid == 0x0a74,
+        "0x0a74 did not settle after 128 enters");
+  drive_contended_enters(0x644, 150);
+  CHECK((DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE) == 0x0a74 &&
+        imp_main_tid == 0x0a74 && barge_settled_tid == 0x0a74,
+        "0x644 overtook settled 0x0a74 below the 25%%+64 margin (leader=%x main=%x settled=%x)",
+        (unsigned)(DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE),
+        (unsigned)imp_main_tid, (unsigned)barge_settled_tid);
+  CHECK(count_substr(log_cap, "barge_cs: game thread ") == 1 &&
+        strstr(log_cap, "barge_cs: game thread 0644") == NULL,
+        "0x644 logged game thread before clearing post-settle margin: %s", log_cap);
+  drive_contended_enters(0x644, 100);
+  CHECK((DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE) == 0x644 &&
+        imp_main_tid == 0x644 && barge_settled_tid == 0x644,
+        "decisively busier 0x644 did not overtake settled 0x0a74 (leader=%x main=%x settled=%x)",
+        (unsigned)(DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE),
+        (unsigned)imp_main_tid, (unsigned)barge_settled_tid);
+  CHECK(count_substr(log_cap, "barge_cs: game thread ") == 2 &&
+        strstr(log_cap, "barge_cs: game thread 0644") != NULL,
+        "overtaking HIGHEST 0x644 did not log game thread once: %s", log_cap);
 
   /* 3. Late SetThreadPriority(THREAD_PRIORITY_HIGHEST): thread contends while still NORMAL, then
    * raises priority to HIGHEST -> picked up on periodic recheck. Prior NORMAL enters must not
@@ -1712,9 +1726,11 @@ static void test_barge_cs_game_tid(void)
   CHECK(imp_main_tid == 0x720 && barge_settled_tid == 0x720, "HIGHEST 0x720 not settled main");
   gw2_dyn_prio = THREAD_PRIORITY_ABOVE_NORMAL;
   drive_contended_enters(0x720, (int)BARGE_RECHECK_MASK + 1);
-  CHECK(imp_main_tid == 0 && barge_highest_tid == 0 && barge_settled_tid == 0,
-        "demoted 0x720 was not cleared (main=%x highest=%x settled=%x)",
-        (unsigned)imp_main_tid, (unsigned)barge_highest_tid, (unsigned)barge_settled_tid);
+  CHECK(imp_main_tid == 0 && (DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE) == 0 &&
+        barge_settled_tid == 0,
+        "demoted 0x720 was not cleared (main=%x leader=%x settled=%x)",
+        (unsigned)imp_main_tid, (unsigned)(DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE),
+        (unsigned)barge_settled_tid);
   CHECK(strstr(log_cap, "barge_cs: thread 0720 left highest priority (prio 1)") != NULL,
         "ui_log did not record demotion of 0720: %s", log_cap);
   measure_barge_spins(0x720, &sp_init, &sp_wake);
@@ -1761,9 +1777,11 @@ static void test_barge_cs_game_tid(void)
   CHECK(gw2_mt_high_helper_slow >= 1 && gw2_mt_high_helper_slow <= 4,
         "concurrent GW2-shaped test HIGHEST helper 0x0a74 slow count out of range (%ld)",
         (long)gw2_mt_high_helper_slow);
-  CHECK(barge_highest_tid == 0x644 && imp_main_tid == 0x644 && barge_settled_tid == 0x644,
-        "concurrent GW2-shaped test did not settle on 0x644 (highest=%x main=%x settled=%x)",
-        (unsigned)barge_highest_tid, (unsigned)imp_main_tid, (unsigned)barge_settled_tid);
+  CHECK((DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE) == 0x644 &&
+        imp_main_tid == 0x644 && barge_settled_tid == 0x644,
+        "concurrent GW2-shaped test did not settle on 0x644 (leader=%x main=%x settled=%x)",
+        (unsigned)(DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE),
+        (unsigned)imp_main_tid, (unsigned)barge_settled_tid);
   CHECK(strstr(log_cap, "barge_cs: thread 0644 at HIGHEST, spin 2048/256") != NULL &&
         strstr(log_cap, "barge_cs: thread 0a74 at HIGHEST, spin 2048/256") != NULL,
         "concurrent GW2-shaped test did not log both HIGHEST threads: %s", log_cap);

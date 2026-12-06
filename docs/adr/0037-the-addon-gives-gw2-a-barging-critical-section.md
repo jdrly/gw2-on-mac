@@ -60,10 +60,10 @@ a lock convoy. On my M5 Max, a native 17-worker plus 1-game-thread convoy benchm
 - **Dynamic game-thread identification (#469, #473, #485).** `DllMain` runs on `Gw2-64.exe`'s
   initial startup thread (`THREAD_PRIORITY_NORMAL`), the 17 job workers run at
   `THREAD_PRIORITY_ABOVE_NORMAL` (`+1`), background helpers run at `THREAD_PRIORITY_NORMAL` (`0`),
-  and GW2 runs its real game thread plus two or three light helper threads at
-  `THREAD_PRIORITY_HIGHEST` (`+2`, Mach importance +9, base priority 40). `imp_main_tid` starts at
-  `DllMain`'s thread id as a fallback for single-thread callers until a `THREAD_PRIORITY_HIGHEST`
-  thread is seen. `barge_cs_enter_slow` caches each thread's eligibility (worker or highest, from
+  and GW2 runs its real game thread plus a few light helper threads at `THREAD_PRIORITY_HIGHEST`
+  (`+2`, Mach importance +9, base priority 40). `imp_main_tid` starts at `DllMain`'s thread id as a
+  fallback for single-thread callers until a `THREAD_PRIORITY_HIGHEST` thread is seen.
+  `barge_cs_enter_slow` caches each thread's eligibility (worker or highest, from
   `prio != THREAD_PRIORITY_ERROR_RETURN && prio >= THREAD_PRIORITY_HIGHEST`) in a fixed
   cache-line-aligned lock-free table keyed by tid, rechecking every 1,024 contended enters so late
   priority changes are picked up with zero per-call syscalls on the hot path. Every
@@ -71,12 +71,13 @@ a lock convoy. On my M5 Max, a native 17-worker plus 1-game-thread convoy benchm
   (256) immediately and logs `barge_cs: thread <tid> at HIGHEST, spin 2048/256` in
   `gw2-ui-scale.log`. Keeping the long spin on every `HIGHEST` thread gives the game thread 2,048
   initial turns and 256 post-wake turns from its first contended enter without waiting for
-  leadership to settle, while the extra spin on the two or three light `HIGHEST` helpers is negligible (in 0.2.3-dev.8, one slept
-  on locks 1,635 times in 326 s and another never waited). Only the `HIGHEST` thread with the most
-  contended enters at `HIGHEST` leads `barge_highest_tid` and `imp_main_tid`, and once the leader
-  reaches `BARGE_SETTLE_HITS` (64 contended enters at `HIGHEST`, with a 25% plus 64 overtake
-  margin after settling) it logs `barge_cs: game thread <tid>` once. `ABOVE_NORMAL` workers and
-  `NORMAL` helpers stay on `BARGE_SPIN_WORKER` (768) and `BARGE_SPIN_WAKE_WORKER` (128).
+  leadership to settle, while the extra spin on the few light `HIGHEST` helpers is negligible (in my
+  0.2.3-dev.8 session, one slept on locks 1,635 times in 326 s and another never waited). Only the
+  `HIGHEST` thread with the most contended enters at `HIGHEST` leads `barge_highest_leader` (kept on
+  its own 64-byte cache line, publishing every 64th enter once settled) and `imp_main_tid`, and once
+  the leader reaches `BARGE_SETTLE_HITS` (64 contended enters at `HIGHEST`, with a 25% plus 64
+  overtake margin after settling) it logs `barge_cs: game thread <tid>` once. `ABOVE_NORMAL` workers
+  and `NORMAL` helpers stay on `BARGE_SPIN_WORKER` (768) and `BARGE_SPIN_WAKE_WORKER` (128).
 
 ## Consequences
 
