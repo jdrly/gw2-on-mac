@@ -18,7 +18,7 @@ struct MainView: View {
 
   @Bindable var installer: Installer
   let settings: GameSettings
-  @Environment(\.openWindow) private var openWindow
+  var openSettings: () -> Void = {}
   @State private var confirmUninstall = false
   // Game files I already have: the copy only after a yes to this folder at this size (gw2om.sh
   // install import --copy --confirm-path --confirm-bytes, with the folder the alert showed)
@@ -124,7 +124,7 @@ struct MainView: View {
       play: play,
       repair: { askRepair() },
       uninstall: { askUninstall() },
-      settings: { settings.reload(); openWindow(id: "settings") },
+      settings: openSettings,
       showLog: { showLogSheet = true },
       downloadRollback: { showRollbackSheet = true })
   }
