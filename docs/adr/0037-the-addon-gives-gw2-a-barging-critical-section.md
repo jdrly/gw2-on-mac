@@ -1,6 +1,6 @@
 # The interface addon gives GW2 a barging critical section behind a switch
 
-Decided 2026-12-04. Amended 2026-12-05 (#464, #469) and 2026-12-06 (#473). Status: accepted. `arm64` only. Issue #451. Extends ADR 0029.
+Decided 2026-12-04. Amended 2026-12-05 (#464, #469) and 2026-12-06 (#473, #485). Status: accepted. `arm64` only. Issue #451. Extends ADR 0029.
 
 In my 0.2.2-dev.8 busy Lion's Arch log, GW2's 17 job workers hit `lock_sleep` 88,635 times a second
 (1,753.55 per frame, 28.06 ms/frame cumulative across workers), and the game thread hit 6,346
@@ -57,21 +57,27 @@ a lock convoy. On my M5 Max, a native 17-worker plus 1-game-thread convoy benchm
   for the active game thread; 768 turns initially and 128 post-wake for workers) before parking in
   `RtlWaitOnAddress(&cs->LockCount, &expected, 4, NULL)` with an exact sleeper count and wake bit
   packed into `LockCount` (#464).
-- **Dynamic game-thread identification (#469, #473).** `DllMain` runs on `Gw2-64.exe`'s initial
-  startup thread (`start 0`, `THREAD_PRIORITY_NORMAL`), the 17 job workers run at
-  `THREAD_PRIORITY_ABOVE_NORMAL` (`+1`), background helpers such as `CrBrowserMain` and `0a78` run
-  at `THREAD_PRIORITY_NORMAL` (`0`), and GW2 sets its real game thread (`0x140e6e7b0`, `EvtApi.cpp`
-  interactive context) to `THREAD_PRIORITY_HIGHEST` (`+2`, Mach importance +9, base priority 40).
-  `imp_main_tid` starts at `DllMain`'s thread id as a fallback for single-thread callers until a
-  `THREAD_PRIORITY_HIGHEST` thread is seen. `barge_cs_enter_slow` caches each thread's eligibility
-  (worker or highest, from `prio != THREAD_PRIORITY_ERROR_RETURN && prio >= THREAD_PRIORITY_HIGHEST`)
-  in a fixed cache-line-aligned lock-free table keyed by tid, rechecking every 1,024 contended
-  enters so late priority changes are picked up with zero per-call syscalls on the hot path.
-  `THREAD_PRIORITY_HIGHEST` threads receive `BARGE_SPIN_MAIN` (2,048) and `BARGE_SPIN_WAKE_MAIN`
-  (256) immediately and log `barge_cs: game thread <tid> (prio <p>, spin 2048/256)` in
-  `gw2-ui-scale.log`, and the first such thread becomes `imp_main_tid` (or the next one after a
-  demotion). `ABOVE_NORMAL` workers and `NORMAL` helpers stay on `BARGE_SPIN_WORKER` (768) and
-  `BARGE_SPIN_WAKE_WORKER` (128).
+- **Dynamic game-thread identification (#469, #473, #485).** `DllMain` runs on `Gw2-64.exe`'s
+  initial startup thread (`THREAD_PRIORITY_NORMAL`), the 17 job workers run at
+  `THREAD_PRIORITY_ABOVE_NORMAL` (`+1`), background helpers run at `THREAD_PRIORITY_NORMAL` (`0`),
+  and GW2 runs its real game thread plus a few light helper threads at `THREAD_PRIORITY_HIGHEST`
+  (`+2`, Mach importance +9, base priority 40). `imp_main_tid` starts at `DllMain`'s thread id as a
+  fallback for single-thread callers until a `THREAD_PRIORITY_HIGHEST` thread is seen.
+  `barge_cs_enter_slow` caches each thread's eligibility (worker or highest, from
+  `prio != THREAD_PRIORITY_ERROR_RETURN && prio >= THREAD_PRIORITY_HIGHEST`) in a fixed
+  cache-line-aligned lock-free table keyed by tid, rechecking every 1,024 contended enters so late
+  priority changes are picked up with zero per-call syscalls on the hot path. Every
+  `THREAD_PRIORITY_HIGHEST` thread receives `BARGE_SPIN_MAIN` (2,048) and `BARGE_SPIN_WAKE_MAIN`
+  (256) immediately and logs `barge_cs: thread <tid> at HIGHEST, spin 2048/256` in
+  `gw2-ui-scale.log`. Keeping the long spin on every `HIGHEST` thread gives the game thread 2,048
+  initial turns and 256 post-wake turns from its first contended enter without waiting for
+  leadership to settle, while the extra spin on the few light `HIGHEST` helpers is negligible (in my
+  0.2.3-dev.8 session, one slept on locks 1,635 times in 326 s and another never waited). Only the
+  `HIGHEST` thread with the most contended enters at `HIGHEST` leads `barge_highest_leader` (kept on
+  its own 64-byte cache line, publishing every 64th enter once settled) and `imp_main_tid`, and once
+  the leader reaches `BARGE_SETTLE_HITS` (64 contended enters at `HIGHEST`, with a 25% plus 64
+  overtake margin after settling) it logs `barge_cs: game thread <tid>` once. `ABOVE_NORMAL` workers
+  and `NORMAL` helpers stay on `BARGE_SPIN_WORKER` (768) and `BARGE_SPIN_WAKE_WORKER` (128).
 
 ## Consequences
 
