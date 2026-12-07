@@ -926,10 +926,11 @@ struct InterfaceWarning: View {
 }
 
 // After Rollback: how to play on GW2 on Mac 0.1.x again. Download opens the release's DMG in the
-// browser, which downloads it (0.1.x's releases are notarized); version and URL come from
-// gw2om.sh's LAST_01, the last 0.1.x release.
-// With a gate (below the engine's macOS, Installer.gated): why this Mac needs that release, with
-// Quit and Download, then after Download the steps to install it (docs/adr/0021).
+// browser, which downloads it (releases are notarized); version and URL come from gw2om.sh's
+// LAST_01, the last 0.1.x release.
+// With a gate (below the engine's macOS, Installer.gated): why this Mac needs the fallback release
+// for its macOS (gw2om.sh's MACOS_FALLBACKS), with Quit and Download, then after Download the
+// steps to install it (docs/adr/0021, docs/adr/0040).
 struct RollbackSheet: View {
   // this Mac's macOS, the engine's minimum (gw2om.sh's MACOS_MIN) and this app's version
   struct Gate { let macos: String; let needs: String; let appVersion: String }

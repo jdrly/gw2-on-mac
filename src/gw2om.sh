@@ -151,6 +151,7 @@
 #   GW2_ON_MAC_DXMT_DEFAULTS   another DXMT_DEFAULTS, empty for the rules' pinned texts, which
 #                              can't hold what a build's DXMT tree names
 #   GW2_ON_MAC_MACOS           the macOS version preflight sees
+#   GW2_ON_MAC_MACOS_MIN       another MACOS_MIN (for testing fallback tiers below MACOS_MIN)
 #   GW2_ON_MAC_STEAMSETUP_URL  another SteamSetup.exe
 #   GW2_ON_MAC_SIGNER          the signer check-setup accepts (default ArenaNet)
 #   GW2_ON_MAC_ARCDPS_URL      another place for arcdps's d3d11.dll and d3d11.dll.md5sum (a
@@ -291,6 +292,7 @@ if [ -n "$ROOT" ]; then
   ENGINE_FEX_SO_SHA256="${GW2_ON_MAC_ENGINE_FEX_SO_SHA256:-$ENGINE_FEX_SO_SHA256}"
   ENGINE_KK_SHA256="${GW2_ON_MAC_ENGINE_KK_SHA256:-$ENGINE_KK_SHA256}"
   MACOS="${GW2_ON_MAC_MACOS:-}"
+  MACOS_MIN="${GW2_ON_MAC_MACOS_MIN:-$MACOS_MIN}"
   STEAM_SETUP_URL="${GW2_ON_MAC_STEAMSETUP_URL:-$STEAM_SETUP_URL}"
   SIGNER="${GW2_ON_MAC_SIGNER:-ArenaNet}"
   SYS_APPS="$ROOT/Applications"
@@ -375,6 +377,11 @@ LAUNCH_POLLS=1200
 # the last 0.1.x release: Rollback's version, and its DMG (a release asset, notarized)
 LAST_01=0.1.4
 LAST_01_DMG="https://github.com/jdrly/gw2-on-mac/releases/download/v$LAST_01/GW2-on-Mac-$LAST_01.dmg"
+# Fallback releases below MACOS_MIN, highest macOS floor first ("<min-macos>:<version>").
+# Below MACOS_MIN, macos_fallback picks the first row whose floor is below MACOS_MIN and at or below
+# this Mac's macOS (or the lowest active row if this Mac is older still). At MACOS_MIN=26.5 only
+# 26.0 -> LAST_01 is below MACOS_MIN; setting MACOS_MIN=27.0 activates 26.5 -> 0.2.4 (docs/adr/0040).
+MACOS_FALLBACKS="26.5:0.2.4 26.0:$LAST_01"
 # What uninstall removes in APPDIR (the folder itself goes too once empty; gamemode is what a build
 # of this line before the Mach9 engine made). Not .session.lock: a lock file stays, held or not.
 APP_FILES="engine bottle gamemode settings.conf state install-manifest.json dxmt.conf compatdb.rules compatdb.local dev-switches.conf engine.new bottle.new session session.req reshade-compiler 0.1-addons callsites bisect.conf"
@@ -419,14 +426,37 @@ json_get() { plutil -extract "$2" raw -o - "$1" 2>/dev/null || true; }   # <file
 mb() { echo $((($1 + 524288) / 1048576)); }
 thousands() { echo "$1" | sed -e :a -e 's/^\([0-9]\{1,\}\)\([0-9]\{3\}\)/\1,\2/;ta'; }   # 234978748 -> 234,978,748
 in_list() { local w; for w in $2; do [ "$w" = "$1" ] && return 0; done; return 1; }
+release_dmg() { printf 'https://github.com/jdrly/gw2-on-mac/releases/download/v%s/GW2-on-Mac-%s.dmg\n' "$1" "$1"; }
 macos_version() { if [ -n "$MACOS" ]; then echo "$MACOS"; else sw_vers -productVersion 2>/dev/null || echo 0; fi; }
-# macos_ok: this Mac's macOS is MACOS_MIN or later (major and minor compared as numbers)
-macos_ok() {
+# macos_at_least <ver> <min>: ver is min or later (major and minor compared as numbers)
+macos_at_least() {
   local a b x y
-  IFS=. read -r a b _ <<<"$(macos_version)"
-  IFS=. read -r x y _ <<<"$MACOS_MIN"
-  case "${a:-0}${b:-0}" in *[!0-9]*) return 1 ;; esac
-  [ "${a:-0}" -gt "$x" ] || { [ "${a:-0}" -eq "$x" ] && [ "${b:-0}" -ge "$y" ]; }
+  [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 1
+  IFS=. read -r a b _ <<<"$1"
+  IFS=. read -r x y _ <<<"$2"
+  case "$a${b:-0}$x${y:-0}" in *[!0-9]*) return 1 ;; esac
+  [ -n "$a" ] && [ -n "$x" ] || return 1
+  [ "$a" -gt "$x" ] || { [ "$a" -eq "$x" ] && [ "${b:-0}" -ge "${y:-0}" ]; }
+}
+# macos_ok: this Mac's macOS is MACOS_MIN or later (major and minor compared as numbers)
+macos_ok() { macos_at_least "$(macos_version)" "$MACOS_MIN"; }
+# macos_fallback: the fallback release for this Mac's macOS below MACOS_MIN (from MACOS_FALLBACKS,
+# highest floor first), or empty when macos_ok is true
+macos_fallback() {
+  macos_ok && return 0
+  local cur pair floor ver lowest=""
+  cur=$(macos_version)
+  for pair in $MACOS_FALLBACKS; do
+    floor=${pair%%:*}
+    ver=${pair#*:}
+    macos_at_least "$floor" "$MACOS_MIN" && continue
+    lowest=$ver
+    if macos_at_least "$cur" "$floor"; then
+      echo "$ver"
+      return 0
+    fi
+  done
+  [ -z "$lowest" ] || echo "$lowest"
 }
 # free_kb: free space (KB) on the volume the app's folder is (or will be) on
 free_kb() {
@@ -5770,6 +5800,9 @@ status() {
   echo "macos=$(macos_version)"
   echo "macos_min=$MACOS_MIN"
   echo "macos_ok=$(macos_ok && echo yes || echo no)"
+  f=$(macos_fallback)
+  echo "fallback_version=$f"
+  if [ -n "$f" ]; then echo "fallback_dmg=$(release_dmg "$f")"; else echo "fallback_dmg="; fi
   # (an engine of another release counts: Repair replaces it, engine_installed=old)
   [ -f "$MANIFEST" ] && [ -x "$ENG/bin/wine" ] && [ -f "$BOTTLE/system.reg" ] && installed=yes
   echo "installed=$installed"
@@ -6112,7 +6145,11 @@ on_install_exit() {
 # macos_gate: below MACOS_MIN, stop (every command that writes, at the dispatcher, before it opens a
 # log; and preflight)
 macos_gate() {
-  macos_ok || die "$APP_NAME needs macOS $MACOS_MIN or later for its Wine engine. This Mac has macOS $(macos_version). Update macOS in System Settings › General › Software Update, then try again."
+  if ! macos_ok; then
+    local fb
+    fb=$(macos_fallback)
+    die "$APP_NAME needs macOS $MACOS_MIN or later for its Wine engine. This Mac has macOS $(macos_version). Update macOS in System Settings › General › Software Update, then try again.${fb:+ Or use $APP_NAME $fb on this macOS.}"
+  fi
 }
 
 # preflight [import]: (an import checks the space its copy needs itself)

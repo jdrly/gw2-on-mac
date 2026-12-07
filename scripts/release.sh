@@ -239,18 +239,44 @@ case "$MODE$DEV_NO_RELEASE" in
     [ "$(gh release view "v$VERSION" --repo "$REPO" --json isDraft --jq .isDraft 2>/dev/null)" = true ] ||
       { echo "No draft release v$VERSION (the CI workflow creates it)" >&2; exit 1; } ;;
 esac
-# Below the engine's macOS the app's popup downloads the last 0.1.x's DMG (its gw2om.sh's
-# LAST_01_DMG), so that DMG has to be a published release asset (docs/adr/0021). (--feed publishes
-# the DMG that --ci checked.)
+# macos_lt <a> <b>: macOS version a is strictly below b (major and minor compared as numbers)
+macos_lt() {
+  local a1 a2 b1 b2
+  [ -n "${1:-}" ] && [ -n "${2:-}" ] || return 1
+  IFS=. read -r a1 a2 _ <<<"$1"
+  IFS=. read -r b1 b2 _ <<<"$2"
+  case "$a1${a2:-0}$b1${b2:-0}" in *[!0-9]*) return 1 ;; esac
+  [ -n "$a1" ] && [ -n "$b1" ] || return 1
+  [ "$a1" -lt "$b1" ] || { [ "$a1" -eq "$b1" ] && [ "${a2:-0}" -lt "${b2:-0}" ]; }
+}
+# Rollback's DMG (LAST_01) and every macOS fallback DMG active below the app's MACOS_MIN
+# (MACOS_FALLBACKS entries whose floor is below MACOS_MIN) must be published release assets
+# (docs/adr/0021, amended by docs/adr/0040). (--feed publishes the DMG that --ci checked.)
 case "$MODE$DEV_NO_RELEASE" in
   ""|--ci|--dev|--adhoc)
     g="$SRC/Contents/Resources/gw2om.sh"
+    app_min="$(sed -n 's/^MACOS_MIN=\([0-9][0-9.]*\)$/\1/p' "$g" 2>/dev/null)"
     last01="$(sed -n 's/^LAST_01=//p' "$g" 2>/dev/null)"
-    last01_dmg="$(sed -n 's/^LAST_01_DMG="\(.*\)"$/\1/p' "$g" 2>/dev/null)"
-    last01_dmg="${last01_dmg//\$LAST_01/$last01}"
-    [ -n "$last01" ] && [ -n "$last01_dmg" ] && curl -fsIL --retry 2 -o /dev/null "$last01_dmg" || {
-      echo "The DMG of the last 0.1.x, ${last01:-?} (${last01_dmg:-no LAST_01_DMG in $g}), isn't a published release asset. The app below the engine's macOS sends players there: publish it, or set LAST_01 in src/gw2om.sh and build again." >&2
-      exit 1; } ;;
+    fallbacks="$(sed -n 's/^MACOS_FALLBACKS="\(.*\)"$/\1/p' "$g" 2>/dev/null)"
+    fallbacks="${fallbacks//\$LAST_01/$last01}"
+    [ -n "$app_min" ] && [ -n "$last01" ] && [ -n "$fallbacks" ] || {
+      echo "Missing MACOS_MIN, LAST_01 or MACOS_FALLBACKS in $g" >&2; exit 1; }
+    read -r -a fb_pairs <<<"$fallbacks"
+    [ "${#fb_pairs[@]}" -gt 0 ] || { echo "Empty MACOS_FALLBACKS in $g" >&2; exit 1; }
+    checked=" "
+    for pair in "0.0:$last01" ${fb_pairs[@]+"${fb_pairs[@]}"}; do
+      floor="${pair%%:*}"
+      ver="${pair#*:}"
+      [ -n "$floor" ] && [ -n "$ver" ] && [ "$floor" != "$pair" ] || {
+        echo "Malformed MACOS_FALLBACKS entry '$pair' in $g" >&2; exit 1; }
+      macos_lt "$floor" "$app_min" || continue
+      case "$checked" in *" $ver "*) continue ;; esac
+      dmg="https://github.com/$REPO/releases/download/v$ver/$DASHED-$ver.dmg"
+      curl -fsIL --retry 2 -o /dev/null "$dmg" || {
+        echo "Fallback/rollback DMG for $ver ($dmg) isn't a published release asset. The app sends players there (MACOS_FALLBACKS / LAST_01 in src/gw2om.sh): publish it, or update src/gw2om.sh and build again." >&2
+        exit 1; }
+      checked="$checked$ver "
+    done ;;
 esac
 
 sign() { codesign --force --timestamp --options runtime --sign "$IDENTITY" "$@"; }

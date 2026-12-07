@@ -191,8 +191,8 @@ final class Installer {
   var loaded: Bool { !status.isEmpty }
   var macosOK: Bool { status["macos_ok"] != "no" }
   // Below the engine's macOS (status macos_ok=no) the app opens only to show the popup that sends
-  // the player to the last 0.1.x (RollbackSheet's gate): no move, no install, no Sparkle, and the
-  // window calls nothing but status (docs/adr/0021)
+  // the player to the fallback release for this macOS (RollbackSheet's gate): no move, no install,
+  // no Sparkle, and the window calls nothing but status (docs/adr/0021, docs/adr/0040)
   var gated: Bool { status["macos_ok"] == "no" }
   // status has said this Mac runs the engine: what writes (Collect Logs) waits for it
   var macosChecked: Bool { status["macos_ok"] == "yes" }
@@ -214,6 +214,9 @@ final class Installer {
   // the 0.1.x release Rollback names, and its DMG (gw2om.sh's LAST_01)
   var rollbackVersion: String { status["rollback_version"] ?? "" }
   var rollbackDMG: URL? { URL(string: status["rollback_dmg"] ?? "") }
+  // the release the macOS gate offers below MACOS_MIN, and its DMG (gw2om.sh's MACOS_FALLBACKS)
+  var fallbackVersion: String { status["fallback_version"] ?? "" }
+  var fallbackDMG: URL? { URL(string: status["fallback_dmg"] ?? "") }
   var appVersion: String { credits["version"] ?? "?" }
   var installedVersion: String { status["installed_version"] ?? appVersion }
   var installedOtherVersion: Bool { installed && installedVersion != appVersion }

@@ -68,10 +68,10 @@ struct MainView: View {
     .sheet(isPresented: $showRollbackSheet) {
       RollbackSheet(version: installer.rollbackVersion, dmg: installer.rollbackDMG, isPresented: $showRollbackSheet)
     }
-    // below the engine's macOS: the popup that sends the player to the last 0.1.x, at every start,
-    // with no way past it but Quit
+    // below the engine's macOS: the popup that sends the player to this macOS's fallback release
+    // (gw2om.sh's MACOS_FALLBACKS), at every start, with no way past it but Quit
     .sheet(isPresented: .constant(installer.gated)) {
-      RollbackSheet(version: installer.rollbackVersion, dmg: installer.rollbackDMG, isPresented: .constant(true),
+      RollbackSheet(version: installer.fallbackVersion, dmg: installer.fallbackDMG, isPresented: .constant(true),
                     gate: .init(macos: installer.status["macos"] ?? "?", needs: installer.status["macos_min"] ?? "26.5",
                                 appVersion: installer.appVersion))
         .interactiveDismissDisabled()
