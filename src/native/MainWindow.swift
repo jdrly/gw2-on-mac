@@ -18,7 +18,7 @@ struct MainView: View {
 
   @Bindable var installer: Installer
   let settings: GameSettings
-  @Environment(\.openWindow) private var openWindow
+  var openSettings: () -> Void = {}
   @State private var confirmUninstall = false
   // Game files I already have: the copy only after a yes to this folder at this size (gw2om.sh
   // install import --copy --confirm-path --confirm-bytes, with the folder the alert showed)
@@ -55,12 +55,15 @@ struct MainView: View {
       .frame(maxHeight: .infinity, alignment: .top)
       Footer(repo: installer.credits["repo"] ?? "https://github.com/jdrly/gw2-on-mac")
     }
-    .background { WindowBackground() }
-    .ignoresSafeArea()
-    .frame(minWidth: MainView.designSize.width, minHeight: MainView.designSize.height)
     .animation(.smooth, value: installer.phase)
     .animation(.smooth, value: installer.panel)
     .animation(.smooth, value: installer.status)
+    .background { WindowBackground() }
+    // Pin min and ideal to the design size inside ignoresSafeArea() so the window minimum and
+    // preferredContentSize stay constant across states and safe-area updates (#429, #310).
+    .frame(minWidth: MainView.designSize.width, idealWidth: MainView.designSize.width, maxWidth: .infinity,
+           minHeight: MainView.designSize.height, idealHeight: MainView.designSize.height, maxHeight: .infinity)
+    .ignoresSafeArea()
     .sheet(isPresented: $showLogSheet) { LogSheet(installer: installer) }
     .sheet(isPresented: $showRollbackSheet) {
       RollbackSheet(version: installer.rollbackVersion, dmg: installer.rollbackDMG, isPresented: $showRollbackSheet)
@@ -121,7 +124,7 @@ struct MainView: View {
       play: play,
       repair: { askRepair() },
       uninstall: { askUninstall() },
-      settings: { settings.reload(); openWindow(id: "settings") },
+      settings: openSettings,
       showLog: { showLogSheet = true },
       downloadRollback: { showRollbackSheet = true })
   }
@@ -205,25 +208,25 @@ struct WindowBackground: View {
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
-    GeometryReader { geo in
-      let w = geo.size.width
-      ZStack(alignment: .topLeading) {
-        Brand.bg
-        if scheme == .dark {
-          LinearGradient(colors: [Color(hex: 0x1E1813), Color(hex: 0x14110E)], startPoint: .top, endPoint: .bottom)
-            .frame(width: w, height: 132)
-        }
-        ArtImage(name: scheme == .dark ? "header-dark.png" : "header-light.png")
-          .frame(width: w + 60, height: 190)
-          .clipped()
-          .offset(x: -30, y: -34)
-          .blendMode(scheme == .dark ? .lighten : .multiply)
-        LinearGradient(colors: [Brand.bg.opacity(0), Brand.bg], startPoint: .top, endPoint: .bottom)
-          .frame(width: w, height: 62)
-          .offset(y: 96)
+    ZStack(alignment: .topLeading) {
+      Brand.bg
+      if scheme == .dark {
+        LinearGradient(colors: [Color(hex: 0x1E1813), Color(hex: 0x14110E)], startPoint: .top, endPoint: .bottom)
+          .frame(height: 132)
       }
-      .compositingGroup()
+      // Extend 30 pt past each horizontal edge without a root GeometryReader (#429, #310).
+      ArtImage(name: scheme == .dark ? "header-dark.png" : "header-light.png")
+        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, minHeight: 190, idealHeight: 190, maxHeight: 190)
+        .clipped()
+        .padding(.horizontal, -30)
+        .offset(y: -34)
+        .blendMode(scheme == .dark ? .lighten : .multiply)
+      LinearGradient(colors: [Brand.bg.opacity(0), Brand.bg], startPoint: .top, endPoint: .bottom)
+        .frame(height: 62)
+        .offset(y: 96)
     }
+    .compositingGroup()
+    .clipped()
   }
 }
 

@@ -782,9 +782,8 @@ final class LogCollector {
 struct AppCommands: Commands {
   let installer: Installer
   let updates: Updates
-  let settings: GameSettings
   let logs: LogCollector
-  @Environment(\.openWindow) private var openWindow
+  let openSettings: () -> Void
 
   var body: some Commands {
     CommandGroup(replacing: .appInfo) {
@@ -793,10 +792,7 @@ struct AppCommands: Commands {
         .disabled(!updates.available)
     }
     CommandGroup(replacing: .appSettings) {
-      Button("Settings…") {
-        settings.reload()
-        openWindow(id: "settings")
-      }
+      Button("Settings…") { openSettings() }
       .keyboardShortcut(",")
       // (before an install too while 0.1 has one: Troubleshooting's Start fresh; never below the
       // engine's macOS)
@@ -814,15 +810,130 @@ struct AppCommands: Commands {
 
 // MARK: - App
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
-  var installer: Installer?
+// Hosts a SwiftUI root view in a hidden-titlebar NSWindow whose minimum size AppKit owns directly
+// (#429, #310). Wrapping the NSHostingView in a plain NSView container with empty sizingOptions
+// and safeAreaRegions keeps SwiftUI out of the NSWindow constraint-resize and safe-area
+// corner-inset display-cycle loop on macOS 26 without clearing window.contentMinSize.
+@MainActor
+func makeAppWindow<V: View>(title: String, size: CGSize, rootView: V) -> (NSHostingView<V>, NSWindow) {
+  let window = NSWindow(
+    contentRect: NSRect(origin: .zero, size: size),
+    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+    backing: .buffered,
+    defer: false
+  )
+  window.title = title
+  window.titlebarAppearsTransparent = true
+  window.titleVisibility = .hidden
+  window.isReleasedWhenClosed = false
+  window.isRestorable = false
+  window.tabbingMode = .disallowed
+
+  let container = NSView(frame: NSRect(origin: .zero, size: size))
+  let hosting = NSHostingView(rootView: rootView)
+  hosting.sizingOptions = []
+  hosting.safeAreaRegions = []
+  hosting.frame = container.bounds
+  hosting.autoresizingMask = [.width, .height]
+  container.addSubview(hosting)
+  window.contentView = container
+  window.contentMinSize = size
+  window.setContentSize(size)
+  return (hosting, window)
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+  let installer: Installer
+  let updates = Updates()
+  let settings = GameSettings()
+  let logs = LogCollector()
+  private var mainWindow: NSWindow?
+  private var settingsWindow: NSWindow?
+  private var collectLogsObserver: NSObjectProtocol?
+
+  override init() {
+    Brand.registerFonts()
+    installer = Installer()
+    super.init()
+  }
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    settings.updates = updates
+    updates.isBusy = { [installer] in installer.isBusy }
+    updates.sheetOpen = { [installer] in installer.sheetOpen }
+    updates.closeSheets = { [installer] in installer.closeSheets += 1 }
+    installer.onIdle = { [updates] in updates.installerIdle() }
+    // (Sparkle once the first status says this Mac runs the engine: below its macOS, no update
+    // check, and Check for Updates… stays disabled; the settings after it, since they set its
+    // automatic checks)
+    installer.onFirstStatus = { [updates, settings] runs in
+      if runs { updates.start() }
+      settings.reload()
+    }
+    // Settings › Troubleshooting's Collect…
+    collectLogsObserver = NotificationCenter.default.addObserver(
+      forName: .collectLogs, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.installer.macosChecked else { return }
+        self.logs.collect()
+      }
+    }
+    let (_, window) = makeAppWindow(
+      title: appName,
+      size: MainView.designSize,
+      rootView: MainView(installer: installer, settings: settings, openSettings: { [weak self] in
+        self?.showSettings()
+      })
+    )
+    window.center()
+    mainWindow = window
+    window.makeKeyAndOrderFront(nil)
+    installer.refresh()
+    NSApp.activate()
+  }
+
+  func applicationDidBecomeActive(_ notification: Notification) {
+    installer.refresh()
+  }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if !flag { mainWindow?.makeKeyAndOrderFront(nil) }
+    return true
+  }
+
+  func showSettings() {
+    if settingsWindow == nil {
+      let (_, window) = makeAppWindow(
+        title: "\(appName) Settings",
+        size: SettingsView.designSize,
+        rootView: SettingsView(settings: settings)
+      )
+      // (not in the Window menu: Settings… is the one way in, disabled below the engine's macOS)
+      window.isExcludedFromWindowsMenu = true
+      window.delegate = self
+      window.center()
+      settingsWindow = window
+    } else {
+      settings.reload()
+    }
+    settingsWindow?.makeKeyAndOrderFront(nil)
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    if notification.object as? NSWindow === settingsWindow {
+      settingsWindow?.delegate = nil
+      settingsWindow = nil
+    }
+  }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
   // Not while installing or uninstalling: the script finishes or rolls back first. (Waiting for
   // Steam or ArenaNet's installer to download the game doesn't hold it: the next start picks up.)
-  @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard let installer, installer.isBusy else { return .terminateNow }
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard installer.isBusy else { return .terminateNow }
     let alert = NSAlert()
     alert.messageText = "\(appName) is still working"
     alert.informativeText = "Wait for the current task to finish, or click Cancel in the window first."
@@ -837,60 +948,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 #endif
 struct GW2onMacApp: App {
   @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-  private let installer: Installer
-  private let updates = Updates()
-  private let settings = GameSettings()
-  private let logs = LogCollector()
-
-  init() {
-    Brand.registerFonts()
-    installer = Installer()
-  }
 
   var body: some Scene {
-    Window(appName, id: "main") {
-      MainView(installer: installer, settings: settings)
-        .onAppear {
-          delegate.installer = installer
-          settings.updates = updates
-          updates.isBusy = { [installer] in installer.isBusy }
-          updates.sheetOpen = { [installer] in installer.sheetOpen }
-          updates.closeSheets = { [installer] in installer.closeSheets += 1 }
-          installer.onIdle = { [updates] in updates.installerIdle() }
-          // (Sparkle once the first status says this Mac runs the engine: below its macOS, no update
-          // check, and Check for Updates… stays disabled; the settings after it, since they set its
-          // automatic checks)
-          installer.onFirstStatus = { [updates, settings] runs in
-            if runs { updates.start() }
-            settings.reload()
-          }
-          installer.refresh()
-          NSApp.activate()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-          installer.refresh()
-        }
-        // Settings › Troubleshooting's Collect…
-        .onReceive(NotificationCenter.default.publisher(for: .collectLogs)) { _ in
-          if installer.macosChecked { logs.collect() }
-        }
-    }
-    .windowStyle(.hiddenTitleBar)
-    .windowResizability(.contentMinSize)
-    .defaultSize(width: MainView.designSize.width, height: MainView.designSize.height)
-    .restorationBehavior(.disabled)
-    .commands { AppCommands(installer: installer, updates: updates, settings: settings, logs: logs) }
-
-    // A window, not a Settings scene: its menu item can then be disabled until the app is set up
-    Window("\(appName) Settings", id: "settings") {
-      SettingsView(settings: settings)
-    }
-    .windowStyle(.hiddenTitleBar)
-    .windowResizability(.contentMinSize)
-    .defaultSize(width: SettingsView.designSize.width, height: SettingsView.designSize.height)
-    .defaultLaunchBehavior(.suppressed)
-    .restorationBehavior(.disabled)
-    // (not in the Window menu: Settings… is the one way in, disabled below the engine's macOS)
-    .commandsRemoved()
+    // Main and Settings windows are AppKit NSWindows created in AppDelegate via makeAppWindow
+    // so NSHostingView keeps empty sizingOptions and safeAreaRegions (#429, #310).
+    Settings { EmptyView() }
+      .commands {
+        AppCommands(installer: delegate.installer, updates: delegate.updates,
+                    logs: delegate.logs, openSettings: { delegate.showSettings() })
+      }
   }
 }

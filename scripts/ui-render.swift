@@ -532,6 +532,124 @@ func renderAll(_ dir: URL, exports: URL?) async {
       }
     }
   }
+  // Check MainView across all states (and live transitions/resizes) and SettingsView across all
+  // panes using the app's own makeAppWindow helper (#429, #310). Both window hosting (empty
+  // sizingOptions and safeAreaRegions, exact design contentMinSize and content bounds) and
+  // view ideal/minimum sizing (with safeAreaRegions = []) must match the design size.
+  do {
+    func text(_ s: CGSize) -> String { String(format: "%.1f×%.1f", s.width, s.height) }
+    func same(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) <= 0.5 && abs(a.height - b.height) <= 0.5 }
+    @MainActor func probeSizes<V: View>(_ view: V, size: CGSize) async -> (CGSize, CGSize, CGSize) {
+      let hosting = NSHostingController(rootView: view)
+      hosting.sizingOptions = [.minSize, .preferredContentSize]
+      hosting.safeAreaRegions = []
+      let minimum = hosting.sizeThatFits(in: .zero)
+      let win = NSWindow(contentViewController: hosting)
+      win.isReleasedWhenClosed = false
+      win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+      win.titlebarAppearsTransparent = true
+      win.titleVisibility = .hidden
+      win.setContentSize(size)
+      for _ in 0..<3 {
+        win.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(30))
+      }
+      let preferred = hosting.preferredContentSize, probedMin = win.contentMinSize
+      win.close()
+      return (minimum, preferred, probedMin)
+    }
+    var failed = false
+    for state in Set(mains.map { $0.1 }).sorted() {
+      let (minimum, preferred, probedMin) = await probeSizes(
+        MainView(installer: installer(state), settings: settings()), size: size)
+      let (hosting, win) = makeAppWindow(title: appName, size: size,
+                                         rootView: MainView(installer: installer(state), settings: settings()))
+      for _ in 0..<3 {
+        win.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(30))
+      }
+      let windowMin = win.contentMinSize, contentSize = hosting.frame.size
+      let ok = hosting.sizingOptions.isEmpty && hosting.safeAreaRegions.isEmpty
+        && same(minimum, size) && same(preferred, size) && same(probedMin, size)
+        && same(windowMin, size) && same(contentSize, size)
+      win.close()
+      print("\(ok ? "ok" : "FAIL") main window sizes, \(state): minimum \(text(minimum)), preferred \(text(preferred)), "
+            + "probed min \(text(probedMin)), window minimum \(text(windowMin)), content \(text(contentSize))")
+      failed = failed || !ok
+    }
+    // Cycle states, status refreshes (changing disk_free), and window resizes in one makeAppWindow.
+    // contentMinSize must stay pinned to designSize while content bounds follow resizes cleanly.
+    do {
+      let live = installer("choose")
+      let (hosting, win) = makeAppWindow(title: appName, size: size,
+                                         rootView: MainView(installer: live, settings: settings()))
+      let transitions: [(String, CGSize, @MainActor () -> Void)] = [
+        ("existing", size, {
+          let src = installer("existing")
+          live.status = src.status; live.route = src.route; live.gameFolders = src.gameFolders
+          live.chosenGame = src.chosenGame; live.phase = src.phase; live.session = nil
+        }),
+        ("rolled-back", CGSize(width: 1120, height: 760), {
+          let src = installer("rolled-back")
+          live.status = src.status; live.phase = src.phase; live.session = nil
+        }),
+        ("ready", size, {
+          let src = installer("ready")
+          live.status = src.status; live.phase = src.phase; live.session = nil
+        }),
+        ("ready-refresh", size, {
+          live.status["disk_free"] = "411999123456"
+        }),
+        ("session-playing", CGSize(width: 1040, height: 700), {
+          let src = installer("session-playing")
+          live.status = src.status; live.phase = src.phase; live.session = src.session
+        }),
+        ("ready-again", size, {
+          let src = installer("ready")
+          live.status = src.status; live.phase = src.phase; live.session = nil
+        }),
+      ]
+      for (label, targetSize, mutate) in transitions {
+        mutate()
+        win.setContentSize(targetSize)
+        for _ in 0..<5 {
+          win.layoutIfNeeded()
+          try? await Task.sleep(for: .milliseconds(30))
+        }
+        let windowMin = win.contentMinSize, contentSize = hosting.frame.size
+        let ok = hosting.sizingOptions.isEmpty && hosting.safeAreaRegions.isEmpty
+          && same(windowMin, size) && same(contentSize, targetSize)
+        print("\(ok ? "ok" : "FAIL") main window live transition, \(label): content \(text(contentSize)), "
+              + "window minimum \(text(windowMin))")
+        failed = failed || !ok
+      }
+      win.close()
+    }
+    let settingsSize = SettingsView.designSize
+    for pane in SettingsPane.allCases {
+      UserDefaults.standard.set(pane.rawValue, forKey: SettingsView.selectedPaneKey)
+      let (minimum, preferred, probedMin) = await probeSizes(
+        SettingsView(settings: settings()), size: settingsSize)
+      let (hosting, win) = makeAppWindow(title: "\(appName) Settings", size: settingsSize,
+                                         rootView: SettingsView(settings: settings()))
+      for _ in 0..<3 {
+        win.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(30))
+      }
+      let windowMin = win.contentMinSize, contentSize = hosting.frame.size
+      let ok = hosting.sizingOptions.isEmpty && hosting.safeAreaRegions.isEmpty
+        && same(minimum, settingsSize) && same(preferred, settingsSize) && same(probedMin, settingsSize)
+        && same(windowMin, settingsSize) && same(contentSize, settingsSize)
+      win.close()
+      print("\(ok ? "ok" : "FAIL") settings window sizes, \(pane.rawValue): minimum \(text(minimum)), preferred \(text(preferred)), "
+            + "probed min \(text(probedMin)), window minimum \(text(windowMin)), content \(text(contentSize))")
+      failed = failed || !ok
+    }
+    if failed {
+      print("FAIL window sizes drifted from the design size (above)")
+      exit(1)
+    }
+  }
   for (name, state, dark, design) in mains {
     let rep = await render(MainView(installer: installer(state), settings: settings()), size: size, dark: dark)
     write(rep, dir.appendingPathComponent(name + ".png"))
