@@ -65,10 +65,10 @@
 # (by reason), its failures and the longest transition, with a warning for an "enter" without
 # "entered" or "enter failed", "stuck", "fight", or the setting on without the driver's "on".
 # Each vmmap-<date>-<time>.txt written since the session started (gw2om.sh vmmap, or Collect Logs
-# while the game runs) gives one line: minutes in, the footprint, and FEX's code buffers (its rwx/rwx
-# regions) by size. FEX starts a new buffer twice the size, up to 128 MB, each time it throws its
-# code away, so the largest is the one in use and the others are full; the buffers less one is how
-# often it threw its code away.
+# while the game runs) gives one line: minutes in, the footprint, FEX's code buffers (rwx/rwx
+# regions of 16 MB or more) by size, and any smaller rwx/rwx regions (64K suspend scratch buffers).
+# How often FEX threw its code away comes from code_buffer_moves in the session's request log when
+# present, and otherwise from the code buffer count less one.
 # When arcdps caught a crash that ended the session (arcdps_lastcrash.log in the game folder's
 # addons/arcdps, from after Play), the report's second line says so and what it caught
 # (crash_report).
@@ -323,7 +323,7 @@ wine_report() {
     function fex_thread(t, what,    k, d, c, n, jr, mr, jmax, mmax, hot, inb, bs, be, bj, out, i, m, w) {
       if (!fexn[t]) {
         m = fmsg[t]; split(m, w, " ")
-        if (w[2] == "has") printf "FEX\047s counters of thread %s, %s: none, FEX had no slot left for it (%s in use). Its stats have room for about 36 threads and can\047t grow on macOS.\n", t, what, w[6]
+        if (w[2] == "has") printf "FEX\047s counters of thread %s, %s: none, FEX had no slot for it (%s in use)\n", t, what, w[6]
         else printf "FEX\047s counters of thread %s, %s: my ntdll.so can\047t read them: %s\n", t, what, m
         return
       }
@@ -562,16 +562,45 @@ nativefs_report() {
 
 # vmmap_report: a line for each vmmap file of the session, in the order they were taken
 vmmap_report() {
-  local f
+  local f pid r ftime
   for f in "$LOGS"/vmmap-*.txt; do
     [ -f "$f" ] && [ "$f" -nt "$LOGS/session.env" ] || continue
-    LC_ALL=C awk -v name="${f##*/}" '
-      FNR == 1 { for (i = 1; i < NF; i++) if ($i == "running") secs = $(i + 1) }
-      /^vmmap failed/ { failed = $0 }
-      /^Physical footprint:/ { fp = $3 }
-      /^Physical footprint \(peak\):/ { peak = $4 }
-      # (Untagged  <start>-<end> [ VSIZE RSDNT DIRTY SWAP] rwx/rwx SM=PRV)
-      / rwx\/rwx / { s = $0; sub(/.*\[ */, "", s); split(s, c, / +/); n++; vs[n] = c[1]; rs[n] = c[2]; by[n] = bytes(c[1]) }
+    r=""
+    pid=$(awk '{ for (i = 1; i < NF; i++) if ($i == "pid") { sub(/[^0-9].*/, "", $(i + 1)); print $(i + 1); break } exit }' "$f")
+    if [ -n "$pid" ] && [ -f "$LOGS/heat-requests-$pid.log" ] && [ "$LOGS/heat-requests-$pid.log" -nt "$LOGS/session.env" ]; then
+      r="$LOGS/heat-requests-$pid.log"
+    fi
+    ftime=$(date -r "$f" +%s)
+    LC_ALL=C awk -v name="${f##*/}" -v ftime="$ftime" '
+      BEGIN { max_moves = 0 }
+      FILENAME == ARGV[1] && FNR == 1 { for (i = 1; i < NF; i++) if ($i == "running") secs = $(i + 1) }
+      FILENAME == ARGV[1] && /^vmmap failed/ { failed = $0 }
+      FILENAME == ARGV[1] && /^Physical footprint:/ { fp = $3 }
+      FILENAME == ARGV[1] && /^Physical footprint \(peak\):/ { peak = $4 }
+      # (Untagged  <start>-<end> [ VSIZE RSDNT DIRTY SWAP] rwx/rwx SM=PRV; FEX code buffers start at
+      # 16 MB, smaller rwx/rwx regions are 64K suspend scratch buffers)
+      FILENAME == ARGV[1] && / rwx\/rwx / {
+        s = $0; sub(/.*\[ */, "", s); split(s, c, / +/); b = bytes(c[1])
+        if (b >= 16777216) { n++; vs[n] = c[1]; rs[n] = c[2]; by[n] = b }
+        else if (b == 65536) s64++
+        else sother++
+      }
+      FILENAME == ARGV[1] { next }
+      $1 == "requests" {
+        tid = ""
+        if ($2 == "thread") {
+          if (secs ~ /^[0-9]+$/) { if ($5 + 0 <= secs + 0) tid = $3 }
+          else if ($9 ~ /^[0-9]+$/ && $9 + 0 <= ftime + 0) tid = $3
+        }
+        next
+      }
+      $1 == "fex" && $2 != "has" && $2 != "stats" && tid != "" {
+        for (i = 2; i < NF; i += 2) if ($i == "code_buffer_moves") {
+          has_moves = 1
+          tmoves[tid] += $(i + 1) + 0
+          if (tmoves[tid] > max_moves) max_moves = tmoves[tid]
+        }
+      }
       function bytes(v,    x, u) {
         x = v + 0; u = substr(v, length(v))
         if (u == "K") x *= 1024; else if (u == "M") x *= 1048576; else if (u == "G") x *= 1073741824
@@ -589,10 +618,15 @@ vmmap_report() {
             v = vs[o[i]]; if (v ~ /\.0[KMG]$/) v = substr(v, 1, length(v) - 3) substr(v, length(v))
             out = out (i > 1 ? ", " : "") v " " (i < n ? "full" : rs[o[i]] " resident")
           }
-          out = out "; FEX has thrown its code away " (n == 2 ? "once" : (n - 1) " times")
-        } else out = "none (no rwx/rwx region)"
+        } else out = (s64 || sother) ? "none (no rwx/rwx region of 16M or more)" : "none (no rwx/rwx region)"
+        if (s64) out = out "; " s64 " suspend scratch buffer" (s64 == 1 ? "" : "s") " of 64K"
+        if (sother) out = out "; " sother " smaller rwx/rwx region" (sother == 1 ? "" : "s")
+        if (has_moves || n) {
+          m = (has_moves ? max_moves : n - 1)
+          out = out "; FEX has thrown its code away " (m == 1 ? "once" : m " times")
+        }
         printf "vmmap %s (%s): footprint %s, peak %s; code buffers %s\n", at, name, fp, peak, out
-      }' "$f"
+      }' "$f" ${r:+"$r"}
   done
 }
 
