@@ -160,10 +160,21 @@ func installer(_ state: String) -> Installer {
     // an earlier version's install whose engine graphics aren't the engine's own: Repair
     st["graphics"] = "other"; st["installed_version"] = "0.2.0-dev.0"
   case "fresh-old-macos":
-    // a Mac below the engine's macOS: the macOS check is red and Install says why
+    // a Mac below the engine's macOS (26.0-26.4 -> 0.1.4): the macOS check is red and Install says why
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no",
                      "stage": "none", "steam": "no", "route": "", "installed_version": "",
-                     "macos": "26.3", "macos_ok": "no"]) { $1 }
+                     "macos": "26.3", "macos_ok": "no",
+                     "fallback_version": "0.1.4",
+                     "fallback_dmg": "https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg"]) { $1 }
+  case "fresh-old-macos-26-5":
+    // a Mac on 26.5 when MACOS_MIN=27.0 (0.3.0): gated to 0.2.4, distinct from 0.1.4 Rollback
+    st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no",
+                     "stage": "none", "steam": "no", "route": "", "installed_version": "",
+                     "macos": "26.5", "macos_min": "27.0", "macos_ok": "no",
+                     "fallback_version": "0.2.4",
+                     "fallback_dmg": "https://github.com/jdrly/gw2-on-mac/releases/download/v0.2.4/GW2-on-Mac-0.2.4.dmg",
+                     "rollback_version": "0.1.4",
+                     "rollback_dmg": "https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg"]) { $1 }
   case "fresh":
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no",
                      "stage": "none", "steam": "no", "route": "", "installed_version": ""]) { $1 }
@@ -345,6 +356,7 @@ func renderAll(_ dir: URL, exports: URL?) async {
     ("main-ready-fex-light", "ready-fex", false, nil),
     ("main-ready-fex-dark", "ready-fex", true, nil),
     ("main-fresh-old-macos-light", "fresh-old-macos", false, nil),
+    ("main-fresh-old-macos-26-5-light", "fresh-old-macos-26-5", false, nil),
     ("main-choose-dark", "choose", true, nil),
     ("main-installing-dark", "installing", true, nil),
     ("main-fresh-light", "fresh", false, nil),
@@ -409,20 +421,49 @@ func renderAll(_ dir: URL, exports: URL?) async {
       exit(1)
     }
   }
-  // below the engine's macOS (status macos_ok=no, from 26.0 to 26.4) the window is gated, and the
-  // popup's Download opens the DMG of gw2om.sh's LAST_01 as status reports it; at 26.5, 26.10, 27.0
-  // (macos_ok=yes) and before the first status, not (a model check)
+  // below the engine's macOS (status macos_ok=no) the window is gated, and the popup's Download
+  // opens the tier's fallback DMG from gw2om.sh's MACOS_FALLBACKS (26.0-26.4 -> LAST_01,
+  // 26.5-26.x -> 0.2.4), distinct from Rollback's LAST_01; at macos_ok=yes and before the first
+  // status, not gated (a model check)
   do {
     let sh = (try? String(contentsOf: Brand.resources.appendingPathComponent("gw2om.sh"), encoding: .utf8)) ?? ""
     let last = sh.split(separator: "\n").first { $0.hasPrefix("LAST_01=") }.map { String($0.dropFirst(8)) } ?? ""
-    let dmg = "https://github.com/jdrly/gw2-on-mac/releases/download/v\(last)/GW2-on-Mac-\(last).dmg"
-    let cases: [(String?, Bool)] = [("no", true), ("yes", false), (nil, false)]
-    for (ok, want) in cases {
+    let rawFallbacks = sh.split(separator: "\n")
+      .first { $0.hasPrefix("MACOS_FALLBACKS=\"") && $0.hasSuffix("\"") }
+      .map { String($0.dropFirst("MACOS_FALLBACKS=\"".count).dropLast()) } ?? ""
+    let resolvedFallbacks = rawFallbacks.replacingOccurrences(of: "$LAST_01", with: last)
+    let tiers = resolvedFallbacks.split(separator: " ").compactMap { pair -> (String, String)? in
+      let parts = pair.split(separator: ":", maxSplits: 1)
+      guard parts.count == 2 else { return nil }
+      return (String(parts[0]), String(parts[1]))
+    }
+    let dmgURL = { (v: String) in "https://github.com/jdrly/gw2-on-mac/releases/download/v\(v)/GW2-on-Mac-\(v).dmg" }
+    let rollbackDMG = dmgURL(last)
+    guard !last.isEmpty, tiers.count >= 2,
+          tiers.contains(where: { $0.0 == "26.0" && $0.1 == last }),
+          tiers.contains(where: { $0.0 == "26.5" && $0.1 == "0.2.4" }) else {
+      print("FAIL MACOS_FALLBACKS in gw2om.sh: got '\(rawFallbacks)' (LAST_01='\(last)')")
+      exit(1)
+    }
+    for (_, ver) in tiers {
+      let fbDMG = dmgURL(ver)
       let i = Installer()
-      i.status = ["rollback_version": last, "rollback_dmg": dmg]
+      i.status = ["macos_ok": "no", "fallback_version": ver, "fallback_dmg": fbDMG,
+                  "rollback_version": last, "rollback_dmg": rollbackDMG]
+      guard i.gated, i.fallbackVersion == ver, i.fallbackDMG?.absoluteString == fbDMG,
+            i.rollbackVersion == last, i.rollbackDMG?.absoluteString == rollbackDMG else {
+        print("FAIL the macOS gate for fallback \(ver): gated \(i.gated), fallback \(i.fallbackVersion) (\(i.fallbackDMG?.absoluteString ?? "nil")), rollback \(i.rollbackVersion)")
+        exit(1)
+      }
+    }
+    for ok in ["yes", nil] as [String?] {
+      let i = Installer()
+      i.status = ["fallback_version": "", "fallback_dmg": "",
+                  "rollback_version": last, "rollback_dmg": rollbackDMG]
       if let ok { i.status["macos_ok"] = ok }
-      guard !last.isEmpty, i.gated == want, i.rollbackVersion == last, i.rollbackDMG?.absoluteString == dmg else {
-        print("FAIL the macOS gate, macos_ok=\(ok ?? "nil"): gated \(i.gated), not \(want), or the DMG \(i.rollbackDMG?.absoluteString ?? "nil") isn't LAST_01's (\(last))")
+      guard !i.gated, i.fallbackVersion.isEmpty, i.fallbackDMG == nil,
+            i.rollbackVersion == last, i.rollbackDMG?.absoluteString == rollbackDMG else {
+        print("FAIL the macOS gate, macos_ok=\(ok ?? "nil"): gated \(i.gated), fallback \(i.fallbackVersion)")
         exit(1)
       }
     }
@@ -767,13 +808,20 @@ func renderAll(_ dir: URL, exports: URL?) async {
       isPresented: .constant(true))
     write(await render(rollbackSheet, size: CGSize(width: 460, height: 250), dark: dark, chrome: false),
           dir.appendingPathComponent("sheet-rollback-\(dark ? "dark" : "light").png"))
-    // below the engine's macOS: the same popup, before Download and after it
-    for downloaded in [false, true] {
-      let gateSheet = RollbackSheet(version: "0.1.4",
-        dmg: URL(string: "https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg"),
-        isPresented: .constant(true), gate: .init(macos: "26.4.1", needs: "26.5", appVersion: "0.2.0"), downloaded: downloaded)
-      write(await render(gateSheet, size: CGSize(width: 460, height: downloaded ? 230 : 190), dark: dark, chrome: false),
-            dir.appendingPathComponent("sheet-macos-gate-\(downloaded ? "steps" : "download")-\(dark ? "dark" : "light").png"))
+    // below the engine's macOS: both fallback tiers (26.0-26.4 -> 0.1.4, 26.5-26.x -> 0.2.4),
+    // before Download and after it
+    let gateCases: [(String, String, RollbackSheet.Gate)] = [
+      ("", "0.1.4", .init(macos: "26.4.1", needs: "26.5", appVersion: "0.2.4")),
+      ("-26-5", "0.2.4", .init(macos: "26.5", needs: "27.0", appVersion: "0.3.0")),
+    ]
+    for (suffix, ver, gate) in gateCases {
+      for downloaded in [false, true] {
+        let gateSheet = RollbackSheet(version: ver,
+          dmg: URL(string: "https://github.com/jdrly/gw2-on-mac/releases/download/v\(ver)/GW2-on-Mac-\(ver).dmg"),
+          isPresented: .constant(true), gate: gate, downloaded: downloaded)
+        write(await render(gateSheet, size: CGSize(width: 460, height: downloaded ? 230 : 190), dark: dark, chrome: false),
+              dir.appendingPathComponent("sheet-macos-gate\(suffix)-\(downloaded ? "steps" : "download")-\(dark ? "dark" : "light").png"))
+      }
     }
     let presetSheet = AddonWarning.preset(isPresented: .constant(true), name: "Golden Hour.ini") {}
     write(await render(presetSheet, size: CGSize(width: 460, height: 172), dark: dark, chrome: false),
