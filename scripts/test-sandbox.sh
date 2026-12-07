@@ -5430,7 +5430,7 @@ check "a development build's fresh install: dev-switches.conf, version= first, e
   eval '[ "$rc" = 0 ] && [ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && [ "$(grep "^[A-Z]" "$DEVF" | grep -v "^version=")" = "$(printf "%s\n" "$OUTEX" "$DEVTABLE" | cut -d" " -f2)" ]'
 check "  each under a comment that names its piece and its issue and says played or unplayed" comments_ok "$DEVF"
 check "  the rows on, once: settings.conf at dev_version=2" rows_on "$DAD/settings.conf"
-check "  and the install said both" eval 'echo "$out" | grep -q "^Development build: the switch rows on, once: jobwakes=on " && echo "$out" | grep -q "^dev-switches.conf: version $DEVVER, switched on: "'
+check "  and the install said both" eval 'grep -q "^Development build: the switch rows on, once: jobwakes=on " <<<"$out" && grep -q "^dev-switches.conf: version $DEVVER, switched on: " <<<"$out"'
 # A release candidate, X.Y.Z-rc.N (docs/adr/0017), is a development build by another name.
 # build.sh's bundle_version (read from build.sh) gives it a CFBundleVersion above every dev build
 # of its version and below the release, a hotfix release X.Y.Z.W its own version, between X.Y.Z and
@@ -5487,8 +5487,8 @@ if mine; then
 fi
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "  a dry run of Play prints that rule, and each line it leaves out with why" \
-  eval 'echo "$out" | grep -qxF "[dry-run] rule $(printf "%s\n" "$R" | head -1)" && echo "$out" | grep -qxF "[dry-run] dev-switches.conf leaves out $OUTEX ($OUTWHY)"'
-check "  and doesn't write the file again" eval '! echo "$out" | grep -q "dev-switches.conf: version"'
+  eval 'grep -qxF "[dry-run] rule $(printf "%s\n" "$R" | head -1)" <<<"$out" && grep -qxF "[dry-run] dev-switches.conf leaves out $OUTEX ($OUTWHY)" <<<"$out"'
+check "  and doesn't write the file again" eval '! grep -q "dev-switches.conf: version" <<<"$out"'
 check "status lists the lines in the rule, and those left out" \
   eval 'ST_OUT=$(dg status); [ "$(kv "$ST_OUT" dev_switches)" = "$(dev_expect | tr "\n" " " | sed "s/ \$//")" ] && kv "$ST_OUT" dev_switches_out | grep -qF "$OUTEX ($OUTWHY)"'
 check "the install's start of Steam: session.env names the lines in the rule, install.log those left out" \
@@ -5995,13 +5995,13 @@ cp "$DEVF" "$SANDBOX/devf.keep"
 cp "$DAD/settings.conf" "$SANDBOX/devsettings.keep"
 out=$(dg repair 2>&1)
 check "a second start (Repair) changes neither file and adds nothing" \
-  eval 'same "$DEVF" "$SANDBOX/devf.keep" && same "$DAD/settings.conf" "$SANDBOX/devsettings.keep" && ! echo "$out" | grep -q -e "switched on" -e "rows on"'
+  eval 'same "$DEVF" "$SANDBOX/devf.keep" && same "$DAD/settings.conf" "$SANDBOX/devsettings.keep" && ! grep -q -e "switched on" -e "rows on" <<<"$out"'
 # An update: the file one version older (version=0 stands for it), with the commented-out line, my
 # own line, and WINE_HEAT_SPIN's line and its comment deleted (a switch newer than the file)
 sed -i '' -e 's/^version=.*/version=0/' -e '/^WINE_HEAT_SPIN=/d' -e "/the Faster locks row's two spins/d" "$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "Play with the file older than the table: it would write the file (dry run)" \
-  eval 'echo "$out" | grep -qxF "[dry-run] write $DEVF" && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: WINE_HEAT_SPIN=lock=20:game,event=30:game; out of the list: DXMT_MTL4_PRESENT=mtl3 $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29"'
+  eval 'grep -qxF "[dry-run] write $DEVF" <<<"$out" && grep -qxF "dev-switches.conf: version $DEVVER, switched on: WINE_HEAT_SPIN=lock=20:game,event=30:game; out of the list: DXMT_MTL4_PRESENT=mtl3 $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the newer switch at the end, on, under its comment; the commented-out line and mine kept" \
   eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && [ "$(tail -1 "$DEVF")" = WINE_HEAT_SPIN=lock=20:game,event=30:game ] && tail -2 "$DEVF" | head -1 | grep -q "^# my ntdll.so " && grep -qx "#MY_OFF_SWITCH=1" "$DEVF" && grep -qx MY_OWN_SWITCH=1 "$DEVF"'
@@ -6013,7 +6013,7 @@ check "a row I turn off stays off through the next update" eval 'grep -qx metalf
 sed -i '' -e 's/^dev_version=.*/dev_version=1/' -e 's/^debug=.*/debug=off/' "$DAD/settings.conf"
 out=$(dg repair 2>&1)
 check "a file at dev_version=1 with Debug logging off: row 2 turns it on once, metalfx stays off" \
-  eval 'grep -qx debug=on "$DAD/settings.conf" && grep -qx metalfx=off "$DAD/settings.conf" && grep -qx dev_version=2 "$DAD/settings.conf" && echo "$out" | grep -qx "Development build: the switch rows on, once: debug=on"'
+  eval 'grep -qx debug=on "$DAD/settings.conf" && grep -qx metalfx=off "$DAD/settings.conf" && grep -qx dev_version=2 "$DAD/settings.conf" && grep -qx "Development build: the switch rows on, once: debug=on" <<<"$out"'
 dg set debug off >/dev/null
 dg repair >/dev/null 2>&1
 check "  Debug logging off afterwards stays off" eval 'grep -qx debug=off "$DAD/settings.conf" && grep -qx dev_version=2 "$DAD/settings.conf"'
@@ -6111,7 +6111,7 @@ v3_present() { # <line>: the file as a version-3 build would have it, <line> las
 v3_present DXMT_MTL4_PRESENT=mtl3
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 3 with DXMT_MTL4_PRESENT=mtl3: Play would switch nothing on and say it left the list (dry run)" \
-  eval 'echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: DXMT_MTL4_PRESENT=mtl3 $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29"'
+  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: DXMT_MTL4_PRESENT=mtl3 $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the line, its comment and the empty line above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now"
 v3_present DXMT_MTL4_PRESENT=done
@@ -6168,7 +6168,7 @@ v14_gone() { # <the WINE_MACDRV_CALL line> <the DXMT_PRESENTER_FREE line> <the F
 v14_gone WINE_MACDRV_CALL=quiet DXMT_PRESENTER_FREE=1 FEX_LEA32BITADDS=1
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 14 with the ten lines my forks drop: Play would switch nothing on and say they left the list (dry run)" \
-  eval 'echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29"'
+  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the ten lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now15"
 v14_gone WINE_MACDRV_CALL=loud '#DXMT_PRESENTER_FREE=1' ''
@@ -6204,7 +6204,7 @@ v22_file() { # <version> <rows, "label|ref|line" a line>: devf.now23 at <version
 v22_file 22 "$V22ROWS" >"$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 22 with the nine lines the rule has now: Play would switch nothing on and say they left the list (dry run)" \
-  eval '[ "$DEVVER" = 29 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE23 $GONE24 $GONE27 $GONE29"'
+  eval '[ "$DEVVER" = 29 ] && grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE23 $GONE24 $GONE27 $GONE29" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the nine lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now23"
 v22_file 22 "" >"$DEVF"
@@ -6258,7 +6258,7 @@ v23_file() { # <version> <rows, "label|ref|line" a line>: devf.now24 at <version
 v23_file 23 "$V23ROWS" >"$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 23 with the twelve lines the rule has now: Play would switch nothing on and say they left the list (dry run)" \
-  eval '[ "$DEVVER" = 29 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE24 $GONE27 $GONE29"'
+  eval '[ "$DEVVER" = 29 ] && grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE24 $GONE27 $GONE29" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the twelve lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now24"
 v23_file 23 "" >"$DEVF"
@@ -6315,7 +6315,7 @@ v26_prio() { # <line, or nothing>: devf.now27 at version 26, with WINE_HEAT_GAME
 v26_prio WINE_HEAT_GAME_PRIO=1
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 26 with WINE_HEAT_GAME_PRIO=1: Play would switch nothing on and say it left the list (dry run)" \
-  eval '[ "$DEVVER" = 29 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE27 $GONE29"'
+  eval '[ "$DEVVER" = 29 ] && grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE27 $GONE29" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: WINE_HEAT_GAME_PRIO=1, its comment and the empty line above it gone, version $DEVVER, the rest as it was" \
   same "$DEVF" "$SANDBOX/devf.now27"
@@ -6363,7 +6363,7 @@ v28_file() { # <version> <rows, "label|ref|line" a line>: devf.now29 at <version
 v28_file 28 "$V28ROWS" >"$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 28 with the eleven lines the rule has now: Play would switch nothing on and say they left the list (dry run)" \
-  eval '[ "$DEVVER" = 29 ] && echo "$out" | grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE29"'
+  eval '[ "$DEVVER" = 29 ] && grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE29" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the eleven lines, their comments and the empty lines above them gone, version $DEVVER, the rest as it was" same "$DEVF" "$SANDBOX/devf.now29"
 v28_file 28 "" >"$DEVF"
@@ -6404,7 +6404,7 @@ check "  Native fullscreen off: nativefs=off, NativeFullscreen=n for Gw2-64.exe"
 # set it: docs/adr/0025)
 if fexb; then
   check "  my FEX in the engine after a release's install, the engine's own next to each file" \
-    eval 'echo "$out" | grep -q "^FEX: my FEX (jdrly/FEX ${MYFEX_COMMIT:0:11}) is in the engine" && [ "$(kv "$(rg status)" fex_file)" = mine ] && FW="$RAD/engine/lib/wine" fex_is mine'
+    eval 'grep -q "^FEX: my FEX (jdrly/FEX ${MYFEX_COMMIT:0:11}) is in the engine" <<<"$out" && [ "$(kv "$(rg status)" fex_file)" = mine ] && FW="$RAD/engine/lib/wine" fex_is mine'
   # An update from 0.2.1: its settings.conf says fex=engine at settings_version 2, as 0.2.1 wrote
   # every file, with the engine's own FEX in place
   rg set fex engine >/dev/null
@@ -6413,7 +6413,7 @@ if fexb; then
     eval 'grep -qx fex=engine "$RAD/settings.conf" && [ "$(kv "$(rg settings)" fex)" = mine ] && [ "$(kv "$(rg status)" fex_file)/$(kv "$(rg status)" fex_ready)" = engine/switch ]'
   out=$(rg repair 2>&1) && rc=0 || rc=$?
   check "  the next Repair puts my FEX in and writes fex=mine at settings_version 4" \
-    eval '[ "$rc" = 0 ] && [ "$(kv "$(rg status)" fex_file)" = mine ] && grep -qx fex=mine "$RAD/settings.conf" && grep -qx settings_version=4 "$RAD/settings.conf" && echo "$out" | grep -q "^FEX: my FEX (jdrly/FEX ${MYFEX_COMMIT:0:11}) is in the engine"'
+    eval '[ "$rc" = 0 ] && [ "$(kv "$(rg status)" fex_file)" = mine ] && grep -qx fex=mine "$RAD/settings.conf" && grep -qx settings_version=4 "$RAD/settings.conf" && grep -q "^FEX: my FEX (jdrly/FEX ${MYFEX_COMMIT:0:11}) is in the engine" <<<"$out"'
   rg set fex engine >/dev/null
   out=$(rg repair 2>&1) && rc=0 || rc=$?
   check "a saved fex=engine stays through Repair: the engine's own FEX, fex=engine at settings_version 4" \
@@ -6550,11 +6550,11 @@ fi
 rg set rawmouse off >/dev/null
 out=$(dgr repair 2>&1)
 check "a development build over it: the rows on once (raw mouse-look too), the file written" \
-  eval 'rows_on "$RAD/settings.conf" && [ "$(head -1 "$RDEVF")" = "version=$DEVVER" ] && echo "$out" | grep -q "^Development build: the switch rows on, once: "'
+  eval 'rows_on "$RAD/settings.conf" && [ "$(head -1 "$RDEVF")" = "version=$DEVVER" ] && grep -q "^Development build: the switch rows on, once: " <<<"$out"'
 cp "$RDEVF" "$SANDBOX/rdevf.keep"
 cp "$RAD/settings.conf" "$SANDBOX/rsettings.keep"
 out=$(dgr repair 2>&1)
-check "  a second start changes nothing" eval 'same "$RDEVF" "$SANDBOX/rdevf.keep" && same "$RAD/settings.conf" "$SANDBOX/rsettings.keep" && ! echo "$out" | grep -q -e "switched on" -e "rows on"'
+check "  a second start changes nothing" eval 'same "$RDEVF" "$SANDBOX/rdevf.keep" && same "$RAD/settings.conf" "$SANDBOX/rsettings.keep" && ! grep -q -e "switched on" -e "rows on" <<<"$out"'
 dgr set rawmouse off >/dev/null
 dgr repair >/dev/null 2>&1
 check "  raw mouse-look off afterwards stays off" eval 'grep -qx rawmouse=off "$RAD/settings.conf"'

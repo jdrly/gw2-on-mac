@@ -1753,8 +1753,8 @@ last session from DXMT's own log lines:
   length and blocks compiled. A block without counters ends a burst. The first burst is the
   game's start. A later one of similar size is FEX throwing its code away, or a new map. Counters
   the report has no words for are summed under their own names. A thread FEX had no slot for says
-  so: FEX's stats have room for about 36 threads and can't grow on macOS. A line my `ntdll.so`
-  wrote instead of counters is printed whole
+  so, with how many slots are in use. A line my `ntdll.so` wrote instead of counters is printed
+  whole
 - with Debug logging, whether FEX said in `wine.log` that it uses hardware TSO, the Mac's own x86
   memory ordering, and how many lines FEX wrote there, how many a second from Play to the log's
   last line, and how many were errors
@@ -1770,19 +1770,22 @@ last session from DXMT's own log lines:
   rule
 - in a development build, the lines of `dev-switches.conf` the game's rule had (`DEV_SWITCHES` in
   `session.env`), and those it left out, each with why (`DEV_SWITCHES_OUT`)
-- for each `vmmap` file taken since the session started: the minutes in, the footprint and FEX's
-  code buffers by size, as "16M full, 32M full, 64M 25.4M resident; FEX has thrown its code away 2
-  times"
+- for each `vmmap` file taken since the session started: the minutes in, the footprint, FEX's
+  code buffers (`rwx/rwx` regions of 16 MB or more) by size, any smaller `rwx/rwx` regions (64K
+  suspend scratch buffers), and how often FEX threw its code away, as "16M full, 32M full, 64M
+  25.4M resident; FEX has thrown its code away 2 times"
 
 `gw2om.sh vmmap` takes such a file from Terminal, and Collect Logs takes one too while the game
 runs. It runs `/usr/bin/vmmap` only on the `Gw2-64.exe` of this app's engine, the one `status`
 names as `game_pid`, and keeps of its output the header through `Physical footprint (peak)`, the
-regions that are `rwx/rwx` and the summary. FEX's code buffers are the process's only `rwx/rwx`
-regions. FEX starts a new one twice the size, up to 128 MB, each time it throws its code away, so
-the largest is the one in use and every other one is a discard. The full region list of an 8 GB
-game is about 50,000 lines, and nothing reads it. `vmmap` stops the game while it reads it, so
-nothing takes one on a timer. The file's first line has the game's pid, its seconds since start
-and how long `vmmap` took, which is the longest the game can have stood still.
+regions that are `rwx/rwx` and the summary. FEX's code buffers are `rwx/rwx` regions of 16 MB or
+more; smaller `rwx/rwx` regions are 64K suspend scratch buffers (with `FEX_SUSPENDWITHOUTPOLL=1`)
+and are reported separately. How often FEX threw its code away comes from `code_buffer_moves` in
+the process's request log when present, and otherwise from the code buffer count less one (FEX
+starts a new buffer twice the size, up to 128 MB, each time it discards its code). The full region
+list of an 8 GB game is about 50,000 lines, and nothing reads it. `vmmap` stops the game while it
+reads it, so nothing takes one on a timer. The file's first line has the game's pid, its seconds
+since start and how long `vmmap` took, which is the longest the game can have stood still.
 
 # Development
 
