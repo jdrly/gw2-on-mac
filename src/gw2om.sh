@@ -3244,12 +3244,13 @@ apply_engine_files() {
 
 # test_pause <point>: the tests' interleavings (a sandbox only): waits at <point> while the file
 # GW2_ON_MAC_TEST_PAUSE is there, if GW2_ON_MAC_TEST_PAUSE_AT names that point (<file>.at says it
-# got there)
+# got there). Closes the kernel lock fds (6 claim, 8 registry_lock, 9 session) on its children so
+# a test's kill -KILL doesn't leave an orphaned sleep holding a flock.
 test_pause() {
   [ -n "$ROOT" ] && [ -n "${GW2_ON_MAC_TEST_PAUSE:-}" ] && [ "${GW2_ON_MAC_TEST_PAUSE_AT:-}" = "$1" ] || return 0
   local i=0
-  touch "$GW2_ON_MAC_TEST_PAUSE.at"
-  while [ -e "$GW2_ON_MAC_TEST_PAUSE" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+  touch "$GW2_ON_MAC_TEST_PAUSE.at" 6>&- 8>&- 9>&-
+  while [ -e "$GW2_ON_MAC_TEST_PAUSE" ] && [ $i -lt 600 ]; do sleep 0.1 6>&- 8>&- 9>&-; i=$((i + 1)); done
 }
 
 # install_engine [force]: the verified engine unpacked into $ENG (unless it's there already). The
@@ -7419,8 +7420,8 @@ cmd_end_leftovers() {
   esac
 }
 
-# vmmap: the game's memory as macOS's vmmap reads it, for FEX's code buffers (the process's only
-# regions that are rwx/rwx; how many says how often FEX threw its code away) and the footprint.
+# vmmap: the game's memory as macOS's vmmap reads it, for FEX's code buffers (rwx/rwx regions of
+# 16 MB or more; smaller rwx/rwx regions are 64K suspend scratch buffers) and the footprint.
 # Only for this bottle's Gw2-64.exe, proc_list's game. vmmap stops the game while it reads it, so
 # it runs only when I ask: this command, or Collect Logs. It writes $LOGS/vmmap-<date>-<time>.txt:
 #   Gw2-64.exe pid <pid>, running <s> s, vmmap took <s> s (the game stood still for at most that long)
