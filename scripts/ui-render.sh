@@ -14,7 +14,12 @@ APP_NAME="$(sed -n 's/^APP_NAME="\(.*\)"$/\1/p' src/gw2om.sh)"
 [ -n "$APP_NAME" ] || { echo "No APP_NAME=\"…\" line in src/gw2om.sh" >&2; exit 1; }
 APP="$PWD/dist/$APP_NAME.app"
 [ -d "$APP" ] || { echo "No $APP; run ./build.sh" >&2; exit 1; }
-SPARKLE="$PWD/.cache/sparkle-2.10.0"
+CACHE="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
+SPARKLE_SHA256="$(sed -n 's/^SPARKLE_SHA256=//p' build.sh)"
+[ -n "$SPARKLE_SHA256" ] || { echo "No SPARKLE_SHA256=… line in build.sh" >&2; exit 1; }
+SPARKLE="$CACHE/deps/$SPARKLE_SHA256"
+[ -d "$SPARKLE/Sparkle.framework" ] || { echo "No $SPARKLE/Sparkle.framework; run ./build.sh" >&2; exit 1; }
+mkdir -p "$PWD/.cache"
 BIN="$PWD/.cache/ui-render"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 swiftc -parse-as-library -D GW2_RENDER -O -target arm64-apple-macos26.0 -F "$SPARKLE" -framework Sparkle \

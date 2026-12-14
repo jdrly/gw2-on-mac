@@ -98,6 +98,7 @@ ROOT="$PWD"
 P="$ROOT/prebuilt"
 LOCK="$ROOT/prebuilt.lock"
 WS="${GW2_ON_MAC_WORKSPACE:-$ROOT/../gw2-on-mac}"
+CACHE="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
 # The fork's files for this engine, in the engine's layout (lib/wine/dxgi/dxmt)
 DXMT_FILES="aarch64-windows/d3d11.dll aarch64-windows/dxgi.dll aarch64-windows/d3d10core.dll aarch64-windows/winemetal.dll
 i386-windows/d3d11.dll i386-windows/dxgi.dll i386-windows/d3d10core.dll i386-windows/winemetal.dll
@@ -244,18 +245,61 @@ copy_kk() {
 }
 # kk_line <dir>: its line in STAGED
 kk_line() { echo "kosmickrisp $(sed -n 's/^commit: //p' "$1/VERSION") libvulkan_kosmickrisp.dylib $(sha "$1/libvulkan_kosmickrisp.dylib")"; }
-# fetch_pinned <url> <sha256>: the download, from .cache/<sha256>/ if it is there, checked against
-# the sha256 before anything uses it; prints its path
+# acquire_lock <lockdir>: atomic mkdir lock with stale-owner reclaim
+acquire_lock() {
+  local lock=$1 waited=0 pid dead_pid="" dead_seen=0
+  mkdir -p "$(dirname "$lock")"
+  while ! mkdir "$lock" 2>/dev/null; do
+    pid="$(cat "$lock/pid" 2>/dev/null || true)"
+    case "$pid" in ''|*[!0-9]*) pid="" ;; esac
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+      if [ "$pid" = "$dead_pid" ]; then
+        dead_seen=$((dead_seen + 1))
+      else
+        dead_pid="$pid" dead_seen=1
+      fi
+      if [ "$dead_seen" -ge 4 ]; then
+        mv "$lock" "$lock.stale.$$" 2>/dev/null && rm -rf "$lock.stale.$$"
+        dead_pid="" dead_seen=0
+        continue
+      fi
+    else
+      dead_pid="" dead_seen=0
+    fi
+    waited=$((waited + 1))
+    [ "$waited" -lt 600 ] || die "timed out waiting for cache lock $lock"
+    sleep 0.5
+  done
+  printf '%s\n' "$$" >"$lock/pid"
+}
+# fetch_pinned <url> <sha256>: the download, from $CACHE/downloads/<sha256>/ if it is there,
+# checked against the sha256 before anything uses it; prints its path
 fetch_pinned() {
-  local file="$ROOT/.cache/$2/${1##*/}"
+  local url=$1 want=$2 name dir file
+  name="${url##*/}"
+  dir="$CACHE/downloads/$want"
+  file="$dir/$name"
   if [ ! -f "$file" ]; then
-    echo "stage-components: fetching $1" >&2
-    mkdir -p "${file%/*}"
-    curl -fL --retry 3 --progress-bar -o "$file.part" "$1"
-    [ "$(sha "$file.part")" = "$2" ] || { rm -f "$file.part"; die "$1 does not match the sha256 in prebuilt.lock"; }
-    mv "$file.part" "$file"
+    (
+      lock="$file.lock"
+      tmp=""
+      have_lock=""
+      cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; [ -z "$have_lock" ] || rm -rf "$lock"; }
+      trap cleanup EXIT
+      trap 'cleanup; exit 130' INT
+      trap 'cleanup; exit 143' TERM
+      acquire_lock "$lock"
+      have_lock=1
+      if [ ! -f "$file" ]; then
+        echo "stage-components: fetching $url" >&2
+        tmp="$(mktemp -d "$dir/.tmp.XXXXXX")"
+        curl -fL --retry 3 --progress-bar -o "$tmp/$name" "$url"
+        [ "$(sha "$tmp/$name")" = "$want" ] || die "$url does not match the sha256 in prebuilt.lock"
+        mv -f "$tmp/$name" "$file"
+      fi
+    )
   fi
-  [ "$(sha "$file")" = "$2" ] || die "$file does not match the sha256 in prebuilt.lock; delete it to fetch it again"
+  [ "$(sha "$file")" = "$want" ] || die "$file does not match the sha256 in prebuilt.lock; delete it to fetch it again"
   echo "$file"
 }
 

@@ -44,11 +44,18 @@
 # engine's loader needs (gw2om.sh's MACOS_MIN), the app opens only to say so (docs/adr/0021).
 #
 #   ./build.sh                   build into dist/, ad-hoc signed
+#   ./build.sh --fast            reuse compiled Swift/helpers/Sparkle/resources when stamp matches
 #
 # Signing for distribution (Developer ID, hardened runtime, notarization) is scripts/release.sh,
 # which re-signs a copy of dist/ inside out. GW2_ON_MAC_VERSION=X.Y.Z[-dev.N|-rc.N] or X.Y.Z.W sets the version;
 # GW2_ON_MAC_FEED_URL and GW2_ON_MAC_ED_PUBLIC_KEY turn updates on; a build without them has them off.
 set -euo pipefail
+FAST=0
+case "${1:-}" in
+  "") [ $# -eq 0 ] || { echo "usage: ./build.sh [--fast]" >&2; exit 2; } ;;
+  --fast) [ $# -eq 1 ] || { echo "usage: ./build.sh [--fast]" >&2; exit 2; }; FAST=1 ;;
+  *) echo "usage: ./build.sh [--fast]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")"
 ROOT="$PWD"
 
@@ -93,7 +100,8 @@ REPO_URL=https://github.com/jdrly/gw2-on-mac
 # Info.plist's LSMinimumSystemVersion, the macOS the app opens on, so the two can't differ. The one
 # the engine needs is src/gw2om.sh's MACOS_MIN, which the update feed's item names (scripts/release.sh).
 APP_MACOS_MIN="$(plutil -extract LSMinimumSystemVersion raw src/Info.plist)"
-CACHE="$ROOT/.cache"
+CACHE="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
+LOCAL_CACHE="$ROOT/.cache"
 # The app's name (gw2om.sh has the one definition), which is also its file name, and its bundle id:
 # 0.1.x's both, so Sparkle in a 0.1.x install takes 0.2 as its update and puts it in its place
 # (ADR 0018). Its folders keep their own name (gw2om.sh's APP_FOLDER).
@@ -108,25 +116,93 @@ SPARKLE_VERSION=2.10.0
 SPARKLE_URL=https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz
 SPARKLE_SHA256=c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c
 
+# acquire_lock <lockdir>: atomic mkdir lock with stale-owner reclaim
+acquire_lock() {
+  local lock=$1 waited=0 pid dead_pid="" dead_seen=0
+  mkdir -p "$(dirname "$lock")"
+  while ! mkdir "$lock" 2>/dev/null; do
+    pid="$(cat "$lock/pid" 2>/dev/null || true)"
+    case "$pid" in ''|*[!0-9]*) pid="" ;; esac
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+      if [ "$pid" = "$dead_pid" ]; then
+        dead_seen=$((dead_seen + 1))
+      else
+        dead_pid="$pid" dead_seen=1
+      fi
+      if [ "$dead_seen" -ge 4 ]; then
+        mv "$lock" "$lock.stale.$$" 2>/dev/null && rm -rf "$lock.stale.$$"
+        dead_pid="" dead_seen=0
+        continue
+      fi
+    else
+      dead_pid="" dead_seen=0
+    fi
+    waited=$((waited + 1))
+    if [ "$waited" -ge 600 ]; then
+      echo "Timed out waiting for cache lock $lock" >&2
+      return 1
+    fi
+    sleep 0.5
+  done
+  printf '%s\n' "$$" >"$lock/pid"
+}
+
 fetch() { # url sha256 -> prints path of the verified download (from the cache of a SWTOR on Mac
   # checkout next to this one, ../swtor-on-mac, if it has it)
-  local url=$1 sha=$2 dir="$CACHE/$2" file sibling
-  file="$dir/$(basename "$url")"
-  sibling="$ROOT/../swtor-on-mac/.cache/$2/$(basename "$url")"
+  local url=$1 sha=$2 name dir file sibling
+  name="$(basename "$url")"
+  dir="$CACHE/downloads/$sha"
+  file="$dir/$name"
+  sibling="$ROOT/../swtor-on-mac/.cache/$sha/$name"
   if [ ! -f "$file" ]; then
-    mkdir -p "$dir"
-    if [ -f "$sibling" ]; then
-      cp "$sibling" "$file"
-    else
-      echo "Downloading $url" >&2
-      curl -fL --progress-bar -o "$file.part" "$url"
-      mv "$file.part" "$file"
-    fi
+    (
+      lock="$file.lock"
+      tmp=""
+      have_lock=""
+      cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; [ -z "$have_lock" ] || rm -rf "$lock"; }
+      trap cleanup EXIT
+      trap 'cleanup; exit 130' INT
+      trap 'cleanup; exit 143' TERM
+      acquire_lock "$lock"
+      have_lock=1
+      if [ ! -f "$file" ]; then
+        tmp="$(mktemp -d "$dir/.tmp.XXXXXX")"
+        if [ -f "$sibling" ] && echo "$sha  $sibling" | shasum -a 256 -c --quiet >/dev/null 2>&1; then
+          cp "$sibling" "$tmp/$name"
+        else
+          echo "Downloading $url" >&2
+          curl -fL --retry 3 --progress-bar -o "$tmp/$name" "$url"
+        fi
+        echo "$sha  $tmp/$name" | shasum -a 256 -c --quiet >&2
+        mv -f "$tmp/$name" "$file"
+      fi
+    )
   fi
   echo "$sha  $file" | shasum -a 256 -c --quiet >&2
   echo "$file"
 }
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+
+CC_PREFIX=()
+if command -v ccache >/dev/null 2>&1; then
+  export CCACHE_DIR="$CACHE/ccache"
+  export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-10G}"
+  export CCACHE_BASEDIR="$ROOT"
+  export CCACHE_NOHASHDIR=true
+  mkdir -p "$CCACHE_DIR"
+  CC_PREFIX=(ccache)
+fi
+compile_helper() {
+  local name=$1 src=$2 obj
+  if [ "${#CC_PREFIX[@]}" -gt 0 ]; then
+    mkdir -p "$LOCAL_CACHE/obj"
+    obj="$LOCAL_CACHE/obj/$name.o"
+    "${CC_PREFIX[@]}" clang -O2 -arch arm64 -mmacosx-version-min="$APP_MACOS_MIN" -c -o "$obj" "$src"
+    clang -O2 -arch arm64 -mmacosx-version-min="$APP_MACOS_MIN" -o "$R/helpers/$name" "$obj"
+  else
+    clang -O2 -arch arm64 -mmacosx-version-min="$APP_MACOS_MIN" -o "$R/helpers/$name" "$src"
+  fi
+}
 
 sdk="$(xcrun --sdk macosx --show-sdk-version)"
 case "$sdk" in 2[7-9]*|[3-9]*) ;; *) echo "Needs the macOS 27 SDK (Xcode 27); found $sdk" >&2; exit 1 ;; esac
@@ -162,10 +238,10 @@ src_ini=addon/ui-scale/gw2-ui-scale.ini
 [ -f "$src_ini" ] || { echo "Missing $src_ini" >&2; exit 1; }
 keys="$(sed -n 's/^\([A-Za-z][A-Za-z0-9_-]*\)=.*/\1/p' "$src_ini")"
 [ -n "$keys" ] || { echo "$src_ini has no settings" >&2; exit 1; }
-mkdir -p "$CACHE"
-LC_ALL=C tr '\0' '\n' <"$P/ui-scale/version.dll" >"$CACHE/ui-scale-strings.txt"
+mkdir -p "$LOCAL_CACHE"
+LC_ALL=C tr '\0' '\n' <"$P/ui-scale/version.dll" >"$LOCAL_CACHE/ui-scale-strings.txt"
 for k in $keys; do
-  LC_ALL=C grep -aqxF -- "$k" "$CACHE/ui-scale-strings.txt" ||
+  LC_ALL=C grep -aqxF -- "$k" "$LOCAL_CACHE/ui-scale-strings.txt" ||
     { echo "$P/ui-scale/version.dll has no $k setting: it is older than addon/ui-scale; rebuild it and restage" >&2; exit 1; }
   grep -q "^$k=" "$P/ui-scale/gw2-ui-scale.ini" ||
     { echo "$P/ui-scale/gw2-ui-scale.ini has no $k=: it is older than addon/ui-scale; restage it" >&2; exit 1; }
@@ -218,14 +294,60 @@ engine_pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" src/gw2om.sh; }
 ENGINE_NAME="$(engine_pin ENGINE_NAME)" ENGINE_URL="$(engine_pin ENGINE_URL)"
 [ -n "$ENGINE_NAME" ] && [ -n "$ENGINE_URL" ] || { echo "No ENGINE_NAME or ENGINE_URL in src/gw2om.sh" >&2; exit 1; }
 
+# Content-hash stamp over compiled/static app inputs for --fast restage.
+compute_fast_stamp() {
+  {
+    printf 'app_name=%s\napp_id=%s\napp_version=%s\nbundle_version=%s\nchannel=%s\nmacos_min=%s\nsdk=%s\n' \
+      "$APP_NAME" "$APP_ID" "$APP_VERSION" "$BUNDLE_VERSION" "$CHANNEL" "$APP_MACOS_MIN" "$sdk"
+    printf 'sparkle_version=%s\nsparkle_sha256=%s\nfeed_url=%s\ned_key=%s\n' \
+      "$SPARKLE_VERSION" "$SPARKLE_SHA256" "${GW2_ON_MAC_FEED_URL:-}" "${GW2_ON_MAC_ED_PUBLIC_KEY:-}"
+    {
+      find src/native -maxdepth 1 -type f -name '*.swift'
+      find src/helpers -maxdepth 1 -type f -name '*.c'
+      printf '%s\n' src/Info.plist src/icons/LICENSE.txt
+      find src/art src/fonts src/AppIcon.icon -type f
+    } | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256
+  } | shasum -a 256 | cut -d' ' -f1
+}
+
+SPARKLE="$CACHE/deps/$SPARKLE_SHA256"
+STAMP_FILE="$ROOT/dist/.fast-stamp"
+FAST_STAMP="$(compute_fast_stamp)"
+R="$APP/Contents/Resources"
+FAST_HIT=0
+if [ "$FAST" = 1 ] && [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE" 2>/dev/null || true)" = "$FAST_STAMP" ] &&
+  [ -x "$APP/Contents/MacOS/GW2onMac" ] && [ -f "$APP/Contents/Info.plist" ] &&
+  [ -d "$APP/Contents/Frameworks/Sparkle.framework" ] &&
+  [ -x "$R/helpers/procpaths" ] && [ -x "$R/helpers/sessionlock" ] && [ -x "$R/helpers/callsites" ] &&
+  [ -f "$R/Assets.car" ] && [ -f "$R/AppIcon.icns" ] &&
+  [ -f "$R/Licenses/sparkle/LICENSE" ] && [ -d "$R/Licenses/fonts" ] && [ -f "$R/Licenses/lucide/LICENSE.txt" ] &&
+  [ -d "$R/Fonts" ] && [ -d "$R/Art" ]; then
+  FAST_HIT=1
+fi
+
 # Sparkle (app updates, as in SWTOR on Mac): the framework goes into the app, its tools are used
 # from here by scripts/release.sh.
-SPARKLE="$CACHE/sparkle-$SPARKLE_VERSION"
-if [ ! -d "$SPARKLE/Sparkle.framework" ]; then
+if [ "$FAST_HIT" = 0 ] && [ ! -d "$SPARKLE/Sparkle.framework" ]; then
   sparkle_txz=$(fetch "$SPARKLE_URL" "$SPARKLE_SHA256")
-  rm -rf "$SPARKLE.part" && mkdir -p "$SPARKLE.part"
-  tar -xJf "$sparkle_txz" -C "$SPARKLE.part"
-  rm -rf "$SPARKLE" && mv "$SPARKLE.part" "$SPARKLE"
+  (
+    lock="$SPARKLE.lock"
+    tmp=""
+    have_lock=""
+    cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; [ -z "$have_lock" ] || rm -rf "$lock"; }
+    trap cleanup EXIT
+    trap 'cleanup; exit 130' INT
+    trap 'cleanup; exit 143' TERM
+    acquire_lock "$lock"
+    have_lock=1
+    if [ ! -d "$SPARKLE/Sparkle.framework" ]; then
+      tmp="$(mktemp -d "$CACHE/deps/.tmp.XXXXXX")"
+      tar -xJf "$sparkle_txz" -C "$tmp"
+      [ -d "$tmp/Sparkle.framework" ] || { echo "Sparkle archive missing Sparkle.framework" >&2; exit 1; }
+      rm -rf "$SPARKLE"
+      mv "$tmp" "$SPARKLE"
+      tmp=""
+    fi
+  )
 fi
 
 # The commit the app is built from, what release.sh tags (dist/<name>.commit, written at the end):
@@ -234,45 +356,76 @@ fi
 built_from=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null) || built_from=none
 [ "$built_from" = none ] || [ -z "$(git -C "$ROOT" status --porcelain)" ] || built_from="$built_from with changes"
 
-echo "Assembling $APP"
-rm -rf "$APP" "$ROOT/dist/$APP_NAME.commit"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-R="$APP/Contents/Resources"
-sed -e "s/@NAME@/$APP_NAME/g" -e "s/@BUNDLE_ID@/$APP_ID/g" -e "s/@VERSION@/$APP_VERSION/g" -e "s/@BUILD@/$BUNDLE_VERSION/g" -e "s/@CHANNEL@/$CHANNEL/g" \
-  src/Info.plist >"$APP/Contents/Info.plist"
-# Updates: off without a feed. GW2_ON_MAC_FEED_URL and GW2_ON_MAC_ED_PUBLIC_KEY (Sparkle's
-# EdDSA public key, generate_keys) turn them on for a release build (scripts/release.sh).
-if [ -n "${GW2_ON_MAC_FEED_URL:-}" ]; then
-  [ -n "${GW2_ON_MAC_ED_PUBLIC_KEY:-}" ] || { echo "GW2_ON_MAC_FEED_URL needs GW2_ON_MAC_ED_PUBLIC_KEY" >&2; exit 1; }
-  plutil -replace SUFeedURL -string "$GW2_ON_MAC_FEED_URL" "$APP/Contents/Info.plist"
-  plutil -replace SUPublicEDKey -string "$GW2_ON_MAC_ED_PUBLIC_KEY" "$APP/Contents/Info.plist"
-  [ "$CHANNEL" != release ] || plutil -replace SUEnableAutomaticChecks -bool YES "$APP/Contents/Info.plist"
-fi
-plutil -lint -s "$APP/Contents/Info.plist"
-printf 'APPL????' >"$APP/Contents/PkgInfo"
+if [ "$FAST_HIT" = 0 ]; then
+  echo "Assembling $APP"
+  rm -rf "$APP" "$ROOT/dist/$APP_NAME.commit" "$STAMP_FILE"
+  mkdir -p "$APP/Contents/MacOS" "$R"
+  sed -e "s/@NAME@/$APP_NAME/g" -e "s/@BUNDLE_ID@/$APP_ID/g" -e "s/@VERSION@/$APP_VERSION/g" -e "s/@BUILD@/$BUNDLE_VERSION/g" -e "s/@CHANNEL@/$CHANNEL/g" \
+    src/Info.plist >"$APP/Contents/Info.plist"
+  # Updates: off without a feed. GW2_ON_MAC_FEED_URL and GW2_ON_MAC_ED_PUBLIC_KEY (Sparkle's
+  # EdDSA public key, generate_keys) turn them on for a release build (scripts/release.sh).
+  if [ -n "${GW2_ON_MAC_FEED_URL:-}" ]; then
+    [ -n "${GW2_ON_MAC_ED_PUBLIC_KEY:-}" ] || { echo "GW2_ON_MAC_FEED_URL needs GW2_ON_MAC_ED_PUBLIC_KEY" >&2; exit 1; }
+    plutil -replace SUFeedURL -string "$GW2_ON_MAC_FEED_URL" "$APP/Contents/Info.plist"
+    plutil -replace SUPublicEDKey -string "$GW2_ON_MAC_ED_PUBLIC_KEY" "$APP/Contents/Info.plist"
+    [ "$CHANNEL" != release ] || plutil -replace SUEnableAutomaticChecks -bool YES "$APP/Contents/Info.plist"
+  fi
+  plutil -lint -s "$APP/Contents/Info.plist"
+  printf 'APPL????' >"$APP/Contents/PkgInfo"
 
-# Development builds compile their dev-only UI (badge, About line) in with GW2_DEV.
-dev_flags=(); [ "$CHANNEL" = release ] || dev_flags=(-D GW2_DEV)
-swiftc -parse-as-library -O ${dev_flags[@]+"${dev_flags[@]}"} -target "arm64-apple-macos$APP_MACOS_MIN" -F "$SPARKLE" -framework Sparkle \
-  -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-  -o "$APP/Contents/MacOS/GW2onMac" src/native/*.swift
-mkdir -p "$APP/Contents/Frameworks"
-ditto "$SPARKLE/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
-rm -rf "$APP/Contents/Frameworks/Sparkle.framework/XPCServices" \
-  "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices"
+  # Development builds compile their dev-only UI (badge, About line) in with GW2_DEV.
+  dev_flags=(); [ "$CHANNEL" = release ] || dev_flags=(-D GW2_DEV)
+  swiftc -parse-as-library -O ${dev_flags[@]+"${dev_flags[@]}"} -target "arm64-apple-macos$APP_MACOS_MIN" -F "$SPARKLE" -framework Sparkle \
+    -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+    -o "$APP/Contents/MacOS/GW2onMac" src/native/*.swift
+  mkdir -p "$APP/Contents/Frameworks"
+  ditto "$SPARKLE/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+  rm -rf "$APP/Contents/Frameworks/Sparkle.framework/XPCServices" \
+    "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices"
+
+  mkdir -p "$R/Fonts" "$R/Art"
+  install -m 644 src/fonts/*.ttf "$R/Fonts/"
+  install -m 644 src/art/* "$R/Art/"
+
+  # The process lister gw2om.sh tells its own Wine processes by (proc_pidpath), the session lock,
+  # and the call-site scan
+  mkdir -p "$R/helpers"
+  compile_helper procpaths src/helpers/procpaths.c
+  compile_helper sessionlock src/helpers/sessionlock.c
+  compile_helper callsites src/helpers/callsites.c
+
+  # Static licences (Sparkle, Fonts, Lucide)
+  mkdir -p "$R/Licenses/sparkle" "$R/Licenses/fonts" "$R/Licenses/lucide"
+  cp "$SPARKLE/LICENSE" "$R/Licenses/sparkle/LICENSE"
+  cp src/fonts/*-OFL.txt "$R/Licenses/fonts/"
+  cp src/icons/LICENSE.txt "$R/Licenses/lucide/LICENSE.txt"
+
+  # The Liquid Glass icon from Icon Composer's document (Assets.car, CFBundleIconName), plus the
+  # .icns actool makes from it (CFBundleIconFile, the fallback). actool needs absolute paths.
+  icon="$LOCAL_CACHE/AppIcon"
+  rm -rf "$icon"
+  mkdir -p "$icon"
+  xcrun actool "$ROOT/src/AppIcon.icon" --compile "$icon" --platform macosx \
+    --minimum-deployment-target "$APP_MACOS_MIN" \
+    --app-icon AppIcon --output-partial-info-plist "$icon/partial.plist" >"$icon/actool.txt"
+  [ -f "$icon/Assets.car" ] && [ -f "$icon/AppIcon.icns" ] || { cat "$icon/actool.txt" >&2; exit 1; }
+  cp "$icon/Assets.car" "$icon/AppIcon.icns" "$R/"
+else
+  echo "Fast-restaging $APP"
+  rm -f "$ROOT/dist/$APP_NAME.commit"
+fi
 
 install -m 755 src/gw2om.sh "$R/gw2om.sh"
 install -m 755 src/collect-logs.sh "$R/collect-logs.sh"
 install -m 755 scripts/session-report.sh "$R/session-report.sh"
-mkdir -p "$R/Fonts" "$R/Art"
-install -m 644 src/fonts/*.ttf "$R/Fonts/"
-install -m 644 src/art/* "$R/Art/"
 # FEX_INLINECALLS's call-site lists, one per game build, named by its Gw2-64.exe's sha256 (#408), and
 # the patterns made from one, which find its sites in another build (#416)
+rm -rf "$R/callsites"
 mkdir -p "$R/callsites"
 install -m 644 src/callsites/*.txt src/callsites/*.patterns "$R/callsites/"
 
 C="$R/components"
+rm -rf "$C"
 mkdir -p "$C"
 cp -R "$P/ui-scale" "$C/"
 mkdir -p "$C/dxmt"
@@ -308,18 +461,11 @@ if [ -n "$KK_BUILD" ]; then
   chmod 755 "$C/kosmickrisp/libvulkan_kosmickrisp.dylib"
 fi
 
-# The process lister gw2om.sh tells its own Wine processes by (proc_pidpath)
-mkdir -p "$R/helpers"
-clang -O2 -arch arm64 -mmacosx-version-min=$APP_MACOS_MIN -o "$R/helpers/procpaths" src/helpers/procpaths.c
-# The session's lock (flock on an inherited descriptor: one watcher per game session)
-clang -O2 -arch arm64 -mmacosx-version-min=$APP_MACOS_MIN -o "$R/helpers/sessionlock" src/helpers/sessionlock.c
-# The call-site scan: a shipped list's sites found again in a game build the app has no list for
-clang -O2 -arch arm64 -mmacosx-version-min=$APP_MACOS_MIN -o "$R/helpers/callsites" src/helpers/callsites.c
-
 # Licences: the app's own (zlib), the overview of what is bundled and what is downloaded
 # (THIRD_PARTY_NOTICES.md), and each component's
 L="$R/Licenses"
-mkdir -p "$L/dxmt" "$L/sparkle" "$L/fonts" "$L/lucide"
+rm -rf "$L/dxmt" "$L/wine" "$L/macdrv" "$L/mmdevapi" "$L/fex" "$L/kosmickrisp"
+mkdir -p "$L/dxmt"
 cp LICENSE "$L/GW2-on-Mac-LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$L/THIRD_PARTY_NOTICES.md"
 cp "$P/dxmt/LICENSE" "$P/dxmt/COPYING.LIB" "$P/dxmt/VERSION" "$L/dxmt/"
@@ -367,9 +513,6 @@ built from my Mesa fork jdrly/mesa (a fork of athei/mesa) for the engine below,
 https://github.com/jdrly/mesa/tree/${KK_BUILD%% *}: MIT and the other licences Mesa's
 kosmickrisp/LICENSE.rst lists. Its complete source is that commit of the fork."
 fi
-cp "$SPARKLE/LICENSE" "$L/sparkle/LICENSE"
-cp src/fonts/*-OFL.txt "$L/fonts/"
-cp src/icons/LICENSE.txt "$L/lucide/LICENSE.txt"
 cat >"$L/README.txt" <<EOF
 $APP_NAME $APP_VERSION - licences
 
@@ -423,27 +566,18 @@ printf 'app %s\ndxmt %s %s\nntdll %s\nmacdrv %s\nmmdevapi %s\nfex %s\nkosmickris
   "$ENGINE_NAME" "$(engine_pin ENGINE_WINE)" "$(engine_pin ENGINE_FEX)" "$(engine_pin ENGINE_DXMT)" "$(engine_pin ENGINE_MESA)" \
   "$(sha "$P/ui-scale/version.dll" | cut -c1-12)" "$SPARKLE_VERSION" "$sdk" >"$R/VERSIONS"
 
-# The Liquid Glass icon from Icon Composer's document (Assets.car, CFBundleIconName), plus the
-# .icns actool makes from it (CFBundleIconFile, the fallback). actool needs absolute paths.
-icon="$CACHE/AppIcon"
-rm -rf "$icon"
-mkdir -p "$icon"
-xcrun actool "$ROOT/src/AppIcon.icon" --compile "$icon" --platform macosx \
-  --minimum-deployment-target "$APP_MACOS_MIN" \
-  --app-icon AppIcon --output-partial-info-plist "$icon/partial.plist" >"$icon/actool.txt"
-[ -f "$icon/Assets.car" ] && [ -f "$icon/AppIcon.icns" ] || { cat "$icon/actool.txt" >&2; exit 1; }
-cp "$icon/Assets.car" "$icon/AppIcon.icns" "$R/"
-
 xattr -cr "$APP"
 # Ad-hoc signatures (Developer ID: scripts/release.sh). Sparkle without its XPC services no longer
 # matches its own signature (release.sh signs it for real, in the same order).
-fw="$APP/Contents/Frameworks/Sparkle.framework"
-for f in "$fw/Versions/B/Autoupdate" "$fw/Versions/B/Updater.app" "$fw"; do codesign --force --sign - "$f"; done
-codesign --force --sign - "$R/helpers/procpaths"
-codesign --force --sign - "$R/helpers/sessionlock"
-codesign --force --sign - "$R/helpers/callsites"
+if [ "$FAST_HIT" = 0 ]; then
+  fw="$APP/Contents/Frameworks/Sparkle.framework"
+  for f in "$fw/Versions/B/Autoupdate" "$fw/Versions/B/Updater.app" "$fw"; do codesign --force --sign - "$f"; done
+  codesign --force --sign - "$R/helpers/procpaths"
+  codesign --force --sign - "$R/helpers/sessionlock"
+  codesign --force --sign - "$R/helpers/callsites"
+fi
 codesign --force --sign - "$APP"
-codesign --verify --strict "$APP"
+codesign --verify --deep --strict "$APP"
 # Every file's sha256, what scripts/release.sh --adhoc compares the app in its DMG with
 scripts/app-files.sh "$APP" >"$ROOT/dist/$APP_NAME.files"
 case "$built_from" in
@@ -452,4 +586,9 @@ case "$built_from" in
        built_from="$built_from with changes" ;;
 esac
 echo "$built_from" >"$ROOT/dist/$APP_NAME.commit"
-echo "Built $APP ($(du -sh "$APP" | cut -f1))"
+printf '%s\n' "$FAST_STAMP" >"$STAMP_FILE"
+if [ "$FAST_HIT" = 1 ]; then
+  echo "Fast-restaged $APP ($(du -sh "$APP" | cut -f1))"
+else
+  echo "Built $APP ($(du -sh "$APP" | cut -f1))"
+fi

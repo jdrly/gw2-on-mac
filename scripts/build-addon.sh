@@ -20,20 +20,39 @@ setopt err_exit pipe_fail no_unset
 ROOT="${0:A:h:h}"
 SRC="$ROOT/addon/ui-scale"
 OUT="${OUT:-$ROOT/work/ui-scale/build}"
+CACHE="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
 CC=x86_64-w64-mingw32-gcc
 die() { print -r -- "build-addon: $*" >&2; exit 1 }
 whence -p $CC >/dev/null || die "$CC not found (brew install mingw-w64)"
+CC_WRAP=()
+if whence -p ccache >/dev/null; then
+  export CCACHE_DIR="$CACHE/ccache"
+  export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-10G}"
+  export CCACHE_BASEDIR="$ROOT"
+  export CCACHE_NOHASHDIR=true
+  mkdir -p "$CCACHE_DIR"
+  CC_WRAP=(ccache)
+fi
 mkdir -p "$OUT"
+OBJ="$OUT/obj"
+trap 'rm -rf "$OBJ"' EXIT
+rm -rf "$OBJ" "$OUT/ui-scale-probe.exe" "$OUT/version.dll" "$OUT/imports-stress.exe"
+mkdir -p "$OBJ"
 
-rm -f "$OUT/ui-scale-probe.exe" "$OUT/version.dll" "$OUT/imports-stress.exe"
-$CC -O2 -Wall -Wextra -static -o "$OUT/ui-scale-probe.exe" "$SRC/probe.c"
+"${CC_WRAP[@]}" $CC -O2 -Wall -Wextra -c -o "$OBJ/probe.o" "$SRC/probe.c"
+$CC -O2 -Wall -Wextra -static -o "$OUT/ui-scale-probe.exe" "$OBJ/probe.o"
+"${CC_WRAP[@]}" $CC -O2 -Wall -Wextra -c -o "$OBJ/proxy.o" "$SRC/proxy.c"
+"${CC_WRAP[@]}" $CC -O2 -Wall -Wextra -c -o "$OBJ/ui_scale.o" "$SRC/ui_scale.c"
+"${CC_WRAP[@]}" $CC -O2 -Wall -Wextra -c -o "$OBJ/imports.o" "$SRC/imports.S"
 $CC -O2 -Wall -Wextra -shared -static-libgcc -o "$OUT/version.dll" \
-  "$SRC/proxy.c" "$SRC/ui_scale.c" "$SRC/imports.S" "$SRC/version.def"
-$CC -O2 -Wall -Wextra -Wno-unused-function -static -o "$OUT/imports-stress.exe" "$SRC/test/stress.c" "$SRC/imports.S"
+  "$OBJ/proxy.o" "$OBJ/ui_scale.o" "$OBJ/imports.o" "$SRC/version.def"
+"${CC_WRAP[@]}" $CC -O2 -Wall -Wextra -Wno-unused-function -c -o "$OBJ/stress.o" "$SRC/test/stress.c"
+$CC -O2 -Wall -Wextra -Wno-unused-function -static -o "$OUT/imports-stress.exe" "$OBJ/stress.o" "$OBJ/imports.o"
 x86_64-w64-mingw32-strip "$OUT/version.dll"
 grep -aq 'gw2-on-mac ui-scale' "$OUT/version.dll" || die "$OUT/version.dll has no addon marker"
 # the checks and writes against a fake FontContext, natively
-cc -O1 -Wall -Wno-unused-function -I "$SRC/test/win" -o "$OUT/test" "$SRC/test/test.c"
+"${CC_WRAP[@]}" cc -O1 -Wall -Wno-unused-function -I "$SRC/test/win" -c -o "$OBJ/test.o" "$SRC/test/test.c"
+cc -O1 -Wall -Wno-unused-function -o "$OUT/test" "$OBJ/test.o" -lm
 GW2_EXE="${GW2_EXE:-}" "$OUT/test" >"$OUT/test.log" || { cat "$OUT/test.log"; die "addon test failed" }
 print -r -- "addon test: $(tail -1 "$OUT/test.log")"
 cp "$SRC/gw2-ui-scale.ini" "$OUT/"
