@@ -269,6 +269,22 @@ func installer(_ state: String) -> Installer {
       i.operation = .moveIn
       i.phase = .working(.moveIn)
     }
+  case "engine-waiting", "engine-updating", "engine-failed":
+    st["engine_installed"] = "old"
+    st["installed_version"] = "0.2.4"
+    i.operation = .repair
+    if state == "engine-waiting" {
+      st["busy"] = "steam"
+      i.updatingEngine = true
+      i.phase = .waitingForEngine
+    } else if state == "engine-updating" {
+      i.updatingEngine = true
+      i.phase = .working(.repair)
+      i.stepIndex = 0
+      i.progress = .init(label: "Wine engine", done: 48_200_000, total: 131_846_212)
+    } else {
+      i.phase = .failed(.repair, "The download of the Wine engine failed (curl status 6). The engine here, Mach9 0.4.0 · Wine 11.21, stays in place. Click Repair to try again.")
+    }
   case let s where s.hasPrefix("session-"):
     // after Play: the start's stages, Playing, Steam closing after the game (Session.swift)
     st["busy"] = "steam"
@@ -384,6 +400,11 @@ func renderAll(_ dir: URL, exports: URL?) async {
     ("main-rolled-back-light", "rolled-back", false, nil),
     ("main-rolled-back-dark", "rolled-back", true, nil),
     ("main-moving-in-light", "moving-in", false, nil),
+    ("main-engine-waiting-light", "engine-waiting", false, nil),
+    ("main-engine-waiting-dark", "engine-waiting", true, nil),
+    ("main-engine-updating-light", "engine-updating", false, nil),
+    ("main-engine-updating-dark", "engine-updating", true, nil),
+    ("main-engine-failed-light", "engine-failed", false, nil),
     ("main-starting-light", "session-starting", false, "7-starting.png"),
     ("main-starting-dark", "session-starting", true, "7-starting-dark.png"),
     ("main-playing-light", "session-playing", false, "8-playing.png"),
@@ -403,7 +424,8 @@ func renderAll(_ dir: URL, exports: URL?) async {
     "session-playing": .playing, "session-playing-nohint": .playing, "session-closing": .ready,
     "session-steam-update": .starting,
     "move-waiting": .installing, "moving": .installing, "move-failed": .installing, "moved": .ready,
-    "rolled-back": .rolledBack, "moving-in": .rolledBack]
+    "rolled-back": .rolledBack, "moving-in": .rolledBack,
+    "engine-waiting": .installing, "engine-updating": .installing, "engine-failed": .ready]
   // what the window does about the move from 0.1 for a status (a model check): start it, wait for
   // 0.1, or nothing (installed, no move, a Mac below the engine's macOS, a move that failed or was
   // cancelled, whether 0.1 runs or not)
@@ -419,6 +441,45 @@ func renderAll(_ dir: URL, exports: URL?) async {
     for (extra, phase, want) in cases where Installer.moveNext(base.merging(extra) { $1 }, phase: phase) != want {
       print("FAIL the move's next step, \(extra) \(phase): \(Installer.moveNext(base.merging(extra) { $1 }, phase: phase)), not \(want)")
       exit(1)
+    }
+  }
+  do {
+    let base = ["installed": "yes", "engine_installed": "old", "busy": "none", "session": "none",
+                "macos_ok": "yes", "arch": "arm64"]
+    let failed = Installer.Phase.failed(.repair, "x")
+    let cases: [([String: String], Installer.Phase, Bool, Bool, Installer.EngineUpdateNext)] = [
+      ([:], .idle, false, false, .start),
+      (["busy": "steam"], .idle, false, false, .wait),
+      (["busy": "game"], .waitingForEngine, false, false, .wait),
+      (["busy": "installer"], .idle, false, false, .wait),
+      (["busy": "session"], .idle, false, false, .wait),
+      (["session": "live"], .idle, false, false, .wait),
+      (["busy": "leftovers"], .idle, false, false, .start),
+      ([:], .waitingForEngine, false, false, .start),
+      ([:], .idle, true, false, .none),
+      ([:], failed, true, false, .none),
+      (["busy": "steam"], failed, true, false, .none),
+      ([:], .succeeded(.repair, "x"), true, false, .none),
+      ([:], failed, true, true, .start),
+      (["busy": "steam"], failed, true, true, .wait),
+      ([:], .waitingForEngine, true, true, .start),
+      ([:], .working(.repair), true, true, .none),
+      (["engine_installed": "other"], .idle, false, false, .none),
+      (["engine_installed": "other"], .idle, false, true, .none),
+      (["engine_installed": "yes"], .idle, false, false, .none),
+      (["stage": "waiting_game", "game": "no", "busy": "steam"], .idle, false, false, .none),
+      (["stage": "waiting_game", "game": "no", "busy": "none"], .idle, false, false, .start),
+      (["installed": "no"], .idle, false, false, .none),
+      (["macos_ok": "no"], .idle, false, false, .none),
+      (["arch": "x86_64"], .idle, false, false, .none),
+    ]
+    for (extra, phase, attempted, playPending, want) in cases {
+      let got = Installer.engineUpdateNext(base.merging(extra) { $1 }, phase: phase,
+                                           attempted: attempted, playPending: playPending)
+      guard got == want else {
+        print("FAIL engineUpdateNext, \(extra) \(phase) attempted=\(attempted) play=\(playPending): \(got), not \(want)")
+        exit(1)
+      }
     }
   }
   // below the engine's macOS (status macos_ok=no) the window is gated, and the popup's Download

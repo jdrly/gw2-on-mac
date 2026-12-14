@@ -3340,6 +3340,14 @@ for legacy in 0.4.0 0.3.1; do
   check "  Play refuses, naming both engines and Repair, and starts no Wine" \
     eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine here is Mach9 $legacy · Wine 11.21, and this version of $APP_NAME runs on Mach9 0.7.0 · Wine 12.0-rc1. Click Repair to put it in place." && ! grep -q "^wine " "$STANDIN_LOG"'
 done
+echo 0000000000000000000000000000000000000000000000000000000000000000 >"$ENG/.gw2om-source"
+check "an unknown engine build: installed=yes, engine_installed=other (explicit Repair)" [ "$(st installed engine_installed)" = yes/other ]
+: >"$STANDIN_LOG"; out=$(g play 2>&1) && rc=0 || rc=$?
+check "  Play refuses an unknown engine, naming Repair" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine here is another build of the engine, and this version of $APP_NAME runs on Mach9 0.7.0 · Wine 12.0-rc1. Click Repair to put it in place." && ! grep -q "^wine " "$STANDIN_LOG"'
+rm -f "$ENG/.gw2om-source"
+check "missing .gw2om-source: installed=yes, engine_installed=other" [ "$(st installed engine_installed)" = yes/other ]
+echo "$OLD_SHA" >"$ENG/.gw2om-source"
 mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
 "$ENG/bin/wineserver" 60 & sp=$!
 sleep 0.3
@@ -3348,6 +3356,16 @@ check "  repair while the old engine's Wine runs: refused, the old engine kept" 
   eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error " && [ "$(cat "$ENG/.gw2om-source")" = "$OLD_SHA" ] && [ "$(st engine_installed)" = old ]'
 kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
 mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
+cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe"
+"$ENG/bin/steam.exe" 60 & sp=$!
+sleep 0.3
+check "  while stand-in Steam runs on the old engine: installed=yes, engine_installed=old, busy=steam" \
+  [ "$(st installed engine_installed busy)" = yes/old/steam ]
+out=$(g repair 2>&1) && rc=0 || rc=$?
+check "  repair while stand-in Steam runs: refused naming Steam, the old engine kept" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error Steam is running" && [ "$(cat "$ENG/.gw2om-source")" = "$OLD_SHA" ] && [ "$(st engine_installed)" = old ]'
+kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
+rm -f "$ENG/bin/steam.exe"
 out=$(GW2_ON_MAC_ENGINE_URL="file://$SANDBOX/missing.tar.xz" g repair 2>&1) && rc=0 || rc=$?
 check "  repair with a failed download: the old engine kept, and the error says so" \
   eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error The download of the Wine engine.* The engine here, Mach9 0.3.1 · Wine 11.21, stays in place. Click Repair to try again.$" && [ "$(cat "$ENG/.gw2om-source")" = "$OLD_SHA" ] && [ -x "$ENG/bin/wine" ] && [ ! -e "$ENG.new" ]'
@@ -3387,10 +3405,11 @@ rmdir "$AD/dxmt.conf"; mv "$SANDBOX/saved.conf" "$AD/dxmt.conf"
 check "  a bottle settings failure after replacement keeps the new engine and matching manifest" \
   eval '[ "$rc" != 0 ] && has <(echo "$out") "dxmt.conf is a folder" && new_intact'
 rm -f "$AD/notes.new"
+echo "stale old engine rule" >"$AD/compatdb.rules"
 echo "$OLD_SHA" >"$ENG/.gw2om-source"
 out=$(g repair 2>&1) && rc=0 || rc=$?
-check "  repair once nothing runs: this app's engine replaces it, with my files in it, saying so" \
-  eval '[ "$rc" = 0 ] && echo "$out" | grep -qxF "The engine here is Mach9 0.3.1 · Wine 11.21; Mach9 0.7.0 · Wine 12.0-rc1 replaces it" && [ "$(st installed engine_installed)" = yes/yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork && ntdll_is $MYWINE && winemac_is $MYDRV'
+check "  repair once nothing runs: this app's engine replaces it, with my files and rules in it, saying so" \
+  eval '[ "$rc" = 0 ] && echo "$out" | grep -qxF "The engine here is Mach9 0.3.1 · Wine 11.21; Mach9 0.7.0 · Wine 12.0-rc1 replaces it" && [ "$(st installed engine_installed)" = yes/yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork && ntdll_is $MYWINE && winemac_is $MYDRV && [ "$(cat "$AD/compatdb.rules")" = "$(g rules)" ]'
 mkdir "$AD/.lock"
 check "a second operation is refused while one runs (lock)" sh -c "'$G' repair 2>&1 | grep -q 'Another $APP_NAME'"
 rmdir "$AD/.lock"
@@ -4429,6 +4448,18 @@ if [ -f "$SIGNED_PE" ]; then
   g play >/dev/null 2>&1
   started
   check "play starts the game's own launcher with the launch options" has "$STANDIN_LOG" 'wine C:\\Program Files\\Guild Wars 2\\Gw2-64.exe -maploadinfo'
+  watch_done
+  echo 3b81aac9b93d5652872673b400769ec525f3bc2f1f7e2ec82c9f851d0a0db05d >"$ENG/.gw2om-source"
+  check "ArenaNet install with Mach9 0.4.0's engine: installed=yes, engine_installed=old" \
+    [ "$(st installed engine_installed route)" = yes/old/arenanet ]
+  out=$(g repair 2>&1) && rc=0 || rc=$?
+  check "  repair replaces Mach9 0.4.0 on the ArenaNet route without installing Steam" \
+    eval '[ "$rc" = 0 ] && [ "$(st installed engine_installed route steam)" = yes/yes/arenanet/no ]'
+  : >"$STANDIN_LOG"
+  GW2_ON_MAC_WATCH_GRACE=0 g play >/dev/null 2>&1
+  started
+  check "  play runs ArenaNet's launcher on the replaced engine" has "$STANDIN_LOG" 'wine C:\\Program Files\\Guild Wars 2\\Gw2-64.exe -maploadinfo'
+  watch_done
   check "uninstall" sh -c "'$G' uninstall | grep -q '@done'"
 else
   echo "  skip (no $SIGNED_PE)"
