@@ -1082,7 +1082,7 @@ struct InstallingPanel: View {
             .help(installer.phase == .waitingForGame
                   ? "Stops watching the download. Your setup stays ready to resume later."
                   : installer.updatingEngine
-                  ? "Cancels the engine update and keeps your previous engine"
+                  ? "Cancels the engine update"
                   : "Cancels the install and cleans up partial files")
         }
       }

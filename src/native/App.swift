@@ -367,8 +367,7 @@ final class Installer {
     if values["stage"] == "waiting_game" && values["move_game"] != "01" {
       if values["game"] == "yes" {
         if phase != .failed(.finish, lastFinishError) { start(.finish) }
-      } else if case .failed(.repair, _) = phase, values["engine_installed"] == "old" {
-      } else {
+      } else if !repairFailedOnOld(values) {
         operation = .install
         phase = .waitingForGame
         stepIndex = 3
@@ -413,7 +412,14 @@ final class Installer {
       if !playPending { return .none }
     default: break
     }
+    if values["stage"] == "waiting_game", values["game"] != "yes", !playPending, engineBusy(values) {
+      return .none
+    }
     return engineBusy(values) ? .wait : .start
+  }
+  private func repairFailedOnOld(_ values: [String: String]) -> Bool {
+    if case .failed(.repair, _) = phase, values["engine_installed"] == "old" { return true }
+    return false
   }
   var engineWaitMessage: String {
     let detail = status["busy_detail"].map { $0.isEmpty ? "" : " (\($0))" } ?? ""

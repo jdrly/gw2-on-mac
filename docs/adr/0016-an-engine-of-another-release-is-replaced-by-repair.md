@@ -47,7 +47,7 @@ Now an engine of another release still counts as installed:
   for an explicit Repair click, Play, or the next launch of the app.
 - Amended 2026-12-14 (#263): replaced the manual-Repair first step with automatic replacement on
   app update, because an engine move always comes with an app update and a manual step only delays
-  the player. Unknown, damaged, or newer engines (`engine_installed=other`) stay on explicit Repair.
+  me. Unknown, damaged, or newer engines (`engine_installed=other`) stay on explicit Repair.
 
 ## Alternatives I rejected
 

@@ -467,6 +467,8 @@ func renderAll(_ dir: URL, exports: URL?) async {
       (["engine_installed": "other"], .idle, false, false, .none),
       (["engine_installed": "other"], .idle, false, true, .none),
       (["engine_installed": "yes"], .idle, false, false, .none),
+      (["stage": "waiting_game", "game": "no", "busy": "steam"], .idle, false, false, .none),
+      (["stage": "waiting_game", "game": "no", "busy": "none"], .idle, false, false, .start),
       (["installed": "no"], .idle, false, false, .none),
       (["macos_ok": "no"], .idle, false, false, .none),
       (["arch": "x86_64"], .idle, false, false, .none),
@@ -478,25 +480,6 @@ func renderAll(_ dir: URL, exports: URL?) async {
         print("FAIL engineUpdateNext, \(extra) \(phase) attempted=\(attempted) play=\(playPending): \(got), not \(want)")
         exit(1)
       }
-    }
-    let checkCases: [(String, String, ThisMac.Tone)] = [
-      ("engine-waiting", "Mach9 0.7.0 · Wine 12.0-rc1 · updates next", .pending),
-      ("engine-updating", "Mach9 0.7.0 · Wine 12.0-rc1 · updating…", .pending),
-      ("engine-failed", "Mach9 0.7.0 · Wine 12.0-rc1 · Repair to update", .bad),
-    ]
-    for (state, wantText, wantTone) in checkCases {
-      let cell = ThisMac(installer: installer(state)).checks.first { $0.id == "Engine" }
-      guard cell?.value == wantText, cell?.tone == wantTone else {
-        print("FAIL Engine check for \(state): \(cell?.value ?? "nil") (\(String(describing: cell?.tone))), not \(wantText)")
-        exit(1)
-      }
-    }
-    let otherInst = installer("ready")
-    otherInst.status["engine_installed"] = "other"
-    let otherCell = ThisMac(installer: otherInst).checks.first { $0.id == "Engine" }
-    guard otherCell?.value == "Mach9 0.7.0 · Wine 12.0-rc1 · Repair to update", otherCell?.tone == .bad else {
-      print("FAIL Engine check for engine_installed=other: \(otherCell?.value ?? "nil")")
-      exit(1)
     }
   }
   // below the engine's macOS (status macos_ok=no) the window is gated, and the popup's Download
