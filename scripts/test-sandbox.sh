@@ -824,10 +824,14 @@ check "install on macOS 26.4.1 with MACOS_MIN=27.0: refused, naming 27.0, 26.4.1
 LOADER_SHA=$(shasum -a 256 "$S/$LOADER" | cut -d' ' -f1)
 NTDLL_SHA=$(shasum -a 256 "$S/lib/wine/aarch64-unix/ntdll.so" | cut -d' ' -f1)
 : >"$STANDIN_LOG"
+mkdir -p "$AD"
+echo keep >"$AD/notes.new"
 out=$(GW2_ON_MAC_ENGINE_CHECKS=1 GW2_ON_MAC_ENGINE_LOADER_SHA256=$(echo "another loader" | shasum -a 256 | cut -d' ' -f1) \
   GW2_ON_MAC_ENGINE_NTDLL_SHA256="$NTDLL_SHA" "$G" install steam 2>&1) && rc=0 || rc=$?
 check "a loader that isn't the expected one: refused, no engine, no Wine started" \
   eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The unpacked Wine engine does not match the expected build." && [ ! -e "$ENG" ] && [ ! -e "$ENG.new" ] && [ ! -s "$STANDIN_LOG" ]'
+check "  rollback keeps my notes and removes its staging folder" eval 'has "$AD/notes.new" keep && [ ! -e "$AD/.engine-swap" ]'
+rm -f "$AD/notes.new"
 out=$(GW2_ON_MAC_ENGINE_CHECKS=1 GW2_ON_MAC_ENGINE_LOADER_SHA256="$LOADER_SHA" GW2_ON_MAC_ENGINE_NTDLL_SHA256="$NTDLL_SHA" "$G" install steam 2>&1) && rc=0 || rc=$?
 check "the expected hashes, but wine.app isn't signed by Mach9's team: refused the same way" \
   eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The unpacked Wine engine does not match the expected build." && [ ! -e "$ENG" ] && [ ! -s "$STANDIN_LOG" ]'
@@ -1217,7 +1221,7 @@ if drv; then
   fi
   mv "$NT/winemac.so" "$NT/winemac.so.new"
   check "cut short between the renames (no winemac.so): macdrv_ready=switch" \
-    [ "$(st macdrv_ready macdrv_file)" = "switch/$([ $W32U = mine ] && echo mix || echo none)" ]
+    [ "$(CALL_LIMIT=15 st macdrv_ready macdrv_file)" = "switch/$([ $W32U = mine ] && echo mix || echo none)" ]
   check "  the next set macdrv mine puts it in" eval 'g set macdrv mine >/dev/null && winemac_is mine && [ "$(st macdrv_ready)" = yes ]'
   echo "an earlier build of mine" >"$NT/winemac.so"
   check "an earlier build of mine in place: macdrv_ready=switch, macdrv_file=other (mix next to this build's win32u.so)" \
@@ -3372,6 +3376,43 @@ mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
 out=$(GW2_ON_MAC_ENGINE_URL="file://$SANDBOX/missing.tar.xz" g repair 2>&1) && rc=0 || rc=$?
 check "  repair with a failed download: the old engine kept, and the error says so" \
   eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error The download of the Wine engine.* The engine here, Mach9 0.3.1 · Wine 11.21, stays in place. Click Repair to try again.$" && [ "$(cat "$ENG/.gw2om-source")" = "$OLD_SHA" ] && [ -x "$ENG/bin/wine" ] && [ ! -e "$ENG.new" ]'
+echo keep >"$AD/notes.new"
+sed -i '' "s/$GW2_ON_MAC_ENGINE_SHA256/$OLD_SHA/g" "$MF"
+old_intact() {
+  [ "$(cat "$ENG/.gw2om-source")" = "$OLD_SHA" ] && [ -x "$ENG/bin/wine" ] &&
+    [ "$(plutil -extract engine_sha256 raw -o - "$MF")" = "$OLD_SHA" ] && has "$AD/notes.new" keep && [ ! -e "$AD/.engine-swap" ]
+}
+out=$(GW2_ON_MAC_ENGINE_CHECKS=1 g repair 2>&1) && rc=0 || rc=$?
+check "  failed verification keeps the old engine, manifest and notes" eval '[ "$rc" != 0 ] && has <(echo "$out") "does not match the expected build" && old_intact'
+echo broken >"$CACHE/downloads/broken.tar.xz"
+out=$(GW2_ON_MAC_ENGINE_URL=file:///broken.tar.xz GW2_ON_MAC_ENGINE_SHA256=$(shasum -a 256 "$CACHE/downloads/broken.tar.xz" | cut -d' ' -f1) g repair 2>&1) && rc=0 || rc=$?
+check "  failed unpack keeps them too" eval '[ "$rc" != 0 ] && has <(echo "$out") "could not be unpacked" && old_intact'
+rm -f "$CACHE/downloads/broken.tar.xz"
+cut_repair() {
+  local pid
+  touch "$PAUSE"; rm -f "$PAUSE.at"
+  GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT="$1" "$GW2OM" repair >"$SANDBOX/swap.txt" 2>&1 & pid=$!
+  check "  Repair reaches $1 under the session lock" eval 'wait_at && "$LK" held "$AD/.session.lock"'
+  kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -f "$PAUSE" "$PAUSE.at"
+}
+cut_repair engine-aside
+check "  killed between renames, status restores the old engine" eval '[ ! -e "$ENG" ] && [ "$(st installed engine_installed)" = yes/old ] && old_intact'
+cut_repair engine-in-place
+new_intact() {
+  [ "$(cat "$ENG/.gw2om-source")" = "$GW2_ON_MAC_ENGINE_SHA256" ] && [ -x "$ENG/bin/wine" ] &&
+    [ "$(plutil -extract engine_sha256 raw -o - "$MF")" = "$GW2_ON_MAC_ENGINE_SHA256" ] && has "$AD/notes.new" keep && [ ! -e "$AD/.engine-swap" ]
+}
+check "  killed after the second rename, status commits the matching manifest" \
+  eval '[ -x "$ENG/bin/wine" ] && [ "$(plutil -extract engine_sha256 raw -o - "$MF")" = "$OLD_SHA" ] && [ "$(st installed engine_installed)" = yes/yes ] && new_intact'
+echo "$OLD_SHA" >"$ENG/.gw2om-source"
+sed -i '' "s/$GW2_ON_MAC_ENGINE_SHA256/$OLD_SHA/g" "$MF"
+mv "$AD/dxmt.conf" "$SANDBOX/saved.conf"; mkdir "$AD/dxmt.conf"
+out=$(g repair 2>&1) && rc=0 || rc=$?
+rmdir "$AD/dxmt.conf"; mv "$SANDBOX/saved.conf" "$AD/dxmt.conf"
+check "  a bottle settings failure after replacement keeps the new engine and matching manifest" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "dxmt.conf is a folder" && new_intact'
+rm -f "$AD/notes.new"
+echo "$OLD_SHA" >"$ENG/.gw2om-source"
 out=$(g repair 2>&1) && rc=0 || rc=$?
 check "  repair once nothing runs: this app's engine replaces it, with my files in it, saying so" \
   eval '[ "$rc" = 0 ] && echo "$out" | grep -qxF "The engine here is Mach9 0.3.1 · Wine 11.21; Mach9 0.4.0 · Wine 11.21 replaces it" && [ "$(st installed engine_installed)" = yes/yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork && ntdll_is $MYWINE && winemac_is $MYDRV'
@@ -3479,7 +3520,21 @@ GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-between-renames "$GW2
 wait_file "$P.at"
 kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
 check "a switch killed between the loader's two renames: no wine.app, my copy whole as wine.app.new" eval '[ ! -e "$WA" ] && diff -r "$ML" "$WA.new" >/dev/null'
-check "  status finishes it (recover) and says installed" eval '[ "$(st installed)" = yes ] && loader_is mine'
+mv "$ENG/bin/wine" "$ENG/bin/wine.link"
+cp "$SANDBOX/sleeper" "$ENG/bin/wine"
+exec 6>>"$AD/.session.lock"
+check "  I hold the session lock" "$LK" take 6
+out=$(CALL_LIMIT=15 g status 6>&- 2>&1) && rc=0 || rc=$?
+check "  status reports a busy lock promptly and leaves the loader pending" \
+  eval '[ "$rc" = 0 ] && has <(echo "$out") "recovery.*busy" && [ "$(kv "$out" installed)" = no ] && [ ! -e "$WA" ] && [ -d "$WA.new" ]'
+exec 6>&-
+mv -f "$ENG/bin/wine.link" "$ENG/bin/wine"
+chmod u-w "${WA%/*}"
+out=$(CALL_LIMIT=15 g status 2>&1) && rc=0 || rc=$?
+chmod u+w "${WA%/*}"
+check "  a failed rename is reported and leaves the whole copy for another try" \
+  eval '[ "$rc" = 0 ] && has <(echo "$out") "recovery failed" && [ "$(kv "$out" installed)" = no ] && [ -d "$WA.new" ]'
+check "  status finishes it (recover) and says installed" eval 'out=$(CALL_LIMIT=15 g status) && [ "$(kv "$out" installed)" = yes ] && loader_is mine'
 # A copy cut short (wine.app.copy) goes, and the switch is done afresh
 engine_loader_back
 mkdir -p "$WA.copy/Contents" && echo "half a copy" >"$WA.copy/Contents/Info.plist"
