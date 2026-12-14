@@ -1683,6 +1683,8 @@ DEV_SWITCHES="
 30 wine #519 unplayed WINE_HEAT_SEM_ONE_SPIN=20 I let one worker per semaphore spin for up to 20 microseconds on repeated waits.
 30 dxmt jdrly/dxmt#412 unplayed DXMT_ELIDE_UNUSED_DS=1 On Metal 4 I skip depth and stencil loads and stores when the pass can safely do without them.
 30 dxmt jdrly/dxmt#377 unplayed DXMT_MTL4_BLIT_RESIDENT_SKIP=1 On Metal 4 I skip adding blit resources to the residency set when the device already holds them.
+30 fex #518 unplayed FEX_INLINECALLS_FALLTHROUGH=1 I let execution fall through to an inlined leaf function when I can prove it has a single call site, saving a branch and a jump.
+30 fex #522 unplayed FEX_TIGHT_CAS=1 I skip redundant operand and result copies when I use ARM64 LSE compare-and-swap for a memory CMPXCHG.
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and
