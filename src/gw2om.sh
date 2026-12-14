@@ -4,7 +4,7 @@
 # game through Steam or ArenaNet's own installer. On this line the engine is Mach9's arm64 Wine as
 # it ships, with three exceptions: its DXMT tree is my DXMT fork's (components/dxmt), its ntdll.so
 # (components/ntdll) and mmdevapi.dll (components/mmdevapi) are my Wine build's, and its winemac.so,
-# with win32u.so when the build has one, my Mac driver's (components/macdrv), the engine's own kept
+# my Mac driver's (components/macdrv), the engine's own kept
 # next to each (`set dxmt engine`, `set wine engine` and `set macdrv engine` switch back, for
 # comparisons from Terminal; the Settings window has no row for them). A fourth,
 # my FEX (components/fex), goes in too when the app carries it, the engine's own kept next to it
@@ -55,7 +55,7 @@
 #   gw2om.sh stop-waiting      the window stops following the game's download (the engine and
 #                              the bottle stay; Install picks up from there)
 #   gw2om.sh repair            the engine (unpacked again if it isn't the expected one), its DXMT
-#                              tree, ntdll.so, winemac.so (and win32u.so) and FEX as the settings
+#                              tree, ntdll.so, winemac.so and FEX as the settings
 #                              ask, the bottle's settings; keeps the game and the settings
 #   gw2om.sh uninstall         removes everything this app created: the bottle (with the game in
 #                              it), the engine, the settings, its caches (DXMT's in them); logs
@@ -848,7 +848,7 @@ apply_registry() {
 #
 # The keys are 0.1.x's, so settings.conf reads the same on both lines, and dxmt (fork: my DXMT
 # fork; engine: the engine's own, to compare), wine (mine: my ntdll.so; engine: the engine's own),
-# macdrv (mine: my winemac.so, and my win32u.so when its build has one; engine: the engine's own),
+# macdrv (mine: my winemac.so; engine: the engine's own),
 # fex (mine: my FEX, the default; engine: the engine's own), and jobwakes and eventpool (rows of
 # HEAT_SWITCHES, as fastlocks is), and launcher (Launcher size: off, 1.5, 1.75 or 2, the interface
 # addon's launcher= while Retina is on, launcher_ini; docs/adr/0035), and metal (3 or 4: the Metal my DXMT fork
@@ -1352,7 +1352,7 @@ DXMT_DEFAULTS="DXMT_WARM_JOBS=2 DXMT_SKIP_SAME_SRV=1 DXMT_COMPILE_DEMAND=1 DXMT_
 # The game's switches in my Wine builds (jdrly/wine; they act on them in Gw2-64.exe only, which is
 # the launcher too), one row per setting: "<setting> <entry>". The entry goes into the game's rule
 # while the setting isn't off and the file that reads it is mine (heat_entries): WINE_HEAT_* my
-# ntdll.so (wine), WINE_MACDRV_* and WINE_WIN32U_* my Mac driver (macdrv; switch_lib). The entry
+# ntdll.so (wine), WINE_MACDRV_* my Mac driver (macdrv; switch_lib). The entry
 # also needs that file to have the switch (switch_in_file). An entry ending in = takes the
 # setting's value, and stays out at the setting's default. A row whose setting is - has none: its
 # entry is always in. A new switch is a new row.
@@ -1385,7 +1385,7 @@ mousespeed WINE_MACDRV_MOUSE_SCALE=
 # switch_entry <setting>: its row's entry, or nothing; switch_lib <entry>: the unix_lib key whose
 # file reads it, or nothing for no entry
 switch_entry() { printf '%s\n' "$HEAT_SWITCHES" | awk -v k="$1" '$1 == k { print $2 }'; }
-switch_lib() { case "$1" in '') ;; WINE_MACDRV_*|WINE_WIN32U_*) echo macdrv ;; *) echo wine ;; esac; }
+switch_lib() { case "$1" in '') ;; WINE_MACDRV_*) echo macdrv ;; *) echo wine ;; esac; }
 # switch_in_file <entry>: the file of mine in this app that reads the entry (switch_lib: my ntdll.so
 # or my winemac.so) reads its variable. Its VERSION names the commit, not the switches, and a
 # commit can't tell which of them it has. So the answer comes from a line "switches: <variable> …"
@@ -1599,9 +1599,6 @@ hf_local_out() {
 #   wine    my ntdll.so, its VERSION's switches: line (switch_named; a VERSION without the line
 #           names none)
 #   macdrv  my winemac.so, the same
-#   win32u  my win32u.so, which comes in the same build as my winemac.so, when that build has one,
-#           and on its switches: line: in place only with my winemac.so, as one set (unix_lib).
-#           Since version 15 (#373) no row is a macdrv or win32u one
 #   fex     my FEX, its VERSION's switches: line (fex_in_version). A FEX_HOSTFEATURES line of mine
 #           counts as one too (dev_lines)
 #   fexany  FEX's own option, which the engine's FEX has too: always. Since version 24 no row is
@@ -1769,7 +1766,6 @@ dev_piece_label() {
   case "$1" in
     wine) echo "my ntdll.so" ;;
     macdrv) echo "my winemac.so" ;;
-    win32u) echo "my win32u.so" ;;
     fex) echo "my FEX" ;;
     fexany) echo "FEX's own option" ;;
     dxmt) echo "my DXMT fork" ;;
@@ -2084,11 +2080,10 @@ dev_lines() {
     # (a line of mine that isn't in the table: no piece, it goes in as it is)
     piece=${row:-none} why=""
     case "$piece" in
-      wine|macdrv|win32u)
+      wine|macdrv)
         case "$piece" in
           wine) [ "$wine" = mine ] ;;
           macdrv) [ "$macdrv" = mine ] ;;
-          win32u) [ "$macdrv" = mine ] && [ -f "$COMP/macdrv/win32u.so" ] ;;
         esac || why="$(dev_piece_label "$piece") isn't in the engine"
         [ -n "$why" ] || switch_named "$l" || why="$(dev_piece_label "$piece") doesn't have it" ;;
       fex)
@@ -2590,11 +2585,8 @@ dxmt_switch() {
 # --- My unix libraries: files of the engine's lib/wine/aarch64-unix that a build of mine replaces,
 # each key with a setting of its own (mine|engine). One row each in unix_lib:
 #   <setting>) LIB=<its main file> LIB_FILES=<the set's files> LIB_COMP=<its folder in components/>
-# wine is ntdll.so alone. macdrv is my Mac driver's winemac.so and, when its build has one, my
-# win32u.so: win32u.so calls into the driver, the two come from one tree, and a pair from two
-# builds must never load together, so they switch as one set, both mine or both the engine's own. A
-# build of my Mac driver without win32u.so (one before jdrly/wine#61, or one whose compare lists
-# none of its functions) has winemac.so alone, and the engine's own win32u.so stays in place.
+# I bundle winemac.so alone. I keep win32u.so in LIB_FILES to restore the engine's own
+# from win32u.so.engine when an earlier build of mine left a replacement.
 # Each engine's own file moves aside once, as <file>.engine, and only when its sha256 is the pin's
 # (lib_pin); mine is copied in from the components. Every process of the bottle loads the same
 # files, Steam's too, so they change only while no session runs or starts (apply_engine_files). A
@@ -2602,17 +2594,12 @@ dxmt_switch() {
 # greys the setting.
 UNIX_LIBS="wine macdrv"
 UNIX_DIR="$ENG/lib/wine/aarch64-unix"
-# unix_lib <key> also sets LIB_SET, the set's files this app has a build of (LIB first), and
-# LIB_NAME, what the log calls them ("winemac.so and win32u.so")
 unix_lib() {
   case "$1" in
     wine) LIB=ntdll.so LIB_FILES=ntdll.so LIB_COMP="$COMP/ntdll" ;;
     macdrv) LIB=winemac.so LIB_FILES="winemac.so win32u.so" LIB_COMP="$COMP/macdrv" ;;
     *) return 1 ;;
   esac
-  LIB_SET=$LIB
-  [ "$1" != macdrv ] || [ ! -f "$LIB_COMP/win32u.so" ] || LIB_SET="$LIB win32u.so"
-  LIB_NAME=${LIB_SET// / and }
 }
 # lib_pin <file>: the engine's own file's sha256
 lib_pin() {
@@ -2631,14 +2618,12 @@ lib_commit() { unix_lib "$1"; sed -n 's/^commit: //p' "$LIB_COMP/VERSION" 2>/dev
 # an earlier version of the app, or anything else), none
 lib_one() {
   if [ ! -f "$2" ]; then echo none
-  elif [ -f "$LIB_COMP/$1" ] && cmp -s "$LIB_COMP/$1" "$2"; then echo mine
+  elif [ "$1" = "$LIB" ] && [ -f "$LIB_COMP/$1" ] && cmp -s "$LIB_COMP/$1" "$2"; then echo mine
   elif [ "$(sha256 "$2")" = "$(lib_pin "$1")" ]; then echo engine
   else echo other
   fi
 }
-# lib_target <file> <mine|engine>: what <file> is in that set: mine for a file of LIB_SET, the
-# engine's own for the rest
-lib_target() { if [ "$2" = mine ] && in_list "$1" "$LIB_SET"; then echo mine; else echo engine; fi; }
+lib_target() { if [ "$2" = mine ] && [ "$1" = "$LIB" ]; then echo mine; else echo engine; fi; }
 # lib_file <key>: the set in the engine: mine or engine when every file is, none when none is there
 # (between the renames of a single file), other when its main file is another build of mine and
 # the rest are that build's or the engine's own (an earlier version of the app), mix otherwise (a
@@ -2651,7 +2636,7 @@ lib_file() {
     t=$(lib_one "$f" "$UNIX_DIR/$f")
     [ "$t" = "$(lib_target "$f" mine)" ] || m=no
     [ "$t" = engine ] || e=no
-    if [ "$t" != engine ] || in_list "$f" "$LIB_SET"; then [ "$t" = none ] || n=no; fi
+    if [ "$t" != engine ] || [ "$f" = "$LIB" ]; then [ "$t" = none ] || n=no; fi
     if [ -n "$first" ]; then [ "$t" = other ] || o=no; first=""
     elif [ "$t" != other ] && [ "$t" != engine ]; then o=no
     fi
@@ -2685,8 +2670,8 @@ lib_release_of() {
 lib_label() {
   unix_lib "$1"
   case "$2" in
-    mine) echo "my $LIB_NAME (jdrly/wine $(lib_commit "$1" | cut -c1-11))" ;;
-    engine) echo "the engine's own $LIB_NAME (athei/wine $ENGINE_WINE)" ;;
+    mine) echo "my $LIB (jdrly/wine $(lib_commit "$1" | cut -c1-11))" ;;
+    engine) echo "the engine's own $LIB (athei/wine $ENGINE_WINE)" ;;
     mix) echo "a mix of mine and the engine's own ${LIB_FILES// / and }" ;;
     *) echo "another $LIB" ;;
   esac
@@ -2713,9 +2698,7 @@ lib_state() {
 # lib_neither <key>: the warning for lib_state other
 lib_neither() {
   unix_lib "$1"
-  if [ "$LIB_SET" = "$LIB" ]; then echo "The engine's $LIB is neither its own nor mine. Click Repair."
-  else echo "The engine's $LIB_NAME are neither its own nor mine. Click Repair."
-  fi
+  echo "The engine's $LIB is neither its own nor mine. Click Repair."
 }
 # lib_switch <key>: the set the setting asks for into place (the caller has made sure that no
 # session runs or starts). To mine: my files copied next to theirs (<file>.new) first, then, file by
@@ -2732,7 +2715,7 @@ lib_switch() {
   [ "$cur" != "$want" ] || return 0
   if ! lib_kept "$1"; then
     # (lib_state says other: Play and set say Repair)
-    log "$LIB_NAME: the engine's own isn't in place or next to it for each; $(lib_label "$1" "$want") waits for Repair"
+    log "$LIB: the engine's own isn't in place or next to it for each; $(lib_label "$1" "$want") waits for Repair"
     return 0
   fi
   [ "$cur" != mix ] || say "${LIB_FILES// / and }: $(lib_label "$1" mix) in the engine, a switch cut short; finishing the switch to $(lib_label "$1" "$want")"
@@ -2752,9 +2735,8 @@ lib_switch() {
       run mv -f "$p.new" "$p"
     fi
   done
-  if [ "$want" = engine ]; then say "$LIB_NAME: $(lib_label "$1" engine) $([ "$LIB_SET" = "$LIB" ] && echo is || echo are) in the engine"
-  elif [ "$LIB_SET" = "$LIB" ]; then say "$LIB: $(lib_label "$1" mine) is in the engine, the engine's own kept next to it as $LIB.engine"
-  else say "$LIB_NAME: $(lib_label "$1" mine) are in the engine, the engine's own kept next to each as <file>.engine"
+  if [ "$want" = engine ]; then say "$LIB: $(lib_label "$1" engine) is in the engine"
+  else say "$LIB: $(lib_label "$1" mine) is in the engine, the engine's own kept next to it as $LIB.engine"
   fi
 }
 
@@ -5921,10 +5903,7 @@ status() {
     echo "${k}_release=$(lib_release_of "$k" "$f")"
     echo "${k}_build=$(lib_commit "$k")"
   done
-  # (my Mac driver's win32u.so: whether this app's build has one, and the engine's win32u.so now:
-  # mine, engine, other or none)
   unix_lib macdrv
-  echo "win32u_bundled=$(in_list win32u.so "$LIB_SET" && echo yes || echo no)"
   echo "win32u_file=$(lib_one win32u.so "$UNIX_DIR/win32u.so")"
   # (my Wine build's mmdevapi.dll: whether this app carries it, its state, the one in the engine
   # now (mine, engine, other, none) with its commit, and my build's commit in this app; switched by
@@ -6045,12 +6024,11 @@ cmd_set() {
   write_settings "$key" "$value"
   case "$key" in
     fpscap) write_dxmt_conf ;;
-    uiscale|uiscale_size|uiscale_sans|uiscale_cinema) sync_uiscale ;;
     # (and the rules at once: a game started from an open Steam reads them, and their
     # GW2_UI_SCALE_IMPORTS would win over the ini's imports=0)
     # (launcher and retina too: they decide whether the addon is there for the launcher alone, and
     # so whether the game's rule puts version.dll first)
-    imports|launcher) sync_uiscale; [ ! -f "$RULES" ] || write_rules ;;
+    uiscale|uiscale_size|uiscale_sans|uiscale_cinema|imports|launcher) sync_uiscale; [ ! -f "$RULES" ] || write_rules ;;
     # (and the ini's launcher=, which is 0 with Retina off)
     retina) apply_registry; sync_uiscale; [ ! -f "$RULES" ] || write_rules ;;
     dxmt) apply_engine_files; [ "$(graphics_state)" != other ] || warn "The engine's DXMT is neither its own nor mine. Click Repair." ;;
@@ -6374,7 +6352,6 @@ launch() {
         f=$(lib_file "$k")
         echo "LIB_$k=$LIB $f $(lib_commit_of "$k" "$f") $(sha256 "$UNIX_DIR/$LIB" 2>/dev/null || true)"
       done
-      # (and my Mac driver's other file, win32u.so: <mine|engine|other|none> <sha256>)
       unix_lib macdrv
       echo "LIB_win32u=win32u.so $(lib_one win32u.so "$UNIX_DIR/win32u.so") $(sha256 "$UNIX_DIR/win32u.so" 2>/dev/null || true)"
       # (my Wine build's mmdevapi.dll: mmdevapi.dll <mine|engine|other|none> <commit> <sha256>)

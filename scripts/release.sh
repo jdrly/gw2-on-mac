@@ -55,7 +55,7 @@
 #                                    DXMT_COMMIT, if set, must be the commit the bundled DXMT names,
 #                                    WINE_COMMIT and MACDRV_COMMIT, if set, the commit the
 #                                    bundled ntdll.so's and winemac.so's VERSION names, with the
-#                                    file's sha256 (and win32u.so's when that VERSION names one),
+#                                    file's sha256,
 #                                    MMDEVAPI_COMMIT, if set, the commit my bundled mmdevapi.dll's
 #                                    VERSION names, with its sha256 (and with WINE_COMMIT, any
 #                                    bundled mmdevapi.dll must match WINE_COMMIT),
@@ -480,7 +480,7 @@ package() {
   ditto "$SRC" "$APP"
   xattr -cr "$APP"
 
-  local fw stage fex pinned low ui
+  local fw stage low ui
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/dxmt/VERSION" ||
     { echo "The app bundles the stand-in DXMT (scripts/stage-components.sh --standin); stage the real one" >&2; exit 1; }
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/ntdll/VERSION" 2>/dev/null ||
@@ -501,13 +501,6 @@ package() {
     *) low="$(printf '%s\n' 0.2.2 "$VERSION" | sort -V | head -1)"
        [ -n "$low" ] || { echo "Could not compare $VERSION with 0.2.2" >&2; exit 1; }
        if [ "$low" = 0.2.2 ]; then
-         fex="$APP/Contents/Resources/components/fex"
-         pinned="$(sed -n 's|^fex_url=.*/fex-arm64-\([0-9a-f]\{40\}\)\.tar\.xz$|\1|p' prebuilt.lock)"
-         [ -n "$pinned" ] || { echo "prebuilt.lock pins no FEX of mine (fex_url=…/fex-arm64-<commit>.tar.xz), which a release from 0.2.2 on carries" >&2; exit 1; }
-         [ -f "$fex/aarch64-windows/libarm64ecfex.dll" ] && [ -f "$fex/aarch64-unix/libarm64ecfex.so" ] ||
-           { echo "$VERSION is a release from 0.2.2 on, which starts on my FEX, and the app bundles none: unpack jdrly/FEX's fex-arm64-$pinned.tar.xz (prebuilt.lock's fex_url) into the workspace's work/fex-arm64/install, then run scripts/stage-components.sh and ./build.sh again" >&2; exit 1; }
-         grep -qx "commit: $pinned" "$fex/VERSION" ||
-           { echo "The app bundles my FEX of another commit than prebuilt.lock's $pinned: unpack fex-arm64-$pinned.tar.xz (prebuilt.lock's fex_url) into the workspace's work/fex-arm64/install, then run scripts/stage-components.sh and ./build.sh again, or pin this one" >&2; exit 1; }
          ui="$APP/Contents/Resources/components/ui-scale/version.dll"
          LC_ALL=C grep -aqF 'gw2-on-mac ui-scale imports-only' "$ui" 2>/dev/null ||
            { echo "$VERSION is a release from 0.2.2 on, whose interface addon runs the game's import bodies for every player, and the app's addon is older: build addon/ui-scale into the workspace's work/ui-scale/build (scripts/build-addon.sh), then run scripts/stage-components.sh and ./build.sh again" >&2; exit 1; }
@@ -517,7 +510,8 @@ package() {
            LC_ALL=C grep -aqF 'gw2-on-mac ui-scale launcher-size' "$ui" 2>/dev/null ||
              { echo "$VERSION is a release from 0.2.3 on, whose Settings offer Launcher size, and the app's interface addon is older: build addon/ui-scale into the workspace's work/ui-scale/build (scripts/build-addon.sh), then run scripts/stage-components.sh and ./build.sh again" >&2; exit 1; }
          fi
-       fi ;;
+       fi
+       scripts/stage-components.sh --verify-release "$APP/Contents/Resources/components" ;;
   esac
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/kosmickrisp/VERSION" 2>/dev/null ||
     { echo "The app bundles the stand-in KosmicKrisp (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
@@ -531,7 +525,7 @@ package() {
     # (helpers/procpaths, sessionlock, callsites), my
     # DXMT fork's winemetal.so (gw2om.sh puts it into the engine's DXMT tree, where Wine loads it;
     # every Mach-O of a notarized app is signed; the PE DLLs are not Mach-O), my ntdll.so,
-    # winemac.so, win32u.so, FEX's libarm64ecfex.so and my KosmicKrisp if the app has them (the engine's loader has
+    # winemac.so, FEX's libarm64ecfex.so and my KosmicKrisp if the app has them (the engine's loader has
     # library validation off, so it loads them with my signature too; the app tells each from the
     # engine's own by its bytes, not by the fork's hash), Sparkle in its
     # documented order (Autoupdate, Updater.app, the framework, each with the hardened runtime and
@@ -546,7 +540,6 @@ package() {
     sign "$APP/Contents/Resources/components/dxmt/aarch64-unix/winemetal.so"
     [ ! -f "$APP/Contents/Resources/components/ntdll/ntdll.so" ] || sign "$APP/Contents/Resources/components/ntdll/ntdll.so"
     [ ! -f "$APP/Contents/Resources/components/macdrv/winemac.so" ] || sign "$APP/Contents/Resources/components/macdrv/winemac.so"
-    [ ! -f "$APP/Contents/Resources/components/macdrv/win32u.so" ] || sign "$APP/Contents/Resources/components/macdrv/win32u.so"
     [ ! -f "$APP/Contents/Resources/components/fex/aarch64-unix/libarm64ecfex.so" ] || sign "$APP/Contents/Resources/components/fex/aarch64-unix/libarm64ecfex.so"
     [ ! -f "$APP/Contents/Resources/components/kosmickrisp/libvulkan_kosmickrisp.dylib" ] || sign "$APP/Contents/Resources/components/kosmickrisp/libvulkan_kosmickrisp.dylib"
     fw="$APP/$FW_REL"
@@ -608,10 +601,6 @@ check_dmg() {
     { grep -qx "commit: $MACDRV_COMMIT" "$n/VERSION" 2>/dev/null && [ -f "$n/winemac.so" ] &&
       grep -qx "winemac.so: sha256 $(shasum -a 256 "$n/winemac.so" | cut -d' ' -f1)" "$n/VERSION"; } ||
     err="The DMG's app bundles no winemac.so of commit $MACDRV_COMMIT with the sha256 its VERSION names"
-  # (and win32u.so, when that build's VERSION names one)
-  [ -n "$err" ] || [ -z "${MACDRV_COMMIT:-}" ] || ! grep -q '^win32u\.so: sha256 ' "$n/VERSION" ||
-    { [ -f "$n/win32u.so" ] && grep -qx "win32u.so: sha256 $(shasum -a 256 "$n/win32u.so" | cut -d' ' -f1)" "$n/VERSION"; } ||
-    err="The DMG's app bundles no win32u.so with the sha256 its VERSION names"
   n="$a/Contents/Resources/components/mmdevapi"
   [ -n "$err" ] || [ -z "${MMDEVAPI_COMMIT:-}" ] ||
     { grep -qx "commit: $MMDEVAPI_COMMIT" "$n/VERSION" 2>/dev/null && [ -f "$n/mmdevapi.dll" ] &&

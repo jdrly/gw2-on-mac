@@ -122,15 +122,9 @@ drv() { [ "$MYDRV" = mine ]; }
 scale() { drv && { ! grep -q '^switches:' "$COMP/macdrv/VERSION" || in_switches WINE_MACDRV_MOUSE_SCALE; }; }
 in_switches() { sed -n 's/^switches://p' "$COMP/macdrv/VERSION" | head -1 | tr ' ' '\n' | grep -qx "$1"; }
 skipdrv() { echo "  skip   $* (this app has no winemac.so of mine)"; }
-# My Mac driver's win32u.so (components/macdrv/win32u.so), in a build of it that has one: the two
-# switch as one set, and the log names both (DRVSAYS: "<files>: <label of mine>"). The checks'
-# stand-in has none; the checks of the set give it one for a while.
-if [ -f "$COMP/macdrv/win32u.so" ]; then W32U=mine DRVNAME="winemac.so and win32u.so"; else W32U=engine DRVNAME=winemac.so; fi
 drvsays() { # mine|engine: the line the switch to that set logs
-  if [ "$W32U" = engine ] && [ "$1" = mine ]; then echo "winemac.so: my winemac.so (jdrly/wine ${MYDRV_COMMIT:0:11}) is in the engine, the engine's own kept next to it as winemac.so.engine"
-  elif [ "$W32U" = engine ]; then echo "winemac.so: the engine's own winemac.so (athei/wine $ENGINE_WINE) is in the engine"
-  elif [ "$1" = mine ]; then echo "winemac.so and win32u.so: my winemac.so and win32u.so (jdrly/wine ${MYDRV_COMMIT:0:11}) are in the engine, the engine's own kept next to each as <file>.engine"
-  else echo "winemac.so and win32u.so: the engine's own winemac.so and win32u.so (athei/wine $ENGINE_WINE) are in the engine"
+  if [ "$1" = mine ]; then echo "winemac.so: my winemac.so (jdrly/wine ${MYDRV_COMMIT:0:11}) is in the engine, the engine's own kept next to it as winemac.so.engine"
+  else echo "winemac.so: the engine's own winemac.so (athei/wine $ENGINE_WINE) is in the engine"
   fi
 }
 # My FEX (components/fex): in the app or not. The setting fex starts at mine (docs/adr/0025), so my
@@ -377,7 +371,6 @@ unix_is() {
   fi
   same "$COMP/$2/$1" "$NT/$1" && same "$S/lib/wine/aarch64-unix/$1" "$NT/$1.engine"
 }
-# ntdll_is, winemac_is and win32u_is mine|engine: my ntdll.so's and my Mac driver's two files
 ntdll_is() { unix_is ntdll.so ntdll "$1"; }
 winemac_is() { unix_is winemac.so macdrv "$1"; }
 win32u_is() { unix_is win32u.so macdrv "$1"; }
@@ -770,7 +763,7 @@ else
   check "  with the engine's own mmdevapi.dll (this app has none of mine)" has <(echo "$out") "^\[dry-run\] the engine's own mmdevapi.dll (athei/wine $ENGINE_WINE) in the engine$"
 fi
 if drv; then
-  check "  with my $DRVNAME for the engine" eval 'echo "$out" | grep -qxF "[dry-run] my $DRVNAME (jdrly/wine ${MYDRV_COMMIT:0:11}) in the engine"'
+  check "  with my winemac.so for the engine" eval 'echo "$out" | grep -qxF "[dry-run] my winemac.so (jdrly/wine ${MYDRV_COMMIT:0:11}) in the engine"'
 else
   check "  with the engine's own winemac.so (this app has none of mine)" has <(echo "$out") "^\[dry-run\] the engine's own winemac.so (athei/wine $ENGINE_WINE) in the engine$"
 fi
@@ -877,8 +870,7 @@ else
 fi
 if drv; then
   check "my winemac.so in the engine, the engine's own next to it as winemac.so.engine" winemac_is mine
-  check "  win32u.so: mine with it if its build has one ($W32U), the engine's own otherwise" \
-    eval 'win32u_is $W32U && [ "$(st win32u_bundled win32u_file)" = "$([ $W32U = mine ] && echo yes || echo no)/$W32U" ]'
+  check "  the engine's own win32u.so stays in place" eval 'win32u_is engine && [ "$(st win32u_file)" = engine ]'
   check "  status names it, its commit and its Wine release" [ "$(st macdrv macdrv_ready macdrv_file macdrv_commit macdrv_build macdrv_release)" = "mine/yes/mine/$MYDRV_COMMIT/$MYDRV_COMMIT/11.21" ]
   check "  the install says so" eval 'echo "$out" | grep -qxF "$(drvsays mine)"'
 else
@@ -1221,94 +1213,24 @@ if drv; then
   fi
   mv "$NT/winemac.so" "$NT/winemac.so.new"
   check "cut short between the renames (no winemac.so): macdrv_ready=switch" \
-    [ "$(CALL_LIMIT=15 st macdrv_ready macdrv_file)" = "switch/$([ $W32U = mine ] && echo mix || echo none)" ]
+    [ "$(CALL_LIMIT=15 st macdrv_ready macdrv_file)" = "switch/none" ]
   check "  the next set macdrv mine puts it in" eval 'g set macdrv mine >/dev/null && winemac_is mine && [ "$(st macdrv_ready)" = yes ]'
   echo "an earlier build of mine" >"$NT/winemac.so"
-  check "an earlier build of mine in place: macdrv_ready=switch, macdrv_file=other (mix next to this build's win32u.so)" \
-    [ "$(st macdrv_ready macdrv_file macdrv_commit)" = "switch/$([ $W32U = mine ] && echo mix || echo other)/" ]
+  check "an earlier build of mine in place: macdrv_ready=switch, macdrv_file=other" \
+    [ "$(st macdrv_ready macdrv_file macdrv_commit)" = "switch/other/" ]
   check "  set macdrv engine puts the engine's own back, set macdrv mine this build's" \
     eval 'g set macdrv engine >/dev/null && winemac_is engine && g set macdrv mine >/dev/null && winemac_is mine'
   check "  the engine's own winemac.so and wine.app as they ship through all of it" \
     eval 'same "$S/lib/wine/aarch64-unix/winemac.so" "$NT/winemac.so.engine" && [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]'
-else
-  skipdrv "set macdrv engine and mine, and the switches cut short"
-fi
-# My Mac driver with win32u.so, as a build of jdrly/wine#61 has it: the two files switch as one set,
-# both mine or both the engine's own. The app's components/macdrv gets a stand-in win32u.so and its
-# VERSION line when its build has none (back at the end). The way to mine is two copies, then four
-# renames (winemac.so aside, mine in, win32u.so aside, mine in); the way back two renames.
-W32LEFT() { find "$NT" \( -name 'winemac.so.*' -o -name 'win32u.so.*' \) | LC_ALL=C sort; }
-if drv; then
-  W32U0=$W32U
-  cp "$COMP/macdrv/VERSION" "$SANDBOX/macdrv-VERSION.w32"
-  if [ "$W32U" = engine ]; then
-    echo "my win32u.so" >"$COMP/macdrv/win32u.so"
-    echo "win32u.so: sha256 $(shasum -a 256 "$COMP/macdrv/win32u.so" | cut -d' ' -f1)" >>"$COMP/macdrv/VERSION"
-  fi
-  cp "$COMP/macdrv/win32u.so" "$SANDBOX/win32u.keep"
-  if [ "$W32U" = engine ]; then
-    check "a build with win32u.so over one without: my winemac.so next to the engine's win32u.so is a mix, macdrv_ready=switch" \
-      [ "$(st macdrv_file macdrv_ready win32u_bundled win32u_file)" = mix/switch/yes/engine ]
-  fi
-  out=$(g set macdrv mine 2>&1) && rc=0 || rc=$?
-  check "set macdrv mine: my winemac.so and win32u.so in the engine, the engine's own next to each as <file>.engine" \
-    eval '[ "$rc" = 0 ] && winemac_is mine && win32u_is mine && [ "$(st macdrv_file macdrv_ready macdrv_commit win32u_file)" = "mine/yes/$MYDRV_COMMIT/mine" ]'
-  W32U=mine
-  out=$(g set macdrv engine 2>&1) && rc=0 || rc=$?
-  check "set macdrv engine: the engine's own winemac.so and win32u.so with the pinned hashes, nothing left over" \
-    eval '[ "$rc" = 0 ] && winemac_is engine && win32u_is engine && [ -z "$(W32LEFT)" ] && [ "$(st macdrv_file macdrv_ready win32u_file)" = engine/yes/engine ] &&
-      [ "$(shasum -a 256 "$NT/winemac.so" "$NT/win32u.so" | cut -d" " -f1 | tr "\n" " ")" = "$GW2_ON_MAC_ENGINE_WINEMAC_SHA256 $GW2_ON_MAC_ENGINE_WIN32U_SHA256 " ]'
-  check "  it says so, naming both" eval 'echo "$out" | grep -qxF "$(drvsays engine)"'
-  out=$(g set macdrv mine 2>&1)
-  check "  set macdrv mine says so, naming both" eval 'echo "$out" | grep -qxF "$(drvsays mine)" && winemac_is mine && win32u_is mine'
-  # A switch cut short after any of its renames, done here by hand in the switch's order, with the
-  # setting already saved: the next switch finishes it. drv_cut <to> <n>: the way to <to> from the
-  # other, cut after its first <n> renames (to mine after the copies)
-  drv_cut() {
-    local f i=0
-    sed -i '' "s/^macdrv=.*/macdrv=$1/" "$AD/settings.conf"
-    if [ "$1" = mine ]; then
-      for f in winemac.so win32u.so; do cp -p "$COMP/macdrv/$f" "$NT/$f.new"; done
-      for f in winemac.so win32u.so; do
-        [ $i -lt "$2" ] || return 0; mv "$NT/$f" "$NT/$f.engine"; i=$((i + 1))
-        [ $i -lt "$2" ] || return 0; mv "$NT/$f.new" "$NT/$f"; i=$((i + 1))
-      done
-    else
-      for f in winemac.so win32u.so; do [ $i -lt "$2" ] || return 0; mv -f "$NT/$f.engine" "$NT/$f"; i=$((i + 1)); done
-    fi
-  }
-  for n in 0 1 2 3; do
-    g set macdrv engine >/dev/null
-    drv_cut mine $n
-    want=mix; [ $n != 0 ] || want=engine
-    check "cut short on the way to mine after $n of 4 renames: macdrv_file=$want, macdrv_ready=switch; set macdrv mine finishes it$([ $n = 0 ] || echo ", saying so")" \
-      eval '[ "$(st macdrv_file macdrv_ready)" = "$want/switch" ] && out=$(g set macdrv mine 2>&1) && winemac_is mine && win32u_is mine && [ -z "$(W32LEFT | grep "\.new$")" ] && { [ $n = 0 ] || echo "$out" | grep -q "^winemac.so and win32u.so: a mix of mine and the engine.s own winemac.so and win32u.so in the engine, a switch cut short; finishing the switch to my winemac.so and win32u.so"; }'
-  done
-  g set macdrv engine >/dev/null
-  drv_cut mine 3
-  check "cut short on the way to mine after 3 of 4 renames, then set macdrv engine: the engine's own pair, nothing left over" \
-    eval 'g set macdrv engine >/dev/null && winemac_is engine && win32u_is engine && [ -z "$(W32LEFT)" ]'
-  g set macdrv mine >/dev/null
-  drv_cut engine 1
-  check "cut short on the way back after 1 of 2 renames: a mix; set macdrv engine finishes it, nothing left over" \
-    eval '[ "$(st macdrv_file macdrv_ready)" = mix/switch ] && g set macdrv engine >/dev/null && winemac_is engine && win32u_is engine && [ -z "$(W32LEFT)" ]'
-  # A build without win32u.so after one with it: my winemac.so alone, and the engine's own win32u.so
-  # back in place
-  g set macdrv mine >/dev/null
-  rm -f "$COMP/macdrv/win32u.so" && grep -v '^win32u\.so: ' "$SANDBOX/macdrv-VERSION.w32" >"$COMP/macdrv/VERSION"
+  mv "$NT/win32u.so" "$NT/win32u.so.engine"
+  echo "an earlier build of mine" >"$NT/win32u.so"
   check "a build without win32u.so over one with it: a mix (this build's winemac.so, the earlier build's win32u.so)" \
-    [ "$(st macdrv_file macdrv_ready win32u_bundled win32u_file)" = mix/switch/no/other ]
+    [ "$(st macdrv_file macdrv_ready win32u_file)" = mix/switch/other ]
   out=$(g set macdrv mine 2>&1) && rc=0 || rc=$?
   check "  set macdrv mine: my winemac.so alone, the engine's own win32u.so back in place, nothing next to it" \
     eval '[ "$rc" = 0 ] && winemac_is mine && win32u_is engine && [ "$(st macdrv_file macdrv_ready win32u_file)" = mine/yes/engine ]'
-  # back to the app's own components, and the set its build asks for
-  cp "$SANDBOX/macdrv-VERSION.w32" "$COMP/macdrv/VERSION"
-  W32U=$W32U0
-  [ "$W32U" = engine ] || cp "$SANDBOX/win32u.keep" "$COMP/macdrv/win32u.so"
-  g set macdrv mine >/dev/null
-  check "  back to this app's own build: winemac.so mine, win32u.so $W32U" eval 'winemac_is mine && win32u_is $W32U && [ "$(st macdrv_ready)" = yes ]'
 else
-  skipdrv "my winemac.so and win32u.so as one set, and the switches cut short"
+  skipdrv "set macdrv engine and mine, and restoration of the engine's win32u.so"
 fi
 # My FEX and the engine's own, and back (nothing runs: the three files switch at once). The way
 # there is three copies, then six renames; the way back three renames
@@ -1498,7 +1420,15 @@ check "  set uiscale on: enabled=1, imports=1" eval 'g set uiscale on >/dev/null
 check "  set imports off with the larger interface on: the addon stays, imports=0, no GW2_UI_SCALE_IMPORTS, BARGE_CS or FAST_QPC, the rules file written again for a game started from an open Steam" \
   eval 'g set imports off >/dev/null && [ -f "$GD/version.dll" ] && ui_ini 1 0 && imp_rule yes no && [ "$(cat "$AD/compatdb.rules")" = "$(cat "$SANDBOX/imp-rules.txt")" ]'
 check "  and the larger interface off: no addon, neither in the game's rule" \
-  eval 'g set uiscale off >/dev/null && [ ! -e "$GD/version.dll" ] && [ ! -e "$GD/gw2-ui-scale.ini" ] && imp_rule no no'
+  eval 'g set uiscale off >/dev/null && [ ! -e "$GD/version.dll" ] && [ ! -e "$GD/gw2-ui-scale.ini" ] && imp_rule no no && same "$AD/compatdb.rules" "$SANDBOX/imp-rules.txt"'
+echo 'exe=Gw2-64.exe;dll_overrides=custom=n,b' >"$AD/compatdb.local"
+for row in 'uiscale on' 'uiscale_size 2.0' 'uiscale_sans off' 'uiscale_cinema off'; do
+  : >"$AD/compatdb.rules"
+  check "  set $row refreshes the next start from an open Steam, keeping my local override" \
+    eval 'g set "${row% *}" "${row#* }" >/dev/null && imp_rule yes no && same "$AD/compatdb.rules" "$SANDBOX/imp-rules.txt" && [ "$(tail -1 "$AD/compatdb.rules")" = "exe=Gw2-64.exe;dll_overrides=custom=n,b" ]'
+done
+rm "$AD/compatdb.local"
+g set uiscale off >/dev/null
 check "  set imports on: the addon back, enabled=0" eval 'g set imports on >/dev/null && [ -f "$GD/version.dll" ] && ui_ini 0 1 && imp_rule yes yes'
 rm -f "$GD/version.dll" "$GD/gw2-ui-scale.ini"
 mv -f "$GD/gw2-ui-scale.log" "$SANDBOX/" 2>/dev/null || true
@@ -2556,15 +2486,8 @@ fi
 # A mix of my Mac driver's two files and the engine's own (a switch cut short): Play refuses it
 # while Steam runs, finishes the switch once Steam has quit, and refuses one it can't finish
 if drv; then
-  W32U0=$W32U
-  cp "$COMP/macdrv/VERSION" "$SANDBOX/macdrv-VERSION.w32"
-  if [ "$W32U" = engine ]; then
-    echo "my win32u.so" >"$COMP/macdrv/win32u.so"
-    echo "win32u.so: sha256 $(shasum -a 256 "$COMP/macdrv/win32u.so" | cut -d' ' -f1)" >>"$COMP/macdrv/VERSION"
-  fi
-  cp "$COMP/macdrv/win32u.so" "$SANDBOX/win32u.keep"
-  W32U=mine
-  g set macdrv mine >/dev/null
+  mv "$NT/win32u.so" "$NT/win32u.so.engine"
+  echo "an earlier build of mine" >"$NT/win32u.so"
   # (the way back to the engine's own, cut after its first rename: the engine's winemac.so, my
   # win32u.so)
   sed -i '' 's/^macdrv=.*/macdrv=engine/' "$AD/settings.conf"
@@ -2574,7 +2497,7 @@ if drv; then
   sleep 0.3
   : >"$STANDIN_LOG"; out=$(g play 2>&1) && rc=0 || rc=$?
   check "a mix of my Mac driver's two files while Steam runs: Play refuses, saying how to finish it, and starts nothing" \
-    eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine'"'"'s winemac.so and win32u.so are a mix of mine and its own, a switch cut short. Quit Steam and click Play again to finish it." && ! has "$STANDIN_LOG" "^wine " && win32u_is mine'
+    eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine'"'"'s winemac.so and win32u.so are a mix of mine and its own, a switch cut short. Quit Steam and click Play again to finish it." && ! has "$STANDIN_LOG" "^wine " && [ "$(st win32u_file)" = other ]'
   kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
   mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
   : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
@@ -2583,7 +2506,7 @@ if drv; then
   watch_done
   # An earlier version of the app cut short between its pair's renames: its winemac.so next to the
   # engine's own win32u.so, which nothing can tell from an earlier build without win32u.so. While
-  # Steam runs, Play refuses it; once Steam has quit, Play puts this build's pair in
+  # Steam runs, Play refuses it; once Steam has quit, Play puts this build's driver in
   sed -i '' 's/^macdrv=.*/macdrv=mine/' "$AD/settings.conf"
   mv "$NT/winemac.so" "$NT/winemac.so.engine" && echo "an earlier build of mine" >"$NT/winemac.so"
   mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
@@ -2595,12 +2518,12 @@ if drv; then
   kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
   mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
   : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
-  check "  once Steam has quit, Play puts this build's pair in before Wine starts" \
-    eval 'winemac_is mine && win32u_is mine && has "$STANDIN_LOG" "^wine "'
+  check "  once Steam has quit, Play puts this build's driver in before Wine starts" \
+    eval 'winemac_is mine && win32u_is engine && has "$STANDIN_LOG" "^wine "'
   watch_done
   g set macdrv engine >/dev/null
   # one it can't finish: my win32u.so over the engine's own, which is nowhere else
-  cp "$COMP/macdrv/win32u.so" "$NT/win32u.so"
+  echo "an earlier build of mine" >"$NT/win32u.so"
   : >"$STANDIN_LOG"; out=$(g play 2>&1) && rc=0 || rc=$?
   check "my win32u.so next to the engine's own winemac.so, the engine's win32u.so gone: macdrv_ready=other, Play refuses and starts nothing" \
     eval '[ "$(st macdrv_ready macdrv_file)" = other/mix ] && [ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine'"'"'s winemac.so and win32u.so are a mix of mine and its own. Click Repair." && ! has "$STANDIN_LOG" "^wine "'
@@ -2608,9 +2531,6 @@ if drv; then
   check "  repair unpacks the engine again and puts the engine's own pair in, as macdrv=engine asks" \
     eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again" && winemac_is engine && win32u_is engine && [ "$(st macdrv_ready)" = yes ]'
   watch_done
-  cp "$SANDBOX/macdrv-VERSION.w32" "$COMP/macdrv/VERSION"
-  W32U=$W32U0
-  [ "$W32U" = mine ] || rm -f "$COMP/macdrv/win32u.so"
   g set macdrv mine >/dev/null
 else
   skipdrv "a mix of my Mac driver's two files, which Play refuses or finishes"
@@ -3226,12 +3146,12 @@ fi
 out=$(g repair 2>&1) && rc=0 || rc=$?
 check "  repair unpacks the engine again and puts the ntdll.so Settings asks for in: $MYWINE" \
   eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again" && ntdll_is $MYWINE && [ "$(st wine_ready)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ]'
-check "  and says which ntdll.so, winemac.so and FEX are in the engine" has <(echo "$out") "^@done Repaired: .*, with $([ "$MYWINE" = mine ] && echo "my ntdll.so (jdrly/wine ${MYWINE_COMMIT:0:11})" || echo "the engine's own ntdll.so (athei/wine $ENGINE_WINE)"), with $(drv && echo "my $DRVNAME (jdrly/wine ${MYDRV_COMMIT:0:11})" || echo "the engine's own $DRVNAME (athei/wine $ENGINE_WINE)"), and runs on the engine's own FEX (athei/FEX $ENGINE_FEX)\.$"
+check "  and says which ntdll.so, winemac.so and FEX are in the engine" has <(echo "$out") "^@done Repaired: .*, with $([ "$MYWINE" = mine ] && echo "my ntdll.so (jdrly/wine ${MYWINE_COMMIT:0:11})" || echo "the engine's own ntdll.so (athei/wine $ENGINE_WINE)"), with $(drv && echo "my winemac.so (jdrly/wine ${MYDRV_COMMIT:0:11})" || echo "the engine's own winemac.so (athei/wine $ENGINE_WINE)"), and runs on the engine's own FEX (athei/FEX $ENGINE_FEX)\.$"
 check "  wine.app untouched" [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]
 # A winemac.so that is neither the engine's own nor mine, and no engine's own next to it
 echo "something else" >"$NT/winemac.so" && rm -f "$NT/winemac.so.engine"
-check "macdrv_ready=other: a winemac.so that is neither the engine's own nor mine, and none next to it (a mix next to my win32u.so)" \
-  [ "$(st macdrv_ready macdrv_file)" = "other/$([ $W32U = mine ] && echo mix || echo other)" ]
+check "macdrv_ready=other: a winemac.so that is neither the engine's own nor mine, and none next to it" \
+  [ "$(st macdrv_ready macdrv_file)" = "other/other" ]
 out=$(g repair 2>&1) && rc=0 || rc=$?
 check "  repair unpacks the engine again and puts the winemac.so Settings asks for in: $MYDRV, and the ntdll.so: $MYWINE" \
   eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again" && winemac_is $MYDRV && ntdll_is $MYWINE && [ "$(st macdrv_ready)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ]'
@@ -3326,7 +3246,7 @@ replace_during_start reinstall-engine
 check "reinstall-engine from it: the verified download, unpacked again" eval '[ "$rc" = 0 ] && echo "$out" | grep -q "^@done" && echo "$out" | grep -q "using the verified download"'
 check "  no file of the engine has the quarantine attribute (my DXMT tree, ntdll.so and winemac.so, copied from the components, included)" sh -c "! xattr -r '$ENG' | grep -q com.apple.quarantine"
 check "  graphics=yes after it, the engine as it ships with my DXMT in its tree, the ntdll.so and winemac.so Settings asks for and the engine's own FEX" \
-  eval '[ "$(st graphics)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork && ntdll_is $MYWINE && winemac_is $MYDRV && win32u_is $W32U && fex_is engine && kk_is $(kkb && echo mine || echo engine)'
+  eval '[ "$(st graphics)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork && ntdll_is $MYWINE && winemac_is $MYDRV && win32u_is engine && fex_is engine && kk_is $(kkb && echo mine || echo engine)'
 if fexb; then
   check "  set fex mine from quarantined components: none of FEX's files in the engine has the attribute" \
     eval 'g set fex mine >/dev/null && fex_is mine && ! xattr -r "$FW" | grep -q com.apple.quarantine && g set fex engine >/dev/null && fex_is engine'
