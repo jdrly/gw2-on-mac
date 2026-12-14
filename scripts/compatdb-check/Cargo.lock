@@ -11,5 +11,5 @@ dependencies = [
 
 [[package]]
 name = "compatdb-core"
-version = "0.4.0"
-source = "git+https://github.com/athei/mach9?rev=cc71942acedec93aa48c98fcdba73ddf0f383399#cc71942acedec93aa48c98fcdba73ddf0f383399"
+version = "0.7.0"
+source = "git+https://github.com/athei/mach9?rev=fc3481a1bebc3f68809d9accfad5c4f3da9bc5af#fc3481a1bebc3f68809d9accfad5c4f3da9bc5af"

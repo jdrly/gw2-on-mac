@@ -203,58 +203,57 @@ VERSION="${VERSION:-dev}"
 CHANNEL="$(sed -n 's/^channel=//p' "$RES/app.properties" 2>/dev/null || true)"
 CHANNEL="${CHANNEL:-release}"
 
-# --- The engine: athei's Mach9 0.4.0, an arm64 Wine 11.21 that runs x86_64 Windows code with FEX,
+# --- The engine: athei's Mach9 0.7.0, an arm64 Wine 12.0-rc1 that runs x86_64 Windows code with FEX,
 # with his DXMT build, downloaded at install time (never bundled) and used as it ships. Bump name,
 # URL, size, sha256 and the files' hashes together.
-ENGINE_NAME=mach9-v0.4.0
-ENGINE_TITLE="Mach9 0.4.0 · Wine 11.21"
-ENGINE_URL=https://github.com/athei/mach9/releases/download/v0.4.0/wine-v0.4.0-macos-arm64.tar.xz
+ENGINE_NAME=mach9-v0.7.0
+ENGINE_TITLE="Mach9 0.7.0 · Wine 12.0-rc1"
+ENGINE_URL=https://github.com/athei/mach9/releases/download/v0.7.0/wine-v0.7.0-macos-arm64.tar.xz
 # the same file through GitHub's API (the release asset's id): the download's second way
-ENGINE_API_URL=https://api.github.com/repos/athei/mach9/releases/assets/758011620
-ENGINE_SIZE=131698496
-ENGINE_SHA256=3b81aac9b93d5652872673b400769ec525f3bc2f1f7e2ec82c9f851d0a0db05d
+ENGINE_API_URL=https://api.github.com/repos/athei/mach9/releases/assets/846686310
+ENGINE_SIZE=131846212
+ENGINE_SHA256=b161147e6e01605fc6245657f7b8875d249e3a03c0676191186a72c6a51a5fe9
 # What it was built from (the release page's Components list): status, the manifest and Collect
 # Logs print them
-ENGINE_WINE=501796b0ed1   # athei/wine, wine-11.21-54
-ENGINE_FEX=597e7ccbedd
-ENGINE_DXMT=10e27aed3f5   # athei/dxmt
+ENGINE_WINE=af7a71d3524   # athei/wine, wine-12.0-rc1-76
+ENGINE_FEX=7cfbcc683c8
+ENGINE_DXMT=b247b28180a   # athei/dxmt
 # Checked after unpacking (engine_matches): the loader, a signed app bundle that every Wine process
 # runs as (nothing may change inside it: a changed or re-signed loader exits; mine, loader_switch,
 # replaces the whole bundle), and ntdll.so,
 # winemac.so and win32u.so, which also tell the engine's own from mine (unix_lib). The DXMT tree's
 # d3d11.dll and winemetal.so tell the engine's own DXMT from mine (dxmt_tree).
 ENGINE_LOADER_APP=lib/wine/aarch64-unix/wine.app
-ENGINE_LOADER_SHA256=1feebbe2764cc3c759d7a7bf90a44235bef5d0a61488882836e980418e797b49
+ENGINE_LOADER_SHA256=369d7030e6edef928c7e2108ace1af8fe72b0099589c84aa9fc7e120360b04b4
 ENGINE_LOADER_ID=app.mach9.loader
 ENGINE_TEAM=WLKUUJD25W
-ENGINE_NTDLL_SHA256=2b7972a767126f85557915383a3c33ffaaac265441a4141d25267826176c8f11
-ENGINE_WINEMAC_SHA256=19c5ff04d31d2b5016b30bcba7b0793ab2805fb14c5aeaf9939498fe2d980f76
-ENGINE_WIN32U_SHA256=1ac94b076bd2d60e41a34af3dcb138218c29389020a7d0192ffdd45413293b0c
+ENGINE_NTDLL_SHA256=bc356c436ff60e3340ac5047958f7ebd0113730c18b9a31152f236d57367e33c
+ENGINE_WINEMAC_SHA256=6423f3de4ea13af8b75442ee71e1a8e93655292609775d0aaac0aab31702859d
+ENGINE_WIN32U_SHA256=bf954a2cbc8985c6a7adb9e7cccbe8b7af226db0c4a54752e728cfc08e15cb96
 # mmdevapi.dll (ARM64X PE, lib/wine/aarch64-windows/mmdevapi.dll), which tells the engine's own
 # from mine (mmdevapi_file); the i386 file stays the engine's
-ENGINE_MMDEVAPI_SHA256=0ee403a0a99418680b6243539642b68ac3c14b9e3e5daae4d9ddfe9f42b0c484
-ENGINE_D3D11_SHA256=89119817edc2e7b152d6245d18d41ef6965cdede9cc8c75a6adeea79825fa02c
-ENGINE_WINEMETAL_SHA256=1ad9bf4d38726c00c7484aae70ea253f3b73976a20e06fc9c5894612a4251b77
+ENGINE_MMDEVAPI_SHA256=5dd4819f8cdb0cb6b71712bf46aada1241e4198de6076f78624062c1a87f615f
+ENGINE_D3D11_SHA256=cba8877ffcf8749968ec4d1ffbf692ad42ea6a45fd07f69c456e3a905f9c1a9f
+ENGINE_WINEMETAL_SHA256=c81c2efcc313a77b1a8442053ebf71559fcf7f8826a6d12e7ec44511533ba3bd
 # FEX's ARM64EC half, which tells the engine's own from mine (fex_file): lib/wine/aarch64-windows/
 # xtajit64.dll and libarm64ecfex.dll (one file under two names) and aarch64-unix/libarm64ecfex.so
-ENGINE_FEX_DLL_SHA256=cd6803d9ad0733c43c31aebca84203aac5256779093bc3d0b71324d2d564a429
-ENGINE_FEX_SO_SHA256=0a3e7ea4b76a3acc634993ec98f2ef7e4d52b3806a871856e8f808099577bc4b
+ENGINE_FEX_DLL_SHA256=965d923ac2029c371d5132a2e2ac8e2cb8d9324fa97c62a4fb0ce3b47fe048cc
+ENGINE_FEX_SO_SHA256=1c05042de886df858e7df659df898263b62f4ef3648a259b8bee9873852eb38c
 # KosmicKrisp, the engine's Vulkan driver (lib/external/libvulkan_kosmickrisp.dylib), which tells the
 # engine's own from mine (kk_file), and the athei/mesa commit it was built from
-ENGINE_KK_SHA256=e707e5e0a8891c91a13f8d52c9dfd6185d47167b6c339c61b9648077fa70f99f
-ENGINE_MESA=d62ee13d18
+ENGINE_KK_SHA256=070ce61428e43e01c7ded6d8ab375b7a661adcf04fef95728787bf895067a86e
+ENGINE_MESA=9931d345cf
 # My files in components/ are built for one engine, and their records (each VERSION) name it:
-# "engine: Mach9 v0.4.0 (wine-v0.4.0-macos-arm64.tar.xz, sha256 <its sha256>)". A record without
+# "engine: Mach9 v0.7.0 (wine-v0.7.0-macos-arm64.tar.xz, sha256 <its sha256>)". A record without
 # that line counts as built for Mach9 0.3.1, the engine before 0.4.0. They go into the engine only
 # when it is the one this pin names (apply_engine_files): an engine of another release runs
 # another wineserver protocol.
 ENGINE_PIN_SHA256=$ENGINE_SHA256
 ENGINE_0_3_1_SHA256=90aff9a897ed0ff9aac44d0e06f0aecd3ee985afb38037f3f915451e51fa974e
-# The engine's loader needs macOS 26.5. Its minos and wine.app's Info.plist say 26.4, but it imports
-# posix_spawnattr_set_4k_page_size_np, which 26.4.1's libSystem lacks, and dyld stops it (#337). The
-# one place that says it: the app itself opens on 26.0 (build.sh) and gates itself below this
+ENGINE_0_4_0_SHA256=3b81aac9b93d5652872673b400769ec525f3bc2f1f7e2ec82c9f851d0a0db05d
+# The app itself opens on 26.0 (build.sh) and gates itself below this
 # (macos_gate), and the update feed's item names this value (scripts/release.sh reads it from this line).
-MACOS_MIN=26.5
+MACOS_MIN=27.0
 # Valve's Steam installer, from Valve's CDN (Valve updates it in place: not pinned, its sha256
 # goes to the log)
 STEAM_SETUP_URL=https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe
@@ -719,19 +718,22 @@ wine_allowed() {
 
 # Variables of the engine's compatdb that would change what every process of the bottle does, if
 # the app inherited them (the engine's own rules give Steam and the game what they need)
+unset WINE_HEAT_NO_AVX
 COMPATDB_UNSET=(-u WINE_COMPATDB -u WINE_COMPATDB_FILE -u WINE_LARGE_ADDRESS_AWARE -u WINE_PROF_SERVICE)
 
 # wine_do <args...>: Wine in the bottle for the install's own steps (output to the log), as the
 # bottle's Windows user (USER, bottle_user)
 wine_do() {
-  local u
+  local u E
   u=$(bottle_user)
   if [ -n "$DRY" ]; then echo "[dry-run] wine (USER=$u) $*"; return; fi
   wine_allowed
   loader_settled
   log "+ wine (USER=$u) $*"
+  E=("USER=$u" "WINEPREFIX=$BOTTLE" WINEDEBUG=-all WINEMSYNC=1 WINEDLLOVERRIDES=winemenubuilder.exe=d)
+  wine_cpu_env
   env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" \
-    USER="$u" WINEPREFIX="$BOTTLE" WINEDEBUG=-all WINEMSYNC=1 WINEDLLOVERRIDES=winemenubuilder.exe=d \
+    "${E[@]}" \
     "$ENG/bin/wine" "$@" </dev/null >>"$LOGFILE" 2>&1
 }
 
@@ -1194,6 +1196,7 @@ game_env() {
     "DXMT_LOG_PATH=$LOGS"
     "WINE_COMPATDB_FILE=$RULES"
   )
+  wine_cpu_env
   if [ -n "$fork" ]; then
     E+=("DXMT_CACHE_DIR=$FORK_CACHE_BASE" "DXMT_DEPENDENCY_COMPRESSION=1")
     [ "$(setting warm)" != on ] || E+=("DXMT_WARM=all")
@@ -1226,7 +1229,7 @@ cdb_value() {
 }
 
 # rules_text: the game's compatdb rules, one line each, in the canonical text of Mach9's compatdb
-# 0.4.0 (Table's Display: the fields in the order of Key::ALL, words in lowercase), which CI's
+# 0.7.0 (Table's Display: the fields in the order of Key::ALL, words in lowercase), which CI's
 # compatdb check reads back byte for byte. The engine's built-in rules already give every process
 # DXMT, DPI awareness, raw mouse from GameController and FEX's reduced x87 precision. Gw2-64.exe:
 #   gcmouse=false      rawmouse=off: the game's raw input is the pointer's movement, as Wine does
@@ -1541,6 +1544,34 @@ rule_hostfeatures() {
   fi
   [ -z "$hf" ] || echo "$hf"
 }
+dev_hostfeatures() {
+  local v extra
+  extra=$(
+    sed -n 's/^FEX_HOSTFEATURES=//p' "$DEV_FILE" | while IFS= read -r v; do
+      if fex_in_version "FEX_HOSTFEATURES=$v"; then echo "$v"; fi
+    done
+  )
+  hf_join "$1" "$extra"
+}
+
+wine_cpu_env() {
+  local hf override
+  [ "$(setting wine)" = mine ] && [ "$(setting fex)" = mine ] || return 0
+  [ "$(lib_in_use wine)" = mine ] && switch_named WINE_HEAT_NO_AVX || return 0
+  hf=$(rule_hostfeatures)
+  case ",$hf," in *,disableavx,*) ;; *) return 0 ;; esac
+  override=$(local_hostfeatures)
+  if [ -n "$override" ]; then
+    hf=${override#*=}
+  elif [ -n "$DEV_ON" ] && [ -f "$DEV_FILE" ]; then
+    hf=$(dev_hostfeatures "$hf")
+  fi
+  case ",$hf," in
+    *,enableavx,*) ;;
+    *,disableavx,*) E+=(WINE_HEAT_NO_AVX=1) ;;
+  esac
+}
+
 # fex_entries: the entries of FEX_SWITCHES for the game's rule, one a line, through cdb_value, then
 # FEX_DEFAULTS, each while my FEX is in place and its record names the switch (FEX_DYNAMICL1CACHE,
 # upstream's option, while my FEX is in place; FEX_HOSTFEATURES via rule_hostfeatures). They have no
@@ -1873,11 +1904,12 @@ hf_join() {
 # rule comes after the app's, so its entry replaces the app's.
 local_hostfeatures() {
   [ -f "$RULES_LOCAL" ] || return 0
-  awk -F';' '
-    { exe = 0; set = 0
+  awk -F';' -v route="$(state route || true)" '
+    /^[[:space:]]*#/ { next }
+    { sub(/\r$/, ""); exe = 0; set = 0
       for (i = 1; i <= NF; i++) {
         f = tolower($i)
-        if (f == "exe=gw2-64.exe") exe = 1
+        if (f == "exe=gw2-64.exe" || (route == "steam" && f == "exe=steam:1284210")) exe = 1
         else if (index(f, "env=fex_hostfeatures=") == 1) { set = 1; v = substr($i, 22) }
       }
       if (exe && set) { found = 1; out = v } }
@@ -2063,14 +2095,7 @@ dev_lines() {
   # and never enter the join)
   hf=""
   if [ "$fex" = mine ]; then
-    hf=$(
-      own_hf=$(rule_hostfeatures)
-      [ -z "$own_hf" ] || echo "$own_hf"
-      sed -n 's/^FEX_HOSTFEATURES=//p' "$DEV_FILE" | while IFS= read -r v; do
-        if fex_in_version "FEX_HOSTFEATURES=$v"; then echo "$v"; fi
-      done
-    )
-    hf=$(hf_join "$hf")
+    hf=$(dev_hostfeatures "$(rule_hostfeatures)")
   fi
   lhf=$(local_hostfeatures)
   awk '/^[A-Za-z_][A-Za-z0-9_]*=/ && !/^version=/' "$DEV_FILE" | while IFS= read -r l; do
@@ -2393,6 +2418,7 @@ engine_old() { [ -x "$ENG/bin/wine" ] && ! engine_ok; }
 engine_label() {
   case "$1" in
     "$ENGINE_SHA256" | "$ENGINE_PIN_SHA256") echo "$ENGINE_TITLE" ;;
+    "$ENGINE_0_4_0_SHA256") echo "Mach9 0.4.0 · Wine 11.21" ;;
     "$ENGINE_0_3_1_SHA256") echo "Mach9 0.3.1 · Wine 11.21" ;;
     *) echo "another build of the engine" ;;
   esac
@@ -2660,11 +2686,11 @@ lib_in_use() {
 # lib_commit_of <key> <mine|engine|other|mix|none>: that set's commit (mine: my build's; engine: the
 # engine's Wine)
 lib_commit_of() { case "$2" in mine) lib_commit "$1" ;; engine) echo "$ENGINE_WINE" ;; esac; }
-# lib_release_of <key> <mine|engine|other|mix|none>: the Wine release my build is on (11.21 from the
-# first line of its VERSION, git describe: wine-11.21-…-g<commit>); empty for the others
+# lib_release_of <key> <mine|engine|other|mix|none>: the Wine release my build is on (12.0-rc1 from the
+# first line of its VERSION, git describe: wine-12.0-rc1-…-g<commit>); empty for the others
 lib_release_of() {
   unix_lib "$1"
-  [ "$2" != mine ] || head -1 "$LIB_COMP/VERSION" 2>/dev/null | grep -oE 'wine-[0-9]+(\.[0-9]+)+' | head -1 | cut -c6- || true
+  [ "$2" != mine ] || head -1 "$LIB_COMP/VERSION" 2>/dev/null | grep -oE 'wine-[0-9]+(\.[0-9]+)+(-rc[0-9]+)?' | head -1 | cut -c6- || true
 }
 # lib_label <key> <mine|engine|mix|other>: what the window and the log call it
 lib_label() {

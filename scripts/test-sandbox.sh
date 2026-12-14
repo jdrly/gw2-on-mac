@@ -107,7 +107,7 @@ COMP="$APP/Contents/Resources/components"
 if [ -f "$COMP/ntdll/ntdll.so" ]; then MYWINE=mine; else MYWINE=engine; fi
 # the commit of the app's build (its VERSION's commit: line), and the engine's Wine's
 MYWINE_COMMIT="$(sed -n 's/^commit: //p' "$COMP/ntdll/VERSION" 2>/dev/null || true)"
-ENGINE_WINE=501796b0ed1
+ENGINE_WINE=af7a71d3524
 # (MYWINE=mine only: the checks of my file say "skip" without it)
 mine() { [ "$MYWINE" = mine ]; }
 # my ntdll.so has WINE_HEAT_APFLG: its VERSION's switches: line explicitly names it
@@ -132,14 +132,14 @@ drvsays() { # mine|engine: the line the switch to that set logs
 # checks after it start from the engine's own FEX, until a check sets fex mine
 if [ -f "$COMP/fex/aarch64-windows/libarm64ecfex.dll" ]; then MYFEX=yes; else MYFEX=no; fi
 MYFEX_COMMIT="$(sed -n 's/^commit: //p' "$COMP/fex/VERSION" 2>/dev/null || true)"
-ENGINE_FEX=597e7ccbedd
+ENGINE_FEX=7cfbcc683c8
 fexb() { [ "$MYFEX" = yes ]; }
 skipfex() { echo "  skip   $* (this app has no FEX of mine)"; }
 # My KosmicKrisp (components/kosmickrisp): in the app or not. No setting: mine is in the engine
 # whenever the app carries it (#339)
 if [ -f "$COMP/kosmickrisp/libvulkan_kosmickrisp.dylib" ]; then MYKK=yes; else MYKK=no; fi
 MYKK_COMMIT="$(sed -n 's/^commit: //p' "$COMP/kosmickrisp/VERSION" 2>/dev/null || true)"
-ENGINE_MESA=d62ee13d18
+ENGINE_MESA=9931d345cf
 kkb() { [ "$MYKK" = yes ]; }
 # My mmdevapi.dll (components/mmdevapi): in the app or not. Switched by the wine setting (#388)
 if [ -f "$COMP/mmdevapi/mmdevapi.dll" ]; then MYMM=yes; else MYMM=no; fi
@@ -507,7 +507,7 @@ EOF
 cat >"$S/$LOADER" <<'EOF'
 #!/bin/bash
 # stand-in wine: pretends, and logs each start with the environment the game would get
-{ echo "wine $*"; env | grep -E '^(WINE|DXMT_|MTL_|USER=)' | sort | sed 's/^/  /'; } >>"$STANDIN_LOG"
+{ echo "wine $*"; env | grep -E '^(WINE|DXMT_|MTL_|USER=)' | LC_ALL=C sort | sed 's/^/  /'; } >>"$STANDIN_LOG"
 case "${1:-}" in
   wineboot)
     mkdir -p "$WINEPREFIX/drive_c/windows/system32" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"
@@ -563,7 +563,8 @@ export GW2_ON_MAC_ENGINE_KK_SHA256
 GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256="$(shasum -a 256 "$S/lib/wine/aarch64-windows/mmdevapi.dll" | cut -d' ' -f1)"
 export GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256
 export GW2_ON_MAC_STEAMSETUP_URL="file://$SANDBOX/SteamSetup.exe"
-unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER GW2_ON_MAC_MACOS GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_FEX_SWITCHES
+export GW2_ON_MAC_MACOS=27.0
+unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER GW2_ON_MAC_MACOS_MIN GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_FEX_SWITCHES
 # the session's watcher (play starts it), with its times shortened: a 2 s grace, 2 s for Steam to
 # quit, a look every 0.2 s (the 15 minutes for the game to appear only in the timeout check). A
 # Play whose checks end before Wine starts, with no Steam and no second Play after it, runs with
@@ -776,40 +777,31 @@ check "  with the rules file and no WINE_COMPATDB" eval 'echo "$out" | grep -qxF
 check "dry-run creates nothing" eval '[ -z "$(ad_list)" ] && [ ! -e "$CACHE" ]'
 check "fresh status: not installed" [ "$(st installed)" = no ]
 check "fresh status: no engine" [ "$(st engine_installed)" = no ]
-check "fresh status: the engine's pins (Mach9 0.4.0: Wine, FEX, DXMT commits)" \
-  [ "$(st engine engine_wine engine_fex engine_dxmt)" = mach9-v0.4.0/501796b0ed1/597e7ccbedd/10e27aed3f5 ]
+check "fresh status: the engine's pins (Mach9 0.7.0: Wine, FEX, DXMT commits)" \
+  [ "$(st engine engine_wine engine_fex engine_dxmt)" = mach9-v0.7.0/af7a71d3524/7cfbcc683c8/b247b28180a ]
 check "fresh status: gamemode=engine (the engine's loader)" [ "$(st gamemode)" = engine ]
 check "fresh status: disk_free is a number" [ "$(st disk_free)" -gt 0 ]
 out=$(env -u GW2_ON_MAC_ENGINE_URL -u GW2_ON_MAC_ENGINE_SHA256 -u GW2_ON_MAC_ENGINE_SIZE GW2_ON_MAC_DRY_RUN=1 "$G" install steam 2>&1)
-check "dry-run without the stand-in: the real engine, Mach9 0.4.0 from athei/mach9" \
-  has <(echo "$out") "^\[dry-run\] download https://github.com/athei/mach9/releases/download/v0.4.0/wine-v0.4.0-macos-arm64.tar.xz (131698496 bytes, sha256 3b81aac9b93d5652872673b400769ec525f3bc2f1f7e2ec82c9f851d0a0db05d)"
+check "dry-run without the stand-in: the real engine, Mach9 0.7.0 from athei/mach9" \
+  has <(echo "$out") "^\[dry-run\] download https://github.com/athei/mach9/releases/download/v0.7.0/wine-v0.7.0-macos-arm64.tar.xz (131846212 bytes, sha256 b161147e6e01605fc6245657f7b8875d249e3a03c0676191186a72c6a51a5fe9)"
 check "  no WINE_COMPATDB, no WINEDLLPATH" eval '! echo "$out" | grep -q -e WINE_COMPATDB= -e WINEDLLPATH'
 check "  and still nothing created" eval '[ -z "$(ad_list)" ] && [ ! -e "$CACHE" ]'
 
 section "macOS and the engine's checks (nothing is left behind)"
 FB01_DMG="https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg"
 FB02_DMG="https://github.com/jdrly/gw2-on-mac/releases/download/v0.2.4/GW2-on-Mac-0.2.4.dmg"
-check "status: macOS 26.3, 26.4 and 26.4.1 are below the engine's 26.5 (fallback 0.1.4)" \
-  eval 'fb_ok=1; for v in 26.3 26.4 26.4.1; do o=$(GW2_ON_MAC_MACOS=$v "$G" status); [ "$(kv "$o" macos_ok macos_min fallback_version fallback_dmg rollback_version)" = "no/26.5/0.1.4/$FB01_DMG/0.1.4" ] || fb_ok=0; done; [ "$fb_ok" = 1 ]'
-check "  26.5, 26.5.2, 26.7, 26.10 and 27.0 are not (compared as numbers; no fallback)" \
-  [ "$(for v in 26.5 26.5.2 26.7 26.10 27.0; do o=$(GW2_ON_MAC_MACOS=$v "$G" status); kv "$o" macos_ok fallback_version fallback_dmg; done | tr '\n' /)" = yes///yes///yes///yes///yes/// ]
-out=$(GW2_ON_MAC_MACOS=26.10 GW2_ON_MAC_DRY_RUN=1 g install steam 2>&1) && rc=0 || rc=$?
-check "  a dry-run install on macOS 26.10 goes ahead (no gate)" eval '[ "$rc" = 0 ] && has <(echo "$out") "@phase 4" && [ -z "$(ad_list)" ]'
-out=$(GW2_ON_MAC_MACOS=26.4.1 g install steam 2>&1) && rc=0 || rc=$?
-check "install on macOS 26.4.1: refused, naming both versions and 0.1.4, nothing created" \
-  eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error $APP_NAME needs macOS 26.5 or later for its Wine engine. This Mac has macOS 26.4.1. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.1.4 on this macOS." && [ ! -e "$ENG" ] && [ ! -e "$AD/state" ]'
-# Two-tier fallback when MACOS_MIN=27.0 (0.3.0, docs/adr/0040): 26.0-26.4 -> 0.1.4, 26.5-26.x -> 0.2.4,
-# while Rollback keeps naming 0.1.4
+out=$(GW2_ON_MAC_MACOS=27.0 GW2_ON_MAC_DRY_RUN=1 g install steam 2>&1) && rc=0 || rc=$?
+check "  a dry-run install on macOS 27.0 goes ahead (no gate)" eval '[ "$rc" = 0 ] && has <(echo "$out") "@phase 4" && [ -z "$(ad_list)" ]'
 check "status with MACOS_MIN=27.0: 26.0, 26.4 and 26.4.1 fall back to 0.1.4" \
-  eval 'fb_ok=1; for v in 26.0 26.4 26.4.1; do o=$(GW2_ON_MAC_MACOS_MIN=27.0 GW2_ON_MAC_MACOS=$v "$G" status); [ "$(kv "$o" macos_ok macos_min fallback_version fallback_dmg rollback_version rollback_dmg)" = "no/27.0/0.1.4/$FB01_DMG/0.1.4/$FB01_DMG" ] || fb_ok=0; done; [ "$fb_ok" = 1 ]'
+  eval 'fb_ok=1; for v in 26.0 26.4 26.4.1; do o=$(GW2_ON_MAC_MACOS=$v "$G" status); [ "$(kv "$o" macos_ok macos_min fallback_version fallback_dmg rollback_version rollback_dmg)" = "no/27.0/0.1.4/$FB01_DMG/0.1.4/$FB01_DMG" ] || fb_ok=0; done; [ "$fb_ok" = 1 ]'
 check "  26.5, 26.5.2, 26.7 and 26.10 fall back to 0.2.4 (Rollback stays 0.1.4)" \
-  eval 'fb_ok=1; for v in 26.5 26.5.2 26.7 26.10; do o=$(GW2_ON_MAC_MACOS_MIN=27.0 GW2_ON_MAC_MACOS=$v "$G" status); [ "$(kv "$o" macos_ok macos_min fallback_version fallback_dmg rollback_version rollback_dmg)" = "no/27.0/0.2.4/$FB02_DMG/0.1.4/$FB01_DMG" ] || fb_ok=0; done; [ "$fb_ok" = 1 ]'
+  eval 'fb_ok=1; for v in 26.5 26.5.2 26.7 26.10; do o=$(GW2_ON_MAC_MACOS=$v "$G" status); [ "$(kv "$o" macos_ok macos_min fallback_version fallback_dmg rollback_version rollback_dmg)" = "no/27.0/0.2.4/$FB02_DMG/0.1.4/$FB01_DMG" ] || fb_ok=0; done; [ "$fb_ok" = 1 ]'
 check "  27.0 and 27.2 pass with MACOS_MIN=27.0 (no fallback)" \
-  [ "$(for v in 27.0 27.2; do o=$(GW2_ON_MAC_MACOS_MIN=27.0 GW2_ON_MAC_MACOS=$v "$G" status); kv "$o" macos_ok macos_min fallback_version fallback_dmg; done | tr '\n' /)" = yes/27.0///yes/27.0/// ]
-out=$(GW2_ON_MAC_MACOS_MIN=27.0 GW2_ON_MAC_MACOS=26.5 g install steam 2>&1) && rc=0 || rc=$?
+  [ "$(for v in 27.0 27.2; do o=$(GW2_ON_MAC_MACOS=$v "$G" status); kv "$o" macos_ok macos_min fallback_version fallback_dmg; done | tr '\n' /)" = yes/27.0///yes/27.0/// ]
+out=$(GW2_ON_MAC_MACOS=26.5 g install steam 2>&1) && rc=0 || rc=$?
 check "install on macOS 26.5 with MACOS_MIN=27.0: refused, naming 27.0, 26.5 and 0.2.4" \
   eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error $APP_NAME needs macOS 27.0 or later for its Wine engine. This Mac has macOS 26.5. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.2.4 on this macOS." && [ ! -e "$ENG" ] && [ ! -e "$AD/state" ]'
-out=$(GW2_ON_MAC_MACOS_MIN=27.0 GW2_ON_MAC_MACOS=26.4.1 g install steam 2>&1) && rc=0 || rc=$?
+out=$(GW2_ON_MAC_MACOS=26.4.1 g install steam 2>&1) && rc=0 || rc=$?
 check "install on macOS 26.4.1 with MACOS_MIN=27.0: refused, naming 27.0, 26.4.1 and 0.1.4" \
   eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error $APP_NAME needs macOS 27.0 or later for its Wine engine. This Mac has macOS 26.4.1. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.1.4 on this macOS." && [ ! -e "$ENG" ] && [ ! -e "$AD/state" ]'
 # With the checks on (as outside a sandbox), against the stand-in's own files: the real engine's
@@ -840,7 +832,7 @@ mkdir -p "$CACHE/downloads" && echo "not the engine" >"$CACHE/downloads/engine.t
 WRONG_SHA=$(shasum -a 256 "$CACHE/downloads/engine.tar.xz" | cut -d' ' -f1)
 ENGINE_BYTES=$(echo "$GW2_ON_MAC_ENGINE_SIZE" | sed -e :a -e 's/^\([0-9]\{1,\}\)\([0-9]\{3\}\)/\1,\2/;ta')   # (with thousands commas)
 # (and compatdb variables the app may have inherited, which the install's Wine calls drop)
-out=$(WINE_COMPATDB='exe=*;dxgi=wined3d' WINE_COMPATDB_FILE=/tmp/x WINE_LARGE_ADDRESS_AWARE=1 WINE_PROF_SERVICE=1 g install steam 2>&1) && rc=0 || rc=$?
+out=$(WINE_HEAT_NO_AVX=stale WINE_COMPATDB='exe=*;dxgi=wined3d' WINE_COMPATDB_FILE=/tmp/x WINE_LARGE_ADDRESS_AWARE=1 WINE_PROF_SERVICE=1 g install steam 2>&1) && rc=0 || rc=$?
 check "install steam exits 0" [ "$rc" = 0 ]
 check "the wrong file in the downloads: the window names it, its size and sha256 against the engine's" eval 'echo "$out" | grep -qxF "@warn engine.tar.xz in $CACHE/downloads is not the Wine engine. It has 15 bytes and a sha256 starting ${WRONG_SHA:0:12}, the Wine engine has $ENGINE_BYTES bytes and a sha256 starting ${GW2_ON_MAC_ENGINE_SHA256:0:12}. $APP_NAME renamed your file to engine.tar.xz.wrong and downloads the Wine engine itself."'
 check "  moved aside as engine.tar.xz.wrong, then the engine downloaded" eval 'has "$CACHE/downloads/engine.tar.xz.wrong" "not the engine" && echo "$out" | grep -q "^Downloading Wine engine from"'
@@ -854,7 +846,7 @@ check "  the install says so" has <(echo "$out") "^DXMT: my DXMT fork ($(head -1
 check "  the engine's DXMT tree is mine, the engine's own next to it as it ships" dxgi_is fork
 if mine; then
   check "my ntdll.so in the engine, the engine's own next to it as ntdll.so.engine" ntdll_is mine
-  check "  status names it, its commit and its Wine release" [ "$(st wine wine_ready wine_file wine_commit wine_build wine_release)" = "mine/yes/mine/$MYWINE_COMMIT/$MYWINE_COMMIT/11.21" ]
+  check "  status names it, its commit and its Wine release" [ "$(st wine wine_ready wine_file wine_commit wine_build wine_release)" = "mine/yes/mine/$MYWINE_COMMIT/$MYWINE_COMMIT/12.0-rc1" ]
   check "  the install says so" has <(echo "$out") "^ntdll.so: my ntdll.so (jdrly/wine ${MYWINE_COMMIT:0:11}) is in the engine, the engine's own kept next to it as ntdll.so.engine$"
 else
   check "no ntdll.so of mine in this app: the engine's own stays in place" ntdll_is engine
@@ -871,7 +863,7 @@ fi
 if drv; then
   check "my winemac.so in the engine, the engine's own next to it as winemac.so.engine" winemac_is mine
   check "  the engine's own win32u.so stays in place" eval 'win32u_is engine && [ "$(st win32u_file)" = engine ]'
-  check "  status names it, its commit and its Wine release" [ "$(st macdrv macdrv_ready macdrv_file macdrv_commit macdrv_build macdrv_release)" = "mine/yes/mine/$MYDRV_COMMIT/$MYDRV_COMMIT/11.21" ]
+  check "  status names it, its commit and its Wine release" [ "$(st macdrv macdrv_ready macdrv_file macdrv_commit macdrv_build macdrv_release)" = "mine/yes/mine/$MYDRV_COMMIT/$MYDRV_COMMIT/12.0-rc1" ]
   check "  the install says so" eval 'echo "$out" | grep -qxF "$(drvsays mine)"'
 else
   check "no winemac.so of mine in this app: the engine's own stays in place" winemac_is engine
@@ -910,8 +902,15 @@ check "EmulateModeset=N (0.1.x's behaviour, not Mach9's launcher's Y: #90)" reg 
 check "ShowCrashDialog=dword:0" eval 'regsec "Software\\\\\\\\Wine\\\\\\\\WineDbg" | grep -qx "\"ShowCrashDialog\"=dword:00000000"'
 check "  for Gw2-64.exe (AppDefaults) only NativeFullscreen=n, Native fullscreen off (docs/adr/0032), and no raw mouse-look values" \
   eval 'reg "$GW2_MAC" NativeFullscreen n && [ "$(grep -c AppDefaults "$BOTTLE/user.reg")" = 1 ] && [ "$(grep -c "^\"NativeFullscreen\"=" "$BOTTLE/user.reg")" = 1 ] && ! grep -q RawMouse "$BOTTLE/user.reg"'
-check "wineboot with WINEMSYNC=1 and winemenubuilder off, nothing else of the app's" \
-  eval '[ "$(awk "/^wine wineboot/ { f = 1; next } /^[^ ]/ { f = 0 } f" "$STANDIN_LOG" | sed "s/^  //" | tr "\n" "|")" = "USER=crossover|WINEDEBUG=-all|WINEDLLOVERRIDES=winemenubuilder.exe=d|WINEMSYNC=1|WINEPREFIX=$BOTTLE|" ]'
+avx_env=""
+if mine && fexb && grep '^switches:' "$COMP/ntdll/VERSION" | grep -qw WINE_HEAT_NO_AVX &&
+    grep '^switches:' "$COMP/fex/VERSION" | grep -qw FEX_HOSTFEATURES=disableavx; then
+  avx_env="WINE_HEAT_NO_AVX=1|"
+  check "Wine hides AVX from wineboot through Steam and records it in session.env" \
+    eval '[ "$(grep -cx "  WINE_HEAT_NO_AVX=1" "$STANDIN_LOG")" = "$(grep -c "^wine " "$STANDIN_LOG")" ] && grep -qx WINE_HEAT_NO_AVX=1 "$LOGS/session.env"'
+fi
+check "wineboot gets only the bottle settings and the active AVX switch" \
+  eval '[ "$(awk "/^wine wineboot/ { f = 1; next } /^[^ ]/ { f = 0 } f" "$STANDIN_LOG" | sed "s/^  //" | tr "\n" "|")" = "USER=crossover|WINEDEBUG=-all|WINEDLLOVERRIDES=winemenubuilder.exe=d|WINEMSYNC=1|WINEPREFIX=$BOTTLE|${avx_env}" ]'
 check "  every Wine start of the install as the bottle's user, crossover (its folder in users/)" \
   eval 'every_wine_as crossover && [ -d "$BOTTLE/drive_c/users/crossover" ] && [ "$(ls "$BOTTLE/drive_c/users")" = crossover ]'
 check "  no inherited compatdb variable reached any of the install's Wine starts (Steam's has the app's rules file)" \
@@ -1091,7 +1090,7 @@ check "set metalfx on: DXMT_SUBSAMPLE_METALFX=1" sh -c "'$G' set metalfx on >/de
 out=$(g set dxmt engine 2>&1) && rc=0 || rc=$?
 check "set dxmt engine: the engine's own tree is the active one, mine waits next to it" \
   eval '[ "$rc" = 0 ] && dxgi_is engine && [ -f "$ENG/lib/wine/dxgi/dxmt.fork/.gw2om-dxmt" ] && [ "$(st graphics dxmt_tree)" = yes/engine ] && ! echo "$out" | grep -q Repair'
-check "  it says which" has <(echo "$out") "^DXMT: the engine's own DXMT (athei/dxmt 10e27aed3f5) draws the game"
+check "  it says which" has <(echo "$out") "^DXMT: the engine's own DXMT (athei/dxmt b247b28180a) draws the game"
 check "  warming, MetalFX, Metal and Vsync greyed with the reason; set warm, set metal and set vsync refused" \
   eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" warm_state)" = "off:Needs my DXMT fork, and the engine'"'"'s own DXMT is chosen." ] && [ "$(kv "$SET_OUT" metalfx_state)" = "$(kv "$SET_OUT" warm_state)" ] && [ "$(kv "$SET_OUT" metal_state)" = "$(kv "$SET_OUT" warm_state)" ] && [ "$(kv "$SET_OUT" vsync_state)" = "$(kv "$SET_OUT" warm_state)" ] && ! "$G" set warm off >/dev/null 2>&1 && ! "$G" set metal 4 >/dev/null 2>&1 && ! "$G" set vsync off >/dev/null 2>&1'
 check "  none of the fork's variables in the environment" sh -c "! '$G' env | grep -qE 'DXMT_(CACHE_DIR|WARM|DEPENDENCY_COMPRESSION|SUBSAMPLE|STATS)'"
@@ -1112,13 +1111,13 @@ cp "$ENG/.gw2om-source" "$SANDBOX/gw2om-source.keep"
 echo 90aff9a897ed0ff9aac44d0e06f0aecd3ee985afb38037f3f915451e51fa974e >"$ENG/.gw2om-source"
 out=$(g set dxmt engine 2>&1) && rc=0 || rc=$?
 check "Mach9 0.3.1's engine in place: set dxmt engine leaves the engine's files as they are, saying why" \
-  eval '[ "$rc" = 0 ] && dxgi_is fork && echo "$out" | grep -qxF "@warn The engine here is Mach9 0.3.1 · Wine 11.21, and my files are built for Mach9 0.4.0 · Wine 11.21, so they stay out of it. Click Repair to put Mach9 0.4.0 · Wine 11.21 in place."'
+  eval '[ "$rc" = 0 ] && dxgi_is fork && echo "$out" | grep -qxF "@warn The engine here is Mach9 0.3.1 · Wine 11.21, and my files are built for Mach9 0.7.0 · Wine 12.0-rc1, so they stay out of it. Click Repair to put Mach9 0.7.0 · Wine 12.0-rc1 in place."'
 cp "$SANDBOX/gw2om-source.keep" "$ENG/.gw2om-source"
 cp "$COMP/dxmt/VERSION" "$SANDBOX/dxmt-VERSION.keep"
 grep -v '^engine: ' "$SANDBOX/dxmt-VERSION.keep" >"$COMP/dxmt/VERSION"
 out=$(g set dxmt engine 2>&1) && rc=0 || rc=$?
 check "my DXMT's VERSION names no engine: set dxmt engine leaves my tree in place, saying why" \
-  eval '[ "$rc" = 0 ] && [ -f "$ENG/lib/wine/dxgi/dxmt/.gw2om-dxmt" ] && [ -d "$ENG/lib/wine/dxgi/dxmt.engine" ] && echo "$out" | grep -qxF "@warn My DXMT fork in this app is built for Mach9 0.3.1 · Wine 11.21, not for Mach9 0.4.0 · Wine 11.21, so none of my files go into the engine."'
+  eval '[ "$rc" = 0 ] && [ -f "$ENG/lib/wine/dxgi/dxmt/.gw2om-dxmt" ] && [ -d "$ENG/lib/wine/dxgi/dxmt.engine" ] && echo "$out" | grep -qxF "@warn My DXMT fork in this app is built for Mach9 0.3.1 · Wine 11.21, not for Mach9 0.7.0 · Wine 12.0-rc1, so none of my files go into the engine."'
 cp "$SANDBOX/dxmt-VERSION.keep" "$COMP/dxmt/VERSION"
 check "  its VERSION back: the tree is mine as it was, and the engine's own swaps in again" \
   eval 'dxgi_is fork && g set dxmt engine >/dev/null && dxgi_is engine && g set dxmt fork >/dev/null && dxgi_is fork'
@@ -1548,7 +1547,7 @@ kill $hp 2>/dev/null; wait $hp 2>/dev/null
 rm -rf "$GD/addons"
 
 section "The game's compatdb rules (compatdb.rules)"
-# The texts are pinned in scripts/compatdb-check/rules, which CI reads with Mach9 0.4.0's
+# The texts are pinned in scripts/compatdb-check/rules, which CI reads with Mach9 0.7.0's
 # compatdb-core; there the sandbox's home is /Users/me. The rule's own DXMT entries of #418
 # (DXMT_DEFAULTS) stay out of them: they go in while the build's DXMT tree names them, which a dev
 # build's does and Checks' stand-in doesn't (the development build's section checks them, with trees
@@ -1863,14 +1862,16 @@ cp "$SANDBOX/settings.keep" "$AD/settings.conf"
 unset GW2_ON_MAC_DXMT_DEFAULTS
 section "Play"
 : >"$STANDIN_LOG"
-out=$(g play 2>&1) && rc=0 || rc=$?
+out=$(WINE_HEAT_NO_AVX=1 g play 2>&1) && rc=0 || rc=$?
 started
 check "play exits 0" [ "$rc" = 0 ]
 check "Steam -applaunch 1284210 with the launch options" has "$STANDIN_LOG" 'steam.exe -applaunch 1284210 -maploadinfo'
 check "  with DXMT's config file and the rules file" eval 'has "$STANDIN_LOG" "DXMT_CONFIG_FILE=$AD/dxmt.conf" && grep -qxF "  WINE_COMPATDB_FILE=$AD/compatdb.rules" "$STANDIN_LOG"'
+check "  the engine's FEX drops inherited WINE_HEAT_NO_AVX even with disableavx in compatdb.local" \
+  eval '! grep -q "WINE_HEAT_NO_AVX=" "$STANDIN_LOG" "$LOGS/session.env"'
 check "  play wrote compatdb.rules before it: the rules and compatdb.local" eval '[ "$(cat "$AD/compatdb.rules")" = "$(g rules)" ] && grep -q FEX_HOSTFEATURES "$AD/compatdb.rules"'
 check "  session.env records the engine, its commits, the settings, the environment and the rules" \
-  eval 'has "$LOGS/session.env" "^ENGINE=mach9-v0.4.0$" && has "$LOGS/session.env" "^ENGINE_FEX=" && has "$LOGS/session.env" "^SETTING_hud=off$" && has "$LOGS/session.env" "^SETTING_metal=3$" && has "$LOGS/session.env" "^WINE_COMPATDB_FILE=" && [ "$(sed -n "s/^RULE=//p" "$LOGS/session.env")" = "$(cat "$AD/compatdb.rules")" ]'
+  eval 'has "$LOGS/session.env" "^ENGINE=mach9-v0.7.0$" && has "$LOGS/session.env" "^ENGINE_FEX=" && has "$LOGS/session.env" "^SETTING_hud=off$" && has "$LOGS/session.env" "^SETTING_metal=3$" && has "$LOGS/session.env" "^WINE_COMPATDB_FILE=" && [ "$(sed -n "s/^RULE=//p" "$LOGS/session.env")" = "$(cat "$AD/compatdb.rules")" ]'
 check "  and which DXMT the session loads: my fork, its build" \
   eval 'has "$LOGS/session.env" "^DXMT_TREE=fork$" && [ "$(sed -n "s/^DXMT_FORK=//p" "$LOGS/session.env")" = "$(head -1 "$COMP/dxmt/VERSION")" ] && has "$LOGS/session.env" "^SETTING_dxmt=fork$"'
 # (WINE_HEAT_APFLG when my ntdll.so names it, docs/adr/0039; launcher frames after them, with my
@@ -2290,7 +2291,7 @@ sed -i '' -e 's/^DXMT_TREE=.*/DXMT_TREE=engine/' -e 's/^RULE=exe=Gw2-64.exe;/&gc
 echo "info:  Using feature level D3D_FEATURE_LEVEL_11_1" >"$LOGS/engine-only_d3d11.log"
 out=$("$APP/Contents/Resources/session-report.sh" "$LOGS/engine-only_d3d11.log" 2>&1)
 check "the session report of the engine's DXMT: says which, and that it writes no STATS lines" \
-  eval 'echo "$out" | grep -q "^DXMT that ran: the engine.s own DXMT, athei/dxmt 10e27aed3f5$" && echo "$out" | grep -q "writes no STATS lines"'
+  eval 'echo "$out" | grep -q "^DXMT that ran: the engine.s own DXMT, athei/dxmt b247b28180a$" && echo "$out" | grep -q "writes no STATS lines"'
 check "  a session with raw mouse-look off: the pointer's movement" has <(echo "$out") "^Mouse the game had: the pointer's movement, as Wine does it (gcmouse=false)$"
 mv -f "$SANDBOX/session.env.keep" "$LOGS/session.env"; rm -f "$LOGS/engine-only_d3d11.log"
 check "  the Steam account name is gone" sh -c "! grep -rq zz_acct_name '$Z'"
@@ -3289,7 +3290,7 @@ printf 'x\0gw2-on-mac ui-scale imports-only\0GW2_UI_SCALE_IMPORTS\0' >"$COMP/ui-
 upd_addon() { [ "$(sett uiscale imports)" = off/on ] && same "$COMP/ui-scale/version.dll" "$GD/version.dll" && grep -qx enabled=0 "$GD/gw2-ui-scale.ini" && grep -qx imports=1 "$GD/gw2-ui-scale.ini"; }
 out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
 check "an earlier version's manifest: Play brings it to this version" [ "$(plutil -extract version raw -o - "$MF")" = "$(st version)" ]
-check "  the manifest names the engine's build" eval '[ "$(plutil -extract engine raw -o - "$MF")/$(plutil -extract engine_dxmt raw -o - "$MF")" = mach9-v0.4.0/10e27aed3f5 ]'
+check "  the manifest names the engine's build" eval '[ "$(plutil -extract engine raw -o - "$MF")/$(plutil -extract engine_dxmt raw -o - "$MF")" = mach9-v0.7.0/b247b28180a ]'
 check "  the interface addon in the game folder for its import bodies, with the larger interface off" upd_addon
 watch_done
 cp "$SANDBOX/ui-dll.keep" "$COMP/ui-scale/version.dll"
@@ -3329,11 +3330,16 @@ rm -rf "$SANDBOX/tar-check"
 # record of the archive is Mach9 0.3.1's. It counts as installed, and Play refuses, naming Repair.
 # Repair replaces it, but not while the old engine's Wine runs, and a failed download keeps it.
 OLD_SHA=90aff9a897ed0ff9aac44d0e06f0aecd3ee985afb38037f3f915451e51fa974e
-echo "$OLD_SHA" >"$ENG/.gw2om-source"
-check "Mach9 0.3.1's engine in place: installed=yes, engine_installed=old" [ "$(st installed engine_installed)" = yes/old ]
-: >"$STANDIN_LOG"; out=$(g play 2>&1) && rc=0 || rc=$?
-check "  Play refuses, naming both engines and Repair, and starts no Wine" \
-  eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine here is Mach9 0.3.1 · Wine 11.21, and this version of $APP_NAME runs on Mach9 0.4.0 · Wine 11.21. Click Repair to put it in place." && ! grep -q "^wine " "$STANDIN_LOG"'
+for legacy in 0.4.0 0.3.1; do
+  case "$legacy" in
+    0.4.0) echo 3b81aac9b93d5652872673b400769ec525f3bc2f1f7e2ec82c9f851d0a0db05d ;;
+    0.3.1) echo "$OLD_SHA" ;;
+  esac >"$ENG/.gw2om-source"
+  check "Mach9 $legacy's engine in place: installed=yes, engine_installed=old" [ "$(st installed engine_installed)" = yes/old ]
+  : >"$STANDIN_LOG"; out=$(g play 2>&1) && rc=0 || rc=$?
+  check "  Play refuses, naming both engines and Repair, and starts no Wine" \
+    eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine here is Mach9 $legacy · Wine 11.21, and this version of $APP_NAME runs on Mach9 0.7.0 · Wine 12.0-rc1. Click Repair to put it in place." && ! grep -q "^wine " "$STANDIN_LOG"'
+done
 mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
 "$ENG/bin/wineserver" 60 & sp=$!
 sleep 0.3
@@ -3384,7 +3390,7 @@ rm -f "$AD/notes.new"
 echo "$OLD_SHA" >"$ENG/.gw2om-source"
 out=$(g repair 2>&1) && rc=0 || rc=$?
 check "  repair once nothing runs: this app's engine replaces it, with my files in it, saying so" \
-  eval '[ "$rc" = 0 ] && echo "$out" | grep -qxF "The engine here is Mach9 0.3.1 · Wine 11.21; Mach9 0.4.0 · Wine 11.21 replaces it" && [ "$(st installed engine_installed)" = yes/yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork && ntdll_is $MYWINE && winemac_is $MYDRV'
+  eval '[ "$rc" = 0 ] && echo "$out" | grep -qxF "The engine here is Mach9 0.3.1 · Wine 11.21; Mach9 0.7.0 · Wine 12.0-rc1 replaces it" && [ "$(st installed engine_installed)" = yes/yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork && ntdll_is $MYWINE && winemac_is $MYDRV'
 mkdir "$AD/.lock"
 check "a second operation is refused while one runs (lock)" sh -c "'$G' repair 2>&1 | grep -q 'Another $APP_NAME'"
 rmdir "$AD/.lock"
@@ -4834,7 +4840,7 @@ section "Below the engine's macOS nothing is written (macOS 26.4.1, over 0.1's i
 mv "$LOGS" "$LOGS.aside" 2>/dev/null; mv "$CACHE" "$CACHE.aside" 2>/dev/null
 old01 steam both
 O1SNAP=$(o1snap) O1INO="$(ino "$O1ST") $(ino "$O1GAME") $(ino "$O1B")"
-GATE_ERR="@error $APP_NAME needs macOS 26.5 or later for its Wine engine. This Mac has macOS 26.4.1. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.1.4 on this macOS."
+GATE_ERR="@error $APP_NAME needs macOS 27.0 or later for its Wine engine. This Mac has macOS 26.4.1. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.1.4 on this macOS."
 echo "[Mine]" >"$SANDBOX/gate-preset.ini"
 # every command that writes, each refused with preflight's sentence and nothing else
 gate_out=""
@@ -4881,8 +4887,8 @@ check "status answers: macos_ok=no, 0.1's install to move, fallback and rollback
   eval 'echo "$out" | grep -qx macos_ok=no && echo "$out" | grep -qx move=yes && echo "$V" | grep -qx "0\.1\.[0-9]*" &&
     echo "$out" | grep -qxF "fallback_dmg=https://github.com/jdrly/gw2-on-mac/releases/download/v$V/GW2-on-Mac-$V.dmg" &&
     [ "$RV" = "$V" ] && echo "$out" | grep -qxF "rollback_dmg=https://github.com/jdrly/gw2-on-mac/releases/download/v$RV/GW2-on-Mac-$RV.dmg"'
-out=$(GW2_ON_MAC_MACOS_MIN=27.0 GW2_ON_MAC_MACOS=26.5 "$G" install move 2>&1 </dev/null) && rc=0 || rc=$?
-ST265=$(GW2_ON_MAC_MACOS_MIN=27.0 GW2_ON_MAC_MACOS=26.5 "$G" status 2>&1)
+out=$(GW2_ON_MAC_MACOS=26.5 "$G" install move 2>&1 </dev/null) && rc=0 || rc=$?
+ST265=$(GW2_ON_MAC_MACOS=26.5 "$G" status 2>&1)
 check "  with MACOS_MIN=27.0 on macOS 26.5: install move is refused and status points fallback to 0.2.4 (Rollback stays 0.1.4)" \
   eval '[ "$rc" != 0 ] && [ "$out" = "@error $APP_NAME needs macOS 27.0 or later for its Wine engine. This Mac has macOS 26.5. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.2.4 on this macOS." ] &&
     [ "$(kv "$ST265" macos_ok move fallback_version fallback_dmg rollback_version rollback_dmg)" = "no/yes/0.2.4/https://github.com/jdrly/gw2-on-mac/releases/download/v0.2.4/GW2-on-Mac-0.2.4.dmg/0.1.4/https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg" ]'
@@ -5851,17 +5857,28 @@ if fexb; then
     dev_files
     check "  ntdll.so VERSION without switches: line: rule keeps disableavx alone (no WINE_HEAT_APFLG or enableapflg)" \
       eval '[ "$(hf_count)" = 1 ] && rule_has FEX_HOSTFEATURES=disableavx && ! grep -q -e enableapflg -e WINE_HEAT_APFLG "$SANDBOX/dev-rules.txt"'
-    dev_switches_line ntdll WINE_HEAT_APFLG WINE_HEAT_COUNT WINE_HEAT_EVPOOL WINE_HEAT_LOG WINE_HEAT_MSYNC_UNREG WINE_HEAT_SPIN WINE_HEAT_WAKE
+    avx_env_is() {
+      local e
+      e=$(dg env) && [ "$(echo "$e" | sed -n '/^WINE_HEAT_NO_AVX=/p')" = "$1" ]
+    }
+    check "  ntdll.so without switches leaves WINE_HEAT_NO_AVX unset" avx_env_is ""
+    dev_switches_line ntdll WINE_HEAT_APFLG WINE_HEAT_COUNT WINE_HEAT_EVPOOL WINE_HEAT_LOG WINE_HEAT_MSYNC_UNREG WINE_HEAT_NO_AVX WINE_HEAT_SPIN WINE_HEAT_WAKE
     dg set wine engine >/dev/null 2>&1
     dev_files
     check "  wine=engine even while bundled ntdll.so names WINE_HEAT_APFLG: rule keeps disableavx alone (no WINE_HEAT_APFLG or enableapflg)" \
       eval '[ "$(hf_count)" = 1 ] && rule_has FEX_HOSTFEATURES=disableavx && ! grep -q -e enableapflg -e WINE_HEAT_APFLG "$SANDBOX/dev-rules.txt"'
+    check "  wine=engine leaves WINE_HEAT_NO_AVX unset" avx_env_is ""
     dg set wine mine >/dev/null 2>&1
     dev_files
     check "  new FEX naming both + wine=mine naming WINE_HEAT_APFLG: rule emits WINE_HEAT_APFLG=1 and FEX_HOSTFEATURES=disableavx,enableapflg (once, unset for CefHost.exe, not in status)" \
       eval '[ "$(hf_count)" = 1 ] && rule_has WINE_HEAT_APFLG=1 && rule_has FEX_HOSTFEATURES=disableavx,enableapflg && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -qE ";env=FEX_HOSTFEATURES=(;|\$)" && ! in_status FEX_HOSTFEATURES && ! out_status FEX_HOSTFEATURES'
+    check "  disableavx alongside enableapflg sets WINE_HEAT_NO_AVX" avx_env_is WINE_HEAT_NO_AVX=1
+    printf 'exe=Gw2-64.exe;env=FEX_HOSTFEATURES=\n' >"$DAD/compatdb.local"
+    check "  clearing FEX_HOSTFEATURES in compatdb.local leaves WINE_HEAT_NO_AVX unset" avx_env_is ""
+    rm "$DAD/compatdb.local"
     echo FEX_HOSTFEATURES=enableavx >>"$DEVF"
     dev_files
+    check "  enableavx in dev-switches.conf leaves WINE_HEAT_NO_AVX unset" avx_env_is ""
     check "  with user-added FEX_HOSTFEATURES=enableavx over rule's disableavx,enableapflg: joins into enableapflg,enableavx without disableavx" \
       eval '[ "$(hf_count)" = 2 ] && rule_has FEX_HOSTFEATURES=enableapflg,enableavx && in_word FEX_HOSTFEATURES=enableapflg,enableavx'
     cp "$SANDBOX/devf.v29fex" "$DEVF"

@@ -685,8 +685,10 @@ jobs:
           ### My KosmicKrisp
           $kk
 
-          ### macOS 26.0 to 26.4
-          This build needs macOS 26.5 or later, as the engine does. Below that it changes nothing and shows one window that downloads [GW2 on Mac $last01](https://github.com/$GITHUB_REPOSITORY/releases/tag/v$last01), the last 0.1.x, which runs there.
+          ### macOS 27.0 or later
+          On macOS 26 this build leaves the installation alone and offers the version that runs there.
+          - On 26.5 or later in macOS 26, use [GW2 on Mac 0.2.4](https://github.com/$GITHUB_REPOSITORY/releases/tag/v0.2.4).
+          - On 26.0 to 26.4, use [GW2 on Mac $last01](https://github.com/$GITHUB_REPOSITORY/releases/tag/v$last01).
 
           ### Support
           GW2 on Mac is an unofficial project. ArenaNet and NCSOFT don't make, endorse or support it, and
@@ -739,23 +741,23 @@ jobs:
           }
           v="$copy/dist/$APP_NAME.app/Contents/Resources/components/dxmt/VERSION"
           cp "$v" "$RUNNER_TEMP/VERSION"
-          echo "stand-in v0.80-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$v"
+          echo "stand-in v0.81-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$v"
           refuse "the stand-in DXMT" "bundles the stand-in DXMT" --adhoc --no-release
           cp "$RUNNER_TEMP/VERSION" "$v"
           # (a build may have no ntdll.so of mine, but never the stand-in's)
           n="$copy/dist/$APP_NAME.app/Contents/Resources/components/ntdll"
           rm -rf "$RUNNER_TEMP/ntdll" && if [ -d "$n" ]; then cp -R "$n" "$RUNNER_TEMP/ntdll"; fi
-          mkdir -p "$n" && echo "stand-in wine-11.21-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
+          mkdir -p "$n" && echo "stand-in wine-12.0-rc1-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
           refuse "the stand-in ntdll.so" "bundles the stand-in ntdll.so" --adhoc --no-release
           rm -rf "$n" && if [ -d "$RUNNER_TEMP/ntdll" ]; then cp -R "$RUNNER_TEMP/ntdll" "$n"; fi
           n="$copy/dist/$APP_NAME.app/Contents/Resources/components/macdrv"
           rm -rf "$RUNNER_TEMP/macdrv" && if [ -d "$n" ]; then cp -R "$n" "$RUNNER_TEMP/macdrv"; fi
-          mkdir -p "$n" && echo "stand-in wine-11.21-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
+          mkdir -p "$n" && echo "stand-in wine-12.0-rc1-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
           refuse "the stand-in winemac.so" "bundles the stand-in winemac.so" --adhoc --no-release
           rm -rf "$n" && if [ -d "$RUNNER_TEMP/macdrv" ]; then cp -R "$RUNNER_TEMP/macdrv" "$n"; fi
           n="$copy/dist/$APP_NAME.app/Contents/Resources/components/mmdevapi"
           rm -rf "$RUNNER_TEMP/mmdevapi" && if [ -d "$n" ]; then cp -R "$n" "$RUNNER_TEMP/mmdevapi"; fi
-          mkdir -p "$n" && echo "stand-in wine-11.21-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
+          mkdir -p "$n" && echo "stand-in wine-12.0-rc1-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
           refuse "the stand-in mmdevapi.dll" "bundles the stand-in mmdevapi.dll" --adhoc --no-release
           rm -rf "$n" && if [ -d "$RUNNER_TEMP/mmdevapi" ]; then cp -R "$RUNNER_TEMP/mmdevapi" "$n"; fi
           n="$copy/dist/$APP_NAME.app/Contents/Resources/components/fex"

@@ -72,7 +72,7 @@ struct MainView: View {
     // (gw2om.sh's MACOS_FALLBACKS), at every start, with no way past it but Quit
     .sheet(isPresented: .constant(installer.gated)) {
       RollbackSheet(version: installer.fallbackVersion, dmg: installer.fallbackDMG, isPresented: .constant(true),
-                    gate: .init(macos: installer.status["macos"] ?? "?", needs: installer.status["macos_min"] ?? "26.5",
+                    gate: .init(macos: installer.status["macos"] ?? "?", needs: installer.status["macos_min"] ?? "27.0",
                                 appVersion: installer.appVersion))
         .interactiveDismissDisabled()
     }
@@ -418,7 +418,7 @@ struct ThisMac: View {
         Check(id: $0, icon: ThisMac.icons[$0]!, value: "Checking…", tone: .off)
       }
     }
-    let engine = s["engine_title"] ?? "Mach9 0.4.0 · Wine 11.21"
+    let engine = s["engine_title"] ?? "Mach9 0.7.0 · Wine 12.0-rc1"
     let short = engine.components(separatedBy: " · ").first ?? engine
     // (FEX too: its three files switch together, fex_ready as the libraries' _ready)
     let libs = [("wine", "ntdll"), ("macdrv", "winemac"), ("fex", "FEX")]
@@ -462,7 +462,7 @@ struct ThisMac: View {
               tone: free > 0 ? .good : .off)
     return [
       Check(id: "macOS", icon: "cpu",
-            value: installer.macosOK ? macos : "\(macos) · needs \(s["macos_min"] ?? "26.5")",
+            value: installer.macosOK ? macos : "\(macos) · needs \(s["macos_min"] ?? "27.0")",
             tone: installer.macosOK ? .good : .bad),
       engineCheck,
       // (switch: Settings changed it while Steam ran; the next Play puts it in)
@@ -490,9 +490,9 @@ struct ThisMac: View {
     return wineFiles(s, engine: engine) + fex
   }
 
-  // Both mine from one build: "Wine 11.21 · d831f80", the release and commit of my build. Both the
+  // Both mine from one build: "Wine 12.0-rc1 · d831f80", the release and commit of my build. Both the
   // engine's own: the engine's title. One of mine or another file next to the engine's own:
-  // "Mach9 0.4.0 · ntdll d831f80", "Mach9 0.4.0 · another winemac". Two that aren't one build of
+  // "Mach9 0.7.0 · ntdll d831f80", "Mach9 0.7.0 · another winemac". Two that aren't one build of
   // mine: each with its commit, or "another". My Mac driver's winemac.so and win32u.so, which
   // switch as one set, half mine and half the engine's own (macdrv_file mix): "winemac and win32u
   // mixed".

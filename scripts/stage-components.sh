@@ -346,7 +346,7 @@ if [ "${1:-}" = --standin ]; then
       mkdir -p "$P/dxmt.new/$(dirname "$f")"
       echo "stand-in $f" >"$P/dxmt.new/$f"
     done
-    { echo "stand-in v0.80-0-g0000000 (not a build: scripts/stage-components.sh --standin)"; echo "$engine_line"; } >"$P/dxmt.new/VERSION"
+    { echo "stand-in v0.81-0-g0000000 (not a build: scripts/stage-components.sh --standin)"; echo "$engine_line"; } >"$P/dxmt.new/VERSION"
     record "$P/dxmt.new"
     mv "$P/dxmt.new" "$P/dxmt"
     echo "dxmt stand-in by scripts/stage-components.sh --standin" >>"$P/STAGED"
@@ -356,11 +356,11 @@ if [ "${1:-}" = --standin ]; then
     wine_kind "$k"
     rm -rf "$P/$k.new" && mkdir -p "$P/$k.new"
     for f in $WK_FILE VERSION LICENSE COPYING.LIB; do echo "stand-in $f" >"$P/$k.new/$f"; done
-    { echo "stand-in wine-11.21-0-g0000000 (not a build: scripts/stage-components.sh --standin)"
+    { echo "stand-in wine-12.0-rc1-0-g0000000 (not a build: scripts/stage-components.sh --standin)"
       echo "commit: 0000000000000000000000000000000000000000"
       echo "$engine_line"
       case "$k" in
-        ntdll) echo "switches: WINE_HEAT_APFLG WINE_HEAT_COUNT WINE_HEAT_DUMP_MS WINE_HEAT_EVPOOL WINE_HEAT_EXE WINE_HEAT_GAME_PRIO WINE_HEAT_LOG WINE_HEAT_PROF WINE_HEAT_PROF_FEX WINE_HEAT_PROF_HZ WINE_HEAT_PROF_THREADS WINE_HEAT_SPIN WINE_HEAT_SPIN_PAUSE WINE_HEAT_WAKE" ;;
+        ntdll) echo "switches: WINE_HEAT_APFLG WINE_HEAT_COUNT WINE_HEAT_DUMP_MS WINE_HEAT_EVPOOL WINE_HEAT_EXE WINE_HEAT_GAME_PRIO WINE_HEAT_LOG WINE_HEAT_NO_AVX WINE_HEAT_PROF WINE_HEAT_PROF_FEX WINE_HEAT_PROF_HZ WINE_HEAT_PROF_THREADS WINE_HEAT_SPIN WINE_HEAT_SPIN_PAUSE WINE_HEAT_WAKE" ;;
         macdrv) echo "switches: WINE_MACDRV_MOUSE_SCALE WINE_MACDRV_SURFACE" ;;
       esac
       echo "$WK_FILE: sha256 $(sha "$P/$k.new/$WK_FILE")"; } >"$P/$k.new/VERSION"
