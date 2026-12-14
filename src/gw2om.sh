@@ -2413,6 +2413,13 @@ engine_ok() { [ -x "$ENG/bin/wine" ] && [ "$(cat "$ENG/.gw2om-source" 2>/dev/nul
 # version of the app installed (docs/adr/0016). It still counts as installed; Play refuses and
 # Repair replaces it.
 engine_old() { [ -x "$ENG/bin/wine" ] && ! engine_ok; }
+engine_known_old() {
+  [ -x "$ENG/bin/wine" ] && ! engine_ok || return 1
+  case "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)" in
+    "$ENGINE_0_4_0_SHA256" | "$ENGINE_0_3_1_SHA256") return 0 ;;
+    *) return 1 ;;
+  esac
+}
 # engine_label <its tarball's sha256>: the engine by name
 engine_label() {
   case "$1" in
@@ -5900,7 +5907,7 @@ status() {
   [ -f "$MANIFEST" ] && [ -x "$ENG/bin/wine" ] && [ -x "$LOADER_APP/Contents/MacOS/wine" ] && [ -f "$BOTTLE/system.reg" ] && installed=yes
   echo "installed=$installed"
   echo "installed_version=$(json_get "$MANIFEST" version)"
-  echo "engine_installed=$(if [ ! -x "$LOADER_APP/Contents/MacOS/wine" ]; then echo no; elif engine_ok; then echo yes; elif engine_old; then echo old; else echo no; fi)"
+  echo "engine_installed=$(if [ ! -x "$LOADER_APP/Contents/MacOS/wine" ]; then echo no; elif engine_ok; then echo yes; elif engine_known_old; then echo old; elif engine_old; then echo other; else echo no; fi)"
   dxmt_look "$DXGI/dxmt"
   echo "graphics=$(graphics_state)"
   # (the DXMT Settings asks for, the one in the engine's tree now, and my fork's build)
@@ -6988,6 +6995,7 @@ repair_files() {
   run mkdir -p "$(dxmt_cache)"
   sync_uiscale
   apply_registry
+  [ ! -f "$RULES" ] || write_rules
   write_manifest
   # (last: what it can't download fails the repair after the rest is done)
   sync_reshade download

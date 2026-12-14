@@ -61,6 +61,7 @@ final class Installer {
     case waitingForGame
     // the move waits while something of GW2 on Mac 0.1 runs (status: move_busy, move_wait)
     case waitingForOld
+    case waitingForEngine
     case succeeded(Operation, String)
     case failed(Operation, String)
   }
@@ -165,6 +166,10 @@ final class Installer {
   let credits: [String: String]
   // the Play button is starting the game (Play.swift)
   var launching = false
+  var updatingEngine = false
+  var playAfterEngineUpdate = false
+  private var engineUpdateAttempted = false
+  private var pendingPlay: ((_ message: String?, _ started: Bool) -> Void)?
   // the game's session after Play: its stages, then Playing (Session.swift); nil when none runs
   var session: LaunchSession?
   var sessionTask: Task<Void, Never>?
@@ -182,6 +187,10 @@ final class Installer {
 
   init() {
     credits = Installer.readProperties(Brand.resources.appendingPathComponent("app.properties"))
+  }
+
+  deinit {
+    watch?.cancel()
   }
 
   // MARK: Derived state
@@ -266,7 +275,7 @@ final class Installer {
     switch phase {
     case .working(.uninstall): return .installing
     case .working(.moveIn): return .rolledBack
-    case .working, .waitingForGame, .waitingForOld: return .installing
+    case .working, .waitingForGame, .waitingForOld, .waitingForEngine: return .installing
     case .failed(.move, _) where moving: return .installing
     default:
       guard ready else { return rolledBack ? .rolledBack : .choose }
@@ -316,10 +325,13 @@ final class Installer {
     if let first = onFirstStatus, let ok = values["macos_ok"] { onFirstStatus = nil; first(ok == "yes") }
     status = values
     guard values["macos_ok"] != "no" else { return }
+    let engineNext = Installer.engineUpdateNext(values, phase: phase, attempted: engineUpdateAttempted,
+                                                playPending: pendingPlay != nil)
     // a session runs (the window opened while the game starts or runs, or Steam closes after it):
     // follow it. (Not for Steam alone, which may just idle after a session; nor right after a
     // session ended.)
-    if ready, session == nil, sessionTask == nil, values["busy"] == "game" || values["session"] == "live",
+    if !isOperating, engineNext == .none, ready, session == nil, sessionTask == nil,
+       values["busy"] == "game" || values["session"] == "live",
        Date().timeIntervalSince(sessionEnded) > 3 {
       followSession(fromPlay: false)
     }
@@ -327,10 +339,35 @@ final class Installer {
     // the app restarts; once the game is there, the finishing touches run (once: a failed finish
     // waits for Install or Repair)
     guard !isOperating else { return }
+    switch engineNext {
+    case .start:
+      stopSession()
+      start(.repair)
+      return
+    case .wait:
+      stopSession()
+      operation = .repair
+      updatingEngine = true
+      stepIndex = nil
+      progress = nil
+      phase = .waitingForEngine
+      scheduleGameWatch()
+      return
+    case .none:
+      if phase == .waitingForEngine {
+        phase = .idle
+        updatingEngine = false
+        cancelWatch()
+        if let resume = takePendingPlay(), ready, values["engine_installed"] == "yes" {
+          play(then: resume)
+        }
+      }
+    }
     // (after Rollback the game is in 0.1's folder: nothing to follow until Move in)
     if values["stage"] == "waiting_game" && values["move_game"] != "01" {
       if values["game"] == "yes" {
         if phase != .failed(.finish, lastFinishError) { start(.finish) }
+      } else if case .failed(.repair, _) = phase, values["engine_installed"] == "old" {
       } else {
         operation = .install
         phase = .waitingForGame
@@ -342,6 +379,7 @@ final class Installer {
       }
     } else if phase == .waitingForGame {
       phase = .idle
+      cancelWatch()
     }
     // GW2 on Mac 0.1's install moves by itself at the first start, once nothing of 0.1 runs
     switch Installer.moveNext(values, phase: phase) {
@@ -350,8 +388,59 @@ final class Installer {
       phase = .waitingForOld
       scheduleGameWatch()
     case .none:
-      if phase == .waitingForOld { phase = .idle }
+      if phase == .waitingForOld {
+        phase = .idle
+        cancelWatch()
+      }
     }
+  }
+
+  enum EngineUpdateNext: Equatable { case start, wait, none }
+  static func engineBusy(_ values: [String: String]) -> Bool {
+    switch values["busy"] ?? "none" {
+    case "game", "steam", "installer", "session": return true
+    default: return values["session"] == "live"
+    }
+  }
+  static func engineUpdateNext(_ values: [String: String], phase: Phase, attempted: Bool,
+                               playPending: Bool = false) -> EngineUpdateNext {
+    guard values["installed"] == "yes", values["engine_installed"] == "old",
+          values["macos_ok"] != "no", (values["arch"] ?? "arm64") == "arm64" else { return .none }
+    if attempted && !playPending && phase != .waitingForEngine { return .none }
+    switch phase {
+    case .working: return .none
+    case .failed(.repair, _), .succeeded(.repair, _):
+      if !playPending { return .none }
+    default: break
+    }
+    return engineBusy(values) ? .wait : .start
+  }
+  var engineWaitMessage: String {
+    let detail = status["busy_detail"].map { $0.isEmpty ? "" : " (\($0))" } ?? ""
+    switch busy {
+    case "game":
+      return "Guild Wars 2 is running. Quit it, and the engine update starts."
+    case "steam":
+      return "Steam is running. Quit Steam (Steam › Exit), and the engine update starts."
+    case "installer":
+      return "ArenaNet's installer is running. Let it finish or quit it, and the engine update starts."
+    default:
+      return "The game engine is still shutting down\(detail). The engine update starts once it finishes."
+    }
+  }
+  func setPendingPlay(_ callback: @escaping (_ message: String?, _ started: Bool) -> Void) {
+    pendingPlay = callback
+    playAfterEngineUpdate = true
+  }
+  func takePendingPlay() -> ((_ message: String?, _ started: Bool) -> Void)? {
+    let callback = pendingPlay
+    pendingPlay = nil
+    playAfterEngineUpdate = false
+    return callback
+  }
+  func clearPendingPlay() {
+    pendingPlay = nil
+    playAfterEngineUpdate = false
   }
 
   // What the window does about the move from 0.1 with this status (not while an operation runs):
@@ -377,11 +466,22 @@ final class Installer {
 
   // While Steam or ArenaNet's installer downloads the game: a look every few seconds (status
   // reads Steam's appmanifest or the game folder; nothing else runs)
-  private var watch: DispatchWorkItem?
-  private func scheduleGameWatch() {
+  @ObservationIgnored private nonisolated(unsafe) var watch: DispatchWorkItem?
+  func cancelWatch() {
     watch?.cancel()
+    watch = nil
+  }
+  private func scheduleGameWatch() {
+    cancelWatch()
+    guard ProcessInfo.processInfo.environment["GW2OM_RENDER"] == nil else { return }
     let work = DispatchWorkItem { [weak self] in
-      MainActor.assumeIsolated { if self?.phase == .waitingForGame || self?.phase == .waitingForOld { self?.refresh() } }
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.watch = nil
+        if self.phase == .waitingForGame || self.phase == .waitingForOld || self.phase == .waitingForEngine {
+          self.refresh()
+        }
+      }
     }
     watch = work
     DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
@@ -390,6 +490,7 @@ final class Installer {
   // Stop waiting for the game: the engine and the bottle stay (Install picks up from there)
   func stopWaiting() {
     guard phase == .waitingForGame else { return }
+    cancelWatch()
     Task {
       _ = await Installer.capture(script: script, arguments: ["stop-waiting"])
       phase = .idle
@@ -451,6 +552,13 @@ final class Installer {
   // copying: the game folder I said yes to (Game files I already have), as the alert showed it
   func start(_ operation: Operation, copying: GameFolder? = nil) {
     guard !isOperating else { return }
+    if operation == .repair {
+      updatingEngine = status["engine_installed"] == "old"
+      if updatingEngine { engineUpdateAttempted = true }
+    } else {
+      updatingEngine = false
+      clearPendingPlay()
+    }
     phase = .working(operation)
     self.operation = operation
     stepIndex = operation == .finish ? 4 : nil
@@ -458,7 +566,7 @@ final class Installer {
     progress = nil
     log = []
     warnings = []
-    watch?.cancel()
+    cancelWatch()
 
     var arguments = [script.path, operation == .move ? "install" : operation.rawValue]
     if operation == .move { arguments.append("move") }
@@ -501,7 +609,10 @@ final class Installer {
       try process.run()
       self.process = process
     } catch {
+      updatingEngine = false
+      clearPendingPlay()
       phase = .failed(operation, "Couldn't start the installer. \(error.localizedDescription)")
+      onIdle?()
     }
   }
 
@@ -542,6 +653,7 @@ final class Installer {
   private func finished(_ operation: Operation, _ status: Int32) {
     process = nil
     progress = nil
+    updatingEngine = false
     if status == 0 {
       phase = .succeeded(operation, doneMessage ?? "Done.")
     } else if status == 143 || status == 15 {
@@ -551,7 +663,23 @@ final class Installer {
     }
     lastError = nil
     doneMessage = nil
-    refresh()
+    let resumePlay: ((_ message: String?, _ started: Bool) -> Void)?
+    if operation == .repair && status == 0, let play = pendingPlay {
+      pendingPlay = nil
+      resumePlay = play
+    } else {
+      if operation == .repair { clearPendingPlay() }
+      resumePlay = nil
+    }
+    refresh { [weak self] in
+      guard let self, let resumePlay else { return }
+      self.playAfterEngineUpdate = false
+      if !self.isOperating, self.ready, self.status["engine_installed"] == "yes" {
+        self.play(then: resumePlay)
+      } else if !self.isOperating {
+        resumePlay("The game engine could not be updated. Click Repair to try again.", false)
+      }
+    }
     onIdle?()
   }
 
@@ -932,6 +1060,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+  func applicationWillTerminate(_ notification: Notification) {
+    installer.cancelWatch()
+  }
 
   // Not while installing or uninstalling: the script finishes or rolls back first. (Waiting for
   // Steam or ArenaNet's installer to download the game doesn't hold it: the next start picks up.)

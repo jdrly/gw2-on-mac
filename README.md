@@ -824,11 +824,15 @@ engine. The app then leaves the engine's files as they are and says why in an `@
 both engines. Repair puts the app's engine in place. `stage-components.sh` refuses such a build of
 mine before it gets into the app at all.
 
-An app update that moves the pin finds the engine of the release before it. That engine still
-counts as installed (`installed=yes`, `engine_installed=old`), and the *Ready* panel's chip and
-the Engine cell say "Repair to update". Play refuses and names Repair. Repair downloads the pinned
-engine and replaces the old one, but not while Steam, the game or the bottle's Wine runs. A failed
-download leaves the old engine in place, and the error says so
+An app update that moves the pin finds the engine of an earlier release. A recognized earlier
+engine still counts as installed (`installed=yes`, `engine_installed=old`), and the window starts
+Repair by itself once per launch with the install's step list and progress, waiting while Steam,
+the game, ArenaNet's installer, or the bottle's Wine runs. Pressing Play with an old engine runs or
+waits for that Repair and starts the game once it succeeds. An unknown, damaged, or newer engine
+reports `engine_installed=other` and stays on explicit Repair (the *Ready* panel's chip and the
+Engine cell say "Repair to update", and Play refuses and names Repair). Repair downloads the pinned
+engine and replaces the old one atomically, refusing while Steam, the game, or the bottle's Wine
+runs; a failed download leaves the old engine in place, stops without retrying, and says so
 ([ADR 0016](docs/adr/0016-an-engine-of-another-release-is-replaced-by-repair.md)).
 
 ### The DXMT tree

@@ -34,6 +34,10 @@ extension Installer {
       return
     }
     guard ready else { then("Install Guild Wars 2 first.", false); return }
+    if status["engine_installed"] == "old" {
+      updateEngineThenPlay(then: then)
+      return
+    }
     guard !launching else { return }
     launching = true
     // the panel shows the start's stages right away (Session.swift)
@@ -53,6 +57,26 @@ extension Installer {
       then(error, output.contains("@done "))
       if output.contains("@done "), UserDefaults.standard.bool(forKey: Installer.quitAfterLaunchKey) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { NSApp.terminate(nil) }
+      }
+    }
+  }
+
+  func updateEngineThenPlay(then: @escaping (_ message: String?, _ started: Bool) -> Void) {
+    guard !playAfterEngineUpdate else { return }
+    if phase == .working(.repair) || phase == .waitingForEngine {
+      setPendingPlay(then)
+      return
+    }
+    guard !isOperating else { return }
+    setPendingPlay(then)
+    refresh { [weak self] in
+      guard let self, self.playAfterEngineUpdate else { return }
+      if self.phase == .working(.repair) || self.phase == .waitingForEngine { return }
+      guard let resume = self.takePendingPlay() else { return }
+      if self.ready && self.status["engine_installed"] != "old" {
+        self.play(then: resume)
+      } else if !self.ready {
+        resume("Install Guild Wars 2 first.", false)
       }
     }
   }

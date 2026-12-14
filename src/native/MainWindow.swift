@@ -445,6 +445,14 @@ struct ThisMac: View {
     // engine of another release that an earlier version of the app installed, docs/adr/0016)
     let engineCheck: Check
     if s["engine_installed"] == "old" {
+      if installer.phase == .working(.repair) {
+        engineCheck = Check(id: "Engine", icon: "wine", value: "\(engine) · updating…", tone: .pending)
+      } else if installer.phase == .waitingForEngine {
+        engineCheck = Check(id: "Engine", icon: "wine", value: "\(engine) · updates next", tone: .pending)
+      } else {
+        engineCheck = Check(id: "Engine", icon: "wine", value: "\(engine) · Repair to update", tone: .bad)
+      }
+    } else if s["engine_installed"] == "other" {
       engineCheck = Check(id: "Engine", icon: "wine", value: "\(engine) · Repair to update", tone: .bad)
     } else {
       engineCheck = Check(id: "Engine", icon: "wine",
@@ -1050,7 +1058,7 @@ struct InstallingPanel: View {
     if installer.moving { return "Moving from GW2 on Mac 0.1" }
     switch installer.operation {
     case .uninstall: return "Uninstalling"
-    case .repair: return "Repairing"
+    case .repair: return installer.updatingEngine ? "Updating game engine" : "Repairing"
     default:
       if installer.imported || installer.isOperating && installer.route == .existing { return "Installing from your files" }
       return (installer.installedRoute ?? installer.route) == .arenanet ? "Installing through ArenaNet" : "Installing through Steam"
@@ -1065,7 +1073,7 @@ struct InstallingPanel: View {
             .buttonStyle(QuietButtonStyle(color: Brand.accent))
             .font(.body(13, .semibold)).bodyBox(13)
             .help("Retry moving your GW2 on Mac 0.1 install")
-        } else if installer.phase == .waitingForOld {
+        } else if installer.phase == .waitingForOld || installer.phase == .waitingForEngine {
           EmptyView()
         } else if installer.operation != .uninstall {
           Button(installer.phase == .waitingForGame ? "Stop waiting" : "Cancel") { installer.cancel() }
@@ -1073,6 +1081,8 @@ struct InstallingPanel: View {
             .font(.body(13, .semibold)).bodyBox(13)
             .help(installer.phase == .waitingForGame
                   ? "Stops watching the download. Your setup stays ready to resume later."
+                  : installer.updatingEngine
+                  ? "Cancels the engine update and keeps your previous engine"
                   : "Cancels the install and cleans up partial files")
         }
       }
@@ -1096,6 +1106,26 @@ struct InstallingPanel: View {
           .font(.body(12)).bodyBox(12).foregroundStyle(Brand.fg3).fixedSize(horizontal: false, vertical: true)
           .padding(.top, 2)
         ResumeSteamButton(installer: installer)
+      } else if installer.phase == .waitingForEngine {
+        VStack(alignment: .leading, spacing: 6) {
+          HStack(alignment: .top, spacing: 7) {
+            Spinner(size: 13).foregroundStyle(Brand.gold).padding(.top, 1)
+            Text(installer.engineWaitMessage)
+              .font(.body(12.5)).bodyBox(12.5, 1.3).foregroundStyle(Brand.fg2)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          if installer.playAfterEngineUpdate {
+            Text("Guild Wars 2 starts once the update finishes.")
+              .font(.body(12)).bodyBox(12, 1.3).foregroundStyle(Brand.fg3)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+        .padding(.top, 2)
+      } else if installer.updatingEngine && installer.playAfterEngineUpdate {
+        Text("Guild Wars 2 starts once the update finishes.")
+          .font(.body(12)).bodyBox(12, 1.3).foregroundStyle(Brand.fg3)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.top, 2)
       }
     }
     .padding(.vertical, 14)
@@ -1255,7 +1285,9 @@ struct ReadyPanel: View {
   // only brings the manifest along); anything else, an earlier build of my DXMT fork too, takes
   // Repair (or the next Play) to update. An engine of another release takes Repair (docs/adr/0016).
   private var versionChip: (warn: Bool, text: String) {
-    if installer.status["engine_installed"] == "old" { return (true, "\(installer.installedVersion) · Repair to update") }
+    if installer.status["engine_installed"] == "old" || installer.status["engine_installed"] == "other" {
+      return (true, "\(installer.installedVersion) · Repair to update")
+    }
     guard installer.installedOtherVersion else { return (false, "Installed · \(installer.installedVersion)") }
     return installer.status["graphics"] == "yes"
       ? (false, "Installed · \(installer.appVersion)") : (true, "\(installer.installedVersion) · Repair to update")
@@ -1274,7 +1306,7 @@ struct ReadyPanel: View {
       }
       .buttonStyle(.crimsonPlay)
       // (not while the watcher closes Steam after the game: Play starts it again once it's gone)
-      .disabled(installer.launching || closing)
+      .disabled(installer.launching || closing || installer.playAfterEngineUpdate)
       .help(closing ? "Wait for Steam to finish closing before playing again." : "")
       SecondaryActions(installer: installer, actions: actions)
       Rectangle().fill(Brand.border).frame(height: 1)
