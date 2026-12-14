@@ -312,6 +312,7 @@ APPDIR="$H/Library/Application Support/$APP_FOLDER"
 LOGS="$H/Library/Logs/$APP_FOLDER"
 CACHE="$H/Library/Caches/$APP_FOLDER"
 ENG="$APPDIR/engine"                  # the unpacked engine, as it ships
+SWAP="$APPDIR/.engine-swap"
 BOTTLE="$APPDIR/bottle"               # the game's Wine prefix (Steam and the game live in it)
 SETTINGS="$APPDIR/settings.conf"
 STATE="$APPDIR/state"                 # route, stage (none|waiting_game|finished), game_dir,
@@ -3146,12 +3147,13 @@ loader_switch() {
 # then wine.app.copy, wine.app.new and wine.app.old go. 1 if a rename fails.
 loader_mend() {
   [ -z "$DRY" ] && [ -d "${LOADER_APP%/*}" ] || return 0
-  safe_rm --quiet "$LOADER_APP.copy"
+  safe_rm --quiet "$LOADER_APP.copy" || return 1
   if ! there "$LOADER_APP"; then
     if [ -d "$LOADER_APP.new" ]; then rename_dir "$LOADER_APP.new" "$LOADER_APP" || return 1
     elif [ -d "$LOADER_APP.old" ]; then rename_dir "$LOADER_APP.old" "$LOADER_APP" || return 1
     elif [ -d "$LOADER_APP.engine" ]; then rename_dir "$LOADER_APP.engine" "$LOADER_APP" || return 1
     fi
+    [ -x "$LOADER_APP/Contents/MacOS/wine" ] || return 1
     log "the loader: a switch cut short mended ($(loader_file "$LOADER_APP") in place)"
   fi
   safe_rm --quiet "$LOADER_APP.new" "$LOADER_APP.old"
@@ -3209,8 +3211,19 @@ metal_follow() {
 # move_recover, and recover (status, Play) through lock.
 loader_settle() {
   [ -z "$DRY" ] && loader_unsettled || return 0
-  registry_lock || return 0
-  if [ "$(busy_of "$(proc_list)")" = none ]; then loader_mend && metal_follow || true; fi
+  if ! registry_lock; then
+    [ -z "$RECOVERING" ] || { unlock; recovery_busy "session or launch lock"; }
+    return 0
+  fi
+  if [ "$(busy_of "$(proc_list)")" != none ]; then
+    registry_unlock
+    [ -z "$RECOVERING" ] || { unlock; recovery_busy "engine in use"; }
+    return 0
+  fi
+  if ! { loader_mend && metal_follow; }; then
+    log "Loader or Metal cache recovery failed"
+    if [ -n "$RECOVERING" ]; then registry_unlock; unlock; die "Loader or Metal cache recovery failed."; fi
+  fi
   registry_unlock
 }
 # loader_settled: before Wine starts (wine_do, launch): a loader in place, and Metal's cache moved
@@ -3284,11 +3297,45 @@ test_pause() {
   while [ -e "$GW2_ON_MAC_TEST_PAUSE" ] && [ $i -lt 600 ]; do sleep 0.1 6>&- 7>&- 8>&- 9>&-; i=$((i + 1)); done
 }
 
+swap_rename() {
+  local rc=0
+  if [ -x "$LOCKER" ]; then claim "$LOCK_WAIT" || return 1; fi
+  rename_dir "$1" "$2" || rc=$?
+  unclaim
+  return "$rc"
+}
+
+settle_engine() {
+  local owner pin
+  real_dir "$SWAP" || return 1
+  if [ ! -s "$SWAP/owner" ]; then rm -f "$SWAP/owner" && rmdir "$SWAP"; return; fi
+  [ -f "$SWAP/owner" ] && [ ! -L "$SWAP/owner" ] || return 1
+  owner=$(cat "$SWAP/owner") || return 1
+  case "$owner" in ""|*[!0-9]*) return 1 ;; esac
+  if there "$SWAP/old" && ! there "$ENG"; then
+    swap_rename "$SWAP/old" "$ENG" || return 1
+  fi
+  if there "$SWAP/new"; then
+    ! there "$SWAP/old" || return 1
+    rm -f "$SWAP/manifest" || return 1
+    safe_rm --quiet "$SWAP/new" || return 1
+  elif there "$SWAP/manifest"; then
+    pin=$(json_get "$SWAP/manifest" engine_sha256)
+    [ -n "$pin" ] && [ -x "$ENG/bin/wine" ] && [ "$(cat "$ENG/.gw2om-source")" = "$pin" ] || return 1
+    swap_rename "$SWAP/manifest" "$MANIFEST" || return 1
+  fi
+  if there "$SWAP/old"; then
+    [ -x "$ENG/bin/wine" ] || return 1
+    safe_rm --quiet "$SWAP/old" || return 1
+  fi
+  rm -f "$SWAP/manifest.new.$owner" "$SWAP/owner" && rmdir "$SWAP"
+}
+
 # install_engine [force]: the verified engine unpacked into $ENG (unless it's there already). The
 # app writes nothing into it afterwards but its DXMT tree and its unix libraries of mine
 # (apply_engine_files), and nothing at all inside wine.app.
 install_engine() {
-  local dst="$ENG"
+  local dst="$SWAP/new"
   if engine_ok && [ "${1:-}" != force ]; then
     say "The Wine engine ($ENGINE_TITLE) is already in place"
     return
@@ -3299,25 +3346,41 @@ install_engine() {
   fi
   fetch "$ENGINE_URL" "$ENGINE_SHA256" "$ENGINE_SIZE" "Wine engine" "$ENGINE_API_URL"
   say "Unpacking the Wine engine ($ENGINE_TITLE)"
-  safe_rm "$dst.new"
-  run mkdir -p "$dst.new"
-  run tar -xJf "$FETCHED" -C "$dst.new" --strip-components 1 || die "The Wine engine could not be unpacked (the log shows tar's error)."
+  if [ -z "$DRY" ]; then
+    mkdir "$SWAP"
+    echo $$ >"$SWAP/owner"
+  fi
+  run mkdir -p "$dst"
+  run tar -xJf "$FETCHED" -C "$dst" --strip-components 1 || die "The Wine engine could not be unpacked (the log shows tar's error)."
   if [ -z "$DRY" ]; then
     # An archive downloaded in a browser carries the quarantine attribute and tar copies it onto
     # every file: the loader is notarized and would pass, the engine's ad hoc signed libraries not
-    run xattr -dr com.apple.quarantine "$dst.new"
+    run xattr -dr com.apple.quarantine "$dst"
     # its SDK (headers, link libraries, Wine's conformance tests, man pages) is not needed to run it
-    safe_rm --quiet "$dst.new/include" "$dst.new/lib/wine/tests" "$dst.new/lib/wine/x86_64-windows" "$dst.new/share/man"
+    safe_rm --quiet "$dst/include" "$dst/lib/wine/tests" "$dst/lib/wine/x86_64-windows" "$dst/share/man"
     if [ "$ENGINE_CHECKS" = 1 ]; then
-      engine_matches "$dst.new" || die "The unpacked Wine engine does not match the expected build."
+      engine_matches "$dst" || die "The unpacked Wine engine does not match the expected build."
     fi
-    echo "$ENGINE_SHA256" >"$dst.new/.gw2om-source"
+    [ -x "$dst/bin/wine" ] && [ -x "$dst/$ENGINE_LOADER_APP/Contents/MacOS/wine" ] || die "The unpacked Wine engine has no executable loader."
+    echo "$ENGINE_SHA256" >"$dst/.gw2om-source"
+    if [ -f "$MANIFEST" ] || [ "$SESSION_LOCKED" = repair ]; then
+      write_manifest "$SWAP/manifest"
+      [ "$(json_get "$SWAP/manifest" engine_sha256)" = "$ENGINE_SHA256" ] || die "I couldn't verify the engine manifest."
+    fi
+    test_pause engine-ready
+    DIE_NOTE=""
+    if there "$ENG"; then
+      swap_rename "$ENG" "$SWAP/old"
+      test_pause engine-aside
+    elif [ ! -f "$MANIFEST" ] && [ "$SESSION_LOCKED" != repair ]; then
+      CREATED="$CREATED engine"
+    fi
+    swap_rename "$dst" "$ENG"
+    test_pause engine-in-place
+    settle_engine || die "The engine change needs recovery. Try Repair again."
+  else
+    run mv "$dst" "$ENG"
   fi
-  test_pause engine-ready
-  safe_rm "$dst"
-  run mv "$dst.new" "$dst"
-  DIE_NOTE=""
-  CREATED="$CREATED engine"
   log "engine: $ENGINE_NAME (Wine $ENGINE_WINE, FEX $ENGINE_FEX, DXMT $ENGINE_DXMT)"
 }
 
@@ -5784,12 +5847,33 @@ cmd_check_setup() {
 
 # --- Status
 
+recover_pending() {
+  local rc attempt limit=10
+  [ -z "$DRY" ] || return 0
+  if there "$SWAP" || { [ "$1" = status ] && [ -f "$MOVE_UNDO" ]; }; then
+    limit=0
+  else
+    loader_unsettled || return 0
+  fi
+  macos_ok || return 0
+  for attempt in 1 2 3; do
+    rc=0
+    /usr/bin/perl -e 'alarm $ARGV[1]; exec "/bin/bash", $ARGV[0], "recover" or die $!' "$0" "$limit" </dev/null >&2 || rc=$?
+    case "$rc" in
+      0) return 0 ;;
+      75) [ "$attempt" = 3 ] || sleep 0.1 ;;
+      142) echo "$APP_NAME recovery timed out" >&2; break ;;
+      *) echo "$APP_NAME recovery failed (status $rc)" >&2; break ;;
+    esac
+  done
+}
+
 status() {
   local free b l k f installed=no
   # (a rename that a killed install, Rollback or Move in left open is undone under the install lock,
   # in a process of its own (the lock's owner is its pid), before anything is reported:
   # move_recover. A run that holds the lock is still at work.)
-  if { [ -f "$MOVE_UNDO" ] || loader_unsettled; } && [ -z "$DRY" ]; then /bin/bash "$0" recover >/dev/null 2>&1 </dev/null || true; fi
+  recover_pending status
   echo "version=$VERSION"
   echo "engine=$ENGINE_NAME"
   echo "engine_title=$ENGINE_TITLE"
@@ -5806,10 +5890,10 @@ status() {
   echo "fallback_version=$f"
   if [ -n "$f" ]; then echo "fallback_dmg=$(release_dmg "$f")"; else echo "fallback_dmg="; fi
   # (an engine of another release counts: Repair replaces it, engine_installed=old)
-  [ -f "$MANIFEST" ] && [ -x "$ENG/bin/wine" ] && [ -f "$BOTTLE/system.reg" ] && installed=yes
+  [ -f "$MANIFEST" ] && [ -x "$ENG/bin/wine" ] && [ -x "$LOADER_APP/Contents/MacOS/wine" ] && [ -f "$BOTTLE/system.reg" ] && installed=yes
   echo "installed=$installed"
   echo "installed_version=$(json_get "$MANIFEST" version)"
-  echo "engine_installed=$(if engine_ok; then echo yes; elif engine_old; then echo old; else echo no; fi)"
+  echo "engine_installed=$(if [ ! -x "$LOADER_APP/Contents/MacOS/wine" ]; then echo no; elif engine_ok; then echo yes; elif engine_old; then echo old; else echo no; fi)"
   dxmt_look "$DXGI/dxmt"
   echo "graphics=$(graphics_state)"
   # (the DXMT Settings asks for, the one in the engine's tree now, and my fork's build)
@@ -6023,10 +6107,26 @@ claim() {   # <seconds>: the claim on fd 6, waiting up to that long
   done
 }
 unclaim() { exec 6>&-; }
+RECOVERING=""
+recovery_busy() {
+  if [ -n "$RECOVERING" ]; then
+    echo "$APP_NAME recovery busy ($1)" >&2
+    exit 75
+  fi
+  die "Another $APP_NAME install, repair or uninstall is running."
+}
+
 # lock: the install lock taken (lock_take), then a rename a killed run left open undone (move_recover)
 # and a loader switch or cache move it left finished (loader_settle)
 lock() {
   lock_take
+  if [ -n "$RECOVERING" ] && [ ! -x "$LOCKER" ]; then unlock; die "The session helper is missing."; fi
+  if [ -z "$DRY" ] && there "$SWAP"; then
+    registry_lock || { unlock; recovery_busy "session or launch lock"; }
+    if [ "$(busy_of "$(proc_list)")" != none ]; then registry_unlock; unlock; recovery_busy "engine in use"; fi
+    settle_engine 7>&- 8>&- || { registry_unlock; unlock; die "The engine change could not be finished. Check $LOGS/install.log."; }
+    registry_unlock
+  fi
   move_recover
   loader_settle
 }
@@ -6036,11 +6136,11 @@ lock_take() {
   mkdir -p "$APPDIR" "$LOGS"
   if [ ! -x "$LOCKER" ]; then
     # (without the helper: no claim, so no takeover either)
-    mkdir "$APPDIR/.lock" 2>/dev/null || die "Another $APP_NAME install, repair or uninstall is running."
+    mkdir "$APPDIR/.lock" 2>/dev/null || recovery_busy "install lock"
     echo $$ >"$APPDIR/.lock/pid"
     return 0
   fi
-  claim "$LOCK_WAIT" || die "Another $APP_NAME install, repair or uninstall is running."
+  claim "$LOCK_WAIT" || recovery_busy "install claim"
   if mkdir "$APPDIR/.lock" 2>/dev/null; then
     echo $$ >"$APPDIR/.lock/pid"
     unclaim
@@ -6061,7 +6161,7 @@ lock_take() {
     return 0
   fi
   unclaim
-  die "Another $APP_NAME install, repair or uninstall is running."
+  recovery_busy "install lock, owner ${p:-unknown}"
 }
 unlock() {
   [ "$(cat "$APPDIR/.lock/pid" 2>/dev/null || true)" = "$$" ] || return 0
@@ -6074,7 +6174,7 @@ unlock() {
 }
 
 write_manifest() {
-  put "$MANIFEST" 644 <<EOF
+  put "${1:-$MANIFEST}" 644 <<EOF
 {
   "app": "$APP_FOLDER",
   "version": "$VERSION",
@@ -6108,7 +6208,11 @@ on_install_exit() {
   local st=$? c kept="" w
   if [ $st -ne 0 ] && [ -z "$DRY" ]; then
     if [ -n "${FETCH_PID:-}" ]; then kill "$FETCH_PID" 2>/dev/null || true; fi
-    stop_wine >/dev/null 2>&1 || true
+    if there "$SWAP"; then
+      settle_engine || log "The engine change needs recovery ($SWAP)"
+    else
+      stop_wine >/dev/null 2>&1 || true
+    fi
     # (the folder the move renamed goes back first, before the bottle it is in goes; if it can't,
     # everything stays, MOVE_UNDO with it, for the next start)
     # (a move: done once its record is written, and then nothing goes; else the folder goes back
@@ -6136,7 +6240,6 @@ on_install_exit() {
     if [ -n "${FETCH_PID:-}" ]; then wait "$FETCH_PID" 2>/dev/null || true; fi
     if [ -n "${IMPORT_DST:-}" ] && [ -e "$IMPORT_DST" ]; then safe_rm ${w:+"$w"} "$IMPORT_DST" && log "removed $IMPORT_DST (install failed)" || true; fi
     if [ -n "${IMPORT_ACF:-}" ] && [ -e "$IMPORT_ACF" ]; then rm -f "$IMPORT_ACF"; fi
-    safe_rm --quiet "$APPDIR"/*.new || true
     rm -f "$APPDIR"/*.new.$$ 2>/dev/null || true
     [ -n "$kept" ] || rm -f "$MOVE_UNDO"
     log "install failed (status $st)"
@@ -6634,8 +6737,6 @@ cmd_watch_session() {
 cmd_install() {
   local route=${1:-} setup=${2:-} want src="" with_settings=yes moving="" a copy="" cpath="" cbytes="" bytes
   CREATED="" FETCH_PID="" IMPORT_DST="" IMPORT_ACF="" MOVE_MADE="" MOVING=""
-  # a first install's state and manifest go too if it fails
-  [ -f "$MANIFEST" ] || CREATED="state install-manifest.json"
   case "$route" in steam|arenanet|import|move) ;; *) echo "@error Usage: gw2om.sh install steam | install arenanet <Gw2Setup-64.exe> | install import <game folder> --copy --confirm-path <path> --confirm-bytes <n> [--no-settings] | install move"; exit 2 ;; esac
   if [ "$route" = move ]; then
     old_install || { echo "@error There is no $OLD_LABEL install to move: $OLD_APPDIR has no bottle with a complete Guild Wars 2 in it."; exit 2; }
@@ -6709,6 +6810,7 @@ cmd_install() {
     fi
     exit 1
   fi
+  [ -f "$MANIFEST" ] || CREATED="state install-manifest.json"
   trap on_install_exit EXIT
   trap 'exit 143' TERM INT HUP   # Cancel in the app: roll back through the EXIT trap
   # (what a move creates in the app's folder is all it removes if it fails, a ReShade folder
@@ -6730,7 +6832,15 @@ cmd_install() {
   fi
   [ -n "$DRY" ] || mkdir -p "$APPDIR"
   step "The Wine engine"
-  install_engine
+  if { there "$ENG" || [ -f "$MANIFEST" ]; } && ! engine_ok; then
+    replacement_session install
+    install_engine 7>&- 8>&-
+    SESSION_LOCKED=""
+    registry_unlock
+    trap on_install_exit EXIT
+  else
+    install_engine
+  fi
   apply_engine_files
   move_fail engine
   phase 2
@@ -6817,13 +6927,17 @@ cmd_stop_waiting() {
 # unix libraries or FEX is neither its own nor mine), the DXMT tree and the files Settings asks for, the
 # bottle's settings; Steam again if it is gone; the game and settings stay
 replacement_lock() {
-  local l b
   [ -n "$DRY" ] || [ -x "$LOCKER" ] || die "$APP_NAME's session helper is missing. Reinstall $APP_NAME."
   lock
+  replacement_session repair
+}
+
+replacement_session() {
+  local l b
   trap 'unlock' EXIT
   trap 'exit 143' TERM INT HUP
   registry_lock || die "A game session is starting or ending. Quit Guild Wars 2 and Steam, then try again."
-  SESSION_LOCKED=repair
+  SESSION_LOCKED=$1
   l=$(proc_list)
   b=$(busy_of "$l")
   case "$b" in
@@ -6838,7 +6952,7 @@ cmd_repair() {
   CREATED="" FETCH_PID=""
   open_log
   log "---- repair $VERSION root=${ROOT:-/} dry=${DRY:-0}"
-  [ -f "$MANIFEST" ] || [ -d "$ENG" ] || die "$APP_NAME is not installed."
+  [ -f "$MANIFEST" ] || [ -d "$ENG" ] || there "$SWAP" || die "$APP_NAME is not installed."
   phase 1
   step "Checking your Mac"
   preflight repair
@@ -6887,7 +7001,7 @@ cmd_reinstall_engine() {
   CREATED="" FETCH_PID=""
   open_log
   log "---- reinstall-engine $VERSION"
-  [ -d "$ENG" ] || die "$APP_NAME is not installed."
+  [ -d "$ENG" ] || there "$SWAP" || die "$APP_NAME is not installed."
   replacement_lock
   install_engine force 7>&- 8>&-
   apply_engine_files 7>&- 8>&-
@@ -6933,6 +7047,7 @@ session_launch() (
 )
 
 check_launch_engine() {
+  ! there "$SWAP" || die "The engine change is still pending. Try again in a moment."
   [ -n "$DRY" ] || [ -x "$LOCKER" ] || die "$APP_NAME's session helper is missing. Reinstall $APP_NAME."
   ! { [ -f "$MANIFEST" ] && engine_old; } ||
     die "The engine here is $(engine_label "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)"), and this version of $APP_NAME runs on $ENGINE_TITLE. Click Repair to put it in place."
@@ -6944,7 +7059,7 @@ cmd_play() {
   open_log
   log "---- play $VERSION root=${ROOT:-/} dry=${DRY:-0}"
   # (a loader switch cut short finished first: until it is, bin/wine may lead nowhere)
-  if [ -z "$DRY" ] && loader_unsettled; then /bin/bash "$0" recover >/dev/null 2>&1 </dev/null || true; fi
+  recover_pending play
   check_launch_engine
   game_state
   # (an install that waits for Steam's download, a move's too, with no Steam running: Play starts
@@ -7590,7 +7705,7 @@ case "${1:-}" in
   uninstall) cmd_uninstall ;;
   start-fresh) shift; cmd_start_fresh "$@" ;;
   rollback) cmd_rollback ;;
-  recover) open_log; lock; unlock ;;
+  recover) RECOVERING=yes; open_log; lock; unlock ;;
   move-in) cmd_move_in ;;
   play) cmd_play ;;
   watch-session) shift; cmd_watch_session "$@" ;;
