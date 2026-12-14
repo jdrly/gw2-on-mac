@@ -1912,7 +1912,24 @@ printf '"users"\n{\n\t"76561198000000042"\n\t{\n\t\t"AccountName"\t\t"zz_acct_na
 printf '[2026-11-04] AppID 1284210 update started : download 0/58900000000\nUser zz_acct_name (76561198000000042) [U:1:39734314] logged in, path %s\n' "$HOME/Library" >"$STEAM/logs/content_log.txt"
 printf 'Crash\nName: ZZ-MACHINE\nIpAddr: 192.168.77.5\nLogin: zz.person@example.com\nException: c0000005\n' >"$BOTTLE/drive_c/users/$BUSER/AppData/Roaming/Guild Wars 2/ArenaNet.log"
 printf 'started by %s from %s/Library, mail zz.person@example.com, token=abcDEF123secret\n' "$(id -un)" "$HOME" >>"$LOGS/wine.log"
+echo "Session: privateSessionValue" >>"$LOGS/wine.log"
+rm -f "$LOGS/Gw2-64_d3d11.log"
+collect
+check "  before DXMT starts, the report names the logs folder and keeps Wine, FEX and the game's switches" \
+  eval '[ "$(head -1 "$Z/session-report.txt")" = "Session folder: ~/Library/Logs/$APP_FOLDER" ] &&
+    has "$Z/session-report.txt" "^ntdll.so that ran: " && has "$Z/session-report.txt" "^FEX that ran: .* $ENGINE_FEX$" &&
+    has "$Z/session-report.txt" "^Its switches: FEX_HOSTFEATURES=disableavx$" &&
+    ! grep -Eq "^(DXMT |Frame |Per frame:|Hitches |Compiles:|Metal 4:|Presentation:|No STATS)" "$Z/session-report.txt"'
+check "  a session secret in wine.log is still redacted" grep -qxF "Session: REDACTED" "$Z/logs/wine.log"
+"$APP/Contents/Resources/session-report.sh" >"$SANDBOX/without-dxmt.txt"
+: >"$LOGS/Gw2-64_d3d11.log"
+check "  an empty DXMT log gives the same report" \
+  diff "$SANDBOX/without-dxmt.txt" <("$APP/Contents/Resources/session-report.sh")
 printf 'info:  GW2 fork v0.80-441-ge02a4d6: DXMT_STATS=1 cpus=8 refresh=60\ninfo:  STATS fps=60.0 ms=16.7/24.8 cb=1.1 rp=31.7(+0.0 merged) encode=0.23+1.03/10.3\ninfo:  HITCH frame=52 ms=120.0 dxmt(ms/calls): create=4.0/37 flush=3.5/1\n' >"$LOGS/Gw2-64_d3d11.log"
+touch -t 202501010000 "$LOGS/Gw2-64_d3d11.log"
+check "  a DXMT log older than session.env supplies no frame rate" \
+  diff "$SANDBOX/without-dxmt.txt" <("$APP/Contents/Resources/session-report.sh")
+touch "$LOGS/Gw2-64_d3d11.log"
 # (arcdps's logs and the crash dumps as the game's crash of 2026-11-13 left them, shortened:
 # arcdps's crash log with the game's assertion and a module in the bottle user's Temp folder, and
 # arcdps.log with a GW2 account name; Steam's assert dump, one of the game folder and one of the
@@ -1996,6 +2013,8 @@ check "  but not the 4th newest game's, nor the profile" \
   sh -c "[ ! -e '$Z/logs/heat-9101.log' ] && [ ! -e '$Z/logs/heat-requests-9101.log' ] && [ ! -e '$Z/logs/heat-prof-9404.log' ]"
 for pid in 9101 9202 9303 9404; do rm -f "$LOGS/heat-$pid.log" "$LOGS/heat-requests-$pid.log"; done
 rm -f "$LOGS/heat-prof-9404.log"
+check "  the session report names the log with ~ for home" \
+  [ "$(head -1 "$Z/session-report.txt")" = "Log file: ~/Library/Logs/$APP_FOLDER/Gw2-64_d3d11.log (the last of 1 in it)" ]
 check "  the session report read DXMT's log" has "$Z/session-report.txt" "Frame rate: median 60.0"
 check "  and says which DXMT ran: my fork, its build" has "$Z/session-report.txt" "^DXMT that ran: my DXMT fork, $(head -1 "$COMP/dxmt/VERSION" | cut -c1-20)"
 check "  and which mouse the game had: GameController's (raw mouse-look on)" has "$Z/session-report.txt" "^Mouse the game had: the mouse's own counts from GameController"
