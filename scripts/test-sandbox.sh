@@ -2949,18 +2949,20 @@ sleep 0.3
 : >"$STANDIN_LOG"
 "$G" play >"$SANDBOX/stuck.txt" 2>&1 && rc=0 || rc=$?
 check "the session's lock held without an answer: Play refuses and starts nothing" eval '[ "$rc" != 0 ] && has "$SANDBOX/stuck.txt" "@error $APP_NAME.s last session did not answer" && ! has "$STANDIN_LOG" "^wine "'
+check "  neither replacement stops Wine or keeps the install lock after a refused session lock" \
+  eval '! g repair >/dev/null && ! g reinstall-engine >/dev/null && [ ! -e "$AD/.lock" ] && [ ! -s "$STANDIN_LOG" ]'
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
 
-# the lock's helper: bundled and signed; without it, the game starts, with no watcher (Steam stays open)
 LK="$APP/Contents/Resources/helpers/sessionlock"
 check "helpers/sessionlock is bundled and signed" eval '[ -x "$LK" ] && codesign --verify "$LK" 2>/dev/null'
 watch_done
 g set retina on >/dev/null   # (off since the Busy checks; back off below)
 mv "$LK" "$SANDBOX/sessionlock.aside"
-: >"$STANDIN_LOG"; wp=$(sess watcher_pid)
-"$G" play >"$SANDBOX/nolock.txt" 2>&1; started
-check "  without it: Play warns, starts the game, no watcher" eval 'has "$SANDBOX/nolock.txt" "^@warn .*session helper is missing" && has "$SANDBOX/nolock.txt" "^@done" && has "$STANDIN_LOG" "^wine " && [ "$(sess watcher_pid)" = "$wp" ] && [ "$(watchers)" = 0 ]'
-# (that Play starts Wine without the lock, so registry writes can't be kept apart from it: they wait)
+: >"$STANDIN_LOG"
+for op in play show-steam repair reinstall-engine; do
+  check "  without it: $op refuses, no Wine start or cleanup" \
+    eval '! "$G" "$op" >"$SANDBOX/nolock.txt" 2>&1 && has "$SANDBOX/nolock.txt" "^@error .*session helper is missing" && [ ! -s "$STANDIN_LOG" ]'
+done
 "$G" set retina off >"$SANDBOX/nolock-set.txt" 2>&1
 check "  a setting is saved, its registry write waits for the helper" eval 'has "$SANDBOX/nolock-set.txt" "^@done" && [ "$(sett retina)" = off ] && reg "$ALL_MAC" RetinaMode y && has "$SANDBOX/nolock-set.txt" "registry settings wait for it"'
 mv "$SANDBOX/sessionlock.aside" "$LK"
@@ -3171,7 +3173,27 @@ check "graphics=other: a DXMT tree that is neither the engine's own nor mine" [ 
 : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
 check "  Play says Repair and leaves the engine as it is" eval 'echo "$out" | grep -q "^@warn .*Click Repair" && has "$T/aarch64-windows/d3d11.dll" "something else"'
 watch_done
-out=$(g repair 2>&1) && rc=0 || rc=$?
+replace_during_start() {
+  local before owner steam start result
+  before=$(wineapp_sums "$ENG")
+  : >"$STANDIN_LOG"; touch "$PAUSE"; rm -f "$PAUSE.at"
+  GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT=engine-ready "$G" "$1" >"$SANDBOX/replace.txt" 2>&1 & owner=$!
+  check "$1 ready to replace the engine holds the session lock" eval 'wait_at && "$LK" held "$AD/.session.lock"'
+  cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe"
+  "$ENG/bin/steam.exe" 60 & steam=$!
+  sleep 0.3
+  for start in play show-steam; do
+    result=$(CALL_LIMIT=15 GW2_ON_MAC_WATCH_POLL=0 g "$start" 2>&1) && rc=0 || rc=$?
+    check "  $start during $1 refuses promptly without starting Wine" \
+      eval '[ "$rc" = 1 ] && has <(echo "$result") "^@error .*Try" && kill -0 "$steam" && [ ! -s "$STANDIN_LOG" ]'
+  done
+  kill "$steam" 2>/dev/null; wait "$steam" 2>/dev/null
+  rm -f "$PAUSE"; wait "$owner"; rc=$?
+  out=$(cat "$SANDBOX/replace.txt")
+  check "  $1 finishes, releases both locks and preserves wine.app" \
+    eval '[ "$rc" = 0 ] && [ ! -e "$AD/.lock" ] && ! "$LK" held "$AD/.session.lock" && [ -n "$before" ] && [ "$(wineapp_sums "$ENG")" = "$before" ]'
+}
+replace_during_start repair
 check "repair exits 0, unpacking the engine again" eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again"'
 check "graphics=yes after repair, the engine as it ships with my DXMT in its tree" eval '[ "$(st graphics)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork'
 check "  repair says which DXMT draws the game" eval 'echo "$out" | grep -q "^@done Repaired: .* The game draws with my DXMT fork ("'
@@ -3296,7 +3318,7 @@ qc() { find "$COMP/dxmt" -type f; [ ! -d "$COMP/ntdll" ] || find "$COMP/ntdll" -
 qc | while IFS= read -r f; do xattr -w com.apple.quarantine "0083;6731f0a1;Safari;" "$f"; done
 cp -p "$COMP/ui-scale/version.dll" "$SANDBOX/cp-check"
 check "quarantined components: cp -p alone copies the attribute" sh -c "xattr '$SANDBOX/cp-check' | grep -q com.apple.quarantine"
-out=$(g reinstall-engine 2>&1) && rc=0 || rc=$?
+replace_during_start reinstall-engine
 check "reinstall-engine from it: the verified download, unpacked again" eval '[ "$rc" = 0 ] && echo "$out" | grep -q "^@done" && echo "$out" | grep -q "using the verified download"'
 check "  no file of the engine has the quarantine attribute (my DXMT tree, ntdll.so and winemac.so, copied from the components, included)" sh -c "! xattr -r '$ENG' | grep -q com.apple.quarantine"
 check "  graphics=yes after it, the engine as it ships with my DXMT in its tree, the ntdll.so and winemac.so Settings asks for and the engine's own FEX" \
@@ -3379,6 +3401,17 @@ g set dxmt fork >/dev/null 2>&1
 check "a leftover process of the engine running: the loader and Metal's cache stay as they are" \
   eval 'loader_is engine && [ "$(stat -f %i "$MO/com.apple.metal")" = "$MI" ] && [ ! -e "$MN" ] && has "$LOGS/install.log" "The loader waits for the next start"'
 kill $lp 2>/dev/null; wait $lp 2>/dev/null; rm -f "$ENG/bin/leftover"
+cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe"
+"$ENG/bin/steam.exe" 60 & sp=$!
+sleep 0.3
+touch "$PAUSE"; rm -f "$PAUSE.at"
+GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT=rules-written "$G" show-steam >"$SANDBOX/show.txt" 2>&1 & show=$!
+check "Show Steam has checked Steam and is about to launch" wait_at
+kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null
+check "  Steam quits: the loader switch still waits for Show Steam" eval 'g set dxmt fork >/dev/null && loader_is engine'
+rm -f "$PAUSE"; wait "$show"; rc=$?
+check "  Show Steam sees that Steam quit and starts nothing" eval '[ "$rc" = 1 ] && has "$SANDBOX/show.txt" "^@error Steam isn.t running"'
+rm -f "$ENG/bin/steam.exe"
 out=$(g set dxmt fork 2>&1)
 check "once nothing runs: my loader in the engine, the engine's own next to it as wine.app.engine, saying so" \
   eval 'loader_is mine && echo "$out" | grep -qxF "The loader: mine (cz.jandrly.gw2onmac.game, \"Guild Wars 2\") is in the engine, the engine'"'"'s own kept next to it as wine.app.engine"'
