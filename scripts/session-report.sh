@@ -196,6 +196,7 @@ get() { printf '%s\n' "$1" | sed -n "s/^$2=//p"; }
 # match the pattern; fails without LIB_<key>
 lib_report() {
   local lib name f commit hash switches
+  [ -f "$LOGS/session.env" ] || return 1
   lib=$(sed -n "s/^LIB_$1=//p" "$LOGS/session.env")
   [ -n "$lib" ] || return 1
   read -r name f commit hash <<<"$lib"
@@ -216,7 +217,7 @@ lib_report() {
 # frames in the session, 0 without them)
 wine_report() {
   local heat req
-  lib_report wine "my Wine build" 'WINE_HEAT_' || return 0
+  lib_report wine "my Wine build" 'WINE_HEAT_' || true
   heat=$(ls -t "$LOGS"/heat-[0-9]*.log 2>/dev/null | head -1 || true)
   [ -n "$heat" ] && [ "$heat" -nt "$LOGS/session.env" ] || return 0
   req="$LOGS/heat-requests-$(basename "$heat" | sed 's/^heat-//')"
@@ -481,7 +482,7 @@ fex_tso_report() {
 # macdrv_report: the winemac.so the session loaded and its switches (session.env), and the last
 # macsurface line of the window with the most flushes in wine.log
 macdrv_report() {
-  lib_report macdrv "my Mac driver" 'WINE_(MACDRV|WIN32U)_' || return 0
+  lib_report macdrv "my Mac driver" 'WINE_(MACDRV|WIN32U)_' || true
   [ -f "$LOGS/wine.log" ] || return 0
   LC_ALL=C awk '
     /:macsurface:/ {
@@ -507,8 +508,8 @@ macdrv_report() {
 # and no such line. From e989d6c (#435) the driver also logs "facts hwnd=... qualifies=0|1 ..." when a
 # window's facts change: a session with no entry prints the last one, which names the fact that failed
 nativefs_report() {
-  local on
-  on=$(sed -n 's/^SETTING_nativefs=//p' "$LOGS/session.env" | head -1)
+  local on=""
+  [ ! -f "$LOGS/session.env" ] || on=$(sed -n 's/^SETTING_nativefs=//p' "$LOGS/session.env" | head -1)
   [ "$on" = on ] || grep -q 'NATIVEFS: ' "$LOGS/wine.log" 2>/dev/null || return 0
   { cat "$LOGS/wine.log" 2>/dev/null || true; } | LC_ALL=C awk -v set="${on:-not recorded}" '
     # the longest transition, from "... in <ms> ms"
@@ -691,8 +692,8 @@ reshade_line() {
 }
 
 report() {  # <log>
-  local s ran="" s_dev m metal="" way=""
-  s=$(summary "$1")
+  local s="" current="" ran="" s_dev m metal="" way=""
+  [ -z "$1" ] || s=$(summary "$1")
   # (the Metal it drew with, from the fork's startup line; nothing from a fork that doesn't name it;
   # on Metal 4 the present that ran, from the METAL4 lines)
   m=$(get "$s" metal4)
@@ -706,19 +707,25 @@ report() {  # <log>
   elif [ "$m" = unsupported ]; then metal="Metal 3 (Metal 4 asked for, not available)"
   elif [ -n "$m" ]; then metal="Metal 3"
   fi
-  echo "Session: $1 (the last of $(get "$s" sessions) in it)"
-  if [ -f "$LOGS/session.env" ] && [ "$(dirname "$1")" = "$LOGS" ]; then
+  if [ -n "$1" ]; then
+    echo "Log file: $1 (the last of $(get "$s" sessions) in it)"
+  else
+    echo "Session folder: $LOGS"
+    echo "No current DXMT log."
+  fi
+  if [ -z "$1" ] || [ "$(dirname "$1")" = "$LOGS" ]; then current=1; fi
+  if [ -n "$current" ] && [ -f "$LOGS/session.env" ]; then
     crash_report
     case "$(sed -n 's/^DXMT_TREE=//p' "$LOGS/session.env")" in
       fork) ran="my DXMT fork, $(sed -n 's/^DXMT_FORK=//p' "$LOGS/session.env")" ;;
       engine) ran="the engine's own DXMT, athei/dxmt $(sed -n 's/^ENGINE_DXMT=//p' "$LOGS/session.env")" ;;
       ?*) ran="a DXMT that is neither the engine's own nor mine" ;;
     esac
-    [ -z "$ran" ] || echo "DXMT that ran: $ran"
+    [ -z "$s" ] || [ -z "$ran" ] || echo "DXMT that ran: $ran"
     # (the game's rule as play wrote it: gcmouse=false with raw mouse-look off)
     if grep -qE '^RULE=exe=Gw2-64\.exe;(.*;)?gcmouse=false(;|$)' "$LOGS/session.env"; then
       echo "Mouse the game had: the pointer's movement, as Wine does it (gcmouse=false)"
-    else
+    elif grep -q '^RULE=exe=Gw2-64\.exe;' "$LOGS/session.env"; then
       echo "Mouse the game had: the mouse's own counts from GameController (the engine's built-in rule)"
     fi
     # (a development build's: the lines of dev-switches.conf the game's rule had)
@@ -733,13 +740,20 @@ report() {  # <log>
     # and the outcomes so far)
     s_dev=$(sed -n 's/^BISECT=//p' "$LOGS/session.env" | head -1)
     [ -z "$s_dev" ] || echo "Metal 4 bisect (jdrly/dxmt#384): $s_dev"
+  fi
+  if [ -n "$current" ]; then
     wine_report "$(get "$s" gpu_frames)"
-    fex_report
-    fex_tso_report
+    if [ -f "$LOGS/session.env" ]; then
+      fex_report
+      fex_tso_report
+      ! grep -q '^SETTING_' "$LOGS/session.env" || echo "Settings at the start: $(sed -n 's/^SETTING_//p' "$LOGS/session.env" | tr '\n' ' ')"
+      ! grep -q '^reshade_state=' "$LOGS/session.env" || reshade_line "$(cat "$LOGS/session.env")" "ReShade at the start"
+    fi
     macdrv_report
     nativefs_report
     vmmap_report
   fi
+  [ -n "$s" ] || return 0
   if [ "$(get "$s" sessions)" = 0 ]; then
     case "$ran" in
       "the engine's"*) echo "No session of my DXMT fork in this log: the engine's DXMT writes no STATS lines." ;;
@@ -748,10 +762,6 @@ report() {  # <log>
     return
   fi
   echo "DXMT $(get "$s" version),${metal:+ $metal${way:+ ($way)},} $(get "$s" cpus) CPUs seen, display at $(get "$s" refresh) Hz"
-  if [ -f "$LOGS/session.env" ] && [ "$(dirname "$1")" = "$LOGS" ]; then
-    echo "Settings at the start: $(sed -n 's/^SETTING_//p' "$LOGS/session.env" | tr '\n' ' ')"
-    ! grep -q '^reshade_state=' "$LOGS/session.env" || reshade_line "$(cat "$LOGS/session.env")" "ReShade at the start"
-  fi
   echo
   if [ "$(get "$s" samples)" -gt 0 ]; then
     echo "Frame rate: median $(get "$s" fps_median), low (10th percentile) $(get "$s" fps_low), min $(get "$s" fps_min) fps ($(get "$s" samples) intervals)"
@@ -791,6 +801,15 @@ if [ -n "$COMPARE" ]; then
   exit 0
 fi
 LOG="${1:-$LOGS/Gw2-64_d3d11.log}"
+if [ "$LOG" = "$LOGS/Gw2-64_d3d11.log" ] && { [ ! -s "$LOG" ] || [ "$LOGS/session.env" -nt "$LOG" ]; }; then
+  for f in "$LOGS/session.env" "$LOGS/wine.log" "$LOGS"/heat-*.log "$LOGS"/vmmap-*.txt "$LOG"; do
+    [ -f "$f" ] || continue
+    report ""
+    exit 0
+  done
+  echo "No session logs in $LOGS (play a session first)" >&2
+  exit 1
+fi
 [ -f "$LOG" ] || { echo "No DXMT log at $LOG (play a session first)" >&2; exit 1; }
 report "$LOG"
 if [ -n "$KEEP" ]; then

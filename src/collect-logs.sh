@@ -593,8 +593,9 @@ if [ -n "$RSF" ] && [ -d "$RSF" ] && [ ! -L "$RSF" ]; then
   fi
 fi
 # the last game session in short
-if [ -f "$LOGS/Gw2-64_d3d11.log" ] && [ -x "$RES/session-report.sh" ]; then
-  "$RES/session-report.sh" "$LOGS/Gw2-64_d3d11.log" 2>&1 | redact >"$out/session-report.txt"
+if [ -x "$RES/session-report.sh" ]; then
+  "$RES/session-report.sh" | redact >"$out/session-report.txt"
+  [ -s "$out/session-report.txt" ] || rm -f "$out/session-report.txt"
 fi
 crash_reports >"$work/crash-list"
 while IFS= read -r line; do
