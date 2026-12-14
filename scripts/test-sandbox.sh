@@ -3493,7 +3493,7 @@ mv "$ENG/bin/wine" "$ENG/bin/wine.link"
 cp "$SANDBOX/sleeper" "$ENG/bin/wine"
 exec 6>>"$AD/.session.lock"
 check "  I hold the session lock" "$LK" take 6
-out=$(CALL_LIMIT=15 g status 6>&- 2>&1) && rc=0 || rc=$?
+out=$(exec 6>&-; CALL_LIMIT=15 g status 2>&1) && rc=0 || rc=$?
 check "  status reports a busy lock promptly and leaves the loader pending" \
   eval '[ "$rc" = 0 ] && has <(echo "$out") "recovery.*busy" && [ "$(kv "$out" installed)" = no ] && [ ! -e "$WA" ] && [ -d "$WA.new" ]'
 exec 6>&-
