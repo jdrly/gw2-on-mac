@@ -10,16 +10,16 @@
 # https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-<commit>.tar.xz and
 # its sha256, as GitHub reports it. Without them the checks add a stand-in for each
 # (scripts/stage-components.sh --standin).
-tag=components-2026-12-06
-file=gw2-on-mac-components-2026-12-06.tar.xz
-sha256=6f11142b5cd086e177415ecda585b92d9d5063b2a6edb7fb782b66f7733aac3a
-ntdll_url=https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-664b86cf3495c8c87b61a031d6b440b8c93ba939.tar.xz
-ntdll_sha256=df6cf97428c5c2b835f18a0a1c3307f3602900371522421e812bfcd0a7176c68
-macdrv_url=https://github.com/jdrly/wine/releases/download/arm64-builds/macdrv-arm64-664b86cf3495c8c87b61a031d6b440b8c93ba939.tar.xz
-macdrv_sha256=4d2e59de899df8f4ba1ff55f2a896d526c8a94b9d77df7798f67eb10c21bdce5
-mmdevapi_url=https://github.com/jdrly/wine/releases/download/arm64-builds/mmdevapi-arm64-664b86cf3495c8c87b61a031d6b440b8c93ba939.tar.xz
-mmdevapi_sha256=ab610f1009b1e9c42341d730c945af940f86398087eedc7c13b56881dd86a41e
-kosmickrisp_url=https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-9d08aebd96a01203d1a086fbbbfdf5e5e8db6d75.tar.xz
-kosmickrisp_sha256=4bc3d7c4ea5c06ef0398da7a65410fc44257329dba3197d78fcc6cd6ac551a47
-fex_url=https://github.com/jdrly/FEX/releases/download/arm64-builds/fex-arm64-d8fab21bfaab831b7e66a8440614a4c8f7bbe2a3.tar.xz
-fex_sha256=3bda8cf028780a68c661507f72b965ab72d14149ac7f8bded78742dd4ac31099
+tag=components-2026-12-14
+file=gw2-on-mac-components-2026-12-14.tar.xz
+sha256=5a7628507671a7143d0c7415c8544f65521fa0d5e4963bbac8401c15bc754674
+ntdll_url=https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-bb2191817887995d497cb4eb7841dfb5246cc94c.tar.xz
+ntdll_sha256=08fe9b996da196741fbc890c1dcfd5a6ed76f66b0b64c29847d0ed5d6b4733fc
+macdrv_url=https://github.com/jdrly/wine/releases/download/arm64-builds/macdrv-arm64-bb2191817887995d497cb4eb7841dfb5246cc94c.tar.xz
+macdrv_sha256=6d1be72a922de9d20a01b7ef04f11293e370d9b652efca3cd448369324cf21d5
+mmdevapi_url=https://github.com/jdrly/wine/releases/download/arm64-builds/mmdevapi-arm64-bb2191817887995d497cb4eb7841dfb5246cc94c.tar.xz
+mmdevapi_sha256=57e361b537ce58d7b9367a72ef2e4f80a79aacd252c36be4c205041ff8a25a6a
+kosmickrisp_url=https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-56d222867d05fbb23c120892d8574e32fd2dc1f9.tar.xz
+kosmickrisp_sha256=d6ec314d4f5cdf6c95e464dc968bf648ab5cdfc3321d26273768310877dc4844
+fex_url=https://github.com/jdrly/FEX/releases/download/arm64-builds/fex-arm64-432dfaba616554379b05ab34381257d8d22d1e4e.tar.xz
+fex_sha256=41bd0c9c3886e486b91ec91f51ca494f3496511d522f20018f9aaef6203bf897

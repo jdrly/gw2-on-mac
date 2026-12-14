@@ -1893,10 +1893,10 @@ same way and stages it as from the workspace. My `winemac.so` is the same with `
 `macdrv_sha256=`, my `mmdevapi.dll` with `mmdevapi_url=` and `mmdevapi_sha256=`, my FEX with
 `fex_url=` and `fex_sha256=`, and my KosmicKrisp with `kosmickrisp_url=` and `kosmickrisp_sha256=`.
 `prebuilt.lock` pins all six today:
-`components-2026-12-06` (real signed arm64 DXMT `6986d2c7` and `ui-scale` `version.dll`
-`f9ceed78486c` with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, #450), my `ntdll.so`,
-`winemac.so` and `mmdevapi.dll` at jdrly/wine `664b86cf349`, my FEX at jdrly/FEX `d8fab21bfaa`, and my KosmicKrisp
-at jdrly/mesa `9d08aebd96a` ([ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)). A
+`components-2026-12-14` (real signed arm64 DXMT `40d1aa60` and `ui-scale` `version.dll`
+`8f088dfbfe6c` with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, #485), my `ntdll.so`,
+`winemac.so` and `mmdevapi.dll` at jdrly/wine `bb219181788`, my FEX at jdrly/FEX `432dfaba616`, and my KosmicKrisp
+at jdrly/mesa `56d222867d0`. A
 release from 0.2.2 on carries the FEX it pins: `scripts/release.sh` refuses one without it or with
 another commit ([ADR 0025](docs/adr/0025-releases-start-on-my-fex-from-0.2.2.md)). `build.sh` then checks `prebuilt/` like any other.
 
@@ -1932,7 +1932,7 @@ same source, which differs only in link timestamps, or this repository's with
 each setting in `addon/ui-scale/gw2-ui-scale.ini` has to be a `key=` line in the bundled ini and a
 string in the bundled `version.dll`. `imports`, `barge_cs`, `fast_qpc` and `launcher` stay commented
 in the shipped ini (gw2om.sh writes `launcher=` and `imports=` into the game folder's ini and sets
-the switch env vars in the game's rule). `components-2026-12-06` ships `version.dll` `f9ceed78486c`
+the switch env vars in the game's rule). `components-2026-12-14` ships `version.dll` `8f088dfbfe6c`
 with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, and `release.sh` refuses a release
 from 0.2.2 on without `imports-only` or from 0.2.3 on without `launcher-size`. The script also
 builds `imports-stress.exe`,
@@ -1945,7 +1945,7 @@ staged, the addon, fonts, art and licences. It
 downloads Sparkle at a pinned version and sha256, and compiles the Icon Composer icon
 `src/AppIcon.icon` with actool into `Assets.car` and a fallback `AppIcon.icns`.
 
-- `GW2_ON_MAC_VERSION` sets the version, 0.2.3 by default. `X.Y.Z-dev.N` makes a development build,
+- `GW2_ON_MAC_VERSION` sets the version, 0.2.4 by default. `X.Y.Z-dev.N` makes a development build,
   as in SWTOR on Mac, and `X.Y.Z-rc.N` a release candidate, N below 1000 in both. A release
   candidate is a development build in everything but its name: the chip says "Release candidate ·
   0.2.0-rc.1" and the release's title "(release candidate)". Its `CFBundleVersion` sorts above
@@ -2252,7 +2252,7 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
 ```
 
 - Without `version` the run takes `DEV_VERSION` from `build.sh`, and never `APP_VERSION`, which is
-  0.2.3 while I prepare that release. A version below `DEV_VERSION` is refused, so a number isn't
+  0.2.4 while I prepare that release. A version below `DEV_VERSION` is refused, so a number isn't
   published twice. `DEV_VERSION` is still 0.2.0-dev.5, so a run without `version` stops at its tag.
 - DXMT is my fork's build of a commit on its `gw2-on-mac`: the release asset
   `dxmt-arm64-<commit>.tar.xz` of jdrly/dxmt's `arm64-builds`, checked against GitHub's digest,
