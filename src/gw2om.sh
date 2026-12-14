@@ -332,6 +332,7 @@ BISECT_FILE="$APPDIR/bisect.conf"
 # its watcher, and the lock that keeps one watcher per session (a file the watcher holds a flock on)
 SESSION="$APPDIR/session"
 WATCH_LOCK="$APPDIR/.session.lock"
+SESSION_LOCKED=""
 SESSION_REQ="$APPDIR/session.req"
 # DXMT's caches, in the app's own cache folder instead of the per-user one
 # ($(getconf DARWIN_USER_CACHE_DIR)dxmt/, which another DXMT setup of the game on this Mac may use
@@ -795,24 +796,24 @@ REG_GW2_MAC='Software\\Wine\\AppDefaults\\Gw2-64.exe\\Mac Driver'
 REG_X11='Software\\Wine\\X11 Driver'
 REG_WINEDBG='Software\\Wine\\WineDbg'
 
-# registry_lock: the session's lock (WATCH_LOCK, see watch-session) on fd 8, without waiting. A
-# Play takes it before it starts Wine and its watcher holds it for the whole session, so while the
-# registry writes hold it no session can start (that Play waits for it, see join_session); fails
-# if a Play or a session holds it, or without the lock's helper (a Play then starts the game
-# unlocked, so the writes wait for it to be back). registry_unlock releases it (and so does the
-# process's exit).
 registry_lock() {
   [ -z "$DRY" ] || return 0
-  # (a Play that holds the session's lock already, on fd 9: SESSION_LOCKED)
   [ -z "${SESSION_LOCKED:-}" ] || return 0
   [ -x "$LOCKER" ] || { warn "$APP_NAME's session helper is missing ($LOCKER): registry settings wait for it. Reinstall $APP_NAME."; return 1; }
   [ ! -d "$WATCH_LOCK" ] || safe_rm --quiet "$WATCH_LOCK"
   exec 8>>"$WATCH_LOCK"
-  "$LOCKER" take 8 2>/dev/null && return 0
+  "$LOCKER" take 8 2>/dev/null && launch_lock && return 0
   exec 8>&-
   return 1
 }
-registry_unlock() { [ -z "$DRY" ] && [ -z "${SESSION_LOCKED:-}" ] || return 0; exec 8>&-; }
+registry_unlock() { [ -z "$DRY" ] && [ -z "${SESSION_LOCKED:-}" ] || return 0; exec 7>&- 8>&-; }
+
+launch_lock() {
+  exec 7>>"$LOGS/.launch-lock"
+  "$LOCKER" take 7 2>/dev/null && return 0
+  exec 7>&-
+  return 1
+}
 
 # The bottle's registry settings: RetinaMode and, for Gw2-64.exe, NativeFullscreen (from
 # settings.conf), EmulateModeset off and ShowCrashDialog off. Mach9's own launcher writes
@@ -3279,8 +3280,8 @@ apply_engine_files() {
 test_pause() {
   [ -n "$ROOT" ] && [ -n "${GW2_ON_MAC_TEST_PAUSE:-}" ] && [ "${GW2_ON_MAC_TEST_PAUSE_AT:-}" = "$1" ] || return 0
   local i=0
-  touch "$GW2_ON_MAC_TEST_PAUSE.at" 6>&- 8>&- 9>&-
-  while [ -e "$GW2_ON_MAC_TEST_PAUSE" ] && [ $i -lt 600 ]; do sleep 0.1 6>&- 8>&- 9>&-; i=$((i + 1)); done
+  touch "$GW2_ON_MAC_TEST_PAUSE.at" 6>&- 7>&- 8>&- 9>&-
+  while [ -e "$GW2_ON_MAC_TEST_PAUSE" ] && [ $i -lt 600 ]; do sleep 0.1 6>&- 7>&- 8>&- 9>&-; i=$((i + 1)); done
 }
 
 # install_engine [force]: the verified engine unpacked into $ENG (unless it's there already). The
@@ -3312,6 +3313,7 @@ install_engine() {
     fi
     echo "$ENGINE_SHA256" >"$dst.new/.gw2om-source"
   fi
+  test_pause engine-ready
   safe_rm "$dst"
   run mv "$dst.new" "$dst"
   DIE_NOTE=""
@@ -6156,7 +6158,7 @@ macos_gate() {
 preflight() {
   [ "$(uname -m)" = arm64 ] || die "$APP_NAME needs a Mac with Apple silicon."
   macos_gate
-  check_not_running
+  [ "${1:-}" = repair ] || check_not_running
   local avail
   avail=$(free_kb)
   [ "${avail:-0}" -gt 3000000 ] || die "Not enough free disk space (the engine and Steam need about 3 GB, the game about 75 GB)."
@@ -6304,15 +6306,18 @@ launch() {
     mv -f "$LOGS/session.env.new.$$" "$LOGS/session.env"
   fi
   loader_settled
+  if [ "${2:-}" = steam://open/main ]; then
+    has_kind steam "$(proc_list)" || die "Steam isn't running."
+  fi
   echo "=== $(date '+%F %T') $*" >>"$LOGS/wine.log"
   if [ -n "${LAUNCH_WAIT:-}" ]; then
     # (the caller follows it: LAUNCH_PID is the process that becomes Wine; neither lock goes with it)
     ( cd "$BOTTLE" && exec env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" "${E[@]}" \
-        nohup "$ENG/bin/wine" "$@" </dev/null >>"$LOGS/wine.log" 2>&1 8>&- 9>&- ) &
+        nohup "$ENG/bin/wine" "$@" </dev/null >>"$LOGS/wine.log" 2>&1 7>&- 8>&- 9>&- ) &
     LAUNCH_PID=$!
   else
     ( cd "$BOTTLE" && env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" "${E[@]}" \
-        nohup "$ENG/bin/wine" "$@" </dev/null >>"$LOGS/wine.log" 2>&1 9>&- & )
+        nohup "$ENG/bin/wine" "$@" </dev/null >>"$LOGS/wine.log" 2>&1 7>&- 8>&- 9>&- & )
   fi
   log "started: $*"
 }
@@ -6811,6 +6816,24 @@ cmd_stop_waiting() {
 # Repair: the engine (unpacked again if it isn't the expected one, or its DXMT tree, one of my
 # unix libraries or FEX is neither its own nor mine), the DXMT tree and the files Settings asks for, the
 # bottle's settings; Steam again if it is gone; the game and settings stay
+replacement_lock() {
+  local l b
+  [ -n "$DRY" ] || [ -x "$LOCKER" ] || die "$APP_NAME's session helper is missing. Reinstall $APP_NAME."
+  lock
+  trap 'unlock' EXIT
+  trap 'exit 143' TERM INT HUP
+  registry_lock || die "A game session is starting or ending. Quit Guild Wars 2 and Steam, then try again."
+  SESSION_LOCKED=repair
+  l=$(proc_list)
+  b=$(busy_of "$l")
+  case "$b" in
+    none) ;;
+    leftovers) die "Wine processes are still running. End them in Troubleshooting and try again." ;;
+    *) die "$(busy_message "$b" "$l")" ;;
+  esac
+  trap 'on_install_exit 7>&- 8>&-' EXIT
+}
+
 cmd_repair() {
   CREATED="" FETCH_PID=""
   open_log
@@ -6818,10 +6841,12 @@ cmd_repair() {
   [ -f "$MANIFEST" ] || [ -d "$ENG" ] || die "$APP_NAME is not installed."
   phase 1
   step "Checking your Mac"
-  preflight
-  lock
-  trap on_install_exit EXIT
-  trap 'exit 143' TERM INT HUP
+  preflight repair
+  replacement_lock
+  repair_files 7>&- 8>&-
+}
+
+repair_files() {
   step "The Wine engine"
   if engine_ok && { [ "$(graphics_state)" = other ] || libs_other || { [ "$ENGINE_CHECKS" = 1 ] && ! engine_matches "$ENG"; }; }; then
     warn "The engine's files changed; unpacking the engine again"
@@ -6863,11 +6888,9 @@ cmd_reinstall_engine() {
   open_log
   log "---- reinstall-engine $VERSION"
   [ -d "$ENG" ] || die "$APP_NAME is not installed."
-  check_not_running
-  lock
-  trap on_install_exit EXIT
-  install_engine force
-  apply_engine_files
+  replacement_lock
+  install_engine force 7>&- 8>&-
+  apply_engine_files 7>&- 8>&-
   echo "@done The engine was unpacked again."
 }
 
@@ -6889,15 +6912,40 @@ cmd_reset_shaders() {
   echo "@done DXMT's caches for the game are empty. The next sessions build them again."
 }
 
+session_launch() (
+  local LAUNCH_WAIT=yes LAUNCH_PID="" i=0
+  trap '[ -z "$LAUNCH_PID" ] || { kill -KILL "$LAUNCH_PID" 2>/dev/null || true; wait "$LAUNCH_PID" 2>/dev/null || true; }' EXIT
+  launch "$@"
+  [ -z "$DRY" ] || exit 0
+  while [ "$i" -lt "$LAUNCH_POLLS" ]; do
+    if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
+      trap - EXIT
+      wait "$LAUNCH_PID" || die "Wine didn't start (details in $LOGS/wine.log). Try again."
+      exit 0
+    fi
+    if proc_list | awk -v p="$LAUNCH_PID" '$2 == p { found=1 } END { exit !found }'; then
+      trap - EXIT
+      exit 0
+    fi
+    sleep 0.1; i=$((i + 1))
+  done
+  die "Wine didn't start (details in $LOGS/wine.log). Try again."
+)
+
+check_launch_engine() {
+  [ -n "$DRY" ] || [ -x "$LOCKER" ] || die "$APP_NAME's session helper is missing. Reinstall $APP_NAME."
+  ! { [ -f "$MANIFEST" ] && engine_old; } ||
+    die "The engine here is $(engine_label "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)"), and this version of $APP_NAME runs on $ENGINE_TITLE. Click Repair to put it in place."
+  [ -f "$MANIFEST" ] && engine_ok || [ -n "$DRY" ] || die "$APP_NAME is not installed. Install it first."
+}
+
 cmd_play() {
   local key k
   open_log
   log "---- play $VERSION root=${ROOT:-/} dry=${DRY:-0}"
   # (a loader switch cut short finished first: until it is, bin/wine may lead nowhere)
   if [ -z "$DRY" ] && loader_unsettled; then /bin/bash "$0" recover >/dev/null 2>&1 </dev/null || true; fi
-  ! { [ -f "$MANIFEST" ] && engine_old; } ||
-    die "The engine here is $(engine_label "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)"), and this version of $APP_NAME runs on $ENGINE_TITLE. Click Repair to put it in place."
-  [ -f "$MANIFEST" ] && engine_ok || [ -n "$DRY" ] || die "$APP_NAME is not installed. Install it first."
+  check_launch_engine
   game_state
   # (an install that waits for Steam's download, a move's too, with no Steam running: Play starts
   # Steam on the game's install page, and the window follows the download)
@@ -6907,6 +6955,7 @@ cmd_play() {
     # bottle, the game and Wine checked again there. Steam doesn't inherit the lock, which goes once
     # this engine's Wine shows, so a Rollback after it sees Steam running)
     [ -n "$DRY" ] || registry_lock || die "$APP_NAME is moving the game or a session is starting. Try again in a few seconds."
+    check_launch_engine
     game_state
     { [ "$(state stage)" = waiting_game ] && [ "$(state route)" = steam ] && [ "$GAME" != yes ] &&
       [ "$(move_game)" != 01 ] && [ -f "$STEAM_DIR/steam.exe" ]; } ||
@@ -6954,7 +7003,6 @@ cmd_play() {
   case "$(busy_of "$(proc_list)")" in
     game) echo "@done Guild Wars 2 is already running."; return ;;
     installer) die "ArenaNet's installer is still running. Let it finish first." ;;
-    leftovers) end_leftovers ;;
   esac
   # (one account, one login: not while another app's Guild Wars 2 runs, 0.1.x's or a Mach9.app's)
   ! game_runs_anywhere || die "Guild Wars 2 is running in another app. Quit it first."
@@ -6970,9 +7018,7 @@ cmd_play() {
   if [ "$route" = steam ]; then
     if [ "$(setting steambg)" = on ] && steam_remembers_login && [ "$(state origin)" != move ]; then silent=-silent window=hidden; else window=shown; fi
   fi
-  if [ -z "$DRY" ] && [ ! -x "$LOCKER" ]; then
-    warn "$APP_NAME's session helper is missing ($LOCKER): Steam stays open after the game. Reinstall $APP_NAME."
-  elif [ -z "$DRY" ]; then
+  if [ -z "$DRY" ]; then
     open_lock
     for try in 1 2 3; do
       steam_before=no
@@ -6989,20 +7035,15 @@ cmd_play() {
       # (2: the lock is free again: the last watcher has ended, this Play takes the session)
     done
     [ "$fresh" = yes ] || [ "$joined" = yes ] || die "$APP_NAME is still busy with the last session. Try again in a few seconds."
+    launch_lock || die "The engine is busy. Try Play again in a moment."
+    check_launch_engine
+    if [ "$fresh" = yes ]; then end_leftovers; fi
     # (the game checked again under the session's lock: a Rollback holds it while it moves the game)
     game_state
     [ "$GAME" = yes ] || die "Guild Wars 2 is not in the bottle any more. Rollback may have given it back to $OLD_LABEL."
   fi
-  # This Play's own session (it holds the session's lock: no other Play, session or registry write
-  # until its watcher takes over), with no Wine of the bottle running: the manifest follows this
-  # version, after the interface addon (sync_uiscale: an update to 0.2.2 brings the import bodies,
-  # #415; a sync that fails leaves the manifest for the next Play to try again), a development
-  # build's switches (dev_update), ReShade's and arcdps's files
-  # (sync_reshade, sync_arcdps), then the registry, the DXMT tree, my unix libraries and DXMT's
-  # options. A Play that joined a session changes nothing; without the session
-  # helper the registry and the engine's files wait.
   if [ "$fresh" = yes ] && [ -z "$DRY" ]; then SESSION_LOCKED=yes; fi
-  if { [ "$fresh" = yes ] || [ -n "$DRY" ] || [ ! -x "$LOCKER" ]; } && ! session_running; then
+  if { [ "$fresh" = yes ] || [ -n "$DRY" ]; } && ! session_running; then
     [ "$(json_get "$MANIFEST" version)" = "$VERSION" ] || [ -n "$DRY" ] || { sync_uiscale; write_manifest; }
     dev_update
     sync_reshade
@@ -7074,12 +7115,12 @@ cmd_play() {
   fi
   if [ "$route" = arenanet ]; then
     # shellcheck disable=SC2046
-    launch "$GAME_EXE" $(setting launchopts)
+    session_launch "$GAME_EXE" $(setting launchopts)
   else
     # Once Steam remembers a login, it starts without its window (-silent, above): it signs in by
     # itself and starts the game. Before the first sign-in its window shows, as at the install.
     # shellcheck disable=SC2046
-    launch "$STEAM_EXE" ${silent:+"$silent"} -applaunch "$GW2_APPID" $(setting launchopts)
+    session_launch "$STEAM_EXE" ${silent:+"$silent"} -applaunch "$GW2_APPID" $(setting launchopts)
   fi
   if [ -n "$DRY" ]; then
     echo "[dry-run] watch-session"
@@ -7095,7 +7136,7 @@ cmd_play() {
     : >"$SESSION_REQ"
     [ "$(state origin)" != move ] || set_state origin moved
     # the watcher, which inherits the lock (fd 9) and writes its pid into the session
-    nohup /bin/bash "$RES/gw2om.sh" watch-session --handoff </dev/null >/dev/null 2>&1 &
+    nohup /bin/bash "$RES/gw2om.sh" watch-session --handoff </dev/null >/dev/null 2>&1 7>&- &
     exec 9>&-
     log "session: watcher started (pid $!), quit_steam=$quit"
   elif [ "$joined" = yes ]; then
@@ -7309,6 +7350,7 @@ cmd_show_steam() {
   local n h i=0 lim ask
   open_log
   log "---- show-steam"
+  check_launch_engine
   [ "$(state route)" = steam ] || die "Guild Wars 2 doesn't start through Steam here."
   printf '%s\n' "$(proc_list)" | grep -q '^steam ' || die "Steam isn't running."
   # Steam's window up: the session leaves this Steam open after the game, as a Steam whose window
@@ -7349,7 +7391,12 @@ cmd_show_steam() {
       done
     fi
   fi
-  launch "$STEAM_EXE" steam://open/main
+  if [ -z "$DRY" ]; then
+    launch_lock || die "The engine is busy. Try Show Steam again in a moment."
+    check_launch_engine
+    [ "$(state route)" = steam ] || die "Guild Wars 2 doesn't start through Steam here."
+  fi
+  session_launch "$STEAM_EXE" steam://open/main
   echo "@done Steam's window opens."
 }
 
