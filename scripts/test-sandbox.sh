@@ -4070,9 +4070,9 @@ bdev() { GW2OM="$BR/gw2om.sh" GW2_ON_MAC_DEV_SWITCHES='' "$G" "$@"; }
 BDCD="$COMP/dxmt/aarch64-windows" BDED="$ENG/lib/wine/dxgi/dxmt/aarch64-windows"
 rm -rf "$SANDBOX/bdcd.keep" "$SANDBOX/bded.keep"
 cp -Rp "$BDCD" "$SANDBOX/bdcd.keep"; cp -Rp "$BDED" "$SANDBOX/bded.keep"; cp -p "$AD/settings.conf" "$SANDBOX/bsettings.keep"
-# bdxmt <names...>: replace every DLL in both DXMT trees so real DXMT builds (e.g. devbuild.yml's
-# 6986d2c7, which already names DXMT_MTL4_RENDER_FENCE_ALL_STAGES) and stand-in builds behave the
-# same here, and dxmt_tree keeps seeing fork.
+# bdxmt <names...>: replace every DLL in both DXMT trees so real DXMT builds (e.g.
+# components-2026-12-14's 40d1aa60, which already names DXMT_MTL4_RENDER_FENCE_ALL_STAGES) and
+# stand-in builds behave the same here, and dxmt_tree keeps seeing fork.
 bdxmt() {
   local f
   for f in "$BDCD"/*.dll; do printf 'stand-in\n' >"$f"; done
