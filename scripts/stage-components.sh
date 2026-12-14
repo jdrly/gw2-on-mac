@@ -84,7 +84,7 @@
 # names src/gw2om.sh's engine, as gw2om.sh asks of my files before they go into it), for the
 # checks and the sandbox until prebuilt.lock pins the real ones. build.sh takes them;
 # scripts/release.sh refuses them.
-# Their VERSIONs' switches: lines are the real builds' (jdrly/wine 22561746866, jdrly/FEX with
+# Their VERSIONs' switches: lines are the real builds' (jdrly/wine c7e3bdf11d5f, jdrly/FEX with
 # #397's FEX_HOSTFEATURES=enableapflg), so a pull request's sandbox reads the switches a dev build's
 # does: when a build drops or adds one, these lines change with it.
 #
@@ -360,7 +360,7 @@ if [ "${1:-}" = --standin ]; then
       echo "commit: 0000000000000000000000000000000000000000"
       echo "$engine_line"
       case "$k" in
-        ntdll) echo "switches: WINE_HEAT_APFLG WINE_HEAT_COUNT WINE_HEAT_DUMP_MS WINE_HEAT_EVPOOL WINE_HEAT_EXE WINE_HEAT_GAME_PRIO WINE_HEAT_LOG WINE_HEAT_NO_AVX WINE_HEAT_PROF WINE_HEAT_PROF_FEX WINE_HEAT_PROF_HZ WINE_HEAT_PROF_THREADS WINE_HEAT_SPIN WINE_HEAT_SPIN_PAUSE WINE_HEAT_WAKE" ;;
+        ntdll) echo "switches: WINE_HEAT_ALERT_PARK WINE_HEAT_APFLG WINE_HEAT_COUNT WINE_HEAT_DUMP_MS WINE_HEAT_EVPOOL WINE_HEAT_EXE WINE_HEAT_GAME_PRIO WINE_HEAT_LOG WINE_HEAT_NO_AVX WINE_HEAT_PROF WINE_HEAT_PROF_FEX WINE_HEAT_PROF_HZ WINE_HEAT_PROF_THREADS WINE_HEAT_SEM_ONE_SPIN WINE_HEAT_SPIN WINE_HEAT_SPIN_PAUSE WINE_HEAT_WAKE" ;;
         macdrv) echo "switches: WINE_MACDRV_MOUSE_SCALE WINE_MACDRV_SURFACE" ;;
       esac
       echo "$WK_FILE: sha256 $(sha "$P/$k.new/$WK_FILE")"; } >"$P/$k.new/VERSION"

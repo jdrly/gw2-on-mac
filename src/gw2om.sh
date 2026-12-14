@@ -1636,7 +1636,7 @@ hf_local_out() {
 #   dxmt    my DXMT fork. Its build carries no record of its switches: the app looks for the
 #           variable's name in the DLLs of the fork's tree in the engine (dxmt_names), where each
 #           switch it reads is a string. That tree can be an earlier build of mine while Steam
-#           still runs with it, so it's the one read, not this app's. Since version 29 no row is one
+#           still runs with it, so it's the one read, not this app's.
 #   addon   the interface addon (addon/ui-scale), which reads the variable in the game's process:
 #           while its version.dll is in the game folder (UI_MARK, whether for the larger interface,
 #           the import bodies alone or the launcher's size) and names the variable as a string, as
@@ -1679,6 +1679,10 @@ hf_local_out() {
 # stay out, saying what to write there instead.
 DEV_SWITCHES="
 1 wine #14,#45,#370 unplayed WINE_HEAT_SPIN=lock=20:game,event=30:game the Faster locks row's two spins, on the game thread only. The job workers stay out of the lock spin (docs/adr/0026). While this line is here, its value replaces the row's.
+30 wine #517 unplayed WINE_HEAT_ALERT_PARK=1 I keep early alerts in memory and wake the thread through the kernel only once it starts to park.
+30 wine #519 unplayed WINE_HEAT_SEM_ONE_SPIN=20 I let one worker per semaphore spin for up to 20 microseconds on repeated waits.
+30 dxmt jdrly/dxmt#412 unplayed DXMT_ELIDE_UNUSED_DS=1 On Metal 4 I skip depth and stencil loads and stores when the pass can safely do without them.
+30 dxmt jdrly/dxmt#377 unplayed DXMT_MTL4_BLIT_RESIDENT_SKIP=1 On Metal 4 I skip adding blit resources to the residency set when the device already holds them.
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and
@@ -2122,6 +2126,8 @@ dev_lines() {
       dxmt)
         if [ "$dxmt" != fork ]; then why="$(dev_piece_label dxmt) isn't in the engine"
         elif ! printf '%s\n' "$dnames" | grep -qx "${l%%=*}"; then why="$(dev_piece_label dxmt) doesn't have it"
+        elif { [ "${l%%=*}" = DXMT_ELIDE_UNUSED_DS ] || [ "${l%%=*}" = DXMT_MTL4_BLIT_RESIDENT_SKIP ]; } && [ "$(setting metal)" != 4 ]; then
+          why="the Metal row is at Metal 3"
         fi ;;
       addon)
         if [ -z "$addon_checked" ]; then
