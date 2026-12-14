@@ -6400,8 +6400,9 @@ launch() {
   echo "=== $(date '+%F %T') $*" >>"$LOGS/wine.log"
   if [ -n "${LAUNCH_WAIT:-}" ]; then
     # (the caller follows it: LAUNCH_PID is the process that becomes Wine; neither lock goes with it)
-    ( cd "$BOTTLE" && exec env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" "${E[@]}" \
-        nohup "$ENG/bin/wine" "$@" </dev/null >>"$LOGS/wine.log" 2>&1 7>&- 8>&- 9>&- ) &
+    ( cd "$BOTTLE" && exec 7>&- 8>&- 9>&- &&
+      exec env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" "${E[@]}" \
+        nohup "$ENG/bin/wine" "$@" </dev/null >>"$LOGS/wine.log" 2>&1 ) &
     LAUNCH_PID=$!
   else
     ( cd "$BOTTLE" && env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" "${E[@]}" \
