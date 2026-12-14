@@ -39,7 +39,7 @@
 # engine's own kept next to each), its FEX unless `fex` is `engine`, and its KosmicKrisp. Steam and
 # the game come from Valve or ArenaNet.
 #
-# Built with the macOS 27 SDK (Xcode 27) for macOS 26.0 and later, as 0.1.x: below 26.5, what the
+# Built with the macOS 27 SDK (Xcode 27) for macOS 26.0 and later, as 0.1.x: below 27.0, what the
 # engine's loader needs (gw2om.sh's MACOS_MIN), the app opens only to say so (docs/adr/0021).
 #
 #   ./build.sh                   build into dist/, ad-hoc signed
@@ -59,7 +59,7 @@ cd "$(dirname "$0")"
 ROOT="$PWD"
 
 # GW2_ON_MAC_VERSION overrides the version for test builds.
-APP_VERSION=${GW2_ON_MAC_VERSION:-0.2.4}
+APP_VERSION=${GW2_ON_MAC_VERSION:-0.3.0}
 # The Dev build workflow's version when it is given none, and the lowest one release.sh --adhoc
 # publishes, so no dev build or release candidate number goes out twice. This script doesn't use it:
 # APP_VERSION above is the release while I prepare it.

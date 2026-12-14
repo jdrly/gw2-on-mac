@@ -2,7 +2,7 @@
 
 GW2 on Mac is a small macOS app I wrote to play [Guild Wars 2](https://www.guildwars2.com) on
 Apple silicon. It installs the game into a Wine engine and bottle of its own and starts it. The
-engine is athei's [Mach9](https://github.com/athei/mach9) 0.4.0, an arm64 Wine 11.21 that runs the
+engine is athei's [Mach9](https://github.com/athei/mach9) 0.7.0, an arm64 Wine 12.0-rc1 that runs the
 game's x86_64 code with FEX, used as it ships but for three parts: the game's Direct3D 11 goes to
 Metal through my DXMT fork, built for this engine, which the app puts into the engine's DXMT tree,
 and every Wine process loads my builds of Wine's `ntdll.so` and of its Mac driver, `winemac.so`,
@@ -12,7 +12,7 @@ too unless I switch back from Terminal (a release from 0.2.2 on always carries i
 goes in whenever the build carries it: the engine's own crashes the game on macOS 26. It changes
 nothing you already have installed.
 
-0.2 is GW2 on Mac without Rosetta. 0.1.x ran CrossOver 26.3's Wine under Rosetta, and 0.1.x
+From 0.2 on, GW2 on Mac runs without Rosetta. 0.1.x ran CrossOver 26.3's Wine under Rosetta, and 0.1.x
 installs update to 0.2, which keeps its own folders, named *GW2 on Mac arm64*, and moves 0.1.x's
 install into them at its first start ([Moving from GW2 on Mac 0.1](#moving-from-gw2-on-mac-01),
 ADR 0018).
@@ -51,12 +51,10 @@ is for building, testing and releasing the app.
 
 ## What you need
 
-- A Mac with Apple silicon and macOS 26.5 or later. The engine's loader needs a function that
-  macOS 26.4.1 doesn't have. On macOS 26.0 to 26.4, take
-  [GW2 on Mac 0.1.4](https://github.com/jdrly/gw2-on-mac/releases/tag/v0.1.4), the last 0.1.x,
-  which runs there. 0.1.x offers no update there and stays as it is. If you open 0.2 there anyway,
-  it shows one window that says so and downloads 0.1.4's DMG. It changes nothing on the Mac, an
-  install of 0.1.x included, and the window closes only with Quit.
+- A Mac with Apple silicon and macOS 27.0 or later. On macOS 26.5 to 26.x,
+  use [GW2 on Mac 0.2.4](https://github.com/jdrly/gw2-on-mac/releases/tag/v0.2.4).
+  On macOS 26.0 to 26.4, use [GW2 on Mac 0.1.4](https://github.com/jdrly/gw2-on-mac/releases/tag/v0.1.4).
+  If you open 0.3.0 on macOS 26, it offers the matching download and leaves your installation alone.
 - No Rosetta. Wine, its Mac driver and DXMT run as arm64 code, and FEX runs the game's and Steam's
   x86_64 code inside Wine.
 - About 75 GB of free space for the game, plus about 3 GB for the engine and Steam. The install
@@ -745,7 +743,7 @@ Storage, stays where it is.
 ```mermaid
 flowchart LR
     app["GW2 on Mac.app<br/>SwiftUI window"] -->|"runs"| sh["gw2om.sh<br/>install, play, settings"]
-    sh -->|"downloads, checks"| engine["Wine engine<br/>Mach9 0.4.0, Wine 11.21, FEX"]
+    sh -->|"downloads, checks"| engine["Wine engine<br/>Mach9 0.7.0, Wine 12.0-rc1, FEX"]
     sh -->|"creates"| bottle["Bottle<br/>Steam and the game"]
     engine -->|"runs"| game["Gw2-64.exe"]
     bottle --- game
@@ -759,9 +757,9 @@ bash 3.2. The window calls it for everything: `status`, `install`, `play`, `sett
 script reports back in lines that start with `@`, such as `@phase`, `@progress` and `@error`.
 
 The Wine engine is not in the app. It is athei's
-[Mach9 0.4.0](https://github.com/athei/mach9/releases/tag/v0.4.0), the release asset
-`wine-v0.4.0-macos-arm64.tar.xz`, built from Wine `athei/wine@501796b0ed1`, which is wine-11.21-54,
-FEX `597e7ccbedd`, DXMT `athei/dxmt@10e27aed3f5` and the other components its release page lists. The script
+[Mach9 0.7.0](https://github.com/athei/mach9/releases/tag/v0.7.0), the release asset
+`wine-v0.7.0-macos-arm64.tar.xz`, built from Wine `athei/wine@af7a71d3524`, which is wine-12.0-rc1-76,
+FEX `7cfbcc683c8`, DXMT `athei/dxmt@b247b28180a` and the other components its release page lists. The script
 downloads it at install time, pinned by size and sha256. The download resumes, retries and has a
 second address through GitHub's API. `status`, the manifest and Collect Logs name the three
 commits.
@@ -817,9 +815,9 @@ finished by the next status, Play, install lock or engine change, before any Win
 starts Wine on my loader before its cache has followed, or with no loader in place.
 
 My files are built for one engine, and each `VERSION` in `components/` names it in a line
-`engine: Mach9 v0.4.0 (wine-v0.4.0-macos-arm64.tar.xz, sha256 <the tarball's>)`. A `VERSION`
-without that line counts as built for Mach9 0.3.1, the engine before 0.4.0. Files built for 0.3.1
-don't run on 0.4.0: its wineserver speaks protocol 973, 0.3.1's 972. So none of my files go into
+`engine: Mach9 v0.7.0 (wine-v0.7.0-macos-arm64.tar.xz, sha256 <the tarball's>)`. A `VERSION`
+without that line counts as built for Mach9 0.3.1, the engine before 0.4.0. Different releases
+can speak different wineserver protocols. None of my files go into
 the engine while it is another one than the app's pin (its `.gw2om-source` names another tarball,
 as an engine an earlier version of the app left does), or while a `VERSION` of mine names another
 engine. The app then leaves the engine's files as they are and says why in an `@warn` that names
@@ -887,13 +885,13 @@ copied next to it first, so a switch cut short leaves one of the two files in pl
 between the renames, and the next switch finishes it.
 
 `status` prints `wine` (the setting), `wine_file` (`mine`, `engine`, `other` or `none`, the file
-in place), `wine_commit` (its commit), `wine_release` (the Wine release my file is on, `11.21` from
-its `VERSION`'s `wine-11.21-…`, empty for the others), `wine_build` (my build's commit in this app)
+in place), `wine_commit` (its commit), `wine_release` (the Wine release my file is on, `12.0-rc1` from
+its `VERSION`'s `wine-12.0-rc1-…`, empty for the others), `wine_build` (my build's commit in this app)
 and `wine_ready`: `yes`, `switch` when the next start puts the asked-for file in, and `other` when
 the engine's own is neither in place nor next to it. Repair then unpacks the engine again. The
-*This Mac* panel's Engine cell shows `Wine 11.21 · d831f80` when my `ntdll.so` and `winemac.so`
+*This Mac* panel's Engine cell shows `Wine 12.0-rc1 · d831f80` when my `ntdll.so` and `winemac.so`
 from one build are in place, the engine's title with both of its own, and the engine's name with
-the other file, such as `Mach9 0.4.0 · ntdll d831f80` or `Mach9 0.4.0 · another winemac`, when
+the other file, such as `Mach9 0.7.0 · ntdll d831f80` or `Mach9 0.7.0 · another winemac`, when
 only one is mine. A Mac driver set cut short shows as `winemac and win32u mixed`.
 
 The app tells my file from the engine's by comparing it with `components/ntdll/ntdll.so`, not by
@@ -1010,6 +1008,12 @@ the six of 0.2.3 ([ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.
 option, goes in with my FEX in place, whatever its `VERSION` names. A `compatdb.local` rule for `Gw2-64.exe` that sets
 `FEX_HOSTFEATURES` replaces the rule's, and the log says what to write there for both.
 
+Wine 12 sets the prefix's shared CPU features before it reads the game's rules. When my FEX
+hides AVX for `Gw2-64.exe` and my `ntdll.so` lists `WINE_HEAT_NO_AVX` in `VERSION`, I pass
+`WINE_HEAT_NO_AVX=1` to Wine from the first `wineboot` and record it in `session.env`. I leave it
+unset if `dev-switches.conf` or `compatdb.local` replaces `disableavx`, or with the engine's own
+FEX or `ntdll.so`.
+
 A build of the app without my FEX has no `components/fex`. `set fex mine` is refused with "This
 build carries no FEX of mine", and the engine's files are never touched.
 
@@ -1066,8 +1070,9 @@ Troubleshooting's *Start fresh*.
 ## The game's environment
 
 The install's own Wine calls, `wineboot` and Valve's Steam installer, get `USER`, `WINEPREFIX`,
-`WINEDEBUG=-all`, `WINEMSYNC=1` and `WINEDLLOVERRIDES=winemenubuilder.exe=d`, and nothing else of
-the app's. `USER` is the bottle's Windows user, the name of its folder in `drive_c/users`, or
+`WINEDEBUG=-all`, `WINEMSYNC=1` and `WINEDLLOVERRIDES=winemenubuilder.exe=d`. I also set
+`WINE_HEAT_NO_AVX=1` when [my FEX](#my-fex) hides AVX with my matching Wine build.
+`USER` is the bottle's Windows user, the name of its folder in `drive_c/users`, or
 `crossover` for a new bottle: Mach9's Wine names the user after it
 ([ADR 0019](docs/adr/0019-0.1.x-moves-into-a-new-bottle-at-the-first-start.md)). If the app inherited `WINE_COMPATDB`, `WINE_COMPATDB_FILE`, `WINE_LARGE_ADDRESS_AWARE`
 or `WINE_PROF_SERVICE`, they are removed from every Wine start, because each changes what the
@@ -1081,7 +1086,8 @@ the session's first process, `dxmt.conf`, and the game's compatdb rules. `gw2om.
 The environment is fixed while Steam runs, because Steam passes its own on to the game. It holds
 `USER`, `WINEPREFIX`, `WINEDEBUG=-all`, `WINEDLLOVERRIDES=winemenubuilder.exe=d`, `WINEMSYNC=1`,
 `DXMT_CONFIG_FILE`, `DXMT_LOG_PATH`, `WINE_COMPATDB_FILE`, and `WINENCPU` unless the game sees every
-CPU. Debug logging adds `DXMT_LOG_LEVEL=debug` and sets `WINEDEBUG=err+all,fixme-all`, with
+CPU. The AVX switch follows the same rule as at install.
+Debug logging adds `DXMT_LOG_LEVEL=debug` and sets `WINEDEBUG=err+all,fixme-all`, with
 `,Gw2-64.exe:+macsurface` while my `winemac.so` is in place: my driver's channel, in the launcher
 and the game only. *Native fullscreen* adds `,Gw2-64.exe:warn+nativefs`, with or without Debug
 logging: my driver's `NATIVEFS:` lines in `wine.log`.
@@ -1474,7 +1480,7 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
 
 The engine's built-in rules already give every process DXMT, DPI awareness, raw mouse input from
 GameController and FEX's reduced x87 precision. The `compatdb` check on GitHub's runners reads each
-text the sandbox suite pins (`scripts/compatdb-check/rules`) with Mach9 0.4.0's `compatdb-core` and
+text the sandbox suite pins (`scripts/compatdb-check/rules`) with Mach9 0.7.0's `compatdb-core` and
 checks that it writes back byte for byte. Those texts have none of `DXMT_DEFAULTS`: the suite sets
 `GW2_ON_MAC_DXMT_DEFAULTS` empty while it compares them, since a dev build's DXMT tree names them
 and Checks' stand-in doesn't.
@@ -1794,7 +1800,7 @@ since start and how long `vmmap` took, which is the longest the game can have st
 ## Building
 
 You need Xcode 27, for the macOS 27 SDK. The app targets macOS 26.0, as 0.1.x does, so that it
-opens below the engine's 26.5 and says why it can't run there (ADR 0021). The engine's minimum is
+opens below the engine's 27.0 and says why it can't run there (ADR 0021). The engine's minimum is
 `MACOS_MIN` in `src/gw2om.sh`, and the code reads it from there.
 
 ```sh
@@ -1894,10 +1900,10 @@ same way and stages it as from the workspace. My `winemac.so` is the same with `
 `macdrv_sha256=`, my `mmdevapi.dll` with `mmdevapi_url=` and `mmdevapi_sha256=`, my FEX with
 `fex_url=` and `fex_sha256=`, and my KosmicKrisp with `kosmickrisp_url=` and `kosmickrisp_sha256=`.
 `prebuilt.lock` pins all six today:
-`components-2026-12-14` (real signed arm64 DXMT `40d1aa60` and `ui-scale` `version.dll`
+`components-2026-12-14-v070` (real signed arm64 DXMT `dded0db2` and `ui-scale` `version.dll`
 `8f088dfbfe6c` with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, #485), my `ntdll.so`,
-`winemac.so` and `mmdevapi.dll` at jdrly/wine `bb219181788`, my FEX at jdrly/FEX `432dfaba616`, and my KosmicKrisp
-at jdrly/mesa `56d222867d0`. `build.sh` checks `prebuilt/` like any other build.
+`winemac.so` and `mmdevapi.dll` at jdrly/wine `605b8c6604b`, my FEX at jdrly/FEX `c5dd8cf5b39`, and my KosmicKrisp
+at jdrly/mesa `591d217a627`. `build.sh` checks `prebuilt/` like any other build.
 
 Before I sign a stable release, `scripts/release.sh` runs `scripts/stage-components.sh --verify-release`
 on the app's copy of `components/`. It unpacks the six pinned archives separately, checks their
@@ -1938,7 +1944,7 @@ same source, which differs only in link timestamps, or this repository's with
 each setting in `addon/ui-scale/gw2-ui-scale.ini` has to be a `key=` line in the bundled ini and a
 string in the bundled `version.dll`. `imports`, `barge_cs`, `fast_qpc` and `launcher` stay commented
 in the shipped ini (gw2om.sh writes `launcher=` and `imports=` into the game folder's ini and sets
-the switch env vars in the game's rule). `components-2026-12-14` ships `version.dll` `8f088dfbfe6c`
+the switch env vars in the game's rule). `components-2026-12-14-v070` ships `version.dll` `8f088dfbfe6c`
 with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, and `release.sh` refuses a release
 from 0.2.2 on without `imports-only` or from 0.2.3 on without `launcher-size`. The script also
 builds `imports-stress.exe`,
@@ -1951,7 +1957,7 @@ staged, the addon, fonts, art and licences. It
 downloads Sparkle at a pinned version and sha256, and compiles the Icon Composer icon
 `src/AppIcon.icon` with actool into `Assets.car` and a fallback `AppIcon.icns`.
 
-- `GW2_ON_MAC_VERSION` sets the version, 0.2.4 by default. `X.Y.Z-dev.N` makes a development build,
+- `GW2_ON_MAC_VERSION` sets the version, 0.3.0 by default. `X.Y.Z-dev.N` makes a development build,
   as in SWTOR on Mac, and `X.Y.Z-rc.N` a release candidate, N below 1000 in both. A release
   candidate is a development build in everything but its name: the chip says "Release candidate ·
   0.2.0-rc.1" and the release's title "(release candidate)". Its `CFBundleVersion` sorts above
@@ -1978,7 +1984,7 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
 
 - `lint`: `shellcheck -S warning` on the bash scripts and `actionlint` on the workflows
 - `compatdb`: `scripts/compatdb-check`, a small Rust program, reads each rules text the sandbox
-  suite pins with Mach9 0.4.0's `compatdb-core` (`Table::parse_strict`) and checks that it writes
+  suite pins with Mach9 0.7.0's `compatdb-core` (`Table::parse_strict`) and checks that it writes
   back byte for byte. It needs `cargo`, so it runs only there, never in the app's build.
 - `build`: `bash -n` (macOS's 3.2) on the scripts, `stage-components.sh --fetch`, `./build.sh`,
   then the build's `VERSIONS` and component hashes in the run's summary. `build.sh` writes
@@ -2205,7 +2211,7 @@ delta updates and checks it with `scripts/check-appcast.swift`.
   unless that record is `HEAD` as is, on `origin/arm64` (`RELEASE_BRANCH`), and the tag is free.
 - The feed needs an app built with `GW2_ON_MAC_FEED_URL` and `GW2_ON_MAC_ED_PUBLIC_KEY`.
 - `--sign-only` and `--no-notarize` run locally without touching GitHub.
-- The appcast's item names the macOS the engine needs, `src/gw2om.sh`'s `MACOS_MIN` (26.5), as
+- The appcast's item names the macOS the engine needs, `src/gw2om.sh`'s `MACOS_MIN` (27.0), as
   `sparkle:minimumSystemVersion`, or the script stops. Sparkle on an older macOS then offers
   nothing. `generate_appcast` writes the app's `LSMinimumSystemVersion` there, the macOS the app
   opens on, and the script replaces it. `--feed-min <appcast.xml>` does only that step, on that
@@ -2256,7 +2262,7 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
 ```
 
 - Without `version` the run takes `DEV_VERSION` from `build.sh`, and never `APP_VERSION`, which is
-  0.2.4 while I prepare that release. A version below `DEV_VERSION` is refused, so a number isn't
+  0.3.0 while I prepare that release. A version below `DEV_VERSION` is refused, so a number isn't
   published twice. `DEV_VERSION` is still 0.2.0-dev.5, so a run without `version` stops at its tag.
 - DXMT is my fork's build of a commit on its `gw2-on-mac`: the release asset
   `dxmt-arm64-<commit>.tar.xz` of jdrly/dxmt's `arm64-builds`, checked against GitHub's digest,
