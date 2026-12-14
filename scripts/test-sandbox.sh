@@ -5871,7 +5871,7 @@ printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\
 echo "stand-in game" >"$DGD/Gw2-64.exe"
 # (uiscale off, imports on: the default since 0.2.2, where sync_uiscale installs version.dll at
 # enabled=0. Stage the real bundled DLL UIREAL, which carries imports-only, launcher-size, barge_cs
-# and fast_qpc from components-2026-12-06, and restore the sandbox's pre-#404 stand-in right after)
+# and fast_qpc from components-2026-12-14, and restore the sandbox's pre-#404 stand-in right after)
 cp "$COMP/ui-scale/version.dll" "$SANDBOX/dev-ui-dll.keep"
 cp "$UIREAL" "$COMP/ui-scale/version.dll"
 dg set imports on >/dev/null 2>&1
@@ -6519,7 +6519,7 @@ if mine; then
     eval 'grep "^switches:" "$DEVKEEP/ntdll" | tr " " "\n" | grep -qx WINE_HEAT_APFLG'
 fi
 if ! grep -q '^stand-in' "$COMP/dxmt/VERSION" 2>/dev/null; then
-  check "  my real DXMT fork in components-2026-12-06 names DXMT_MTL4_PRESENT, DXMT_MTL4_PRESENT_FENCES, DXMT_MTL4_RENDER_FENCE_ALL_STAGES and all eight DXMT_DEFAULTS" \
+  check "  my real DXMT fork in components-2026-12-14 names DXMT_MTL4_PRESENT, DXMT_MTL4_PRESENT_FENCES, DXMT_MTL4_RENDER_FENCE_ALL_STAGES and all eight DXMT_DEFAULTS" \
     eval 'for e in DXMT_MTL4_PRESENT DXMT_MTL4_PRESENT_FENCES DXMT_MTL4_RENDER_FENCE_ALL_STAGES $RULEDX; do printf "%s\n" "$DXNAMES" | grep -qx "${e%%=*}" || exit 1; done'
 fi
 cp "$DEVF" "$RDEVF"
