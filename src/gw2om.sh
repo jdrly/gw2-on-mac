@@ -6191,7 +6191,7 @@ on_install_exit() {
     if [ -n "${FETCH_PID:-}" ]; then kill "$FETCH_PID" 2>/dev/null || true; fi
     if there "$SWAP"; then
       settle_engine || log "The engine change needs recovery ($SWAP)"
-    else
+    elif [ "${1:-}" != busy ]; then
       stop_wine >/dev/null 2>&1 || true
     fi
     # (the folder the move renamed goes back first, before the bottle it is in goes; if it can't,
@@ -6305,7 +6305,12 @@ rotate_logs() {
 
 # own_rules: the game's rules count as made by this install (CREATED) if none are there right
 # before its launch writes them, so a failure or Cancel after it takes them back
-own_rules() { [ -e "$RULES" ] || [ -L "$RULES" ] || CREATED="$CREATED compatdb.rules"; }
+own_rules() {
+  trap 'on_install_exit busy' EXIT
+  registry_lock || die "A game session is starting or ending. Quit Guild Wars 2 and Steam, then try again."
+  trap 'on_install_exit 7>&- 8>&-' EXIT
+  [ -e "$RULES" ] || [ -L "$RULES" ] || CREATED="$CREATED compatdb.rules"
+}
 
 # launch <program> <args...>: a program in the bottle with the game's environment and its compatdb
 # rules (written first), detached; the session's environment and rules go to logs/session.env
@@ -6395,8 +6400,9 @@ launch() {
   echo "=== $(date '+%F %T') $*" >>"$LOGS/wine.log"
   if [ -n "${LAUNCH_WAIT:-}" ]; then
     # (the caller follows it: LAUNCH_PID is the process that becomes Wine; neither lock goes with it)
-    ( cd "$BOTTLE" && exec env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" "${E[@]}" \
-        nohup "$ENG/bin/wine" "$@" </dev/null >>"$LOGS/wine.log" 2>&1 7>&- 8>&- 9>&- ) &
+    ( cd "$BOTTLE" && exec 7>&- 8>&- 9>&- &&
+      exec env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" "${E[@]}" \
+        nohup "$ENG/bin/wine" "$@" </dev/null >>"$LOGS/wine.log" 2>&1 ) &
     LAUNCH_PID=$!
   else
     ( cd "$BOTTLE" && env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" "${E[@]}" \
@@ -7031,8 +7037,24 @@ check_launch_engine() {
   [ -f "$MANIFEST" ] && engine_ok || [ -n "$DRY" ] || die "$APP_NAME is not installed. Install it first."
 }
 
+start_watcher() {
+  local route=$1 steam_before=$2 window=$3 quit
+  quit=$(steam_decision "$route" "$([ "$steam_before" = no ] && echo yes || echo no)" "$window")
+  { echo "route=$route"; echo "started_steam=$([ "$route" = steam ] && [ "$steam_before" = no ] && echo yes || echo no)"
+    echo "steam_window=$window"; echo "quit_steam=$quit"; echo "watcher_pid="; echo "stage=waiting_game"
+    echo "started=$(date +%s)"; echo "game_started="; echo "game_ended="; echo "replay=0"; echo "requests=0"
+    echo "updated=$(date +%s)"; echo "result="; } >"$SESSION.new.$$"
+  mv -f "$SESSION.new.$$" "$SESSION"
+  : >"$SESSION_REQ"
+  [ "$(state origin)" != move ] || set_state origin moved
+  test_pause before-watcher
+  nohup /bin/bash "$RES/gw2om.sh" watch-session --handoff </dev/null >/dev/null 2>&1 7>&- &
+  exec 9>&-
+  log "session: watcher started (pid $!), quit_steam=$quit"
+}
+
 cmd_play() {
-  local key k
+  local key k running
   open_log
   log "---- play $VERSION root=${ROOT:-/} dry=${DRY:-0}"
   # (a loader switch cut short finished first: until it is, bin/wine may lead nowhere)
@@ -7093,7 +7115,18 @@ cmd_play() {
   [ "$(state stage)" = finished ] || [ -n "$DRY" ] || die "Guild Wars 2 is not installed yet."
   [ "$GAME" = yes ] || [ -n "$DRY" ] || die "Guild Wars 2 is not in the bottle any more. Install it again (Uninstall, then Install)."
   case "$(busy_of "$(proc_list)")" in
-    game) echo "@done Guild Wars 2 is already running."; return ;;
+    game)
+      if [ -z "$DRY" ] && [ "$(state route)" = steam ]; then
+        open_lock
+        if lock9; then
+          running=$(proc_list)
+          if has_kind game "$running" && has_kind steam "$running"; then
+            start_watcher steam yes "$(session_get steam_window)"
+          fi
+        fi
+      fi
+      echo "@done Guild Wars 2 is already running."
+      return ;;
     installer) die "ArenaNet's installer is still running. Let it finish first." ;;
   esac
   # (one account, one login: not while another app's Guild Wars 2 runs, 0.1.x's or a Mach9.app's)
@@ -7102,7 +7135,7 @@ cmd_play() {
   # still follows the last one. Then this Play joins it (while Steam starts the game, or in the
   # grace after the game quit) and waits until the watcher has it; refused while Steam quits.
   # Whether this Play starts Steam itself is decided here, from the processes before the launch.
-  local fresh=no joined=no steam_before=no route silent="" window="" quit=no try rc
+  local fresh=no joined=no steam_before=no route silent="" window="" try rc
   route=$(state route)
   [ "$route" = arenanet ] || route=steam
   # (the first Play after a move from 0.1.x shows Steam's window: its login came along, but Steam
@@ -7116,6 +7149,7 @@ cmd_play() {
       steam_before=no
       has_kind steam "$(proc_list)" && steam_before=yes
       if lock9; then fresh=yes; break; fi
+      test_pause session-busy
       [ "$(session_get stage)" != closing_steam ] || die "Steam is quitting after your last session. Try again in a few seconds."
       rc=0
       join_session "$steam_before" "$window" "$(steam_decision "$route" yes "$window")" || rc=$?
@@ -7217,20 +7251,7 @@ cmd_play() {
   if [ -n "$DRY" ]; then
     echo "[dry-run] watch-session"
   elif [ "$fresh" = yes ]; then
-    # Steam quits after the game only if this Play started it, without its window, and the
-    # setting is on
-    quit=$(steam_decision "$route" "$([ "$steam_before" = no ] && echo yes || echo no)" "$window")
-    { echo "route=$route"; echo "started_steam=$([ "$route" = steam ] && [ "$steam_before" = no ] && echo yes || echo no)"
-      echo "steam_window=$window"; echo "quit_steam=$quit"; echo "watcher_pid="; echo "stage=waiting_game"
-      echo "started=$(date +%s)"; echo "game_started="; echo "game_ended="; echo "replay=0"; echo "requests=0"
-      echo "updated=$(date +%s)"; echo "result="; } >"$SESSION.new.$$"
-    mv -f "$SESSION.new.$$" "$SESSION"
-    : >"$SESSION_REQ"
-    [ "$(state origin)" != move ] || set_state origin moved
-    # the watcher, which inherits the lock (fd 9) and writes its pid into the session
-    nohup /bin/bash "$RES/gw2om.sh" watch-session --handoff </dev/null >/dev/null 2>&1 7>&- &
-    exec 9>&-
-    log "session: watcher started (pid $!), quit_steam=$quit"
+    start_watcher "$route" "$steam_before" "$window"
   elif [ "$joined" = yes ]; then
     log "session: this Play joined the running session (watcher pid $(session_get watcher_pid))"
   fi
