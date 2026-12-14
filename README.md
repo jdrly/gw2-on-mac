@@ -663,7 +663,7 @@ nothing in `/Applications` besides itself.
 | `…/GW2 on Mac arm64/settings.conf`, `state`, `install-manifest.json`, `dxmt.conf`, `compatdb.rules`, `compatdb.local`, `dev-switches.conf`, `bisect.conf`, `session`, `session.req`, `reshade-compiler` | settings, install state, what was installed, DXMT's options, the game's compatdb rules and my own, a development build's switches and its Metal 4 bisect, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
 | `…/GW2 on Mac arm64/callsites/` | the call-site list the app found in an installed game build it has no list for, `<sha256>.txt`, and how many sites it found, `<sha256>.found` | removed |
 | `…/GW2 on Mac arm64/ReShade/` | ReShade's settings, log, presets, shaders, textures and screenshots | kept |
-| `…/GW2 on Mac arm64/.session.lock` | the game session's lock (a `flock`), which Play, the move and Rollback take | kept: a lock file is never removed while anyone may hold it |
+| `…/GW2 on Mac arm64/.session.lock` | the game session's lock (a `flock`), which Play, Repair, Reinstall the engine, the move and Rollback take | kept: a lock file is never removed while anyone may hold it |
 | `…/GW2 on Mac arm64/moved-from-0.1` | `moved` once the move from GW2 on Mac 0.1 has run, with the renamed folder's two places, or `skipped` after *Start fresh*: either way the move doesn't start by itself again | kept |
 | `…/GW2 on Mac arm64/0.1-addons/` | the addon files GW2 on Mac 0.1 had in the game folder on the day of the move, which *Rollback* puts back | removed |
 | `…/GW2 on Mac arm64/move-undo` | only while the move, *Rollback* or *Move it in again* runs: what it made and renamed, so a run that is killed is undone at the next start | not there |
@@ -673,7 +673,7 @@ nothing in `/Applications` besides itself.
 | `~/Library/Caches/GW2 on Mac arm64/dxmt/Gw2-64.exe/` | the engine's own DXMT's shader cache for the game, where 0.2.0-dev.1 kept it, apart from my fork's, which translates shaders differently. Other processes keep theirs where the engine's DXMT puts it by default | removed, and emptied by *Reset the shader cache* |
 | `~/Library/Caches/GW2 on Mac arm64/reshade/` | ReShade's compiled effects | removed. *Reset the shader cache* empties it too |
 | `$(getconf DARWIN_USER_CACHE_DIR)cz.jandrly.gw2onmac.game/` | Metal's shader cache for every Wine process with my loader (`com.apple.metal`, `com.apple.metalfe`), renamed there from the engine's loader's `app.mach9.loader/` when my loader goes in. A folder of that name from 0.1.x's Game Mode is renamed aside to `cz.jandrly.gw2onmac.game.0.1` first. `app.mach9.loader/` stays, with Metal's old `com.apple.gpuarchiver` in it | kept, as Metal's caches always were |
-| `~/Library/Logs/GW2 on Mac arm64/` | `install.log`, `wine.log`, DXMT's `Gw2-64_d3d11.log`, `session.env`, the heat logs, and `.lock-claim` for the install lock | kept |
+| `~/Library/Logs/GW2 on Mac arm64/` | `install.log`, `wine.log`, DXMT's `Gw2-64_d3d11.log`, `session.env`, the heat logs, and `.lock-claim` and `.launch-lock` for the install and launch locks | kept |
 | `~/Library/Application Support/GW2 on Mac/`, `~/Library/Caches/GW2 on Mac/`, `~/Library/Logs/GW2 on Mac/` | GW2 on Mac 0.1.x's folders, not this app's. The move renames their Steam or game folder into this app's bottle and writes nothing else of them, and *Rollback* renames it back. They are the way back ([Going back to 0.1.x](#going-back-to-01x)) | kept |
 
 In the game folder, `version.dll` and `gw2-ui-scale.ini` exist while *Larger interface* is on, or
@@ -1706,6 +1706,16 @@ the lock. `.lock-claim` lives in the logs folder, which Uninstall keeps, so it's
 file. Each contender holds the claim only for those steps and releases it before anything else runs,
 so Wine and Steam never inherit it. A contender waits up to 5 seconds for the claim, which
 `GW2_ON_MAC_LOCK_WAIT` changes.
+
+Repair and *Reinstall the engine* take the install lock first, then the session lock without
+waiting. They check for Wine processes and read the engine's version under both locks and keep
+them through cleanup on failure. Without the session helper, both commands, Play and *Show Steam*
+refuse to start.
+
+A second Play and *Show Steam* can launch while the watcher holds the session lock. To cover the
+instant the watcher or Steam quits, every engine change takes `.launch-lock` in the logs folder
+after the session lock. Play and *Show Steam* take it before checking the engine again and keep it
+until the new process appears in the engine or exits. Neither lock goes to Wine.
 
 ## Logs in depth
 
