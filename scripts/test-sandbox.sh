@@ -5873,8 +5873,10 @@ if fexb; then
     check "  new FEX naming both + wine=mine naming WINE_HEAT_APFLG: rule emits WINE_HEAT_APFLG=1 and FEX_HOSTFEATURES=disableavx,enableapflg (once, unset for CefHost.exe, not in status)" \
       eval '[ "$(hf_count)" = 1 ] && rule_has WINE_HEAT_APFLG=1 && rule_has FEX_HOSTFEATURES=disableavx,enableapflg && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -qE ";env=FEX_HOSTFEATURES=(;|\$)" && ! in_status FEX_HOSTFEATURES && ! out_status FEX_HOSTFEATURES'
     check "  disableavx alongside enableapflg sets WINE_HEAT_NO_AVX" avx_env_is WINE_HEAT_NO_AVX=1
-    printf 'exe=Gw2-64.exe;env=FEX_HOSTFEATURES=\n' >"$DAD/compatdb.local"
-    check "  clearing FEX_HOSTFEATURES in compatdb.local leaves WINE_HEAT_NO_AVX unset" avx_env_is ""
+    for clear in FEX_HOSTFEATURES= FEX_HOSTFEATURES; do
+      echo "exe=Gw2-64.exe;env=$clear" >"$DAD/compatdb.local"
+      check "  env=$clear in compatdb.local leaves WINE_HEAT_NO_AVX unset" avx_env_is ""
+    done
     rm "$DAD/compatdb.local"
     echo FEX_HOSTFEATURES=enableavx >>"$DEVF"
     dev_files
@@ -6612,7 +6614,7 @@ if mine; then
     eval 'grep "^switches:" "$DEVKEEP/ntdll" | tr " " "\n" | grep -qx WINE_HEAT_APFLG'
 fi
 if ! grep -q '^stand-in' "$COMP/dxmt/VERSION" 2>/dev/null; then
-  check "  my real DXMT fork in components-2026-12-14 names DXMT_MTL4_PRESENT, DXMT_MTL4_PRESENT_FENCES, DXMT_MTL4_RENDER_FENCE_ALL_STAGES and all eight DXMT_DEFAULTS" \
+  check "  my real DXMT fork in components-2026-12-14-v070 names DXMT_MTL4_PRESENT, DXMT_MTL4_PRESENT_FENCES, DXMT_MTL4_RENDER_FENCE_ALL_STAGES and all eight DXMT_DEFAULTS" \
     eval 'for e in DXMT_MTL4_PRESENT DXMT_MTL4_PRESENT_FENCES DXMT_MTL4_RENDER_FENCE_ALL_STAGES $RULEDX; do printf "%s\n" "$DXNAMES" | grep -qx "${e%%=*}" || exit 1; done'
 fi
 cp "$DEVF" "$RDEVF"

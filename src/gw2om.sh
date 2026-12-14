@@ -1556,7 +1556,6 @@ dev_hostfeatures() {
 
 wine_cpu_env() {
   local hf override
-  [ "$(setting wine)" = mine ] && [ "$(setting fex)" = mine ] || return 0
   [ "$(lib_in_use wine)" = mine ] && switch_named WINE_HEAT_NO_AVX || return 0
   hf=$(rule_hostfeatures)
   case ",$hf," in *,disableavx,*) ;; *) return 0 ;; esac
@@ -1910,7 +1909,7 @@ local_hostfeatures() {
       for (i = 1; i <= NF; i++) {
         f = tolower($i)
         if (f == "exe=gw2-64.exe" || (route == "steam" && f == "exe=steam:1284210")) exe = 1
-        else if (index(f, "env=fex_hostfeatures=") == 1) { set = 1; v = substr($i, 22) }
+        else if (f ~ /^env=fex_hostfeatures(=|$)/) { set = 1; v = substr($i, 22) }
       }
       if (exe && set) { found = 1; out = v } }
     END { if (found) printf "FEX_HOSTFEATURES=%s", out }' "$RULES_LOCAL"

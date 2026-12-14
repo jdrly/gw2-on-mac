@@ -741,7 +741,7 @@ jobs:
           }
           v="$copy/dist/$APP_NAME.app/Contents/Resources/components/dxmt/VERSION"
           cp "$v" "$RUNNER_TEMP/VERSION"
-          echo "stand-in v0.81-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$v"
+          echo "stand-in v0.80-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$v"
           refuse "the stand-in DXMT" "bundles the stand-in DXMT" --adhoc --no-release
           cp "$RUNNER_TEMP/VERSION" "$v"
           # (a build may have no ntdll.so of mine, but never the stand-in's)

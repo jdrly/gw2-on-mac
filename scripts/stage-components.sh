@@ -346,7 +346,7 @@ if [ "${1:-}" = --standin ]; then
       mkdir -p "$P/dxmt.new/$(dirname "$f")"
       echo "stand-in $f" >"$P/dxmt.new/$f"
     done
-    { echo "stand-in v0.81-0-g0000000 (not a build: scripts/stage-components.sh --standin)"; echo "$engine_line"; } >"$P/dxmt.new/VERSION"
+    { echo "stand-in v0.80-0-g0000000 (not a build: scripts/stage-components.sh --standin)"; echo "$engine_line"; } >"$P/dxmt.new/VERSION"
     record "$P/dxmt.new"
     mv "$P/dxmt.new" "$P/dxmt"
     echo "dxmt stand-in by scripts/stage-components.sh --standin" >>"$P/STAGED"
