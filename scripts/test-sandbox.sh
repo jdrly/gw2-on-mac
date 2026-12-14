@@ -2772,6 +2772,55 @@ game_session
 check "  Steam quits once" eval 'watch_done && [ "$(sess result)" = quit ] && [ "$(grep -c "steam.exe -shutdown" "$STANDIN_LOG")" = 1 ]'
 check "watch-session by hand with no session: nothing to follow" sh -c "'$G' watch-session | grep -q '@done No session to follow'"
 
+rm -f "$AD/compatdb.rules" "$PAUSE.at"
+touch "$PAUSE" "$SANDBOX/play-waits"
+GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT=rules-written "$GW2OM" install steam >"$SANDBOX/install-rules.txt" 2>&1 & ip=$!
+check "Install wrote the first rules in a playable bottle" eval 'wait_at && [ -s "$AD/compatdb.rules" ]'
+GW2_ON_MAC_TEST_PAUSE="$SANDBOX/play-waits" GW2_ON_MAC_TEST_PAUSE_AT=session-busy "$G" play >"$SANDBOX/play-rules.txt" 2>&1 & pp=$!
+PAUSE="$SANDBOX/play-waits" check "  Play waits for Install before writing its own rules" wait_at
+kill -TERM "$ip" 2>/dev/null; wait "$ip"; rc=$?
+check "  Cancel removes the rules Install wrote" eval '[ "$rc" = 143 ] && [ ! -e "$AD/compatdb.rules" ]'
+rm -f "$PAUSE" "$PAUSE.at" "$SANDBOX/play-waits" "$SANDBOX/play-waits.at"
+wait "$pp"; rc=$?
+check "  Play writes its rules after rollback" eval '[ "$rc" = 0 ] && [ -s "$AD/compatdb.rules" ] && [ "$(cat "$AD/compatdb.rules")" = "$(g rules)" ] && watch_done'
+
+rm -f "$AD/compatdb.rules"; touch "$PAUSE" "$SANDBOX/play-writes"
+GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT=locked "$GW2OM" install steam >"$SANDBOX/install-busy.txt" 2>&1 & ip=$!
+check "Install paused before claiming the rules" wait_at
+GW2_ON_MAC_TEST_PAUSE="$SANDBOX/play-writes" GW2_ON_MAC_TEST_PAUSE_AT=rules-written "$G" play >"$SANDBOX/play-first.txt" 2>&1 & pp=$!
+PAUSE="$SANDBOX/play-writes" check "  Play wrote the rules first" wait_at
+cp "$AD/compatdb.rules" "$SANDBOX/play.rules"
+: >"$STANDIN_LOG"; rm -f "$PAUSE" "$PAUSE.at"; wait "$ip"; rc=$?
+check "  Install refuses without removing Play's rules or stopping Wine" \
+  eval '[ "$rc" = 1 ] && has "$SANDBOX/install-busy.txt" "^@error A game session" && same "$SANDBOX/play.rules" "$AD/compatdb.rules" && ! has "$STANDIN_LOG" "wineserver -k"'
+rm -f "$SANDBOX/play-writes" "$SANDBOX/play-writes.at"
+wait "$pp"; rc=$?
+check "  Play finishes its start" eval '[ "$rc" = 0 ] && watch_done'
+
+for retry in waiting_game playing; do
+  : >"$STANDIN_LOG"; touch "$PAUSE" "$SANDBOX/steam.autostart"
+  GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT=before-watcher "$GW2OM" play >"$SANDBOX/handoff.txt" 2>&1 & pp=$!
+  check "Before retry ($retry), Play started Steam and wrote the session without a watcher" \
+    eval 'wait_at && steam_runs && has "$STANDIN_LOG" "steam.exe .* -applaunch" && [ "$(sess stage)/$(sess started_steam)/$(sess quit_steam)/$(sess watcher_pid)" = waiting_game/yes/yes/ ]'
+  kill -KILL "$pp" 2>/dev/null; wait "$pp" 2>/dev/null; rc=$?
+  rm -f "$PAUSE" "$PAUSE.at" "$SANDBOX/steam.autostart"
+  check "  Play died with Steam still running" eval '[ "$rc" = 137 ] && steam_runs && [ "$(watchers)" = 0 ]'
+  if [ "$retry" = playing ]; then game_up; check "  the game is already running" [ "$(st busy)" = game ]; fi
+  : >"$STANDIN_LOG"
+  g play >/dev/null; rc=$?; watcher_up
+  check "  one new watcher follows the game without claiming Steam" \
+    eval '[ "$rc" = 0 ] && watcher_runs && [ "$(watchers)" = 1 ] && [ "$(sess started_steam)/$(sess quit_steam)/$(sess steam_window)" = no/no/hidden ] && wait_stage "$retry"'
+  if [ "$retry" = playing ]; then
+    check "  no second launch" [ ! -s "$STANDIN_LOG" ]
+    game_down
+  else
+    check "  the game starts and quits" game_session
+  fi
+  check "  the session ends and leaves Steam open" \
+    eval 'watch_done && [ "$(sess result)" = left_running ] && [ -n "$(sess game_ended)" ] && steam_runs && ! has "$STANDIN_LOG" "steam.exe -shutdown"'
+  steam_down
+done
+
 # Raw mouse-look switched between two game starts with Steam still open: the Play that joins the
 # session records its own rules in session.env (the session report names the mouse from them), and
 # keeps the rest of the session's record
