@@ -1636,7 +1636,7 @@ hf_local_out() {
 #   dxmt    my DXMT fork. Its build carries no record of its switches: the app looks for the
 #           variable's name in the DLLs of the fork's tree in the engine (dxmt_names), where each
 #           switch it reads is a string. That tree can be an earlier build of mine while Steam
-#           still runs with it, so it's the one read, not this app's. Since version 29 no row is one
+#           still runs with it, so it's the one read, not this app's.
 #   addon   the interface addon (addon/ui-scale), which reads the variable in the game's process:
 #           while its version.dll is in the game folder (UI_MARK, whether for the larger interface,
 #           the import bodies alone or the launcher's size) and names the variable as a string, as
@@ -1679,6 +1679,12 @@ hf_local_out() {
 # stay out, saying what to write there instead.
 DEV_SWITCHES="
 1 wine #14,#45,#370 unplayed WINE_HEAT_SPIN=lock=20:game,event=30:game the Faster locks row's two spins, on the game thread only. The job workers stay out of the lock spin (docs/adr/0026). While this line is here, its value replaces the row's.
+30 wine #517 unplayed WINE_HEAT_ALERT_PARK=1 I keep early alerts in memory and wake the thread through the kernel only once it starts to park.
+30 wine #519 unplayed WINE_HEAT_SEM_ONE_SPIN=20 I let one worker per semaphore spin for up to 20 microseconds on repeated waits.
+30 dxmt jdrly/dxmt#412 unplayed DXMT_ELIDE_UNUSED_DS=1 On Metal 4 I skip depth and stencil loads and stores when the pass can safely do without them.
+30 dxmt jdrly/dxmt#377 unplayed DXMT_MTL4_BLIT_RESIDENT_SKIP=1 On Metal 4 I skip adding blit resources to the residency set when the device already holds them.
+30 fex #518 unplayed FEX_INLINECALLS_FALLTHROUGH=1 I let execution fall through to an inlined leaf function when I can prove it has a single call site, saving a branch and a jump.
+30 fex #522 unplayed FEX_TIGHT_CAS=1 I skip redundant operand and result copies when I use ARM64 LSE compare-and-swap for a memory CMPXCHG.
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and
@@ -2079,15 +2085,21 @@ callsite_state() {
     *) echo none ;;
   esac
 }
+dev_lib_names() {
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in switches:*) printf '%s' "${line#switches:}"; break ;; esac
+  done 2>/dev/null <"$COMP/$1/VERSION" || true
+}
 # dev_lines: dev-switches.conf's switch lines in a development build, one a line: "in NAME=value"
 # for one that goes into the game's rule, "out NAME=value <why>" for one that stays out. The
 # FEX_HOSTFEATURES lines that go in are one "in" line, at the first one's place, the rule's own
 # value first (hf_join): they come after the rule's entry and replace it.
 dev_lines() {
   [ -n "$DEV_ON" ] && [ -f "$DEV_FILE" ] || return 0
-  local l row piece wine macdrv fex dxmt dnames="" why sampler hf lhf hfdone="" addon_dll="" addon_checked=""
+  local l piece name wine macdrv fex dxmt why sampler hf lhf hfdone="" addon_dll="" addon_checked=""
+  local lib names wnames="" mnames="" dnames="" metal="" wine_checked="" macdrv_checked="" dxmt_checked=""
   wine=$(lib_in_use wine) macdrv=$(lib_in_use macdrv) fex=$(fex_in_use) dxmt=$(dxmt_in_use)
-  [ "$dxmt" != fork ] || dnames=$(dxmt_names)
   sampler=$(sampler_fex)
   # (the file's accepted FEX_HOSTFEATURES lines joined after the rule's own value, and
   # compatdb.local's for the game, which replaces them; lines that my FEX doesn't have stay out
@@ -2097,31 +2109,56 @@ dev_lines() {
     hf=$(dev_hostfeatures "$(rule_hostfeatures)")
   fi
   lhf=$(local_hostfeatures)
-  awk '/^[A-Za-z_][A-Za-z0-9_]*=/ && !/^version=/' "$DEV_FILE" | while IFS= read -r l; do
-    row=$(printf '%s\n' "$DEV_SWITCHES" | awk -v n="${l%%=*}" '{ e = $5; sub(/=.*/, "", e) } e == n { print $2; exit }')
+  awk '
+    NR == FNR {
+      key = $5; sub(/=.*/, "", key)
+      if (NF >= 5 && !(key in piece)) piece[key] = $2
+      next
+    }
+    /^[A-Za-z_][A-Za-z0-9_]*=/ && !/^version=/ {
+      key = $0; sub(/=.*/, "", key)
+      print (key in piece ? piece[key] : "none"), $0
+    }' - "$DEV_FILE" <<<"$DEV_SWITCHES" | while IFS= read -r l; do
+    piece=${l%% *} l=${l#* } name=${l%%=*} why=""
     # (FEX_HOSTFEATURES lines always belong to my FEX and join into one entry, whether in the table or user-added)
-    [ "${l%%=*}" != FEX_HOSTFEATURES ] || row=fex
-    # (a line of mine that isn't in the table: no piece, it goes in as it is)
-    piece=${row:-none} why=""
+    [ "$name" != FEX_HOSTFEATURES ] || piece=fex
     case "$piece" in
       wine|macdrv)
-        case "$piece" in
-          wine) [ "$wine" = mine ] ;;
-          macdrv) [ "$macdrv" = mine ] ;;
-        esac || why="$(dev_piece_label "$piece") isn't in the engine"
-        [ -n "$why" ] || switch_named "$l" || why="$(dev_piece_label "$piece") doesn't have it" ;;
+        if [ "$piece" = wine ]; then
+          if [ "$wine" = mine ] && [ -z "$wine_checked" ]; then
+            wnames=$(dev_lib_names ntdll)
+            wine_checked=1
+          fi
+          lib=$wine names=$wnames
+        else
+          if [ "$macdrv" = mine ] && [ -z "$macdrv_checked" ]; then
+            mnames=$(dev_lib_names macdrv)
+            macdrv_checked=1
+          fi
+          lib=$macdrv names=$mnames
+        fi
+        if [ "$lib" != mine ]; then why="$(dev_piece_label "$piece") isn't in the engine"
+        elif ! in_list "$name" "$names"; then why="$(dev_piece_label "$piece") doesn't have it"
+        fi ;;
       fex)
         if [ "$fex" != mine ]; then why="$(dev_piece_label fex) isn't in the engine"
         elif ! fex_in_version "$l"; then why="$(dev_piece_label fex) doesn't have it"
-        elif [ "${l%%=*}" = FEX_HOSTFEATURES ] && [ -n "$lhf" ]; then
+        elif [ "$name" = FEX_HOSTFEATURES ] && [ -n "$lhf" ]; then
           why="compatdb.local's rule for Gw2-64.exe sets $lhf, which comes later and replaces it. For both, write FEX_HOSTFEATURES=$(hf_join "$hf" "${lhf#*=}") there"
-        elif [ "${l%%=*}" = FEX_HOSTFEATURES ]; then
+        elif [ "$name" = FEX_HOSTFEATURES ]; then
           [ -z "$hfdone" ] || continue
           hfdone=1 l=FEX_HOSTFEATURES=$hf
         fi ;;
       dxmt)
+        if [ "$dxmt" = fork ] && [ -z "$dxmt_checked" ]; then
+          dnames=$(dxmt_names)
+          dxmt_checked=1
+        fi
         if [ "$dxmt" != fork ]; then why="$(dev_piece_label dxmt) isn't in the engine"
-        elif ! printf '%s\n' "$dnames" | grep -qx "${l%%=*}"; then why="$(dev_piece_label dxmt) doesn't have it"
+        elif ! in_list "$name" "$dnames"; then why="$(dev_piece_label dxmt) doesn't have it"
+        elif [ "$name" = DXMT_ELIDE_UNUSED_DS ] || [ "$name" = DXMT_MTL4_BLIT_RESIDENT_SKIP ]; then
+          [ -n "$metal" ] || metal=$(setting metal)
+          [ "$metal" = 4 ] || why="the Metal row is at Metal 3"
         fi ;;
       addon)
         if [ -z "$addon_checked" ]; then
@@ -2132,10 +2169,10 @@ dev_lines() {
             LC_ALL=C grep -aqF "$UI_MARK" "$GAME_DIR/version.dll" && echo "$GAME_DIR/version.dll" || true)
         fi
         if [ -z "$addon_dll" ]; then why="$(dev_piece_label addon) isn't in the game folder"
-        elif ! LC_ALL=C grep -aqF "${l%%=*}" "$addon_dll"; then why="$(dev_piece_label addon) doesn't have it"
+        elif ! LC_ALL=C grep -aqF "$name" "$addon_dll"; then why="$(dev_piece_label addon) doesn't have it"
         fi ;;
       none)
-        if [ "${l%%=*}" = FEX_ENTRYHEADERLOOKUP ] && [ -n "$sampler" ]; then
+        if [ "$name" = FEX_ENTRYHEADERLOOKUP ] && [ -n "$sampler" ]; then
           why="the sampler can run (WINE_HEAT_PROF or WINE_HEAT_CONTROL), so the game's rule has FEX_ENTRYHEADERLOOKUP=0 after it"
         fi ;;
     esac

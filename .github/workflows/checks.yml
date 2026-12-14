@@ -605,7 +605,7 @@ jobs:
     if: needs.changes.outputs.app != '0' && needs.changes.outputs.sandbox_groups != '[]'
     runs-on: xcode-27
     name: sandbox (${{ matrix.group }})
-    timeout-minutes: ${{ fromJSON('{"settings":19,"sessions":24,"addons":24,"rest":21,"move":20}')[matrix.group] }}
+    timeout-minutes: ${{ fromJSON('{"settings":19,"sessions":24,"addons":24,"rest":28,"move":20}')[matrix.group] }}
     strategy:
       fail-fast: false
       matrix:
