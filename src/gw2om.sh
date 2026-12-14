@@ -3220,7 +3220,7 @@ loader_settle() {
     [ -z "$RECOVERING" ] || { unlock; recovery_busy "engine in use"; }
     return 0
   fi
-  if ! { loader_mend && metal_follow; }; then
+  if ! { loader_mend && metal_follow; } 7>&- 8>&-; then
     log "Loader or Metal cache recovery failed"
     if [ -n "$RECOVERING" ]; then registry_unlock; unlock; die "Loader or Metal cache recovery failed."; fi
   fi
@@ -3368,14 +3368,14 @@ install_engine() {
       [ "$(json_get "$SWAP/manifest" engine_sha256)" = "$ENGINE_SHA256" ] || die "I couldn't verify the engine manifest."
     fi
     test_pause engine-ready
-    DIE_NOTE=""
     if there "$ENG"; then
-      swap_rename "$ENG" "$SWAP/old"
+      swap_rename "$ENG" "$SWAP/old" || die "I couldn't move the previous engine aside."
+      DIE_NOTE=""
       test_pause engine-aside
     elif [ ! -f "$MANIFEST" ] && [ "$SESSION_LOCKED" != repair ]; then
       CREATED="$CREATED engine"
     fi
-    swap_rename "$dst" "$ENG"
+    swap_rename "$dst" "$ENG" || die "I couldn't put the new engine in place. Try Repair again."
     test_pause engine-in-place
     settle_engine || die "The engine change needs recovery. Try Repair again."
   else
@@ -6113,7 +6113,10 @@ recovery_busy() {
     echo "$APP_NAME recovery busy ($1)" >&2
     exit 75
   fi
-  die "Another $APP_NAME install, repair or uninstall is running."
+  case "$1" in
+    "session or launch lock"|"engine in use") die "I can finish the engine change once the game and Steam are closed. Try again in a moment." ;;
+    *) die "Another $APP_NAME install, repair or uninstall is running." ;;
+  esac
 }
 
 # lock: the install lock taken (lock_take), then a rename a killed run left open undone (move_recover)
@@ -6813,6 +6816,7 @@ cmd_install() {
   [ -f "$MANIFEST" ] || CREATED="state install-manifest.json"
   trap on_install_exit EXIT
   trap 'exit 143' TERM INT HUP   # Cancel in the app: roll back through the EXIT trap
+  if { there "$ENG" || [ -f "$MANIFEST" ]; } && ! engine_ok; then replacement_session install; fi
   # (what a move creates in the app's folder is all it removes if it fails, a ReShade folder
   # Uninstall left included; the record of the move too, written last)
   if [ -n "$moving" ]; then
@@ -6828,18 +6832,14 @@ cmd_install() {
       [ -e "$APPDIR/$c" ] || [ -L "$APPDIR/$c" ] || MOVE_MADE="$MOVE_MADE $c"
     done
     move_target
-    [ -n "$DRY" ] || { mkdir -p "$APPDIR"; move_journal install "$MOVE_SRC" "$MOVE_DST" "$MOVE_GAME" "$MOVE_ADDONS"; }
+    [ -n "$DRY" ] || move_journal install "$MOVE_SRC" "$MOVE_DST" "$MOVE_GAME" "$MOVE_ADDONS" 7>&- 8>&-
   fi
-  [ -n "$DRY" ] || mkdir -p "$APPDIR"
   step "The Wine engine"
-  if { there "$ENG" || [ -f "$MANIFEST" ]; } && ! engine_ok; then
-    replacement_session install
-    install_engine 7>&- 8>&-
+  install_engine 7>&- 8>&-
+  if [ "$SESSION_LOCKED" = install ]; then
     SESSION_LOCKED=""
     registry_unlock
     trap on_install_exit EXIT
-  else
-    install_engine
   fi
   apply_engine_files
   move_fail engine
