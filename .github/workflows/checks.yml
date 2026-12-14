@@ -270,72 +270,6 @@ jobs:
           grep -F "Set GW2_ON_MAC_PUBLISH=1 to publish" "$d/release.txt"
           [ ! -e "$d/called" ]
 
-      # From 0.2.2 on a release starts on my FEX (docs/adr/0025): release.sh --sign-only refuses one
-      # whose app carries none, or another commit than prebuilt.lock pins, before it signs anything,
-      # on a fixture app in a copy of the files it reads. It refuses one whose interface addon lacks
-      # the import bodies alone at enabled=0 too (docs/adr/0030), and from 0.2.3 on one whose addon
-      # lacks the launcher's size (docs/adr/0035). With the pinned FEX and such an addon, and for a
-      # release before 0.2.2, a release candidate or a dev build, it goes on to the signing, which
-      # fails here on the fixture.
-      - name: release.sh refuses a release from 0.2.2 on without the FEX prebuilt.lock pins
-        run: |
-          d="$RUNNER_TEMP/release-fex"
-          mkdir -p "$d/scripts" "$d/src"
-          cp scripts/release.sh "$d/scripts/" && cp src/gw2om.sh "$d/src/" && cp build.sh prebuilt.lock "$d/"
-          a="$d/dist/$(sed -n 's/^APP_NAME="\(.*\)"$/\1/p' src/gw2om.sh).app/Contents"
-          pinned="$(sed -n 's|^fex_url=.*/fex-arm64-\([0-9a-f]\{40\}\)\.tar\.xz$|\1|p' prebuilt.lock)"
-          [ -n "$pinned" ]
-          run() { # <version> <FEX commit, or none>: what release.sh --sign-only says on an app of <version>, its addon ADDON (new, imports: from before the launcher's size, or old)
-            local c="$a/Resources/components"
-            rm -rf "$d/dist" "$d/release"
-            mkdir -p "$c/dxmt" "$c/ui-scale"
-            echo "commit: 1111111111111111111111111111111111111111" >"$c/dxmt/VERSION"
-            if [ "${ADDON:-new}" = new ]; then printf 'x\0gw2-on-mac ui-scale imports-only\0gw2-on-mac ui-scale launcher-size\0' >"$c/ui-scale/version.dll"
-            elif [ "$ADDON" = imports ]; then printf 'x\0gw2-on-mac ui-scale imports-only\0' >"$c/ui-scale/version.dll"
-            else printf 'x\0gw2-on-mac ui-scale, loaded as version.dll\0' >"$c/ui-scale/version.dll"; fi
-            printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>%s</string></dict></plist>\n' "$1" >"$a/Info.plist"
-            if [ "$2" != none ]; then
-              mkdir -p "$c/fex/aarch64-windows" "$c/fex/aarch64-unix"
-              echo dll >"$c/fex/aarch64-windows/libarm64ecfex.dll" && echo so >"$c/fex/aarch64-unix/libarm64ecfex.so"
-              echo "commit: $2" >"$c/fex/VERSION"
-            fi
-            if IDENTITY=- "$d/scripts/release.sh" --sign-only 2>&1; then echo "release.sh: status 0"; else echo "release.sh: status $?"; fi
-          }
-          refused() { # <version> <FEX commit, or none> <what release.sh says>
-            out="$(run "$1" "$2")"
-            if ! grep -qF "$3" <<<"$out" || ! grep -qx "release.sh: status 1" <<<"$out" || grep -q "signing nested code" <<<"$out"; then
-              echo "$out"; echo "::error::release.sh didn't refuse $1 with FEX $2"; exit 1
-            fi
-          }
-          for v in 0.2.2 0.2.10 0.3.0; do
-            refused "$v" none "$v is a release from 0.2.2 on, which starts on my FEX, and the app bundles none"
-          done
-          refused 0.2.2 2222222222222222222222222222222222222222 "The app bundles my FEX of another commit than prebuilt.lock's $pinned"
-          ADDON=old refused 0.2.2 "$pinned" "0.2.2 is a release from 0.2.2 on, whose interface addon runs the game's import bodies for every player, and the app's addon is older"
-          ADDON=imports refused 0.2.3 "$pinned" "0.2.3 is a release from 0.2.3 on, whose Settings offer Launcher size, and the app's interface addon is older"
-          out="$(ADDON=imports run 0.2.2.1 "$pinned")"
-          if grep -q "Launcher size" <<<"$out" || ! grep -q "signing nested code" <<<"$out"; then
-            echo "$out"; echo "::error::release.sh stopped 0.2.2.1 for an addon from before the launcher's size"; exit 1
-          fi
-          for v in 0.2.1 0.2.2-rc.1; do
-            out="$(ADDON=old run "$v" none)"
-            if grep -q "interface addon" <<<"$out" || ! grep -q "signing nested code" <<<"$out"; then
-              echo "$out"; echo "::error::release.sh stopped $v for its older addon"; exit 1
-            fi
-          done
-          for vf in "0.2.2:$pinned" 0.2.1:none 0.2.2-rc.1:none 0.2.2-dev.1:none; do
-            out="$(run "${vf%:*}" "${vf#*:}")"
-            if grep -qE "my FEX|FEX of mine" <<<"$out" || ! grep -q "signing nested code" <<<"$out"; then
-              echo "$out"; echo "::error::release.sh stopped before signing $vf"; exit 1
-            fi
-            # (my loader is the first nested code it signs, and its profile stays on my Mac: docs/adr/0033)
-            if ! grep -q "^Missing my loader's provisioning profile: " <<<"$out" || ! grep -qx "release.sh: status 1" <<<"$out"; then
-              echo "$out"; echo "::error::release.sh signed $vf without my loader's profile"; exit 1
-            fi
-          done
-          grep -v '^fex_' prebuilt.lock >"$d/prebuilt.lock"
-          refused 0.2.2 "$pinned" "prebuilt.lock pins no FEX of mine"
-
       - name: Fetch the components
         if: inputs.components == ''
         run: scripts/stage-components.sh --fetch
@@ -361,6 +295,49 @@ jobs:
         env:
           GW2_ON_MAC_VERSION: ${{ inputs.version }}
         run: ./build.sh
+
+      - name: release.sh checks the pinned components before signing a stable release
+        if: inputs.components == ''
+        run: |
+          d="$RUNNER_TEMP/release-components"
+          mkdir -p "$d/scripts" "$d/src"
+          cp scripts/release.sh scripts/stage-components.sh "$d/scripts/"
+          cp src/gw2om.sh "$d/src/" && cp build.sh prebuilt.lock "$d/"
+          apps=(dist/*.app)
+          a="$d/${apps[0]}/Contents"
+          c="$a/Resources/components"
+          mkdir -p "$a/Resources"
+          export LOADER_PROFILE="$d/no-profile" IDENTITY=-
+          run() {
+            printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>%s</string></dict></plist>\n' "$1" >"$a/Info.plist"
+            if "$d/scripts/release.sh" --sign-only >"$d/out" 2>&1; then echo "unexpected signing success"; exit 1; fi
+            cat "$d/out"
+          }
+          refused() {
+            run "$1"
+            grep -F "$2" "$d/out"
+            if grep -q "signing nested code" "$d/out"; then exit 1; fi
+          }
+          cp -R "${apps[0]}/Contents/Resources/components" "$c"
+          [ ! -e "$c/macdrv/win32u.so" ]
+          run 0.3.0
+          grep -F "Missing my loader's provisioning profile" "$d/out"
+          printf x >>"$c/ntdll/ntdll.so"
+          refused 0.3.0 "components differ from prebuilt.lock"
+          sed -i '' "s/^ntdll.so: sha256 .*/ntdll.so: sha256 $(shasum -a 256 "$c/ntdll/ntdll.so" | cut -d' ' -f1)/" "$c/ntdll/VERSION"
+          refused 0.3.0 "components differ from prebuilt.lock"
+          rm -rf "$c/ntdll"
+          cp -R "${apps[0]}/Contents/Resources/components/ntdll" "$c/"
+          rm "$c/fex/aarch64-unix/libarm64ecfex.so"
+          refused 0.2.2 "components differ from prebuilt.lock"
+          printf 'gw2-on-mac ui-scale imports-only' >"$c/ui-scale/version.dll"
+          refused 0.2.3 "Settings offer Launcher size"
+          printf old >"$c/ui-scale/version.dll"
+          refused 0.2.2 "import bodies"
+          for v in 0.2.2-rc.1 0.2.2-dev.1; do
+            run "$v"
+            grep -F "Missing my loader's provisioning profile" "$d/out"
+          done
 
       # What to compare with a build of the same commit on my Mac
       - name: VERSIONS and the component hashes
@@ -459,8 +436,7 @@ jobs:
           # My ntdll.so, my winemac.so and my mmdevapi.dll as pinned downloads (prebuilt.lock's
           # ntdll_url and ntdll_sha256, macdrv_url and macdrv_sha256, mmdevapi_url and
           # mmdevapi_sha256), each in the layout of its jdrly/wine asset: a signed dylib for each
-          # .so, a plain file for the PE mmdevapi.dll, and my Mac driver's with win32u.so, as a build
-          # that has one lays it out. Staged with the right sha256s, refused with another for each.
+          # .so and a plain file for the PE mmdevapi.dll.
           engine_sha="$(sed -n 's/^ENGINE_SHA256=\([0-9a-f]*\).*/\1/p' src/gw2om.sh)"
           engine_wine="$(sed -n 's/^ENGINE_WINE=\([0-9a-f]*\).*/\1/p' src/gw2om.sh)"
           commit=1111111111111111111111111111111111111111
@@ -483,7 +459,7 @@ jobs:
             echo "$d/$k-arm64-$commit.tar.xz"
           }
           nt="$(asset ntdll ntdll.so)"
-          md="$(asset macdrv winemac.so win32u.so)"
+          md="$(asset macdrv winemac.so)"
           mm="$(asset mmdevapi mmdevapi.dll)"
           other="$(echo other | shasum -a 256 | cut -d' ' -f1)"
           # My FEX as jdrly/FEX's asset fex-arm64-<commit>.tar.xz lays it out (its ARM64EC and WoW64
@@ -528,7 +504,7 @@ jobs:
           scripts/stage-components.sh --fetch
           cmp "$RUNNER_TEMP/ntdll-asset/files/ntdll.so" prebuilt/ntdll/ntdll.so
           cmp "$RUNNER_TEMP/macdrv-asset/files/winemac.so" prebuilt/macdrv/winemac.so
-          cmp "$RUNNER_TEMP/macdrv-asset/files/win32u.so" prebuilt/macdrv/win32u.so
+          [ ! -e prebuilt/macdrv/win32u.so ]
           cmp "$RUNNER_TEMP/mmdevapi-asset/files/mmdevapi.dll" prebuilt/mmdevapi/mmdevapi.dll
           cmp "$fd/files/aarch64-windows/libarm64ecfex.dll" prebuilt/fex/aarch64-windows/libarm64ecfex.dll
           cmp "$fd/files/aarch64-unix/libarm64ecfex.so" prebuilt/fex/aarch64-unix/libarm64ecfex.so
@@ -540,7 +516,7 @@ jobs:
           # (each staged copy's own VERSION: one grep over all would pass on any one of them)
           for k in ntdll macdrv mmdevapi fex kosmickrisp; do grep -qx "commit: $commit" "prebuilt/$k/VERSION"; done
           grep "^ntdll $commit ntdll.so " prebuilt/STAGED
-          grep "^macdrv $commit winemac.so [0-9a-f]* win32u.so " prebuilt/STAGED
+          grep -Fx "macdrv $commit winemac.so $(sum "$RUNNER_TEMP/macdrv-asset/files/winemac.so")" prebuilt/STAGED
           grep "^mmdevapi $commit mmdevapi.dll " prebuilt/STAGED
           grep "^fex $commit libarm64ecfex.dll " prebuilt/STAGED
           grep "^kosmickrisp $commit libvulkan_kosmickrisp.dylib " prebuilt/STAGED
@@ -592,13 +568,17 @@ jobs:
             if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a FEX for another $what"; exit 1; fi
             grep "$want" "$RUNNER_TEMP/stage.txt"
           done
-          # A Mac driver archive whose VERSION names a win32u.so it doesn't have: refused
           ma="$RUNNER_TEMP/macdrv-asset"
-          rm -rf "$ma/odd" && cp -R "$ma/files" "$ma/odd" && rm "$ma/odd/win32u.so"
-          mkdir -p "$ma/nowin32u" && tar -cJf "$ma/nowin32u/macdrv-arm64-$commit.tar.xz" -C "$ma/odd" winemac.so VERSION COPYING.LIB LICENSE
-          { lock "$(sum "$nt")" "$(sum "$ma/nowin32u/macdrv-arm64-$commit.tar.xz")" "$(sum "$fx")" | sed "s|^macdrv_url=.*|macdrv_url=file://$ma/nowin32u/macdrv-arm64-$commit.tar.xz|"; } >prebuilt.lock
-          if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a Mac driver without the win32u.so its VERSION names"; exit 1; fi
-          grep "missing .*/win32u.so" "$RUNNER_TEMP/stage.txt"
+          for what in record payload; do
+            cp -R "$ma/files" "$ma/$what"
+            if [ "$what" = record ]; then echo "win32u.so: sha256 $other" >>"$ma/$what/VERSION"
+            else echo legacy >"$ma/$what/win32u.so"; fi
+            old="$ma/legacy.tar.xz"
+            tar -cJf "$old" -C "$ma/$what" .
+            lock "$(sum "$nt")" "$(sum "$old")" "$(sum "$fx")" | sed "s|^macdrv_url=.*|macdrv_url=file://$old|" >prebuilt.lock
+            if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "accepted legacy $what"; exit 1; fi
+            grep -F "jdrly/wine#60" "$RUNNER_TEMP/stage.txt"
+          done
           cp "$RUNNER_TEMP/prebuilt.lock" prebuilt.lock
           cache="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
           archive="$cache/downloads/$(sed -n 's/^sha256=//p' prebuilt.lock)/$(sed -n 's/^file=//p' prebuilt.lock)"

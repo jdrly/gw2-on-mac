@@ -17,10 +17,7 @@
 #                       Optional: a build without it leaves the engine's own in place.
 #   prebuilt/macdrv/    my Mac driver's winemac.so (jdrly/wine, LGPL-2.1-or-later) built for this
 #                       line's engine (#57), from the same commit's run: the same files with
-#                       "winemac.so: sha256" in its VERSION, and win32u.so with its own "win32u.so:
-#                       sha256" line when the build has one (jdrly/wine#61). gw2om.sh puts the two
-#                       into the engine as one set, the engine's own kept next to each. Optional, as
-#                       ntdll/ is.
+#                       "winemac.so: sha256" in its VERSION. Optional, as ntdll/ is.
 #   prebuilt/mmdevapi/  my mmdevapi.dll (jdrly/wine, LGPL-2.1-or-later, ARM64X PE) built for this
 #                       line's engine (#388): mmdevapi.dll, VERSION ("commit:", "base:", "engine:"
 #                       and "mmdevapi.dll: sha256", no "switches:" line), LICENSE and COPYING.LIB,
@@ -91,7 +88,7 @@
 # #397's FEX_HOSTFEATURES=enableapflg), so a pull request's sandbox reads the switches a dev build's
 # does: when a build drops or adds one, these lines change with it.
 #
-#   scripts/stage-components.sh [--fetch | --pack <tag> | --standin]
+#   scripts/stage-components.sh [--fetch | --pack <tag> | --standin | --verify-release <components>]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -104,7 +101,7 @@ DXMT_FILES="aarch64-windows/d3d11.dll aarch64-windows/dxgi.dll aarch64-windows/d
 i386-windows/d3d11.dll i386-windows/dxgi.dll i386-windows/d3d10core.dll i386-windows/winemetal.dll
 aarch64-unix/winemetal.so VERSION LICENSE COPYING.LIB"
 # My Wine builds, each an archive of jdrly/wine with its files at the root: ntdll (ntdll.so),
-# macdrv (my Mac driver, winemac.so, and win32u.so when its build has one) and mmdevapi
+# macdrv (my Mac driver, winemac.so) and mmdevapi
 # (mmdevapi.dll, ARM64X PE)
 WINE_KINDS="ntdll macdrv mmdevapi"
 # wine_kind <kind>: WK_FILE, the library; WK_COMMIT, the commit checked when the build is present;
@@ -147,48 +144,35 @@ record() {
   done) >"$1/SHA256SUMS.new"
   mv "$1/SHA256SUMS.new" "$1/SHA256SUMS"
 }
-# wine_libs <kind> <dir>: the libraries of my Wine build in <dir>: WK_FILE, and for my Mac driver
-# win32u.so too when the build has it or its VERSION names it (need refuses it missing)
-wine_libs() {
-  wine_kind "$1"
-  echo "$WK_FILE"
-  [ "$1" = macdrv ] || return 0
-  if [ -e "$2/win32u.so" ] || grep -q '^win32u\.so: sha256 ' "$2/VERSION" 2>/dev/null; then echo win32u.so; fi
-}
 # check_wine <kind> <dir>: my Wine build in <dir> is for this engine and on its Wine, of the commit
 # asked for if one is, its libraries the files its VERSION names, each with a valid signature (the
 # linker's: nothing signs it again before the engine loads it)
 check_wine() {
-  local f libs
+  local f
   wine_kind "$1"
-  libs=$(wine_libs "$1" "$2")
-  for f in $libs VERSION LICENSE COPYING.LIB; do need "$2/$f"; done
+  if [ "$1" = macdrv ] && { [ -n "$(find "$2" -name win32u.so -print)" ] || grep -Eq '^[[:space:]]*(file:[[:space:]]*)?win32u\.so([:[:space:]]|$)' "$2/VERSION"; }; then
+    die "$2 contains or names win32u.so from before jdrly/wine#60"
+  fi
+  need "$2/$WK_FILE" "$2/VERSION" "$2/LICENSE" "$2/COPYING.LIB"
   check_engine "$2/VERSION"
   grep -q "^base: $engine_wine" "$2/VERSION" || die "$2/VERSION names another base than ENGINE_WINE ($engine_wine)"
   [ -z "$WK_COMMIT" ] || grep -qx "commit: $WK_COMMIT" "$2/VERSION" || die "$2/VERSION is not commit $WK_COMMIT"
-  for f in $libs; do
-    grep -qx "$f: sha256 $(sha "$2/$f")" "$2/VERSION" || die "$2/$f is not the file its VERSION names"
-    # (PE DLLs like mmdevapi.dll are not Mach-O and carry no Apple code signature)
-    case "$f" in
-      *.dll) ;;
-      *) codesign --verify "$2/$f" || die "$2/$f has no valid signature" ;;
-    esac
-  done
+  grep -qxF "$WK_FILE: sha256 $(sha "$2/$WK_FILE")" "$2/VERSION" || die "$2/$WK_FILE is not the file its VERSION names"
+  case "$WK_FILE" in
+    *.dll) ;;
+    *) codesign --verify "$2/$WK_FILE" || die "$2/$WK_FILE has no valid signature" ;;
+  esac
 }
 # copy_wine <kind> <from> <to>: its files and their record
 copy_wine() {
-  local f
+  wine_kind "$1"
   mkdir -p "$3"
-  for f in $(wine_libs "$1" "$2") VERSION LICENSE COPYING.LIB; do cp "$2/$f" "$3/$f"; done
+  cp "$2/$WK_FILE" "$2/VERSION" "$2/LICENSE" "$2/COPYING.LIB" "$3/"
   record "$3"
 }
-# wine_line <kind> <dir>: its line in STAGED, without the source: "<kind> <commit> <file> <sha256>
-# ..." for each library
 wine_line() {
-  local f line
-  line="$1 $(sed -n 's/^commit: //p' "$2/VERSION")"
-  for f in $(wine_libs "$1" "$2"); do line="$line $f $(sha "$2/$f")"; done
-  echo "$line"
+  wine_kind "$1"
+  echo "$1 $(sed -n 's/^commit: //p' "$2/VERSION") $WK_FILE $(sha "$2/$WK_FILE")"
 }
 # My FEX: its ARM64EC half from jdrly/FEX's archive (the WoW64 half isn't staged), and the record
 FEX_FILES="aarch64-windows/libarm64ecfex.dll aarch64-unix/libarm64ecfex.so"
@@ -377,7 +361,7 @@ if [ "${1:-}" = --standin ]; then
       echo "$engine_line"
       case "$k" in
         ntdll) echo "switches: WINE_HEAT_APFLG WINE_HEAT_COUNT WINE_HEAT_DUMP_MS WINE_HEAT_EVPOOL WINE_HEAT_EXE WINE_HEAT_GAME_PRIO WINE_HEAT_LOG WINE_HEAT_PROF WINE_HEAT_PROF_FEX WINE_HEAT_PROF_HZ WINE_HEAT_PROF_THREADS WINE_HEAT_SPIN WINE_HEAT_SPIN_PAUSE WINE_HEAT_WAKE" ;;
-        macdrv) echo "switches: WINE_MACDRV_CALL WINE_MACDRV_CLIP WINE_MACDRV_DRAIN WINE_MACDRV_MOUSE_SCALE WINE_MACDRV_SURFACE WINE_MACDRV_VIEW WINE_WIN32U_PEEK_YIELD WINE_WIN32U_SETCURSOR" ;;
+        macdrv) echo "switches: WINE_MACDRV_MOUSE_SCALE WINE_MACDRV_SURFACE" ;;
       esac
       echo "$WK_FILE: sha256 $(sha "$P/$k.new/$WK_FILE")"; } >"$P/$k.new/VERSION"
     record "$P/$k.new"
@@ -413,7 +397,14 @@ if [ "${1:-}" = --standin ]; then
   exit 0
 fi
 
-if [ "${1:-}" = --fetch ] || [ ! -d "$WS" ]; then
+if [ "${1:-}" = --verify-release ]; then
+  [ -d "${2:-}" ] && [ ! -L "$2" ] || die "expected the app's components directory"
+  scratch=$(mktemp -d)
+  trap 'rm -rf "$scratch"' EXIT
+  P="$scratch/prebuilt"
+fi
+
+if [ "${1:-}" = --fetch ] || [ "${1:-}" = --verify-release ] || [ ! -d "$WS" ]; then
   [ -f "$LOCK" ] || die "no workspace at $WS and no prebuilt.lock"
   tag="$(lock_get tag)" file="$(lock_get file)" want="$(lock_get sha256)"
   [ -n "$tag" ] && [ -n "$file" ] && [ -n "$want" ] || die "prebuilt.lock needs tag=, file= and sha256="
@@ -438,7 +429,9 @@ if [ "${1:-}" = --fetch ] || [ ! -d "$WS" ]; then
     tar -xJf "$wine_archive" -C "$P.wine"
     check_wine "$k" "$P.wine"
     copy_wine "$k" "$P.wine" "$P.new/$k"
-    echo "$(wine_line "$k" "$P.wine"), fetched ${url##*/} ($sum)" >>"$P.new/STAGED"
+    if [ "$k" = macdrv ]; then wine_line "$k" "$P.wine"
+    else echo "$(wine_line "$k" "$P.wine"), fetched ${url##*/} ($sum)"
+    fi >>"$P.new/STAGED"
     rm -rf "$P.wine"
   done
   url="$(lock_get fex_url)" sum="$(lock_get fex_sha256)"
@@ -465,6 +458,22 @@ if [ "${1:-}" = --fetch ] || [ ! -d "$WS" ]; then
     copy_kk "$P.kk" "$P.new/kosmickrisp"
     echo "$(kk_line "$P.kk"), fetched ${url##*/} ($sum)" >>"$P.new/STAGED"
     rm -rf "$P.kk"
+  fi
+  if [ "${1:-}" = --verify-release ]; then
+    for k in $WINE_KINDS fex kosmickrisp; do
+      url="$(lock_get "${k}_url")"
+      named="$(echo "${url##*/}" | sed -n "s/^${k}-arm64-\([0-9a-f]\{40\}\)\.tar\.xz$/\1/p")"
+      [ -n "$named" ] && [ "$(sed -n 's/^commit: //p' "$P.new/$k/VERSION")" = "$named" ] ||
+        die "missing or mismatched $k commit in prebuilt.lock or VERSION"
+    done
+    for f in $DXMT_FILES; do need "$P.new/dxmt/$f"; done
+    check_engine "$P.new/dxmt/VERSION"
+    grep -Eq '^commit: [0-9a-f]{40}$' "$P.new/dxmt/VERSION" || die "missing DXMT commit"
+    need "$P.new/ui-scale/version.dll" "$P.new/ui-scale/gw2-ui-scale.ini"
+    rm "$P.new/STAGED" "$P.new"/*/SHA256SUMS
+    [ -z "$(find "$2" ! -type f ! -type d -print)" ] && diff -qr "$P.new" "$2" ||
+      die "the app's components differ from prebuilt.lock before signing"
+    exit 0
   fi
   rm -rf "$P" && mv "$P.new" "$P"
   cat "$P/STAGED"

@@ -11,8 +11,7 @@
 #   Contents/Resources/components/     dxmt/ (my DXMT fork, jdrly/dxmt, built for the engine),
 #                                      which gw2om.sh puts into the engine's DXMT tree, ntdll/ (my
 #                                      ntdll.so, jdrly/wine, built for the engine; only if staged),
-#                                      macdrv/ (my Mac driver's winemac.so, and win32u.so when
-#                                      its build has one, the same; only if staged) and mmdevapi/
+#                                      macdrv/ (my Mac driver's winemac.so; only if staged) and mmdevapi/
 #                                      (my mmdevapi.dll, jdrly/wine, ARM64X PE; only if staged),
 #                                      which it puts into the engine next to the engine's own, fex/ (my FEX,
 #                                      jdrly/FEX, built for the engine; only if staged), which it
@@ -475,8 +474,6 @@ if [ -n "$MACDRV_COMMIT" ]; then
   cp "$P/macdrv/winemac.so" "$P/macdrv/VERSION" "$P/macdrv/LICENSE" "$P/macdrv/COPYING.LIB" "$C/macdrv/"
   chmod 644 "$C/macdrv/VERSION" "$C/macdrv/LICENSE" "$C/macdrv/COPYING.LIB"
   chmod 755 "$C/macdrv/winemac.so"
-  # (win32u.so, when my Mac driver's build has one: gw2om.sh switches the two as one set)
-  if [ -f "$P/macdrv/win32u.so" ]; then cp "$P/macdrv/win32u.so" "$C/macdrv/" && chmod 755 "$C/macdrv/win32u.so"; fi
 fi
 if [ -n "$MMDEVAPI_COMMIT" ]; then
   mkdir -p "$C/mmdevapi"
