@@ -27,7 +27,7 @@
 # (default swgl-notary: my App Store Connect API key, the same team as SWGL on Mac and SWTOR on Mac;
 # xcrun notarytool store-credentials <name> --key … --key-id … --issuer …), Sparkle's EdDSA
 # key in the login keychain (Sparkle's generate_keys, the same key as SWGL on Mac; build.sh
-# unpacks the tools into .cache/sparkle-<version>/bin), gh logged in, and release notes in
+# unpacks the tools into $GW2_ON_MAC_CACHE/deps/<sparkle_sha256>/bin), gh logged in, and release notes in
 # Markdown at release-notes/<version>.md (they go into the appcast and the GitHub release).
 #
 #   scripts/release.sh               sign, notarize, package, feed, draft release
@@ -71,7 +71,7 @@
 # Every mode that signs with my Developer ID puts my loader into the app
 # (Contents/Resources/components/loader/wine.app, docs/adr/0033): the engine's loader binary, taken
 # from the engine's archive (src/gw2om.sh's ENGINE_URL, checked against its ENGINE_SHA256 and
-# ENGINE_LOADER_SHA256, downloaded once into .cache/), in a bundle with src/loader/Info.plist, its
+# ENGINE_LOADER_SHA256, downloaded once into $GW2_ON_MAC_CACHE/downloads/<sha256>/), in a bundle with src/loader/Info.plist, its
 # en.lproj/InfoPlist.strings and my provisioning profile, signed with src/entitlements/loader.plist. The profile stays on my Mac:
 # LOADER_PROFILE, default work/signing/GW2_on_Mac_game_DevID.provisionprofile in my development
 # workspace (GW2_ON_MAC_WORKSPACE, default ../gw2-on-mac). It must grant the cross-architecture
@@ -192,7 +192,8 @@ DMG="$OUT/$DASHED-$VERSION.dmg"
 NOTES="${RELEASE_NOTES:-release-notes/$VERSION.md}"
 URL_PREFIX="${DOWNLOAD_URL_PREFIX:-https://github.com/$REPO/releases/download/v$VERSION/}"
 FW_REL="Contents/Frameworks/Sparkle.framework"
-SPARKLE_BIN="$PWD/.cache/sparkle-$(sed -n 's/^SPARKLE_VERSION=//p' build.sh)/bin"
+CACHE="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
+SPARKLE_BIN="$CACHE/deps/$(sed -n 's/^SPARKLE_SHA256=//p' build.sh)/bin"
 if [ -n "${NOTARY_KEY:-}" ]; then
   notary_auth=(--key "$NOTARY_KEY" --key-id "${NOTARY_KEY_ID:?}" --issuer "${NOTARY_ISSUER:?}")
 else
@@ -317,17 +318,86 @@ profile_check() {
   [ -n "$ok" ] || { echo "$LOADER_PROFILE doesn't list the certificate of $IDENTITY: make a new one for $LOADER_ID with it" >&2; exit 1; }
 }
 loader_bundle() {
-  local url sha lsha tarball member tmp l="$APP/Contents/Resources/components/loader/wine.app" info x
+  local url sha lsha dir name tarball member tmp l="$APP/Contents/Resources/components/loader/wine.app" info x
   url="$(pin ENGINE_URL)" sha="$(pin ENGINE_SHA256)" lsha="$(pin ENGINE_LOADER_SHA256)"
   [ -n "$url" ] && [ -n "$sha" ] && [ -n "$lsha" ] || { echo "No ENGINE_URL, ENGINE_SHA256 or ENGINE_LOADER_SHA256 line in src/gw2om.sh" >&2; exit 1; }
   profile_check
-  tarball=".cache/engine-$sha.tar.xz"
+  name="${url##*/}"
+  dir="$CACHE/downloads/$sha"
+  tarball="$dir/$name"
   if [ "$(shasum -a 256 "$tarball" 2>/dev/null | cut -d' ' -f1)" != "$sha" ]; then
-    echo "[release] downloading the engine's archive for its loader"
-    mkdir -p .cache
-    curl -fL --retry 3 -o "$tarball.part" "$url"
-    [ "$(shasum -a 256 "$tarball.part" | cut -d' ' -f1)" = "$sha" ] || { rm -f "$tarball.part"; echo "The engine's archive from $url isn't the one src/gw2om.sh pins" >&2; exit 1; }
-    mv -f "$tarball.part" "$tarball"
+    (
+      lock="$tarball.lock"
+      dl_tmp=""
+      have_lock=""
+      cleanup() { [ -z "$dl_tmp" ] || rm -rf "$dl_tmp"; [ -z "$have_lock" ] || rm -rf "$lock"; }
+      trap cleanup EXIT
+      trap 'cleanup; exit 130' INT
+      trap 'cleanup; exit 143' TERM
+      mkdir -p "$dir" || exit 1
+      waited=0 dead_pid="" dead_seen=0 empty_seen=0
+      while ! mkdir "$lock" 2>/dev/null; do
+        pid="$(cat "$lock/pid" 2>/dev/null || true)"
+        case "$pid" in ''|*[!0-9]*) pid="" ;; esac
+        if [ -n "$pid" ]; then
+          empty_seen=0
+          if ! kill -0 "$pid" 2>/dev/null; then
+            if [ "$pid" = "$dead_pid" ]; then dead_seen=$((dead_seen + 1)); else dead_pid="$pid" dead_seen=1; fi
+            if [ "$dead_seen" -ge 4 ] && mkdir "$lock.reclaim" 2>/dev/null; then
+              cur_pid="$(cat "$lock/pid" 2>/dev/null || true)"
+              case "$cur_pid" in ''|*[!0-9]*) cur_pid="" ;; esac
+              if [ "$cur_pid" = "$dead_pid" ] && ! kill -0 "$cur_pid" 2>/dev/null; then
+                if rm -rf "$lock" && mkdir "$lock" && printf '%s\n' "$$" >"$lock/pid"; then
+                  rm -rf "$lock.reclaim"
+                  have_lock=1
+                  break
+                fi
+                rm -rf "$lock.reclaim"
+                exit 1
+              fi
+              rm -rf "$lock.reclaim"
+              dead_pid="" dead_seen=0
+              continue
+            fi
+          else
+            dead_pid="" dead_seen=0
+          fi
+        else
+          dead_pid="" dead_seen=0
+          empty_seen=$((empty_seen + 1))
+          if [ "$empty_seen" -ge 10 ] && mkdir "$lock.reclaim" 2>/dev/null; then
+            cur_pid="$(cat "$lock/pid" 2>/dev/null || true)"
+            case "$cur_pid" in ''|*[!0-9]*) cur_pid="" ;; esac
+            if [ -z "$cur_pid" ]; then
+              if rm -rf "$lock" && mkdir "$lock" && printf '%s\n' "$$" >"$lock/pid"; then
+                rm -rf "$lock.reclaim"
+                have_lock=1
+                break
+              fi
+              rm -rf "$lock.reclaim"
+              exit 1
+            fi
+            rm -rf "$lock.reclaim"
+            empty_seen=0
+            continue
+          fi
+        fi
+        waited=$((waited + 1))
+        [ "$waited" -lt 600 ] || { echo "Timed out waiting for cache lock $lock" >&2; exit 1; }
+        sleep 0.5
+      done
+      if [ -z "$have_lock" ]; then
+        have_lock=1
+        printf '%s\n' "$$" >"$lock/pid"
+      fi
+      if [ "$(shasum -a 256 "$tarball" 2>/dev/null | cut -d' ' -f1)" != "$sha" ]; then
+        echo "[release] downloading the engine's archive for its loader"
+        dl_tmp="$(mktemp -d "$dir/.tmp.XXXXXX")" || exit 1
+        curl -fL --retry 3 -o "$dl_tmp/$name" "$url" || exit 1
+        [ "$(shasum -a 256 "$dl_tmp/$name" | cut -d' ' -f1)" = "$sha" ] || { echo "The engine's archive from $url isn't the one src/gw2om.sh pins" >&2; exit 1; }
+        mv -f "$dl_tmp/$name" "$tarball" || exit 1
+      fi
+    )
   fi
   # (awk reads the whole listing: tar would end with SIGPIPE under pipefail)
   member="$(tar -tJf "$tarball" | awk '/\/lib\/wine\/aarch64-unix\/wine\.app\/Contents\/MacOS\/wine$/ && !f { print; f = 1 }')"

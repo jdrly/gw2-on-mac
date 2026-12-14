@@ -90,11 +90,17 @@ jobs:
   #   addon/* except addon/ui-scale/gw2-ui-scale.ini, and scripts/build-addon.sh).
   # renders: skipped when app is 0 or when every file of the pull request is one the pictures and
   #   the Swift model can't depend on (the list below). scripts/ui-render.swift starts no gw2om.sh.
+  # sandbox_groups: JSON array of sandbox groups to run. Pure Swift/UI pull requests
+  #   (src/native/* other than Updates.swift, scripts/ui-render.*, src/art/*, src/fonts/*) output
+  #   []; src/Info.plist and src/native/Updates.swift output ["settings"] (ADR 0018 bundle-id check);
+  #   session-report.sh and collect-logs.sh output ["settings","sessions","addons","rest"] (every
+  #   group that calls them); anything else, pushes, or an unreadable file list outputs all five.
+  #   A caller's inputs.groups overrides it.
   # addon: run only when the pull request touches addon/, scripts/build-addon.sh or this file, or
   #   changes what its stress test runs on: prebuilt.lock (my FEX) or a line of src/gw2om.sh that
   #   pins the engine (ENGINE_URL, ENGINE_SHA256). In a dev build the components job has run
   #   build-addon.sh on the same commit.
-  # Anything else (a push, a list that can't be read) runs all three.
+  # Anything else (a push, a list that can't be read) runs all jobs.
   # A caller's renders false skips renders whatever changed (a pull request's dry run, ADR 0022).
   # The token has only contents: read. devbuild.yml calls this file with no more, and a called
   # job can't ask for more than its caller. The repository is public, so that reads the list.
@@ -105,25 +111,29 @@ jobs:
       app: ${{ steps.look.outputs.app }}
       renders: ${{ steps.look.outputs.renders }}
       addon: ${{ steps.look.outputs.addon }}
+      sandbox_groups: ${{ steps.look.outputs.sandbox_groups }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       DEV_BUILD: ${{ inputs.components != '' }}
+      INPUT_GROUPS: ${{ inputs.groups }}
       # (empty when Checks isn't called; compared as text, since null == false in an expression)
       RENDERS: ${{ inputs.renders }}
     steps:
       - name: Which jobs this change can reach
         id: look
         run: |
-          app=1 renders=1 addon=1 read="no list"
+          ALL_GROUPS='["settings","sessions","addons","rest","move"]'
+          app=1 renders=1 addon=1 sandbox_groups="$ALL_GROUPS" read="no list"
           if [[ $DEV_BUILD == true ]]; then
             addon=0 read="a dev build"
           elif [[ $GITHUB_EVENT_NAME == pull_request && -n $PR ]]; then
             # (a rename counts with both names)
             if files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | .filename, (.previous_filename // empty)') && [[ -n $files ]] &&
               engine=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | select(.filename == "src/gw2om.sh") | (.patch // "PATCH MISSING")'); then
-              app=0 renders=0 addon=0 read="$(wc -l <<<"$files") file names"
+              app=0 renders=0 addon=0 need_all_sandbox=0 need_report_sandbox=0 need_settings_sandbox=0
+              read="$(wc -l <<<"$files") file names"
               while IFS= read -r f; do
                 case "$f" in
                   addon/*|scripts/build-addon.sh|.github/workflows/checks.yml|prebuilt.lock) addon=1 ;;
@@ -138,16 +148,34 @@ jobs:
                   scripts/compatdb-check/*|docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
                   *) renders=1 ;;
                 esac
+                case "$f" in
+                  THIRD_PARTY_NOTICES.md|addon/ui-scale/gw2-ui-scale.ini) need_all_sandbox=1 ;;
+                  docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
+                  src/native/Updates.swift|src/Info.plist) need_settings_sandbox=1 ;;
+                  src/native/*|scripts/ui-render.*|src/art/*|src/Art/*|src/fonts/*|src/Fonts/*) ;;
+                  scripts/session-report.sh|src/collect-logs.sh) need_report_sandbox=1 ;;
+                  *) need_all_sandbox=1 ;;
+                esac
               done <<<"$files"
+              if [ "$need_all_sandbox" = 1 ]; then
+                sandbox_groups="$ALL_GROUPS"
+              elif [ "$need_report_sandbox" = 1 ]; then
+                sandbox_groups='["settings","sessions","addons","rest"]'
+              elif [ "$need_settings_sandbox" = 1 ]; then
+                sandbox_groups='["settings"]'
+              else
+                sandbox_groups='[]'
+              fi
               # (GitHub leaves out the patch of a very large diff: then the addon runs)
               if grep -qE '^[-+]ENGINE_(URL|SHA256)=|^PATCH MISSING$' <<<"$engine"; then addon=1; fi
             else
-              echo "::warning::Couldn't read pull request #$PR's files, so app, renders and addon run"
+              echo "::warning::Couldn't read pull request #$PR's files, so app, renders, sandbox and addon run"
             fi
           fi
+          if [[ -n $INPUT_GROUPS ]]; then sandbox_groups="$INPUT_GROUPS" read="$read, groups input"; fi
           if [[ $RENDERS == false ]]; then renders=0 read="$read, renders false"; fi
-          echo "app=$app renders=$renders addon=$addon ($read)" | tee -a "$GITHUB_STEP_SUMMARY"
-          { echo "app=$app"; echo "renders=$renders"; echo "addon=$addon"; } >>"$GITHUB_OUTPUT"
+          echo "app=$app renders=$renders addon=$addon sandbox_groups=$sandbox_groups ($read)" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "app=$app"; echo "renders=$renders"; echo "addon=$addon"; echo "sandbox_groups=$sandbox_groups"; } >>"$GITHUB_OUTPUT"
 
   build:
     # build.sh needs the macOS 27 SDK. GitHub has no macos-27 label; its macOS 27 image with
@@ -342,13 +370,27 @@ jobs:
 
       # dist/ has the app and its file list (dist/<name>.files), which a dev build's DMG must match
       - name: Pack the app for the next jobs
-        run: tar -cf "$RUNNER_TEMP/app.tar" dist .cache/sparkle-2.10.0
+        run: |
+          cache="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
+          sparkle_sha="$(sed -n 's/^SPARKLE_SHA256=//p' build.sh)"
+          mkdir -p .cache/deps
+          rm -rf ".cache/deps/$sparkle_sha"
+          cp -Rp "$cache/deps/$sparkle_sha" ".cache/deps/$sparkle_sha"
+          tar -cf "$RUNNER_TEMP/app.tar" dist ".cache/deps/$sparkle_sha"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app
           path: ${{ runner.temp }}/app.tar
           retention-days: 7
+
+      - name: build.sh --fast warm restage
+        env:
+          GW2_ON_MAC_VERSION: ${{ inputs.version }}
+        run: |
+          out="$(./build.sh --fast 2>&1)"
+          printf '%s\n' "$out"
+          grep -q '^Fast-restaging ' <<<"$out"
 
       # The refusals change the files this job has finished with. A dev build has no archive, my
       # ntdll.so only with its wine_commit, my winemac.so only with its macdrv_commit, my FEX only
@@ -558,9 +600,15 @@ jobs:
           if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a Mac driver without the win32u.so its VERSION names"; exit 1; fi
           grep "missing .*/win32u.so" "$RUNNER_TEMP/stage.txt"
           cp "$RUNNER_TEMP/prebuilt.lock" prebuilt.lock
-          archive=".cache/$(sed -n 's/^sha256=//p' prebuilt.lock)/$(sed -n 's/^file=//p' prebuilt.lock)"
+          cache="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
+          archive="$cache/downloads/$(sed -n 's/^sha256=//p' prebuilt.lock)/$(sed -n 's/^file=//p' prebuilt.lock)"
+          cp "$archive" "$RUNNER_TEMP/archive.orig"
           printf x >>"$archive"
-          if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a changed archive"; exit 1; fi
+          if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then
+            mv -f "$RUNNER_TEMP/archive.orig" "$archive"
+            echo "stage-components.sh took a changed archive"; exit 1
+          fi
+          mv -f "$RUNNER_TEMP/archive.orig" "$archive"
           grep 'does not match the sha256 in prebuilt.lock' "$RUNNER_TEMP/stage.txt"
 
   # The suite as five groups side by side (scripts/test-sandbox.sh, GROUP): settings is the dry
@@ -574,14 +622,14 @@ jobs:
   # A caller's groups names fewer: a pull request's dry run runs settings alone (ADR 0022).
   sandbox:
     needs: [build, changes]
-    if: needs.changes.outputs.app != '0'
+    if: needs.changes.outputs.app != '0' && needs.changes.outputs.sandbox_groups != '[]'
     runs-on: xcode-27
     name: sandbox (${{ matrix.group }})
     timeout-minutes: ${{ fromJSON('{"settings":19,"sessions":24,"addons":24,"rest":21,"move":20}')[matrix.group] }}
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(inputs.groups || '["settings","sessions","addons","rest","move"]') }}
+        group: ${{ fromJSON(needs.changes.outputs.sandbox_groups) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -643,6 +691,8 @@ jobs:
         run: tar -xf "$RUNNER_TEMP/app.tar"
 
       - name: ui-render.sh
+        env:
+          GW2_ON_MAC_CACHE: ${{ github.workspace }}/.cache
         run: scripts/ui-render.sh "$RUNNER_TEMP/renders"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
