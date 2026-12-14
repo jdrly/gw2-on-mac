@@ -27,7 +27,7 @@
 # (default swgl-notary: my App Store Connect API key, the same team as SWGL on Mac and SWTOR on Mac;
 # xcrun notarytool store-credentials <name> --key … --key-id … --issuer …), Sparkle's EdDSA
 # key in the login keychain (Sparkle's generate_keys, the same key as SWGL on Mac; build.sh
-# unpacks the tools into .cache/sparkle-<version>/bin), gh logged in, and release notes in
+# unpacks the tools into $GW2_ON_MAC_CACHE/deps/<sparkle_sha256>/bin), gh logged in, and release notes in
 # Markdown at release-notes/<version>.md (they go into the appcast and the GitHub release).
 #
 #   scripts/release.sh               sign, notarize, package, feed, draft release
@@ -71,7 +71,7 @@
 # Every mode that signs with my Developer ID puts my loader into the app
 # (Contents/Resources/components/loader/wine.app, docs/adr/0033): the engine's loader binary, taken
 # from the engine's archive (src/gw2om.sh's ENGINE_URL, checked against its ENGINE_SHA256 and
-# ENGINE_LOADER_SHA256, downloaded once into .cache/), in a bundle with src/loader/Info.plist, its
+# ENGINE_LOADER_SHA256, downloaded once into $GW2_ON_MAC_CACHE/downloads/<sha256>/), in a bundle with src/loader/Info.plist, its
 # en.lproj/InfoPlist.strings and my provisioning profile, signed with src/entitlements/loader.plist. The profile stays on my Mac:
 # LOADER_PROFILE, default work/signing/GW2_on_Mac_game_DevID.provisionprofile in my development
 # workspace (GW2_ON_MAC_WORKSPACE, default ../gw2-on-mac). It must grant the cross-architecture
@@ -334,29 +334,68 @@ loader_bundle() {
       trap cleanup EXIT
       trap 'cleanup; exit 130' INT
       trap 'cleanup; exit 143' TERM
-      mkdir -p "$dir"
-      waited=0 dead_pid="" dead_seen=0
+      mkdir -p "$dir" || exit 1
+      waited=0 dead_pid="" dead_seen=0 empty_seen=0
       while ! mkdir "$lock" 2>/dev/null; do
         pid="$(cat "$lock/pid" 2>/dev/null || true)"
         case "$pid" in ''|*[!0-9]*) pid="" ;; esac
-        if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-          if [ "$pid" = "$dead_pid" ]; then dead_seen=$((dead_seen + 1)); else dead_pid="$pid" dead_seen=1; fi
-          if [ "$dead_seen" -ge 4 ]; then mv "$lock" "$lock.stale.$$" 2>/dev/null && rm -rf "$lock.stale.$$"; dead_pid="" dead_seen=0; continue; fi
+        if [ -n "$pid" ]; then
+          empty_seen=0
+          if ! kill -0 "$pid" 2>/dev/null; then
+            if [ "$pid" = "$dead_pid" ]; then dead_seen=$((dead_seen + 1)); else dead_pid="$pid" dead_seen=1; fi
+            if [ "$dead_seen" -ge 4 ] && mkdir "$lock.reclaim" 2>/dev/null; then
+              cur_pid="$(cat "$lock/pid" 2>/dev/null || true)"
+              case "$cur_pid" in ''|*[!0-9]*) cur_pid="" ;; esac
+              if [ "$cur_pid" = "$dead_pid" ] && ! kill -0 "$cur_pid" 2>/dev/null; then
+                if rm -rf "$lock" && mkdir "$lock" && printf '%s\n' "$$" >"$lock/pid"; then
+                  rm -rf "$lock.reclaim"
+                  have_lock=1
+                  break
+                fi
+                rm -rf "$lock.reclaim"
+                exit 1
+              fi
+              rm -rf "$lock.reclaim"
+              dead_pid="" dead_seen=0
+              continue
+            fi
+          else
+            dead_pid="" dead_seen=0
+          fi
         else
           dead_pid="" dead_seen=0
+          empty_seen=$((empty_seen + 1))
+          if [ "$empty_seen" -ge 10 ] && mkdir "$lock.reclaim" 2>/dev/null; then
+            cur_pid="$(cat "$lock/pid" 2>/dev/null || true)"
+            case "$cur_pid" in ''|*[!0-9]*) cur_pid="" ;; esac
+            if [ -z "$cur_pid" ]; then
+              if rm -rf "$lock" && mkdir "$lock" && printf '%s\n' "$$" >"$lock/pid"; then
+                rm -rf "$lock.reclaim"
+                have_lock=1
+                break
+              fi
+              rm -rf "$lock.reclaim"
+              exit 1
+            fi
+            rm -rf "$lock.reclaim"
+            empty_seen=0
+            continue
+          fi
         fi
         waited=$((waited + 1))
         [ "$waited" -lt 600 ] || { echo "Timed out waiting for cache lock $lock" >&2; exit 1; }
         sleep 0.5
       done
-      have_lock=1
-      printf '%s\n' "$$" >"$lock/pid"
+      if [ -z "$have_lock" ]; then
+        have_lock=1
+        printf '%s\n' "$$" >"$lock/pid"
+      fi
       if [ "$(shasum -a 256 "$tarball" 2>/dev/null | cut -d' ' -f1)" != "$sha" ]; then
         echo "[release] downloading the engine's archive for its loader"
-        dl_tmp="$(mktemp -d "$dir/.tmp.XXXXXX")"
-        curl -fL --retry 3 -o "$dl_tmp/$name" "$url"
+        dl_tmp="$(mktemp -d "$dir/.tmp.XXXXXX")" || exit 1
+        curl -fL --retry 3 -o "$dl_tmp/$name" "$url" || exit 1
         [ "$(shasum -a 256 "$dl_tmp/$name" | cut -d' ' -f1)" = "$sha" ] || { echo "The engine's archive from $url isn't the one src/gw2om.sh pins" >&2; exit 1; }
-        mv -f "$dl_tmp/$name" "$tarball"
+        mv -f "$dl_tmp/$name" "$tarball" || exit 1
       fi
     )
   fi

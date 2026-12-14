@@ -116,26 +116,53 @@ SPARKLE_VERSION=2.10.0
 SPARKLE_URL=https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz
 SPARKLE_SHA256=c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c
 
-# acquire_lock <lockdir>: atomic mkdir lock with stale-owner reclaim
+# acquire_lock <lockdir>: atomic mkdir lock with serialized stale-owner reclaim
 acquire_lock() {
-  local lock=$1 waited=0 pid dead_pid="" dead_seen=0
-  mkdir -p "$(dirname "$lock")"
+  local lock=$1 waited=0 pid dead_pid="" dead_seen=0 empty_seen=0 cur_pid
+  mkdir -p "$(dirname "$lock")" || return 1
   while ! mkdir "$lock" 2>/dev/null; do
     pid="$(cat "$lock/pid" 2>/dev/null || true)"
     case "$pid" in ''|*[!0-9]*) pid="" ;; esac
-    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-      if [ "$pid" = "$dead_pid" ]; then
-        dead_seen=$((dead_seen + 1))
+    if [ -n "$pid" ]; then
+      empty_seen=0
+      if ! kill -0 "$pid" 2>/dev/null; then
+        if [ "$pid" = "$dead_pid" ]; then dead_seen=$((dead_seen + 1)); else dead_pid="$pid" dead_seen=1; fi
+        if [ "$dead_seen" -ge 4 ] && mkdir "$lock.reclaim" 2>/dev/null; then
+          cur_pid="$(cat "$lock/pid" 2>/dev/null || true)"
+          case "$cur_pid" in ''|*[!0-9]*) cur_pid="" ;; esac
+          if [ "$cur_pid" = "$dead_pid" ] && ! kill -0 "$cur_pid" 2>/dev/null; then
+            if rm -rf "$lock" && mkdir "$lock" && printf '%s\n' "$$" >"$lock/pid"; then
+              rm -rf "$lock.reclaim"
+              return 0
+            fi
+            rm -rf "$lock.reclaim"
+            return 1
+          fi
+          rm -rf "$lock.reclaim"
+          dead_pid="" dead_seen=0
+          continue
+        fi
       else
-        dead_pid="$pid" dead_seen=1
-      fi
-      if [ "$dead_seen" -ge 4 ]; then
-        mv "$lock" "$lock.stale.$$" 2>/dev/null && rm -rf "$lock.stale.$$"
         dead_pid="" dead_seen=0
-        continue
       fi
     else
       dead_pid="" dead_seen=0
+      empty_seen=$((empty_seen + 1))
+      if [ "$empty_seen" -ge 10 ] && mkdir "$lock.reclaim" 2>/dev/null; then
+        cur_pid="$(cat "$lock/pid" 2>/dev/null || true)"
+        case "$cur_pid" in ''|*[!0-9]*) cur_pid="" ;; esac
+        if [ -z "$cur_pid" ]; then
+          if rm -rf "$lock" && mkdir "$lock" && printf '%s\n' "$$" >"$lock/pid"; then
+            rm -rf "$lock.reclaim"
+            return 0
+          fi
+          rm -rf "$lock.reclaim"
+          return 1
+        fi
+        rm -rf "$lock.reclaim"
+        empty_seen=0
+        continue
+      fi
     fi
     waited=$((waited + 1))
     if [ "$waited" -ge 600 ]; then
@@ -156,6 +183,7 @@ fetch() { # url sha256 -> prints path of the verified download (from the cache o
   sibling="$ROOT/../swtor-on-mac/.cache/$sha/$name"
   if [ ! -f "$file" ]; then
     (
+      set -e
       lock="$file.lock"
       tmp=""
       have_lock=""
@@ -163,22 +191,22 @@ fetch() { # url sha256 -> prints path of the verified download (from the cache o
       trap cleanup EXIT
       trap 'cleanup; exit 130' INT
       trap 'cleanup; exit 143' TERM
-      acquire_lock "$lock"
+      acquire_lock "$lock" || exit 1
       have_lock=1
       if [ ! -f "$file" ]; then
-        tmp="$(mktemp -d "$dir/.tmp.XXXXXX")"
+        tmp="$(mktemp -d "$dir/.tmp.XXXXXX")" || exit 1
         if [ -f "$sibling" ] && echo "$sha  $sibling" | shasum -a 256 -c --quiet >/dev/null 2>&1; then
-          cp "$sibling" "$tmp/$name"
+          cp "$sibling" "$tmp/$name" || exit 1
         else
           echo "Downloading $url" >&2
-          curl -fL --retry 3 --progress-bar -o "$tmp/$name" "$url"
+          curl -fL --retry 3 --progress-bar -o "$tmp/$name" "$url" || exit 1
         fi
-        echo "$sha  $tmp/$name" | shasum -a 256 -c --quiet >&2
-        mv -f "$tmp/$name" "$file"
+        echo "$sha  $tmp/$name" | shasum -a 256 -c --quiet >&2 || exit 1
+        mv -f "$tmp/$name" "$file" || exit 1
       fi
-    )
+    ) || return 1
   fi
-  echo "$sha  $file" | shasum -a 256 -c --quiet >&2
+  echo "$sha  $file" | shasum -a 256 -c --quiet >&2 || return 1
   echo "$file"
 }
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
@@ -294,17 +322,21 @@ engine_pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" src/gw2om.sh; }
 ENGINE_NAME="$(engine_pin ENGINE_NAME)" ENGINE_URL="$(engine_pin ENGINE_URL)"
 [ -n "$ENGINE_NAME" ] && [ -n "$ENGINE_URL" ] || { echo "No ENGINE_NAME or ENGINE_URL in src/gw2om.sh" >&2; exit 1; }
 
-# Content-hash stamp over compiled/static app inputs for --fast restage.
+# Content-hash stamp over compiled/static app inputs, build.sh, and toolchain for --fast restage.
 compute_fast_stamp() {
+  local swift_ver clang_ver
+  swift_ver="$(swiftc --version 2>/dev/null | tr '\n' ' ' || true)"
+  clang_ver="$(clang --version 2>/dev/null | head -1 || true)"
   {
     printf 'app_name=%s\napp_id=%s\napp_version=%s\nbundle_version=%s\nchannel=%s\nmacos_min=%s\nsdk=%s\n' \
       "$APP_NAME" "$APP_ID" "$APP_VERSION" "$BUNDLE_VERSION" "$CHANNEL" "$APP_MACOS_MIN" "$sdk"
     printf 'sparkle_version=%s\nsparkle_sha256=%s\nfeed_url=%s\ned_key=%s\n' \
       "$SPARKLE_VERSION" "$SPARKLE_SHA256" "${GW2_ON_MAC_FEED_URL:-}" "${GW2_ON_MAC_ED_PUBLIC_KEY:-}"
+    printf 'swiftc=%s\nclang=%s\n' "$swift_ver" "$clang_ver"
     {
       find src/native -maxdepth 1 -type f -name '*.swift'
       find src/helpers -maxdepth 1 -type f -name '*.c'
-      printf '%s\n' src/Info.plist src/icons/LICENSE.txt
+      printf '%s\n' build.sh src/Info.plist src/icons/LICENSE.txt
       find src/art src/fonts src/AppIcon.icon -type f
     } | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256
   } | shasum -a 256 | cut -d' ' -f1

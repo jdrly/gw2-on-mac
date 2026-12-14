@@ -22,10 +22,12 @@ over workarounds, one push per PR after review) live in
 - Run `scripts/verify.sh --scope auto` (against `--base origin/arm64` by default) to execute only
   the local gates touched by my diff (`lint`, `compatdb`, `swift`, `renders`, `sandbox:*`, `addon`).
   Use `--scope <area>...` for targeted re-runs or `--scope full` when a full sweep is warranted.
-- `.github/workflows/checks.yml` applies the same scoping in CI: pure Swift/UI PRs skip all five
-  sandbox jobs (running `lint`, `compatdb`, `build`, and `renders`), `session-report.sh` /
-  `collect-logs.sh`-only PRs run only `sandbox (sessions)`, and `gw2om.sh` / build / workflow
-  changes run all five groups.
+- `.github/workflows/checks.yml` applies the same scoping in CI: pure Swift/UI PRs (`src/native/*`
+  other than `Updates.swift`, `src/art/*`, `src/fonts/*`, `scripts/ui-render.*`) skip all five
+  sandbox jobs (running `lint`, `compatdb`, `build`, and `renders`), `src/Info.plist` /
+  `src/native/Updates.swift` PRs run `sandbox (settings)`, `session-report.sh` /
+  `collect-logs.sh`-only PRs run `settings`, `sessions`, `addons`, and `rest` (skipping `move`),
+  and `gw2om.sh` / build / workflow changes run all five groups.
 - Every `#!/bin/bash` script must stay macOS `/bin/bash` 3.2 compatible (no `declare -A`, no
   `${var,,}`, no `mapfile`) and pass `/bin/bash -n` and `shellcheck -S warning`; workflows must
   pass `actionlint`.

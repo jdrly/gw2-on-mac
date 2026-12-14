@@ -99,10 +99,11 @@ done
 classify_auto() {
   git rev-parse --verify "$BASE" >/dev/null 2>&1 ||
     { echo "verify: base ref '$BASE' not found (pass --base <ref>)" >&2; exit 1; }
-  local files f app=0 renders=0 addon=0 compatdb=0 need_all_sb=0 need_sess_sb=0
+  local files f app=0 renders=0 addon=0 compatdb=0 need_all_sb=0 need_report_sb=0 need_settings_sb=0
   files="$({
     git diff --name-only "$BASE"...HEAD
     git diff --name-only HEAD
+    git ls-files --others --exclude-standard
   } | awk 'NF' | LC_ALL=C sort -u)"
   if [ -z "$files" ]; then
     echo "verify: no changed files relative to $BASE"
@@ -129,8 +130,9 @@ classify_auto() {
     case "$f" in
       THIRD_PARTY_NOTICES.md|addon/ui-scale/gw2-ui-scale.ini) need_all_sb=1 ;;
       docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
-      src/native/*|scripts/ui-render.*|src/art/*|src/Art/*|src/fonts/*|src/Fonts/*|src/Info.plist) ;;
-      scripts/session-report.sh|src/collect-logs.sh) need_sess_sb=1 ;;
+      src/native/Updates.swift|src/Info.plist) need_settings_sb=1 ;;
+      src/native/*|scripts/ui-render.*|src/art/*|src/Art/*|src/fonts/*|src/Fonts/*) ;;
+      scripts/session-report.sh|src/collect-logs.sh) need_report_sb=1 ;;
       *) need_all_sb=1 ;;
     esac
   done <<<"$files"
@@ -150,8 +152,13 @@ classify_auto() {
       add_gate sandbox:addons
       add_gate sandbox:rest
       add_gate sandbox:move
-    elif [ "$need_sess_sb" = 1 ]; then
+    elif [ "$need_report_sb" = 1 ]; then
+      add_gate sandbox:settings
       add_gate sandbox:sessions
+      add_gate sandbox:addons
+      add_gate sandbox:rest
+    elif [ "$need_settings_sb" = 1 ]; then
+      add_gate sandbox:settings
     fi
   fi
   [ "$addon" = 0 ] || add_gate addon
@@ -175,14 +182,12 @@ if [ "$DRY_RUN" = 1 ]; then
 fi
 
 OS="$(uname -s)"
-APP_NAME="$(sed -n 's/^APP_NAME="\(.*\)"$/\1/p' src/gw2om.sh)"
-APP="$ROOT/dist/$APP_NAME.app"
 APP_BUILT=0
 PASSED=()
 SKIPPED=()
 
 ensure_app() {
-  if [ "$APP_BUILT" = 0 ] && [ ! -d "$APP" ]; then
+  if [ "$APP_BUILT" = 0 ]; then
     "$ROOT/build.sh" --fast
     APP_BUILT=1
   fi

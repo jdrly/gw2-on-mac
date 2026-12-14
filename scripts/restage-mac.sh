@@ -43,8 +43,6 @@ done
 APP_NAME="$(sed -n 's/^APP_NAME="\(.*\)"$/\1/p' src/gw2om.sh)"
 [ -n "$APP_NAME" ] || { echo "restage-mac: no APP_NAME in src/gw2om.sh" >&2; exit 1; }
 APP="$ROOT/dist/$APP_NAME.app"
-R="$APP/Contents/Resources"
-FW="$APP/Contents/Frameworks/Sparkle.framework"
 ENT="$ROOT/src/entitlements/app.plist"
 
 if [ "$IDENTITY_SET" = 0 ] && [ -z "$IDENTITY" ]; then
@@ -85,7 +83,32 @@ sign_if_needed() {
   return 0
 }
 
+OUT_APP="$APP"
 if [ "$IDENTITY" != "-" ]; then
+  # Sign a copy under dist/signed/ so dist/<app>.app stays pure ad-hoc for build.sh --fast and
+  # release.sh --adhoc, while warm runs reuse unchanged Developer ID signatures on helpers/Sparkle.
+  SIGNED_DIR="$ROOT/dist/signed"
+  SIGNED_APP="$SIGNED_DIR/$APP_NAME.app"
+  SIGNED_STAMP="$SIGNED_DIR/.fast-stamp"
+  CUR_STAMP="$(cat "$ROOT/dist/.fast-stamp" 2>/dev/null || true)"
+  mkdir -p "$SIGNED_DIR"
+  if [ -n "$CUR_STAMP" ] && [ -d "$SIGNED_APP" ] && [ "$(cat "$SIGNED_STAMP" 2>/dev/null || true)" = "$CUR_STAMP" ]; then
+    src_r="$APP/Contents/Resources"
+    dst_r="$SIGNED_APP/Contents/Resources"
+    install -m 755 "$src_r/gw2om.sh" "$dst_r/gw2om.sh"
+    install -m 755 "$src_r/collect-logs.sh" "$dst_r/collect-logs.sh"
+    install -m 755 "$src_r/session-report.sh" "$dst_r/session-report.sh"
+    rm -rf "$dst_r/callsites" "$dst_r/components" "$dst_r/Licenses"
+    ditto "$src_r/callsites" "$dst_r/callsites"
+    ditto "$src_r/components" "$dst_r/components"
+    ditto "$src_r/Licenses" "$dst_r/Licenses"
+    cp "$src_r/app.properties" "$src_r/VERSIONS" "$dst_r/"
+  else
+    rm -rf "$SIGNED_APP" "$SIGNED_STAMP"
+    ditto "$APP" "$SIGNED_APP"
+  fi
+  R="$SIGNED_APP/Contents/Resources"
+  FW="$SIGNED_APP/Contents/Frameworks/Sparkle.framework"
   echo "restage-mac: signing with $IDENTITY"
   for f in \
     "$R/helpers/procpaths" \
@@ -108,12 +131,13 @@ if [ "$IDENTITY" != "-" ]; then
   else
     sign_if_needed "$FW" || true
   fi
-  sign_item --entitlements "$ENT" "$APP"
-  scripts/app-files.sh "$APP" >"$ROOT/dist/$APP_NAME.files"
+  sign_item --entitlements "$ENT" "$SIGNED_APP"
+  [ -z "$CUR_STAMP" ] || printf '%s\n' "$CUR_STAMP" >"$SIGNED_STAMP"
+  OUT_APP="$SIGNED_APP"
 fi
 
-codesign --verify --deep --strict "$APP"
-echo "restage-mac: verified $APP ($IDENTITY)"
+codesign --verify --deep --strict "$OUT_APP"
+echo "restage-mac: verified $OUT_APP ($IDENTITY)"
 
 if [ "$DO_INSTALL" = 1 ]; then
   if [ "$FORCE" = 0 ]; then
@@ -125,21 +149,30 @@ if [ "$DO_INSTALL" = 1 ]; then
   TARGET="$INSTALL_DIR/$APP_NAME.app"
   STAGE="$INSTALL_DIR/.$APP_NAME.staging.$$"
   BACKUP="$INSTALL_DIR/.$APP_NAME.old.$$"
-  cleanup_stage() { rm -rf "$STAGE"; }
-  trap cleanup_stage EXIT
-  trap 'cleanup_stage; exit 130' INT
-  trap 'cleanup_stage; exit 143' TERM
+  SWAPPED=0
+  cleanup_install() {
+    rm -rf "$STAGE"
+    if [ "$SWAPPED" = 1 ] && [ ! -e "$TARGET" ] && [ -e "$BACKUP" ]; then
+      mv "$BACKUP" "$TARGET" || true
+    fi
+  }
+  trap cleanup_install EXIT
+  trap 'cleanup_install; exit 130' INT
+  trap 'cleanup_install; exit 143' TERM
   rm -rf "$STAGE" "$BACKUP"
-  ditto "$APP" "$STAGE"
+  ditto "$OUT_APP" "$STAGE"
   xattr -cr "$STAGE"
   codesign --verify --deep --strict "$STAGE"
   if [ -e "$TARGET" ]; then
+    SWAPPED=1
     mv "$TARGET" "$BACKUP"
     if ! mv "$STAGE" "$TARGET"; then
       mv "$BACKUP" "$TARGET" || true
+      SWAPPED=0
       echo "restage-mac: failed to swap $TARGET into place" >&2
       exit 1
     fi
+    SWAPPED=0
     rm -rf "$BACKUP"
   else
     mv "$STAGE" "$TARGET"

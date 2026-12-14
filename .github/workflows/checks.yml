@@ -90,10 +90,12 @@ jobs:
   #   addon/* except addon/ui-scale/gw2-ui-scale.ini, and scripts/build-addon.sh).
   # renders: skipped when app is 0 or when every file of the pull request is one the pictures and
   #   the Swift model can't depend on (the list below). scripts/ui-render.swift starts no gw2om.sh.
-  # sandbox_groups: JSON array of sandbox groups to run. Swift/UI-only pull requests
-  #   (src/native/*, scripts/ui-render.*, src/art/*, src/fonts/*, src/Info.plist) output [];
-  #   session-report.sh/collect-logs.sh-only pull requests output ["sessions"]; anything else,
-  #   pushes, or an unreadable file list outputs all five. A caller's inputs.groups overrides it.
+  # sandbox_groups: JSON array of sandbox groups to run. Pure Swift/UI pull requests
+  #   (src/native/* other than Updates.swift, scripts/ui-render.*, src/art/*, src/fonts/*) output
+  #   []; src/Info.plist and src/native/Updates.swift output ["settings"] (ADR 0018 bundle-id check);
+  #   session-report.sh and collect-logs.sh output ["settings","sessions","addons","rest"] (every
+  #   group that calls them); anything else, pushes, or an unreadable file list outputs all five.
+  #   A caller's inputs.groups overrides it.
   # addon: run only when the pull request touches addon/, scripts/build-addon.sh or this file, or
   #   changes what its stress test runs on: prebuilt.lock (my FEX) or a line of src/gw2om.sh that
   #   pins the engine (ENGINE_URL, ENGINE_SHA256). In a dev build the components job has run
@@ -130,7 +132,7 @@ jobs:
             # (a rename counts with both names)
             if files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | .filename, (.previous_filename // empty)') && [[ -n $files ]] &&
               engine=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | select(.filename == "src/gw2om.sh") | (.patch // "PATCH MISSING")'); then
-              app=0 renders=0 addon=0 need_all_sandbox=0 need_sessions_sandbox=0
+              app=0 renders=0 addon=0 need_all_sandbox=0 need_report_sandbox=0 need_settings_sandbox=0
               read="$(wc -l <<<"$files") file names"
               while IFS= read -r f; do
                 case "$f" in
@@ -149,15 +151,18 @@ jobs:
                 case "$f" in
                   THIRD_PARTY_NOTICES.md|addon/ui-scale/gw2-ui-scale.ini) need_all_sandbox=1 ;;
                   docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
-                  src/native/*|scripts/ui-render.*|src/art/*|src/Art/*|src/fonts/*|src/Fonts/*|src/Info.plist) ;;
-                  scripts/session-report.sh|src/collect-logs.sh) need_sessions_sandbox=1 ;;
+                  src/native/Updates.swift|src/Info.plist) need_settings_sandbox=1 ;;
+                  src/native/*|scripts/ui-render.*|src/art/*|src/Art/*|src/fonts/*|src/Fonts/*) ;;
+                  scripts/session-report.sh|src/collect-logs.sh) need_report_sandbox=1 ;;
                   *) need_all_sandbox=1 ;;
                 esac
               done <<<"$files"
               if [ "$need_all_sandbox" = 1 ]; then
                 sandbox_groups="$ALL_GROUPS"
-              elif [ "$need_sessions_sandbox" = 1 ]; then
-                sandbox_groups='["sessions"]'
+              elif [ "$need_report_sandbox" = 1 ]; then
+                sandbox_groups='["settings","sessions","addons","rest"]'
+              elif [ "$need_settings_sandbox" = 1 ]; then
+                sandbox_groups='["settings"]'
               else
                 sandbox_groups='[]'
               fi
