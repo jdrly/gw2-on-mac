@@ -178,51 +178,7 @@ CHECKS="$SANDBOX/checks"
 export GW2OM CHECK_OUT="$CHECKS/0001.txt" CALL_LIMIT="${CALL_LIMIT:-120}"
 G="$SANDBOX/bin/gw2om"
 mkdir -p "$CHECKS" "$SANDBOX/bin"
-cat >"$G" <<'EOF'
-#!/bin/bash
-# the app's gw2om.sh, with what it prints appended to the current check's file as well: its stdout
-# and stderr through a tee each, by FIFOs the tees remove once open. gw2om.sh gets them as fds 1
-# and 2 and nothing else, so its detached processes, which redirect those, hold no tee open. This
-# exits with gw2om.sh's status once both tees are done, so its output is all there when it ends.
-# gw2om.sh runs in a process group of its own (PGRUN), with every process it starts that doesn't
-# leave the group. A call that hasn't ended after CALL_LIMIT seconds (gw2om.sh itself, or a tee whose
-# FIFO a process still holds open) is ended by a watchdog: it writes the call's record, sends TERM to
-# the group, the launcher's pid (whose pid is the group's) and the tees, and KILL 2 s later, with the
-# shell's kill alone. Then it starts the process list and the open FIFOs into the check's file in
-# the background. This script waits for the kill, adds the record to checks/timeout.new, which
-# fails the check it ran in, and exits 124. While that file is there, a call doesn't run, so a
-# check spends one limit at most. The watchdog holds none of the call's pipes and ends within a
-# second of a call that ends in time.
-f="$CHECK_OUT.$$" w=$$ to="${CHECK_OUT%/*}/timeout.new"
-if [ -e "$to" ]; then echo "\$ gw2om.sh $* (not run: a call before it ran out of its limit)" >>"$CHECK_OUT"; exit 124; fi
-mkfifo "$f.1" "$f.2" || exec "$GW2OM" "$@"
-echo "\$ gw2om.sh $*" >>"$CHECK_OUT"
-{ rm -f "$f.1"; exec tee -a "$CHECK_OUT"; } <"$f.1" & t1=$!
-{ rm -f "$f.2"; exec tee -a "$CHECK_OUT" >&2; } <"$f.2" & t2=$!
-"$PGRUN" "$GW2OM" "$@" <&0 >"$f.1" 2>"$f.2" & gp=$!
-( i=0
-  while [ "$i" -lt "$CALL_LIMIT" ]; do sleep 1; kill -0 "$w" 2>/dev/null || exit 0; i=$((i + 1)); done
-  echo "gw2om.sh $* had not ended after $CALL_LIMIT s: checks/${CHECK_OUT##*/}" >"$f.rec" && mv "$f.rec" "$f.timeout"
-  kill -TERM -- "-$gp" 2>/dev/null; kill -TERM "$gp" "$t1" "$t2" 2>/dev/null
-  sleep 2
-  kill -KILL -- "-$gp" 2>/dev/null; kill -KILL "$gp" "$t1" "$t2" 2>/dev/null
-  ( { echo "gw2om.sh $* had not ended after $CALL_LIMIT s (the wrapper was pid $w, gw2om.sh's group $gp). The processes after TERM and KILL to the group:"
-      ps -axww -o pid,ppid,pgid,stat,etime,command
-      echo "The open FIFOs (a tee ends once no process has its FIFO open for writing):"
-      lsof -n -u "$(id -u)" 2>/dev/null | awk 'NR == 1 || $5 == "FIFO"'; } >>"$CHECK_OUT" 2>&1 ) & ) </dev/null >/dev/null 2>&1 &
-wd=$!
-wait "$gp"; rc=$?
-wait "$t1" "$t2"
-if [ -e "$f.timeout" ]; then wait "$wd"; cat "$f.timeout" >>"$to"; rm -f "$f.timeout"; rc=124; fi
-exit "$rc"
-EOF
-chmod 755 "$G"
-# PGRUN <program> [<argument>...]: the program in a process group of its own, whose id is its pid,
-# with INT and QUIT as a foreground start has them (bash ignores both for a job it starts with &).
-# Without the group the call fails before the program starts.
-export PGRUN="$SANDBOX/bin/pgrun"
-printf '#include <signal.h>\n#include <stdio.h>\n#include <unistd.h>\nint main(int c, char **v) { if (c < 2) return 2; if (setpgid(0, 0) != 0) { perror("pgrun: setpgid"); return 126; } signal(SIGINT, SIG_DFL); signal(SIGQUIT, SIG_DFL); execvp(v[1], v + 1); perror(v[1]); return 127; }\n' >"$SANDBOX/pgrun.c"
-clang -O2 -o "$PGRUN" "$SANDBOX/pgrun.c" || exit 1
+clang -O2 -o "$G" "$ROOT/scripts/pgrun.c" || exit 1
 # end_check <ok|FAIL> <what>: its line in checks.txt, the state files after a failure, and the next
 # check's file
 end_check() {
@@ -5436,6 +5392,18 @@ check "  and the patterns that find 1,189 of its sites in another game build, as
   eval 'same "$PATTERNS" "$ROOT/src/callsites/${PATTERNS##*/}" && [ "$(head -1 "$PATTERNS" | cut -d" " -f1-4)" = "# 1189 of 1232" ] && [ "$(grep -vc "^#" "$PATTERNS")" = 1189 ]'
 CSH="$APP/Contents/Resources/helpers/callsites"
 check "helpers/callsites is bundled and signed" eval '[ -x "$CSH" ] && codesign --verify "$CSH" 2>/dev/null'
+dxmt_scan_matches() {
+  local d=$1
+  find "$d" -type f -name '*.dll' -exec cat {} + 2>/dev/null | LC_ALL=C tr -cs 'A-Z0-9_' '\n' |
+    LC_ALL=C grep -x 'DXMT_[A-Z0-9_]*' | LC_ALL=C sort -u >"$SANDBOX/names.expected"
+  "$CSH" dxmt-names "$d" | cmp - "$SANDBOX/names.expected"
+}
+check "DXMT names match the byte filter on the app's DLLs" dxmt_scan_matches "$COMP/dxmt/aarch64-windows"
+mkdir -p "$SANDBOX/names/sub dir"
+{ head -c 65534 /dev/zero; printf 'DXMT_B\0XDXMT_BAD\0DXMT_\377DXMT_A9_AxDXMT_B\0DXMT_END'; } >"$SANDBOX/names/a.dll"
+printf '9\0DXMT_Z\0DXMT_B\0DXMT_' >"$SANDBOX/names/sub dir/b.dll"
+printf 'DXMT_SKIP' >"$SANDBOX/names/c.DLL"
+check "DXMT names across buffers and DLLs, with duplicates and embedded names" dxmt_scan_matches "$SANDBOX/names"
 # Two builds of a stand-in game for the scan: an x86-64 PE with a .text of small functions and the
 # .pdata that names the callers. Build a: callees F1 to F3, then callers C1 to C5. C1 to C4 each
 # call one (the list's four sites); C5 is C4's copy but for its RIP-relative operand, so C4's site
