@@ -4754,12 +4754,22 @@ folder_bytes() { find "$1" -type f -exec stat -f %z {} + 2>/dev/null | awk '{ s 
 volume_of() { local d=$1; while [ ! -d "$d" ] && [ "$d" != / ]; do d=$(dirname "$d"); done; stat -L -f %d "$d"; }
 # the game folder is on the disk of the app's folder (it can be cloned)
 same_volume() { [ -z "$IMPORT_COPY" ] && [ "$(volume_of "$1")" = "$(volume_of "$APPDIR")" ]; }
+system_profile() (
+  shopt -s nocasematch
+  case "$1" in
+    Public|Default|"Default User"|"All Users") return 0 ;;
+    *) return 1 ;;
+  esac
+)
+
 # settings_source <game dir>: the newest users/*/AppData/Roaming/Guild Wars 2 of its bottle that has
 # the game's settings (Local.dat, GFXSettings.Gw2-64.exe.xml)
 settings_source() {
-  local c d f t best="" bt=0
+  local c d f t u best="" bt=0
   case "$1" in */drive_c/*) c="${1%%/drive_c/*}/drive_c" ;; *) return 1 ;; esac
-  for d in "$c/users"/*/"AppData/Roaming/Guild Wars 2"; do
+  for u in "$c/users"/*; do
+    system_profile "${u##*/}" && continue
+    d="$u/AppData/Roaming/Guild Wars 2"
     for f in Local.dat GFXSettings.Gw2-64.exe.xml; do
       [ -f "$d/$f" ] || continue
       t=$(stat -f %m "$d/$f")
@@ -4990,10 +5000,11 @@ import_game() {
 # (dlls/crypt32/protectdata.c): a bottle moved from 0.1.x reads its own data only as crossover.
 bottle_user() {
   local u
+  if [ -d "$BOTTLE/drive_c/users/$WIN_USER" ]; then echo "$WIN_USER"; return; fi
   for u in "$BOTTLE/drive_c/users"/*; do
     [ -d "$u" ] || continue
-    case "$(basename "$u")" in Public|public) continue ;; esac
-    basename "$u"; return
+    system_profile "${u##*/}" && continue
+    printf '%s\n' "${u##*/}"; return
   done
   echo "$WIN_USER"
 }
@@ -7760,12 +7771,13 @@ cmd_fetch_engine() {
 # only the commands that just read run: nothing of this app's folders or of 0.1.x's is written, not
 # even a log, and status's recover is refused too.
 case "${1:-}" in
-  status|session-status|settings|scan|check-game|env|rules) ;;
+  status|session-status|settings|scan|check-game|env|rules|bottle-user) ;;
   *) macos_gate ;;
 esac
 
 case "${1:-}" in
   status) status ;;
+  bottle-user) bottle_user ;;
   install) shift; cmd_install "$@" ;;
   finish) cmd_finish ;;
   stop-waiting) cmd_stop_waiting ;;

@@ -510,7 +510,7 @@ cat >"$S/$LOADER" <<'EOF'
 { echo "wine $*"; env | grep -E '^(WINE|DXMT_|MTL_|USER=)' | LC_ALL=C sort | sed 's/^/  /'; } >>"$STANDIN_LOG"
 case "${1:-}" in
   wineboot)
-    mkdir -p "$WINEPREFIX/drive_c/windows/system32" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"
+    mkdir -p "$WINEPREFIX/drive_c/windows/system32" "$WINEPREFIX/drive_c/users/Default" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"
     printf 'WINE REGISTRY Version 2\n;; All keys relative to \\\\Machine\n' >"$WINEPREFIX/system.reg"
     printf 'WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1-5-21\n\n[Software\\\\Wine] 1700000000\n#time=1\n' >"$WINEPREFIX/user.reg"
     cp "$WINEPREFIX/system.reg" "$WINEPREFIX/userdef.reg" ;;
@@ -912,7 +912,7 @@ fi
 check "wineboot gets only the bottle settings and the active AVX switch" \
   eval '[ "$(awk "/^wine wineboot/ { f = 1; next } /^[^ ]/ { f = 0 } f" "$STANDIN_LOG" | sed "s/^  //" | tr "\n" "|")" = "USER=crossover|WINEDEBUG=-all|WINEDLLOVERRIDES=winemenubuilder.exe=d|WINEMSYNC=1|WINEPREFIX=$BOTTLE|${avx_env}" ]'
 check "  every Wine start of the install as the bottle's user, crossover (its folder in users/)" \
-  eval 'every_wine_as crossover && [ -d "$BOTTLE/drive_c/users/crossover" ] && [ "$(ls "$BOTTLE/drive_c/users")" = crossover ]'
+  eval 'every_wine_as crossover && [ -d "$BOTTLE/drive_c/users/crossover" ] && [ -d "$BOTTLE/drive_c/users/Default" ]'
 check "  no inherited compatdb variable reached any of the install's Wine starts (Steam's has the app's rules file)" \
   sh -c "! grep -q -e WINE_COMPATDB= -e WINE_LARGE_ADDRESS_AWARE -e WINE_PROF_SERVICE '$STANDIN_LOG' && [ \"\$(grep WINE_COMPATDB_FILE '$STANDIN_LOG')\" = '  WINE_COMPATDB_FILE=$AD/compatdb.rules' ]"
 check "Steam started with the install page" has "$STANDIN_LOG" 'wine C:\\Program Files (x86)\\Steam\\steam.exe steam://install/1284210'
@@ -1908,6 +1908,14 @@ check "  and which KosmicKrisp: $(kkb && echo mine || echo "the engine's own"), 
   eval '[ "$(sed -n "s/^LIB_kosmickrisp=//p" "$LOGS/session.env")" = "$(kkb && echo "mine $MYKK_COMMIT" || echo "engine $ENGINE_MESA") $(shasum -a 256 "$KKF" | cut -d" " -f1)" ]'
 
 section "Collect Logs (redaction and the leak check)"
+profiles="$SANDBOX/profiles/home/Library/Application Support/$APP_FOLDER/bottle/drive_c/users"
+profile_user() { GW2_ON_MAC_ROOT="$SANDBOX/profiles" g bottle-user; }
+mkdir -p "$profiles/Default" "$profiles/Public"
+check "Default and Public alone: use crossover" [ "$(profile_user)" = crossover ]
+mkdir -p "$profiles/ALL Users" "$profiles/DeFaUlt User" "$profiles/puBLic" "$profiles/zed"
+check "keep the old bottle's real user" [ "$(profile_user)" = zed ]
+mkdir "$profiles/aaron" "$profiles/crossover"
+check "prefer crossover over an earlier real user" [ "$(profile_user)" = crossover ]
 mkdir -p "$STEAM/config" "$STEAM/logs" "$BOTTLE/drive_c/users/$BUSER/AppData/Roaming/Guild Wars 2"
 printf '"users"\n{\n\t"76561198000000042"\n\t{\n\t\t"AccountName"\t\t"zz_acct_name"\n\t\t"PersonaName"\t\t"Zz Persona Q"\n\t}\n}\n' >"$STEAM/config/loginusers.vdf"
 printf '[2026-11-04] AppID 1284210 update started : download 0/58900000000\nUser zz_acct_name (76561198000000042) [U:1:39734314] logged in, path %s\n' "$HOME/Library" >"$STEAM/logs/content_log.txt"
@@ -4545,6 +4553,8 @@ cp "$SANDBOX/pe/nexus.dll" "$CXG/dxgi.dll"
 mkdir -p "$SANDBOX/shared-addons/arcdps/chain" && cp "$SANDBOX/pe/arcdps.dll" "$SANDBOX/shared-addons/arcdps/chain/d3d11.dll"
 printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"4"\n}\n' >"$CX/Program Files (x86)/Steam/steamapps/appmanifest_1284210.acf"
 echo "cx local.dat" >"$CXS/Local.dat" && echo "<GSA_SDK cx/>" >"$CXS/GFXSettings.Gw2-64.exe.xml"
+mkdir -p "$CX/users/Default/AppData/Roaming/Guild Wars 2"
+touch -t 203001010000 "$CX/users/Default/AppData/Roaming/Guild Wars 2/Local.dat"
 WB="$H/Library/Containers/com.isaacmarovitz.Whisky/Bottles/5F0C2A9E-0000-4000-8000-00000000AA01"
 WHG="$WB/drive_c/Program Files/Guild Wars 2"
 mkdir -p "$WHG" "$WB/drive_c/users/crossover/AppData/Roaming/Guild Wars 2"
@@ -5098,7 +5108,7 @@ check "install move (Steam, ReShade with arcdps) exits 0, the phases 1-5" \
   eval '[ "$rc" = 0 ] && [ "$(echo "$out" | grep "^@phase" | tr "\n" " ")" = "@phase 1 @phase 2 @phase 3 @phase 4 @phase 5 " ]'
 check "  installed, route=steam origin=move stage=finished game=yes; the move is done and won't start again" \
   [ "$(st installed route origin stage game move move_record)" = yes/steam/move/finished/yes/no/moved ]
-check "  every Wine call as crossover, and the bottle's user is crossover" eval 'every_wine_as crossover && [ "$(ls "$BOTTLE/drive_c/users")" = crossover ]'
+check "  every Wine call as crossover, and the bottle's user is crossover" eval 'every_wine_as crossover && [ -d "$U" ] && [ -d "$BOTTLE/drive_c/users/Default" ]'
 check "  0.1's Steam folder renamed into the new bottle in place of Valve's (the same inode, not inside it), gone from 0.1's" \
   eval '[ ! -e "$O1ST" ] && [ "$(ino "$STEAM")" = "$O1INO" ] && [ "$(ino "$GM/Gw2.dat")" = "$GDINO" ] && [ ! -e "$STEAM/Steam" ]'
 check "  in it steam.exe, the login, config, userdata, the record of the game, the game's files" \
