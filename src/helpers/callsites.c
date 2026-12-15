@@ -29,6 +29,11 @@
 // The instruction decoder knows instruction lengths and where a 4-byte relative operand sits, not
 // what an instruction does. Code it can't decode ends a function's region (make) or a callee's
 // pattern; a site it can't reach from its function's start (.pdata) is refused.
+#include <sys/types.h>
+#include <fts.h>
+#ifdef __APPLE__
+#include <CommonCrypto/CommonDigest.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -546,10 +551,151 @@ static int resolve(const char *exe, const char *patterns, const char *out)
     return 0;
 }
 
+static int read_at(FILE *f, off_t offset, void *data, size_t size)
+{
+    return !fseeko(f, offset, SEEK_SET) && fread(data, 1, size, f) == size;
+}
+
+static void export_names(FILE *f)
+{
+    uint8_t h[64];
+    if (!read_at(f, 0, h, sizeof h) || memcmp(h, "MZ", 2)) return;
+    off_t pe = rd32(h + 60), opt = pe + 24;
+    if (!read_at(f, pe, h, 26) || memcmp(h, "PE\0\0", 4)) return;
+    unsigned sections = rd16(h + 6), magic = rd16(h + 24);
+    off_t table = opt + rd16(h + 20);
+    if (magic != 523 && magic != 267) return;
+    if (!read_at(f, opt + (magic == 523 ? 112 : 96), h, 8)) return;
+    uint32_t rva = rd32(h), size = rd32(h + 4);
+    if (!rva || !size || size > 65536) return;
+    for (unsigned i = 0; i < sections && i < 96; i++) {
+        if (!read_at(f, table + i * 40, h, 24)) return;
+        uint32_t va = rd32(h + 12), vs = rd32(h + 8), raw = rd32(h + 16);
+        if (rva < va || rva - va >= (vs > raw ? vs : raw)) continue;
+        if (fseeko(f, (off_t)rd32(h + 20) + (rva - va), SEEK_SET)) return;
+        for (uint32_t j = 0; j < size; j++) {
+            int c = getc(f);
+            if (c == EOF) break;
+            putchar(c ? c : '\n');
+        }
+        return;
+    }
+}
+
+static int name_char(unsigned char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+struct names {
+    char **items;
+    size_t count, capacity;
+};
+
+static void remember(struct names *names, char *word)
+{
+    size_t lo = 0, hi = names->count;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        int order = strcmp(word, names->items[mid]);
+        if (!order) return;
+        if (order < 0) hi = mid;
+        else lo = mid + 1;
+    }
+    if (names->count == names->capacity) {
+        names->capacity = names->capacity ? names->capacity * 2 : 32;
+        names->items = realloc(names->items, names->capacity * sizeof *names->items);
+        if (!names->items) exit(2);
+    }
+    memmove(names->items + lo + 1, names->items + lo, (names->count - lo) * sizeof *names->items);
+    if (!(names->items[lo] = strdup(word))) exit(2);
+    names->count++;
+}
+
+static int dxmt_names(char *dir)
+{
+    char *paths[] = {dir, NULL};
+    FTS *tree = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR, NULL);
+    if (!tree) return 2;
+    FTSENT *entry;
+    struct names names = {0};
+    unsigned char buf[65536], prev = 0;
+    char *word = NULL;
+    size_t len = 0, capacity = 0, n;
+    while ((entry = fts_read(tree))) {
+        if (entry->fts_info != FTS_F || entry->fts_namelen < 4 ||
+            strcmp(entry->fts_name + entry->fts_namelen - 4, ".dll")) continue;
+        FILE *f = fopen(entry->fts_accpath, "rb");
+        if (!f) continue;
+        while ((n = fread(buf, 1, sizeof buf, f))) {
+            const unsigned char *p = buf, *end = buf + n;
+            while (p < end) {
+                if (!len) {
+                    p = memchr(p, 'D', (size_t)(end - p));
+                    if (!p) break;
+                    if (name_char(p == buf ? prev : p[-1])) { p++; continue; }
+                }
+                unsigned char c = *p++;
+                if (!name_char(c)) {
+                    if (len >= 5) { word[len] = 0; remember(&names, word); }
+                    len = 0;
+                } else if (len < 5 && c != "DXMT_"[len]) {
+                    len = 0;
+                } else {
+                    if (len + 1 >= capacity) {
+                        capacity = capacity ? capacity * 2 : 64;
+                        if (!(word = realloc(word, capacity))) exit(2);
+                    }
+                    word[len++] = (char)c;
+                }
+            }
+            prev = buf[n - 1];
+        }
+        fclose(f);
+    }
+    fts_close(tree);
+    if (len >= 5) { word[len] = 0; remember(&names, word); }
+    free(word);
+    for (size_t i = 0; i < names.count; i++) {
+        puts(names.items[i]);
+        free(names.items[i]);
+    }
+    free(names.items);
+    return 0;
+}
+
+#ifdef __APPLE__
+static int sha256(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return 1;
+    CC_SHA256_CTX hash;
+    unsigned char buf[65536], digest[CC_SHA256_DIGEST_LENGTH];
+    size_t n;
+    CC_SHA256_Init(&hash);
+    while ((n = fread(buf, 1, sizeof buf, f))) CC_SHA256_Update(&hash, buf, (CC_LONG)n);
+    int failed = ferror(f);
+    if (fclose(f) || failed) return 1;
+    CC_SHA256_Final(digest, &hash);
+    for (size_t i = 0; i < sizeof digest; i++) printf("%02x", digest[i]);
+    puts("");
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "exports")) {
+        FILE *f = fopen(argv[2], "rb");
+        if (f) { export_names(f); fclose(f); }
+        return 0;
+    }
+    if (argc == 3 && !strcmp(argv[1], "dxmt-names")) return dxmt_names(argv[2]);
+#ifdef __APPLE__
+    if (argc == 3 && !strcmp(argv[1], "sha256")) return sha256(argv[2]);
+#endif
     if (argc == 4 && strcmp(argv[1], "make") == 0) return make(argv[2], argv[3]);
     if (argc == 5 && strcmp(argv[1], "resolve") == 0) return resolve(argv[2], argv[3], argv[4]);
-    fprintf(stderr, "usage: callsites make <exe> <list> | resolve <exe> <patterns> <out>\n");
+    fprintf(stderr, "usage: callsites make <exe> <list> | resolve <exe> <patterns> <out> | dxmt-names <dir> | exports <dll> | sha256 <file>\n");
     return 2;
 }
