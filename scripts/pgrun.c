@@ -87,7 +87,7 @@ int main(int argc, char **argv)
     pid_t pid = fork();
     if (pid < 0) { perror("fork"); return 1; }
     if (!pid) {
-        if (setpgid(0, 0)) { perror("pgrun: setpgid"); _exit(126); }
+        if (setpgid(0, 0) && getpgrp() != getpid()) { perror("pgrun: setpgid"); _exit(126); }
         signal(SIGINT, SIG_DFL);
         signal(SIGQUIT, SIG_DFL);
         fclose(log);
