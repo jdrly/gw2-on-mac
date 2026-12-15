@@ -67,14 +67,7 @@ LOGS="$H/Library/Logs/$APP_FOLDER"
 DIAG="$H/Library/Logs/DiagnosticReports"
 BOTTLE="$APPDIR/bottle"
 STEAM="$BOTTLE/drive_c/Program Files (x86)/Steam"
-# The bottle's Windows user, as gw2om.sh's bottle_user finds it (its users/ folder; crossover, the
-# name a new bottle gets, without one)
-BOTTLE_USER=crossover
-for u in "$BOTTLE/drive_c/users"/*; do
-  [ -d "$u" ] || continue
-  case "${u##*/}" in Public|public) continue ;; esac
-  BOTTLE_USER="${u##*/}"; break
-done
+BOTTLE_USER=$("$RES/gw2om.sh" bottle-user) || exit 1
 GW2_APPDATA="$BOTTLE/drive_c/users/$BOTTLE_USER/AppData/Roaming/Guild Wars 2"
 # DXMT's shader caches for the game, in the app's own cache folder (the game's compatdb rule sets
 # DXMT_SHADER_CACHE_PATH to one of them): my DXMT fork's, the engine's DXMT's
