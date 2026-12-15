@@ -153,7 +153,8 @@ int main(int argc, char **argv)
     while (nanosleep(&grace, &grace) && errno == EINTR) {}
     kill(-pid, SIGKILL);
     kill(pid, SIGKILL);
-    waitpid(pid, &status, WNOHANG);
+    long long reap_until = now_ms() + 100;
+    while (waitpid(pid, &status, WNOHANG) == 0 && now_ms() < reap_until) poll(NULL, 0, 1);
     FILE *record = fopen(timeout, "a");
     if (!record) { perror(timeout); return 124; }
     command(record, argv + 1);

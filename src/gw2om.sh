@@ -1962,7 +1962,7 @@ preload_rules() {
   [ -z "$RULE_INPUTS" ] || return 0
   local tree
   {
-    game_state
+    game_state </dev/null
     read -r FEX_INSTALLED && read -r WINE_FILE && read -r MACDRV_FILE && read -r tree ||
       die "I couldn't read the engine's component versions."
   } < <(cat <(fex_in_place) <(lib_file wine) <(lib_file macdrv) <(dxmt_tree "$DXGI/dxmt"))
@@ -7299,6 +7299,7 @@ cmd_play() {
     done
     [ "$fresh" = yes ] || [ "$joined" = yes ] || die "$APP_NAME is still busy with the last session. Try again in a few seconds."
     launch_lock || die "The engine is busy. Try Play again in a moment."
+    read_settings
     check_launch_engine
     if [ "$fresh" = yes ]; then end_leftovers; fi
     # (the game checked again under the session's lock: a Rollback holds it while it moves the game)
