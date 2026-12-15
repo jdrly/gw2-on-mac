@@ -1683,6 +1683,9 @@ DEV_SWITCHES="
 30 dxmt jdrly/dxmt#377 unplayed DXMT_MTL4_BLIT_RESIDENT_SKIP=1 On Metal 4 I skip adding blit resources to the residency set when the device already holds them.
 30 fex #518 unplayed FEX_INLINECALLS_FALLTHROUGH=1 I let execution fall through to an inlined leaf function when I can prove it has a single call site, saving a branch and a jump.
 30 fex #522 unplayed FEX_TIGHT_CAS=1 I skip redundant operand and result copies when I use ARM64 LSE compare-and-swap for a memory CMPXCHG.
+31 dxmt jdrly/dxmt#414 unplayed DXMT_ELIDE_UNUSED_STENCIL=1 On Metal 4 I detach the unused stencil attachment on depth-only passes.
+31 wine #527 unplayed WINE_HEAT_SPIN_ISB=1 I pause with ARM64 ISB and read the hardware counter directly while spinning on locks, events and semaphores.
+31 fex #528 unplayed FEX_INLINECALLS_SMALL=16 I inline closed, loop-free leaf functions of up to 16 x86 instructions even outside my callsite list.
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and
@@ -2156,7 +2159,7 @@ dev_lines() {
       dxmt)
         if [ "$dxmt" != fork ]; then why="$(dev_piece_label dxmt) isn't in the engine"
         elif ! in_list "$name" "$_DXMT_NAMES"; then why="$(dev_piece_label dxmt) doesn't have it"
-        elif [ "$name" = DXMT_ELIDE_UNUSED_DS ] || [ "$name" = DXMT_MTL4_BLIT_RESIDENT_SKIP ]; then
+        elif in_list "$name" "DXMT_ELIDE_UNUSED_DS DXMT_MTL4_BLIT_RESIDENT_SKIP DXMT_ELIDE_UNUSED_STENCIL"; then
           [ -n "$metal" ] || metal=$(setting metal)
           [ "$metal" = 4 ] || why="the Metal row is at Metal 3"
         fi ;;
