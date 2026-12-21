@@ -10,16 +10,16 @@
 # https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-<commit>.tar.xz and
 # its sha256, as GitHub reports it. Without them the checks add a stand-in for each
 # (scripts/stage-components.sh --standin).
-tag=components-2026-12-14-v070
-file=gw2-on-mac-components-2026-12-14-v070.tar.xz
-sha256=4a945a66f6069a10256ffb926cbe5aa7ea474bc9f0ccd6f8e4bbfd885e4b95c0
-ntdll_url=https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-605b8c6604bd589a7c761ba5b89522214e418f41.tar.xz
-ntdll_sha256=756dba24b6f70f5b6b1ca27efc62713506e20a999166012053c680b0828dfb38
-macdrv_url=https://github.com/jdrly/wine/releases/download/arm64-builds/macdrv-arm64-605b8c6604bd589a7c761ba5b89522214e418f41.tar.xz
-macdrv_sha256=f65581df35e23ad513ea848ea38dadfd22a863278c8a0ba62f64519f5d5bc489
-mmdevapi_url=https://github.com/jdrly/wine/releases/download/arm64-builds/mmdevapi-arm64-605b8c6604bd589a7c761ba5b89522214e418f41.tar.xz
-mmdevapi_sha256=c285dedcf0926abedde27b0e712e5db4ea3670d4cbcbbc251ff0a9f4f63aa672
+tag=components-2026-12-21-v081
+file=gw2-on-mac-components-2026-12-21-v081.tar.xz
+sha256=fbdc17c3af442f2dc42b522c42fc39eb0728e6a4c3bdf4c218413e4232619e06
+ntdll_url=https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-6535dac62a54db5c95a349952a44ba37a8a4316c.tar.xz
+ntdll_sha256=ff7baa6abee3618abdd2e8403163ce5949d21cd786cf250cc42b29ade461801b
+macdrv_url=https://github.com/jdrly/wine/releases/download/arm64-builds/macdrv-arm64-6535dac62a54db5c95a349952a44ba37a8a4316c.tar.xz
+macdrv_sha256=5e89ee1ecd661eb80a5b89877fc9b0e500722977bab00c89d70fcb80a868fcab
+mmdevapi_url=https://github.com/jdrly/wine/releases/download/arm64-builds/mmdevapi-arm64-6535dac62a54db5c95a349952a44ba37a8a4316c.tar.xz
+mmdevapi_sha256=c89879ae167775a288a45b6d9880385a86e36461a231fb509730008f6d6900e8
 kosmickrisp_url=https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-cde48b051b6c28c846de1c70bb0b3874fcc51792.tar.xz
 kosmickrisp_sha256=6c8a474c25080469ec0357bc0d9c2fab09ea854132696162be23cf3d5a3f02e9
-fex_url=https://github.com/jdrly/FEX/releases/download/arm64-builds/fex-arm64-c5dd8cf5b398d416c0bd348d047b83b60e3a1722.tar.xz
-fex_sha256=f0325e1d253b509855f49d912daadae8728af01206c1a1de2033db6a9771e594
+fex_url=https://github.com/jdrly/FEX/releases/download/arm64-builds/fex-arm64-24838156f30f0dcdd23b719148eb2d4fdee2eeee.tar.xz
+fex_sha256=e40576e667ea37028e7a79e416b7ce8c24cf7156c4e91d8efbd629ede7302955
