@@ -1924,10 +1924,10 @@ same way and stages it as from the workspace. My `winemac.so` is the same with `
 `macdrv_sha256=`, my `mmdevapi.dll` with `mmdevapi_url=` and `mmdevapi_sha256=`, my FEX with
 `fex_url=` and `fex_sha256=`, and my KosmicKrisp with `kosmickrisp_url=` and `kosmickrisp_sha256=`.
 `prebuilt.lock` pins all six today:
-`components-2026-12-14-v070` (real signed arm64 DXMT `dded0db2` and `ui-scale` `version.dll`
+`components-2026-12-21-v081b` (real signed arm64 DXMT `a2f66f59` and `ui-scale` `version.dll`
 `8f088dfbfe6c` with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, #485), my `ntdll.so`,
-`winemac.so` and `mmdevapi.dll` at jdrly/wine `605b8c6604b`, my FEX at jdrly/FEX `c5dd8cf5b39`, and my KosmicKrisp
-at jdrly/mesa `591d217a627`. `build.sh` checks `prebuilt/` like any other build.
+`winemac.so` and `mmdevapi.dll` at jdrly/wine `6535dac62a5`, my FEX at jdrly/FEX `24838156f30`, and my KosmicKrisp
+at jdrly/mesa `cde48b051b6`. `build.sh` checks `prebuilt/` like any other build.
 
 Before I sign a stable release, `scripts/release.sh` runs `scripts/stage-components.sh --verify-release`
 on the app's copy of `components/`. It unpacks the six pinned archives separately, checks their
@@ -1968,7 +1968,7 @@ same source, which differs only in link timestamps, or this repository's with
 each setting in `addon/ui-scale/gw2-ui-scale.ini` has to be a `key=` line in the bundled ini and a
 string in the bundled `version.dll`. `imports`, `barge_cs`, `fast_qpc` and `launcher` stay commented
 in the shipped ini (gw2om.sh writes `launcher=` and `imports=` into the game folder's ini and sets
-the switch env vars in the game's rule). `components-2026-12-14-v070` ships `version.dll` `8f088dfbfe6c`
+the switch env vars in the game's rule). `components-2026-12-21-v081b` ships `version.dll` `8f088dfbfe6c`
 with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, and `release.sh` refuses a release
 from 0.2.2 on without `imports-only` or from 0.2.3 on without `launcher-size`. The script also
 builds `imports-stress.exe`,
