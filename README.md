@@ -782,6 +782,8 @@ The loader is signed with an embedded provisioning profile, and a re-signed or e
 The check of the engine's `ntdll.so`, `winemac.so`, `win32u.so`, `mmdevapi.dll`, FEX files, KosmicKrisp and loader takes each
 where it is, in place or next to mine as `<file>.engine`. With my loader in place, the check also
 reads its signature (without `Contents/SharedSupport`): valid, by my team `3JT82CY6ZK`, with the identifier `cz.jandrly.gw2onmac.game`.
+`gw2om.sh check-engine <folder>` runs that check on an unpacked engine, and with `installed` as
+Repair runs it.
 
 ### My loader
 
@@ -2021,7 +2023,10 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
 - `sandbox (settings)`, `sandbox (sessions)`, `sandbox (addons)`, `sandbox (rest)` and
   `sandbox (move)`: `test-sandbox.sh` on that build, its five groups (`GROUP`, below) as five jobs
   side by side. Without my workspace, the ArenaNet route and the real arcdps are skipped, and each
-  skip shows as a notice on the run. Pull requests that change only docs or addon files unreachable
+  skip shows as a notice on the run. `settings` also runs `gw2om.sh check-engine` on Mach9's
+  pinned release, with and without a file of mine in it and inside my signed loader from my 0.2.4
+  release, and it has to refuse a changed `Info.plist`. It starts nothing of either.
+  Pull requests that change only docs or addon files unreachable
   by `build.sh` skip `build`, `sandbox` and `renders` ([ADR 0013](docs/adr/0013-checks-skip-renders-and-addon-by-change.md)).
 - `renders`: `ui-render.sh`, with the PNGs as the run's `renders` artifact. A runner has no design
   exports, so there are no `compare-*.png`.

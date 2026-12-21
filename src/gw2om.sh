@@ -121,6 +121,10 @@
 #                              runs
 #   gw2om.sh check-setup FILE  is FILE ArenaNet's Gw2Setup-64.exe: a PE x86_64 executable with a
 #                              valid Authenticode signature by ArenaNet ("@done <what>")
+#   gw2om.sh check-engine DIR [installed]
+#                              is the unpacked engine in DIR this app's, by its files' sha256 and
+#                              its signatures (engine_matches; it starts nothing): fresh, or with
+#                              installed as Repair checks one with my files in it
 #   gw2om.sh reset-shaders     deletes DXMT's caches (shaders, pipelines, recipes; my fork's and
 #                              the engine's DXMT's) in the app's own cache folder; never DXMT's in
 #                              the per-user cache folder
@@ -7990,6 +7994,15 @@ cmd_vmmap() {
   echo "@done $f"
 }
 
+# check-engine <dir> [installed]: engine_matches, with what codesign says on stderr
+cmd_check_engine() {
+  [ -d "${1:-}" ] || die "check-engine needs the folder of an unpacked engine."
+  case "${2:-}" in ""|installed) ;; *) die "check-engine takes installed or nothing after the folder." ;; esac
+  LOGFILE=/dev/stderr
+  engine_matches "$1" "${2:-fresh}" || die "The engine in $1 does not match the expected build."
+  echo "@done $1 is $ENGINE_TITLE"
+}
+
 cmd_fetch_engine() {
   open_log
   log "---- fetch-engine $ENGINE_URL"
@@ -8002,7 +8015,7 @@ cmd_fetch_engine() {
 # only the commands that just read run: nothing of this app's folders or of 0.1.x's is written, not
 # even a log, and status's recover is refused too.
 case "${1:-}" in
-  status|session-status|settings|scan|check-game|env|rules|bottle-user) ;;
+  status|session-status|settings|scan|check-game|check-engine|env|rules|bottle-user) ;;
   *) macos_gate ;;
 esac
 
@@ -8028,6 +8041,7 @@ case "${1:-}" in
   check-setup) shift; cmd_check_setup "$@" ;;
   scan) cmd_scan ;;
   check-game) shift; cmd_check_game "$@" ;;
+  check-engine) shift; cmd_check_engine "$@" ;;
   reset-shaders) cmd_reset_shaders ;;
   reinstall-engine) cmd_reinstall_engine ;;
   end-leftovers) cmd_end_leftovers ;;
