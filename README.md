@@ -2320,7 +2320,10 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
 - The addon is built on the runner from the commit, with Homebrew's mingw-w64.
 - Checks' jobs run on that build: `lint`, `compatdb`, `build`, `sandbox` and `renders`, and
   `addon` builds the addon a second time, as on a pull request. Then `release.sh --adhoc` packages
-  the app the `build` job made and never builds it again.
+  the app the `build` job made and never builds it again. When Checks has passed on that
+  commit, or on the head of the pull request squashed into it with the same git tree, and the build
+  has all my components, only `sandbox (settings)` and `sandbox (rest)` run, without `renders`. A
+  notice on the run says which it was, or why everything runs ([ADR 0022](docs/adr/0022-a-pull-requests-dry-run-runs-settings-alone.md)).
 - The notes are `release-notes/<version>.md` when the commit has one. Otherwise the run writes
   them: the app's and the forks' commits, and a link to the DXMT fork's changes since the previous
   dev build's DXMT. The record names all five commits.

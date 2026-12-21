@@ -44,6 +44,30 @@ not, runs every group and `renders`, as before.
   it gives up are the 20 checks for an app without my `ntdll.so`, `winemac.so` and FEX: no pull
   request runs them now, and a build I dispatch without those commits still does. That reverses the
   first alternative below.
+- Amended 2026-12-22 (#543): a build I dispatch on a commit Checks has passed runs `settings` and
+  `rest` alone, and no `renders`. The plan job asks GitHub: the newest Checks run on that exact sha
+  ended success, `sandbox (sessions)`, `(addons)` and `(move)` each passed in it, `renders` passed
+  or was skipped, and the commit has `arm64`'s head in it, since Checks tests the merge. The run has
+  to be a pull request's of this repository, and every pull request with that head has to go into
+  `arm64`: one into another branch was tested merged into that branch. A read that
+  fails, a missing run or anything else runs everything. A notice on the run names the run that
+  counted, or says why everything runs.
+- Checks runs on pull requests and on pushes to `main`, not on pushes to `arm64`, and I publish only
+  from `arm64`, where a squash commit has no Checks run of its own. For such a commit the run on its
+  pull request's head counts instead: the pull request merged into `arm64` as that very commit, both
+  commits have the same git tree, so the same files byte for byte, the head has the squash commit's
+  parent in it, and the run meets the same conditions. Without the parent, a change `arm64` had while
+  Checks ran and reverted before the merge would go unseen: the trees match, and Checks tested other
+  files. #542's head `849badd4` and its squash commit `63bcfe4a` are such a pair. A pull request
+  squashed when `arm64` had changes its branch didn't have gets another tree, and its build runs
+  everything.
+- The dispatched components rarely are the ones Checks tested, so the two groups that read which
+  switches a component names stay: `settings` (the install, Settings and the game's rules) and
+  `rest` (`dev-switches.conf`). The other three only look at whether a component of mine is there and
+  put its commit into the texts they expect. Dispatched run 47802716916 and Checks run 47737891535 on
+  its pull request had other commits and ran the same checks by name in `sessions`, `addons` and
+  `move`. Checks' app has all my components, so a build without `wine_commit`, `macdrv_commit`,
+  `fex_commit`, a KosmicKrisp or an `mmdevapi.dll` runs everything.
 
 ## Alternatives I rejected
 

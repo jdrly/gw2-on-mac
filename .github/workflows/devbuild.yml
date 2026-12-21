@@ -36,7 +36,8 @@
 #               carries it (#339).
 #   checks      the Checks workflow's jobs (lint, compatdb, build, sandbox, renders, addon) with those
 #               components and that version. A pull request's dry run runs no sandbox group and no
-#               renders.
+#               renders. A run by hand on a commit Checks has passed, with all my components, runs
+#               settings and rest alone.
 #   package     scripts/release.sh --adhoc on the app the build job made (it never builds again):
 #               the DMG, its app compared with build.sh's file list, the record
 #               GW2-on-Mac-<version>.build.txt, and with publish the pre-release. Only this
@@ -49,7 +50,9 @@
 # publish false and no wine_commit, macdrv_commit or fex_commit; a dry run keeps the DMG and the
 # record as an artifact for 7 days. Checks runs every group on the same commit, and renders when
 # the change can reach them (docs/adr/0013), so the dry run proves what Checks can't (docs/adr/0022): the plan, my real DXMT staged with its
-# refusals, the build from it and the package. A run by hand, with publish false or not, runs every group and renders.
+# refusals, the build from it and the package. A run by hand, with publish false or not, runs every
+# group and renders, unless Checks has passed on that commit, or on the pull request squashed into
+# it with the same files (the plan job's last step).
 name: Dev build
 
 on:
@@ -119,6 +122,11 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # (actions and pull-requests: Checks' runs and their pull requests, for its last step)
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
       dxmt_commit: ${{ steps.plan.outputs.dxmt_commit }}
       wine_commit: ${{ steps.plan.outputs.wine_commit }}
@@ -127,6 +135,7 @@ jobs:
       kosmickrisp_commit: ${{ steps.plan.outputs.kosmickrisp_commit }}
       version: ${{ steps.plan.outputs.version }}
       publish: ${{ steps.plan.outputs.publish }}
+      checked: ${{ steps.checked.outputs.checked }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -202,6 +211,73 @@ jobs:
           fi
           { echo "dxmt_commit=$DXMT_COMMIT"; echo "wine_commit=$WINE_COMMIT"; echo "macdrv_commit=$MACDRV_COMMIT"
             echo "fex_commit=$FEX_COMMIT"; echo "kosmickrisp_commit=$KK_COMMIT"; echo "version=$VERSION"; echo "publish=$PUBLISH"; } | tee -a "$GITHUB_OUTPUT"
+
+      # checked=true: Checks has passed on this commit's files, so the checks job runs settings and
+      # rest alone (docs/adr/0022). Anything else, a failed read included, runs every group and
+      # renders. Checks doesn't run on pushes to arm64, so a squash commit there has no run of its
+      # own: then the run on its merged pull request's head counts, if both have the same git tree.
+      # Checks tests a pull request merged into its base, so the run has to be one of a pull request
+      # of this repository into arm64, and the commit it ran on must have the arm64 it was merged
+      # onto in it: arm64's head, or the squash commit's parent (the same tree alone would let
+      # through a change arm64 had while Checks ran and reverted before the merge).
+      # It tests an app with all my components, so a build without one runs everything. Another
+      # commit of a component is no reason to: only settings and rest read what it names.
+      - name: Has Checks passed on this commit
+        id: checked
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINE_COMMIT: ${{ steps.plan.outputs.wine_commit }}
+          MACDRV_COMMIT: ${{ steps.plan.outputs.macdrv_commit }}
+          FEX_COMMIT: ${{ steps.plan.outputs.fex_commit }}
+          KK_COMMIT: ${{ steps.plan.outputs.kosmickrisp_commit }}
+        run: |
+          full() { echo "::notice title=Checks::Every sandbox group and renders run: $*"; echo "checked=false" >>"$GITHUB_OUTPUT"; exit 0; }
+          repo="repos/$GITHUB_REPOSITORY"
+          [ -n "$WINE_COMMIT" ] && [ -n "$MACDRV_COMMIT" ] && [ -n "$FEX_COMMIT" ] && [ -n "$KK_COMMIT" ] ||
+            full "this build leaves out a component of mine that Checks' app has"
+          status="$(gh api "$repo/compare/arm64...$GITHUB_SHA" --jq .status)" || full "couldn't compare $GITHUB_SHA with arm64"
+          case "$status" in ahead|identical) ;; *) full "$GITHUB_SHA doesn't have arm64's head in it ($status)" ;; esac
+          newest_run() { # <sha>: Checks' newest run on it, or nothing
+            gh api "$repo/actions/workflows/checks.yml/runs?head_sha=$1&per_page=1" \
+              --jq '.workflow_runs[0] // empty | [.id, .head_sha, .status, .conclusion // "none", .event, .head_repository.full_name // "none", .html_url] | @tsv'
+          }
+          tested="$GITHUB_SHA" what="this commit, $GITHUB_SHA"
+          run="$(newest_run "$tested")" || full "couldn't read Checks' runs on $tested"
+          if [ -z "$run" ]; then
+            pull="$(gh api "$repo/commits/$GITHUB_SHA/pulls?per_page=100" \
+              --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$GITHUB_SHA\" and .base.ref == \"arm64\")][0] // empty | [.number, .head.sha] | @tsv")" ||
+              full "Checks has no run on $GITHUB_SHA, and its pull requests couldn't be read"
+            [ -n "$pull" ] || full "Checks has no run on $GITHUB_SHA, and no pull request was merged into arm64 as it"
+            IFS=$'\t' read -r number tested <<<"$pull"
+            commit="$(gh api "$repo/git/commits/$GITHUB_SHA" --jq '[.tree.sha // "none", .parents[0].sha // "none"] | @tsv')" || full "couldn't read the git tree of $GITHUB_SHA"
+            IFS=$'\t' read -r tree parent <<<"$commit"
+            [[ $tested =~ ^[0-9a-f]{40}$ && $parent =~ ^[0-9a-f]{40}$ ]] || full "#$number's head ($tested) or the parent of $GITHUB_SHA ($parent) is not a full sha"
+            head_tree="$(gh api "$repo/git/commits/$tested" --jq .tree.sha)" || full "couldn't read the git tree of $tested, #$number's head"
+            [[ $tree =~ ^[0-9a-f]{40}$ ]] && [ "$tree" = "$head_tree" ] ||
+              full "#$number's head $tested has another git tree ($head_tree) than $GITHUB_SHA ($tree)"
+            status="$(gh api "$repo/compare/$parent...$tested" --jq .status)" || full "couldn't compare #$number's head $tested with $parent"
+            case "$status" in ahead|identical) ;; *) full "#$number's head $tested doesn't have $parent in it, the arm64 it was merged onto ($status)" ;; esac
+            what="merged pull request #$number's head $tested, whose git tree is this commit's"
+            run="$(newest_run "$tested")" || full "couldn't read Checks' runs on $tested, #$number's head"
+            [ -n "$run" ] || full "Checks has no run on $GITHUB_SHA or on $tested, #$number's head"
+          fi
+          IFS=$'\t' read -r id sha state conclusion event from url <<<"$run"
+          [ "$sha/$state/$conclusion" = "$tested/completed/success" ] || full "$url on $sha is $state, $conclusion"
+          [ "$event $from" = "pull_request $GITHUB_REPOSITORY" ] || full "$url is a $event run from $from, not a pull request's of this repository"
+          # (every pull request with that head: a run doesn't say which of two it was for)
+          bases="$(gh api "$repo/commits/$tested/pulls?per_page=100" --jq "[.[] | select(.head.sha == \"$tested\") | .base.ref] | unique | join(\" \")")" ||
+            full "couldn't read the pull requests of $tested"
+          [ "$bases" = arm64 ] || full "the pull requests with the head $tested go into ${bases:-nothing}, not arm64 alone"
+          # (a green run may have skipped a group its change couldn't reach: that is no pass)
+          jobs="$(gh api "$repo/actions/runs/$id/jobs?filter=latest&per_page=100" --jq '.jobs[] | "\(.name)=\(.conclusion)"')" ||
+            full "couldn't read the jobs of $url"
+          for g in sessions addons move; do
+            grep -qxF "sandbox ($g)=success" <<<"$jobs" || full "sandbox ($g) didn't pass in $url"
+          done
+          grep -qxE 'renders=(success|skipped)' <<<"$jobs" || full "renders neither passed nor was skipped in $url"
+          echo "::notice title=Checks::$url passed on $what: only sandbox (settings) and (rest) run, unless this Wine commit has no mmdevapi.dll"
+          echo "checked=true" >>"$GITHUB_OUTPUT"
 
   components:
     needs: plan
@@ -549,11 +625,12 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/checks.yml
+    # (mmdevapi.dll: an older Wine commit has none, which only the components job finds out)
     with:
       components: components
       version: ${{ needs.plan.outputs.version }}
-      groups: ${{ github.event_name == 'pull_request' && '[]' || '' }}
-      renders: ${{ github.event_name != 'pull_request' }}
+      groups: ${{ github.event_name == 'pull_request' && '[]' || needs.plan.outputs.checked == 'true' && needs.components.outputs.mmdevapi_commit != '' && '["settings","rest"]' || '' }}
+      renders: ${{ github.event_name != 'pull_request' && (needs.plan.outputs.checked != 'true' || needs.components.outputs.mmdevapi_commit == '') }}
 
   package:
     needs: [plan, components, checks]
