@@ -6793,7 +6793,7 @@ if mine; then
     eval 'grep "^switches:" "$DEVKEEP/ntdll" | tr " " "\n" | grep -qx WINE_HEAT_APFLG'
 fi
 if ! grep -q '^stand-in' "$COMP/dxmt/VERSION" 2>/dev/null; then
-  check "  my real DXMT fork in components-2026-12-14-v070 names DXMT_MTL4_PRESENT, DXMT_MTL4_PRESENT_FENCES, DXMT_MTL4_RENDER_FENCE_ALL_STAGES and all eight DXMT_DEFAULTS" \
+  check "  my real DXMT fork in this build names DXMT_MTL4_PRESENT, DXMT_MTL4_PRESENT_FENCES, DXMT_MTL4_RENDER_FENCE_ALL_STAGES and all eight DXMT_DEFAULTS" \
     eval 'for e in DXMT_MTL4_PRESENT DXMT_MTL4_PRESENT_FENCES DXMT_MTL4_RENDER_FENCE_ALL_STAGES $RULEDX; do printf "%s\n" "$DXNAMES" | grep -qx "${e%%=*}" || exit 1; done'
 fi
 cp "$DEVF" "$RDEVF"
