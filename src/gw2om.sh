@@ -12,8 +12,9 @@
 # the engine's Vulkan driver built from my Mesa fork, #339), goes in whenever the app carries it, with no setting: the
 # engine's own crashes the game on macOS 26. A sixth, my loader (components/loader/wine.app: the
 # engine's loader binary in a bundle of mine, docs/adr/0033), replaces wine.app whenever the app
-# carries it, the engine's own kept next to it, and Metal's shader cache moves with it. Nothing
-# goes inside wine.app.
+# carries it, the engine's own kept next to it, and Metal's shader cache moves with it. The
+# engine lives in wine.app/Contents/SharedSupport/wine; only the replaced components above go into
+# its lib/, and the loader bundle's own files stay untouched.
 #
 #   gw2om.sh status            KEY=VALUE lines describing this Mac (what the window shows)
 #   gw2om.sh install steam     phases 1-4: engine, bottle, Steam from Valve, then Steam starts
@@ -140,7 +141,8 @@
 #   GW2_ON_MAC_ENGINE_URL, GW2_ON_MAC_ENGINE_SHA256, GW2_ON_MAC_ENGINE_SIZE   another engine
 #                              archive (a stand-in whose bin/wine only pretends)
 #   GW2_ON_MAC_ENGINE_CHECKS=0 don't check the unpacked engine's files against the real engine's
-#   GW2_ON_MAC_ENGINE_LOADER_SHA256, GW2_ON_MAC_ENGINE_NTDLL_SHA256, GW2_ON_MAC_ENGINE_WINEMAC_SHA256,
+#   GW2_ON_MAC_ENGINE_LOADER_SHA256, GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256,
+#   GW2_ON_MAC_ENGINE_NTDLL_SHA256, GW2_ON_MAC_ENGINE_WINEMAC_SHA256,
 #   GW2_ON_MAC_ENGINE_WIN32U_SHA256, GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256, GW2_ON_MAC_ENGINE_D3D11_SHA256,
 #   GW2_ON_MAC_ENGINE_WINEMETAL_SHA256,
 #   GW2_ON_MAC_ENGINE_FEX_DLL_SHA256, GW2_ON_MAC_ENGINE_FEX_SO_SHA256,
@@ -205,52 +207,58 @@ done 2>/dev/null <"$RES/app.properties" || true
 VERSION=${VERSION:-dev}
 CHANNEL=${CHANNEL:-release}
 
-# --- The engine: athei's Mach9 0.7.0, an arm64 Wine 12.0-rc1 that runs x86_64 Windows code with FEX,
+# --- The engine: athei's Mach9 0.8.1, an arm64 Wine 12.0-rc2 that runs x86_64 Windows code with FEX,
 # with his DXMT build, downloaded at install time (never bundled) and used as it ships. Bump name,
 # URL, size, sha256 and the files' hashes together.
-ENGINE_NAME=mach9-v0.7.0
-ENGINE_TITLE="Mach9 0.7.0 · Wine 12.0-rc1"
-ENGINE_URL=https://github.com/athei/mach9/releases/download/v0.7.0/wine-v0.7.0-macos-arm64.tar.xz
+ENGINE_NAME=mach9-v0.8.1
+ENGINE_TITLE="Mach9 0.8.1 · Wine 12.0-rc2"
+ENGINE_URL=https://github.com/athei/mach9/releases/download/v0.8.1/wine-v0.8.1-macos-arm64.tar.xz
 # the same file through GitHub's API (the release asset's id): the download's second way
-ENGINE_API_URL=https://api.github.com/repos/athei/mach9/releases/assets/846686310
-ENGINE_SIZE=131846212
-ENGINE_SHA256=b161147e6e01605fc6245657f7b8875d249e3a03c0676191186a72c6a51a5fe9
+ENGINE_API_URL=https://api.github.com/repos/athei/mach9/releases/assets/892388587
+ENGINE_SIZE=114815804
+ENGINE_SHA256=8919bf14223fe977c82be975122d651f3c5d4e9508d28d2f9ad1a7598b933a25
+# Mach9's split -dev archive (headers and import libraries), which jdrly/dxmt builds against
+ENGINE_DEV_SHA256=7f54d2cf4fe665c07b5ed93a7cbeb1057517bff7c07b75627af0eda7bb4140a9
 # What it was built from (the release page's Components list): status, the manifest and Collect
 # Logs print them
-ENGINE_WINE=af7a71d3524   # athei/wine, wine-12.0-rc1-76
-ENGINE_FEX=7cfbcc683c8
-ENGINE_DXMT=b247b28180a   # athei/dxmt
+ENGINE_WINE=ba2c1c0c41e   # athei/wine, wine-12.0-rc2-99
+ENGINE_FEX=a51beb137fe
+ENGINE_DXMT=1308b66e930   # athei/dxmt
 # Checked after unpacking (engine_matches): the loader, a signed app bundle that every Wine process
-# runs as (nothing may change inside it: a changed or re-signed loader exits; mine, loader_switch,
-# replaces the whole bundle), and ntdll.so,
+# runs as (Mach9 v0.8.0+ keeps the Wine runtime inside wine.app/Contents/SharedSupport/wine and
+# links bin/, lib/ and share/ into it; mine, loader_switch, replaces the bundle around
+# Contents/SharedSupport), its winerealloc.dylib, and ntdll.so,
 # winemac.so and win32u.so, which also tell the engine's own from mine (unix_lib). The DXMT tree's
 # d3d11.dll and winemetal.so tell the engine's own DXMT from mine (dxmt_tree).
-ENGINE_LOADER_APP=lib/wine/aarch64-unix/wine.app
-ENGINE_LOADER_SHA256=369d7030e6edef928c7e2108ace1af8fe72b0099589c84aa9fc7e120360b04b4
+ENGINE_LOADER_APP=wine.app
+ENGINE_LOADER_SHA256=6270944caa25b1c4f286764a28d33a53d1622398c88b501fad99f8b534699521
+ENGINE_WINEREALLOC_SHA256=4fa499d75eff2cbd39552d641be95405645992e7dc8e4efa0bbd7e1c5286c4d1
 ENGINE_LOADER_ID=app.mach9.loader
 ENGINE_TEAM=WLKUUJD25W
-ENGINE_NTDLL_SHA256=bc356c436ff60e3340ac5047958f7ebd0113730c18b9a31152f236d57367e33c
-ENGINE_WINEMAC_SHA256=6423f3de4ea13af8b75442ee71e1a8e93655292609775d0aaac0aab31702859d
-ENGINE_WIN32U_SHA256=bf954a2cbc8985c6a7adb9e7cccbe8b7af226db0c4a54752e728cfc08e15cb96
+ENGINE_NTDLL_SHA256=9cc83a7e206c97eba8c19d602ec18cf027ff12ff02b14650ea8ed21b6189e1b1
+ENGINE_WINEMAC_SHA256=42ffb15838e4657eb2d0a7457f12c9bf3f1c958ef7051d2e21c8dc9ab5fea4a9
+ENGINE_WIN32U_SHA256=872f8390d0184a6fff8c3f047740831c5506ce9ebd8d9f746e54d7d6ba3c8e5e
 # mmdevapi.dll (ARM64X PE, lib/wine/aarch64-windows/mmdevapi.dll), which tells the engine's own
 # from mine (mmdevapi_file); the i386 file stays the engine's
-ENGINE_MMDEVAPI_SHA256=5dd4819f8cdb0cb6b71712bf46aada1241e4198de6076f78624062c1a87f615f
-ENGINE_D3D11_SHA256=cba8877ffcf8749968ec4d1ffbf692ad42ea6a45fd07f69c456e3a905f9c1a9f
-ENGINE_WINEMETAL_SHA256=c81c2efcc313a77b1a8442053ebf71559fcf7f8826a6d12e7ec44511533ba3bd
+ENGINE_MMDEVAPI_SHA256=0dcdf119b79f6554c50cc4ba3baa890b19f0b41fd054615e9342a8c7f2564530
+ENGINE_D3D11_SHA256=abf9fca8802fae841e18481b82727b8f8b0b834dd5e8db0f2b1c825bc5900a24
+ENGINE_WINEMETAL_SHA256=93e1a609e8f29cc26fe241bc8726fd2adbeda8394b6474369942c9abaae47871
 # FEX's ARM64EC half, which tells the engine's own from mine (fex_file): lib/wine/aarch64-windows/
 # xtajit64.dll and libarm64ecfex.dll (one file under two names) and aarch64-unix/libarm64ecfex.so
-ENGINE_FEX_DLL_SHA256=965d923ac2029c371d5132a2e2ac8e2cb8d9324fa97c62a4fb0ce3b47fe048cc
-ENGINE_FEX_SO_SHA256=1c05042de886df858e7df659df898263b62f4ef3648a259b8bee9873852eb38c
+ENGINE_FEX_DLL_SHA256=f55e308f2653a2c974a2cf6404a090469e777e4f418fae02f3a4dfc8deceea21
+ENGINE_FEX_SO_SHA256=a08ee193341a38628f5d3bf801cc8c2c6fdca5ff0d6bf309c4f1d90c0646068d
 # KosmicKrisp, the engine's Vulkan driver (lib/external/libvulkan_kosmickrisp.dylib), which tells the
 # engine's own from mine (kk_file), and the athei/mesa commit it was built from
-ENGINE_KK_SHA256=070ce61428e43e01c7ded6d8ab375b7a661adcf04fef95728787bf895067a86e
-ENGINE_MESA=9931d345cf
+ENGINE_KK_SHA256=1065a8ec7622caf34ce7b84f2d87187f68581f274ab4bbfa540455c885a42369
+ENGINE_MESA=ec4684d478
 # My files in components/ are built for one engine, and their records (each VERSION) name it:
-# "engine: Mach9 v0.7.0 (wine-v0.7.0-macos-arm64.tar.xz, sha256 <its sha256>)". A record without
-# that line counts as built for Mach9 0.3.1, the engine before 0.4.0. They go into the engine only
-# when it is the one this pin names (apply_engine_files): an engine of another release runs
-# another wineserver protocol.
+# "engine: Mach9 v0.8.1 (wine-v0.8.1-macos-arm64.tar.xz, sha256 <its sha256>)" for Wine, FEX and
+# KosmicKrisp, and "wine-v0.8.1-macos-arm64-dev.tar.xz" (ENGINE_DEV_SHA256) for DXMT. A record
+# without that line counts as built for Mach9 0.3.1, the engine before 0.4.0. They go into the
+# engine only when it is the one this pin names (apply_engine_files): an engine of another release
+# runs another wineserver protocol.
 ENGINE_PIN_SHA256=$ENGINE_SHA256
+ENGINE_0_7_0_SHA256=b161147e6e01605fc6245657f7b8875d249e3a03c0676191186a72c6a51a5fe9
 ENGINE_0_3_1_SHA256=90aff9a897ed0ff9aac44d0e06f0aecd3ee985afb38037f3f915451e51fa974e
 ENGINE_0_4_0_SHA256=3b81aac9b93d5652872673b400769ec525f3bc2f1f7e2ec82c9f851d0a0db05d
 # The app itself opens on 26.0 (build.sh) and gates itself below this
@@ -283,6 +291,7 @@ if [ -n "$ROOT" ]; then
   ENGINE_SIZE="${GW2_ON_MAC_ENGINE_SIZE:-$ENGINE_SIZE}"
   ENGINE_CHECKS="${GW2_ON_MAC_ENGINE_CHECKS:-1}"
   ENGINE_LOADER_SHA256="${GW2_ON_MAC_ENGINE_LOADER_SHA256:-$ENGINE_LOADER_SHA256}"
+  ENGINE_WINEREALLOC_SHA256="${GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256:-$ENGINE_WINEREALLOC_SHA256}"
   ENGINE_NTDLL_SHA256="${GW2_ON_MAC_ENGINE_NTDLL_SHA256:-$ENGINE_NTDLL_SHA256}"
   ENGINE_WINEMAC_SHA256="${GW2_ON_MAC_ENGINE_WINEMAC_SHA256:-$ENGINE_WINEMAC_SHA256}"
   ENGINE_WIN32U_SHA256="${GW2_ON_MAC_ENGINE_WIN32U_SHA256:-$ENGINE_WIN32U_SHA256}"
@@ -499,21 +508,21 @@ set_state() {
 # engine's loader (tagged by the loader's inode and size); its wineserver, or the stock one kept
 # next to mine (wineserver.stock), is the session.
 proc_list() {
-  local helper="$RES/helpers/procpaths" e="$ENG/" s="$ENG/bin/wineserver" t="" old="" l
+  local helper="$RES/helpers/procpaths" e="$ENG/" s="$ENG/bin/wineserver" s2="$ENG/$ENGINE_LOADER_APP/Contents/SharedSupport/wine/bin/wineserver" t="" old="" l
   if [ "${1:-}" = old ]; then
-    e="$OLD_APPDIR/" s="$OLD_ENG/bin/wineserver" old=yes l="$OLD_ENG/lib/wine/x86_64-unix/wine"
+    e="$OLD_APPDIR/" s="$OLD_ENG/bin/wineserver" s2="" old=yes l="$OLD_ENG/lib/wine/x86_64-unix/wine"
     [ ! -f "$l" ] || t="/winetemp-$(stat -f '%i-%z' "$l")-"
   fi
   { if [ -x "$helper" ]; then "$helper" 2>/dev/null | sed 's/^/P /'; fi
     ps -axww -o pid=,comm= 2>/dev/null | sed 's/^ */C /'; } |
-  awk -v e="$e" -v s="$s" -v t="$t" -v old="$old" '
+  awk -v e="$e" -v s="$s" -v s2="$s2" -v t="$t" -v old="$old" '
     $1 == "P" { x = $0; sub(/^P [0-9]+ /, "", x); real[$2] = x; next }
     { pid = $2; prog = $0; sub(/^C [0-9]+ /, "", prog)
       exe = (pid in real) ? real[pid] : prog
       if (old != "") sub(/\/lib\/wine\/\.\.\/\.\.\/bin\//, "/bin/", exe)
       if (index(exe, e) != 1 && (t == "" || !index(exe, t))) next
       p = tolower(prog) }
-    exe == s || (old != "" && exe ~ /\/bin\/wineserver(\.stock)?$/) { print "session", pid, prog; next }
+    exe == s || (s2 != "" && exe == s2) || (old != "" && exe ~ /\/bin\/wineserver(\.stock)?$/) { print "session", pid, prog; next }
     p ~ /[\/\\]gw2-64\.exe$/ || (old != "" && exe ~ /\/Gw2-64\.exe$/) { print "game", pid, prog; next }
     p ~ /[\/\\]gw2setup-64\.exe$/ { print "installer", pid, prog; next }
     p ~ /[\/\\](steam|steamwebhelper|steamservice|steamerrorreporter)\.exe$/ { print "steam", pid, prog; next }
@@ -1241,7 +1250,7 @@ cdb_value() {
 }
 
 # rules_text: the game's compatdb rules, one line each, in the canonical text of Mach9's compatdb
-# 0.7.0 (Table's Display: the fields in the order of Key::ALL, words in lowercase), which CI's
+# 0.8.1 (Table's Display: the fields in the order of Key::ALL, words in lowercase), which CI's
 # compatdb check reads back byte for byte. The engine's built-in rules already give every process
 # DXMT, DPI awareness, raw mouse from GameController and FEX's reduced x87 precision. Gw2-64.exe:
 #   gcmouse=false      rawmouse=off: the game's raw input is the pointer's movement, as Wine does
@@ -2456,7 +2465,7 @@ engine_old() { [ -x "$ENG/bin/wine" ] && ! engine_ok; }
 engine_known_old() {
   [ -x "$ENG/bin/wine" ] && ! engine_ok || return 1
   case "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)" in
-    "$ENGINE_0_4_0_SHA256" | "$ENGINE_0_3_1_SHA256") return 0 ;;
+    "$ENGINE_0_7_0_SHA256" | "$ENGINE_0_4_0_SHA256" | "$ENGINE_0_3_1_SHA256") return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -2464,6 +2473,8 @@ engine_known_old() {
 engine_label() {
   case "$1" in
     "$ENGINE_SHA256" | "$ENGINE_PIN_SHA256") echo "$ENGINE_TITLE" ;;
+    "$ENGINE_DEV_SHA256") echo "$ENGINE_TITLE (dev archive)" ;;
+    "$ENGINE_0_7_0_SHA256") echo "Mach9 0.7.0 · Wine 12.0-rc1" ;;
     "$ENGINE_0_4_0_SHA256") echo "Mach9 0.4.0 · Wine 11.21" ;;
     "$ENGINE_0_3_1_SHA256") echo "Mach9 0.3.1 · Wine 11.21" ;;
     *) echo "another build of the engine" ;;
@@ -2478,35 +2489,53 @@ record_engine() {
 }
 # engine_refusal: why none of my files may go into the engine now, or nothing. Either the engine
 # there is not this app's (an earlier version of the app left one of another release: Repair
-# replaces it), or one of my files' records names another engine than the pin.
+# replaces it), or one of my files' records names another engine than the pin (ENGINE_DEV_SHA256
+# for dxmt, ENGINE_PIN_SHA256 for the others).
 engine_refusal() {
-  local d n
+  local d n got want got_label want_label
   if ! engine_ok; then
     echo "The engine here is $(engine_label "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)"), and my files are built for $ENGINE_TITLE, so they stay out of it. Click Repair to put $ENGINE_TITLE in place."
     return
   fi
   for d in dxmt ntdll macdrv mmdevapi fex kosmickrisp; do
     [ -f "$COMP/$d/VERSION" ] || continue
-    [ "$(record_engine "$COMP/$d/VERSION")" != "$ENGINE_PIN_SHA256" ] || continue
+    got=$(record_engine "$COMP/$d/VERSION")
+    if [ "$d" = dxmt ]; then want=$ENGINE_DEV_SHA256; else want=$ENGINE_PIN_SHA256; fi
+    [ "$got" != "$want" ] || continue
     case $d in dxmt) n="My DXMT fork" ;; ntdll) n="My ntdll.so" ;; macdrv) n="My Mac driver" ;; mmdevapi) n="My mmdevapi.dll" ;; fex) n="My FEX" ;; *) n="My KosmicKrisp" ;; esac
-    echo "$n in this app is built for $(engine_label "$(record_engine "$COMP/$d/VERSION")"), not for $ENGINE_TITLE, so none of my files go into the engine."
+    got_label=$(engine_label "$got")
+    want_label="$ENGINE_TITLE"
+    if [ "$d" = dxmt ] && [ "$got" = "$ENGINE_PIN_SHA256" ]; then
+      got_label="$ENGINE_TITLE (runtime archive)"
+      want_label="$ENGINE_TITLE (dev archive)"
+    fi
+    echo "$n in this app is built for $got_label, not for $want_label, so none of my files go into the engine."
     return
   done
 }
 
-# engine_matches <dir>: the unpacked engine is the expected build: its loader's sha256, the
-# engine's own ntdll.so, winemac.so and win32u.so (in place, or next to mine as <file>.engine: every
-# file of unix_lib's rows), FEX's three files and KosmicKrisp (the same, FEX_FILES and KK_FILE), and
-# wine.app's signature (codesign reads it and starts nothing): valid, by Mach9's team, with the
-# loader's identifier. With my loader in place (loader_switch), that is the engine's own next to it
-# as wine.app.engine, and mine has a valid signature by my team with my identifier.
+# engine_matches <dir> [installed]: the unpacked engine is the expected build: a real
+# Contents/SharedSupport/wine directory inside wine.app, the loader's and winerealloc.dylib's
+# sha256, the engine's own ntdll.so, winemac.so and win32u.so (in place, or next to mine as
+# <file>.engine: every file of unix_lib's rows), FEX's three files and KosmicKrisp (the same,
+# FEX_FILES and KK_FILE), and wine.app's signature (codesign reads it and starts nothing).
+# On a fresh unpack (no second argument), wine.app is untouched and codesign --verify --strict
+# verifies the whole sealed Mach9 bundle. Once installed (second argument "installed", from
+# Repair), my files have been overlaid inside wine.app/Contents/SharedSupport/wine/lib/ and my
+# loader may hold SharedSupport while wine.app.engine holds Mach9's bundle without it: my loader's
+# signature is verified without SharedSupport, and Mach9's loader is verified by its pinned
+# MacOS/wine and winerealloc.dylib hashes, codesign --verify --ignore-resources (so damaged
+# Info.plist or signatures are still caught without tripping on overlaid SharedSupport files),
+# winerealloc.dylib's signature and wine.app's identity.
 engine_matches() {
-  local app="$1/$ENGINE_LOADER_APP" k f u="$1/lib/wine/aarch64-unix"
+  local app="$1/$ENGINE_LOADER_APP" mode="${2:-fresh}" k f u="$1/lib/wine/aarch64-unix"
+  real_dir "$app/Contents/SharedSupport/wine" || return 1
   if [ "$(loader_id "$app")" = "$LOADER_ID" ]; then
-    loader_signed "$app" "$LOADER_ID" "$LOADER_TEAM" || return 1
+    loader_signed_installed "$app" "$LOADER_ID" "$LOADER_TEAM" || return 1
     app="$app.engine"
   fi
   [ "$(sha256 "$app/Contents/MacOS/wine" 2>/dev/null)" = "$ENGINE_LOADER_SHA256" ] || return 1
+  [ "$(sha256 "$app/Contents/Frameworks/winerealloc.dylib" 2>/dev/null)" = "$ENGINE_WINEREALLOC_SHA256" ] || return 1
   for k in $UNIX_LIBS; do
     unix_lib "$k"
     for f in $LIB_FILES; do
@@ -2518,16 +2547,48 @@ engine_matches() {
     [ "$(sha256 "$1/lib/wine/$k" 2>/dev/null)" = "$(fex_pin "$k")" ] || [ "$(sha256 "$1/lib/wine/$k.engine" 2>/dev/null)" = "$(fex_pin "$k")" ] || return 1
   done
   [ "$(sha256 "$1/$KK_FILE" 2>/dev/null)" = "$ENGINE_KK_SHA256" ] || [ "$(sha256 "$1/$KK_FILE.engine" 2>/dev/null)" = "$ENGINE_KK_SHA256" ] || return 1
-  loader_signed "$app" "$ENGINE_LOADER_ID" "$ENGINE_TEAM"
+  if [ "$mode" = installed ]; then
+    codesign --verify --ignore-resources "$app" >>"$LOGFILE" 2>&1 || return 1
+    loader_signed_dylib "$app/Contents/Frameworks/winerealloc.dylib" "$ENGINE_TEAM" || return 1
+    loader_identity "$app" "$ENGINE_LOADER_ID" "$ENGINE_TEAM"
+  else
+    loader_signed "$app" "$ENGINE_LOADER_ID" "$ENGINE_TEAM"
+  fi
+}
+# loader_identity <path> <identifier> <team>: codesign -dv reports that identifier and team
+loader_identity() {
+  local info
+  info=$(codesign -dv "$1" 2>&1) || return 1
+  printf '%s\n' "$info" | grep -qx "Identifier=$2" &&
+    printf '%s\n' "$info" | grep -qx "TeamIdentifier=$3"
 }
 # loader_signed <wine.app> <identifier> <team>: its signature is valid, with that identifier, by
 # that team (codesign reads it and starts nothing)
 loader_signed() {
+  codesign --verify --strict "$1" >>"$LOGFILE" 2>&1 || return 1
+  loader_identity "$1" "$2" "$3"
+}
+# loader_signed_dylib <dylib> <team>: standalone dylib signature is valid, by that team
+loader_signed_dylib() {
   local info
   codesign --verify --strict "$1" >>"$LOGFILE" 2>&1 || return 1
   info=$(codesign -dv "$1" 2>&1) || return 1
-  printf '%s\n' "$info" | grep -qx "Identifier=$2" &&
-    printf '%s\n' "$info" | grep -qx "TeamIdentifier=$3"
+  printf '%s\n' "$info" | grep -qx "TeamIdentifier=$2"
+}
+# loader_signed_installed <wine.app> <identifier> <team>: verifies my loader's sealed bundle
+# signature without Contents/SharedSupport (which scripts/release.sh never sealed in it)
+loader_signed_installed() {
+  local tmp item rc=0
+  tmp=$(mktemp -d) || return 1
+  mkdir -p "$tmp/wine.app/Contents" || { safe_rm --quiet "$tmp"; return 1; }
+  for item in "$1/Contents"/* "$1/Contents"/.[!.]* "$1/Contents"/..?*; do
+    there "$item" || continue
+    [ "${item##*/}" != SharedSupport ] || continue
+    ditto "$item" "$tmp/wine.app/Contents/${item##*/}" || { safe_rm --quiet "$tmp"; return 1; }
+  done
+  loader_signed "$tmp/wine.app" "$2" "$3" || rc=$?
+  safe_rm --quiet "$tmp"
+  return "$rc"
 }
 
 # --- DXMT: my fork (components/dxmt, jdrly/dxmt built for this engine) or the engine's own
@@ -2535,7 +2596,8 @@ loader_signed() {
 # Mach9's compatdb gives every process the DXGI tree lib/wine/dxgi/dxmt (its built-in dxgi=dxmt
 # rule; Steam's web helper is pinned to it), and Wine loads winemetal.so from the same tree's
 # aarch64-unix/. A rule can't point the game at a tree of mine: the dxgi key knows only dxmt and
-# wined3d. So the app swaps the tree itself, outside wine.app. The active one is always
+# wined3d. So the app swaps the tree itself under lib/wine/dxgi (inside
+# wine.app/Contents/SharedSupport/wine, leaving the loader's own files untouched). The active one is always
 # lib/wine/dxgi/dxmt, and the other waits next to it:
 #   dxmt.engine   the engine's own, as it ships (moved aside, never changed)
 #   dxmt.fork     the engine's tree with my fork's files over it (components/dxmt: d3d11, dxgi,
@@ -2736,8 +2798,8 @@ lib_in_use() {
 # lib_commit_of <key> <mine|engine|other|mix|none>: that set's commit (mine: my build's; engine: the
 # engine's Wine)
 lib_commit_of() { case "$2" in mine) lib_commit "$1" ;; engine) echo "$ENGINE_WINE" ;; esac; }
-# lib_release_of <key> <mine|engine|other|mix|none>: the Wine release my build is on (12.0-rc1 from the
-# first line of its VERSION, git describe: wine-12.0-rc1-…-g<commit>); empty for the others
+# lib_release_of <key> <mine|engine|other|mix|none>: the Wine release my build is on (12.0-rc2 from the
+# first line of its VERSION, git describe: wine-12.0-rc2-…-g<commit>); empty for the others
 lib_release_of() {
   unix_lib "$1"
   [ "$2" != mine ] || head -1 "$LIB_COMP/VERSION" 2>/dev/null | grep -oE 'wine-[0-9]+(\.[0-9]+)+(-rc[0-9]+)?' | head -1 | cut -c6- || true
@@ -3151,11 +3213,11 @@ METAL_PARTS="com.apple.metal com.apple.metalfe"
 loader_bundled() { [ -f "$LOADER_COMP/Contents/MacOS/wine" ]; }
 # loader_id <wine.app>: its bundle id
 loader_id() { plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
-# loader_file <wine.app>: what it is: app (this app's loader, file for file), mine (another
-# loader of mine: an earlier release's), engine (the engine's own, by the pin), other, none
+# loader_file <wine.app>: what it is: app (this app's loader, file for file outside SharedSupport),
+# mine (another loader of mine: an earlier release's), engine (the engine's own, by the pin), other, none
 loader_file() {
   if [ ! -f "$1/Contents/MacOS/wine" ]; then echo none
-  elif loader_bundled && diff -rq "$LOADER_COMP" "$1" >/dev/null 2>&1; then echo app
+  elif loader_bundled && diff -rq -x SharedSupport "$LOADER_COMP" "$1" >/dev/null 2>&1; then echo app
   elif [ "$(loader_id "$1")" = "$LOADER_ID" ]; then echo mine
   elif [ "$(sha256 "$1/Contents/MacOS/wine")" = "$ENGINE_LOADER_SHA256" ]; then echo engine
   else echo other
@@ -3170,17 +3232,23 @@ metal_cache() {
 there() { [ -e "$1" ] || [ -L "$1" ]; }
 real_dir() { [ -d "$1" ] && [ ! -L "$1" ]; }
 metal_moved() { [ "$(tail -1 "$METAL_RECORD" 2>/dev/null)" = moved ]; }
-# loader_unsettled: a switch or a cache move is unfinished (what loader_settle finishes)
+# loader_unsettled: a switch or a cache move is unfinished (what loader_settle finishes).
+# Pre-0.8.0 engines kept wine.app under lib/wine/aarch64-unix/, not at $ENG/wine.app, so without
+# staging directories (.copy/.new/.old) only this engine's .gw2om-source expects $LOADER_APP.
 loader_unsettled() {
   [ -d "${LOADER_APP%/*}" ] || return 1
-  if there "$LOADER_APP.copy" || there "$LOADER_APP.new" || there "$LOADER_APP.old" || ! there "$LOADER_APP"; then return 0; fi
+  if there "$LOADER_APP.copy" || there "$LOADER_APP.new" || there "$LOADER_APP.old"; then return 0; fi
+  [ "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)" = "$ENGINE_SHA256" ] || return 1
+  if ! there "$LOADER_APP" || ! real_dir "$LOADER_APP/Contents/SharedSupport"; then return 0; fi
   case "$(loader_file "$LOADER_APP")" in app|mine) ! metal_moved ;; *) return 1 ;; esac
 }
 
 # loader_switch: this app's loader into place (the caller has made sure that nothing of the engine
 # runs, and mended what a switch before left): copied next to it as wine.app.copy, renamed to
-# wine.app.new once whole, the loader in place renamed aside (wine.app.engine for the engine's
-# own, else wine.app.old, which goes), and wine.app.new into its place. 1 if it can't be done now.
+# wine.app.new once whole, Contents/SharedSupport (a real directory; Wine's ntdll.so resolves
+# wineloader via realpath_dirname(ntdll.so)) moved from wine.app into wine.app.new, the loader in
+# place renamed aside (wine.app.engine for the engine's own, else wine.app.old, which goes), and
+# wine.app.new into its place. 1 if it can't be done now.
 loader_switch() {
   local cur a
   if [ -n "$DRY" ]; then
@@ -3194,19 +3262,28 @@ loader_switch() {
     engine|mine) ;;
     *) log "The loader in the engine is neither its own nor mine ($cur); mine waits for Repair"; return 0 ;;
   esac
+  real_dir "$LOADER_APP/Contents/SharedSupport" || { log "The loader in the engine has no SharedSupport folder; mine waits for Repair"; return 1; }
   # (Metal's cache follows right after: without the per-user cache folder the switch waits)
   metal_cache "$LOADER_ID" >/dev/null || { log "Metal's cache: no per-user cache folder (getconf DARWIN_USER_CACHE_DIR), so the loader waits"; return 1; }
   run ditto "$LOADER_COMP" "$LOADER_APP.copy" || { safe_rm --quiet "$LOADER_APP.copy"; return 1; }
   # (ditto copies the quarantine attribute of an app copied out of a browser's download)
   xattr -dr com.apple.quarantine "$LOADER_APP.copy" 2>/dev/null || true
   rename_dir "$LOADER_APP.copy" "$LOADER_APP.new" || return 1
+  ! there "$LOADER_APP.new/Contents/SharedSupport" || { log "My loader bundle unexpectedly contains SharedSupport"; safe_rm --quiet "$LOADER_APP.new"; return 1; }
   if [ "$cur" = engine ]; then
     a=engine
-    # (a copy of it left next to it: the one in place is the same)
-    [ "$(loader_file "$LOADER_APP.engine")" != engine ] || safe_rm --quiet "$LOADER_APP.engine"
+    # (a copy of it left next to it: the one in place is the same; never remove one holding SharedSupport)
+    [ "$(loader_file "$LOADER_APP.engine")" != engine ] || there "$LOADER_APP.engine/Contents/SharedSupport" || safe_rm --quiet "$LOADER_APP.engine"
   else
     a=old
   fi
+  if there "$LOADER_APP.$a"; then
+    log "the loader in the engine couldn't be renamed aside ($LOADER_APP.$a is already there)"
+    safe_rm --quiet "$LOADER_APP.new"
+    return 1
+  fi
+  rename_dir "$LOADER_APP/Contents/SharedSupport" "$LOADER_APP.new/Contents/SharedSupport" || { log "the engine's SharedSupport couldn't be moved into my loader"; return 1; }
+  test_pause loader-after-sharedsupport
   rename_dir "$LOADER_APP" "$LOADER_APP.$a" || { log "the loader in the engine couldn't be renamed aside"; return 1; }
   test_pause loader-between-renames
   rename_dir "$LOADER_APP.new" "$LOADER_APP" || { log "my loader couldn't be renamed into place"; return 1; }
@@ -3214,21 +3291,79 @@ loader_switch() {
   say "The loader: mine ($LOADER_ID, \"Guild Wars 2\") is in the engine$([ "$a" != engine ] || echo ", the engine's own kept next to it as wine.app.engine")"
 }
 
-# loader_mend: what a switch cut short left, told from the disk: without wine.app, wine.app.new (a
-# whole copy: only one gets that name) goes into place, else the loader it renamed aside goes back;
-# then wine.app.copy, wine.app.new and wine.app.old go. 1 if a rename fails.
+# loader_mend: what a switch cut short left, told from the disk, preserving Contents/SharedSupport
+# at every interruption point (never deleting any bundle that holds it):
+# - wine.app.copy (never receives SharedSupport) goes
+# - if wine.app exists without SharedSupport while wine.app.new holds SharedSupport (cut short after
+#   moving SharedSupport and before renaming wine.app aside), rename wine.app aside first so the
+#   switch finishes forward into wine.app
+# - without wine.app, move the bundle holding SharedSupport (preferring wine.app.new, then .old,
+#   then .engine) into place
+# - then remove wine.app.new and wine.app.old only once confirmed not to hold SharedSupport.
+# 1 if a rename fails or SharedSupport is missing.
 loader_mend() {
+  local a
   [ -z "$DRY" ] && [ -d "${LOADER_APP%/*}" ] || return 0
-  safe_rm --quiet "$LOADER_APP.copy" || return 1
-  if ! there "$LOADER_APP"; then
-    if [ -d "$LOADER_APP.new" ]; then rename_dir "$LOADER_APP.new" "$LOADER_APP" || return 1
-    elif [ -d "$LOADER_APP.old" ]; then rename_dir "$LOADER_APP.old" "$LOADER_APP" || return 1
-    elif [ -d "$LOADER_APP.engine" ]; then rename_dir "$LOADER_APP.engine" "$LOADER_APP" || return 1
+  if ! there "$LOADER_APP.copy" && ! there "$LOADER_APP.new" && ! there "$LOADER_APP.old" &&
+    [ "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)" != "$ENGINE_SHA256" ]; then
+    return 0
+  fi
+  if there "$LOADER_APP.copy"; then
+    ! there "$LOADER_APP.copy/Contents/SharedSupport" || return 1
+    safe_rm --quiet "$LOADER_APP.copy" || return 1
+  fi
+  if there "$LOADER_APP" && ! real_dir "$LOADER_APP/Contents/SharedSupport" &&
+    real_dir "$LOADER_APP.new/Contents/SharedSupport"; then
+    if [ "$(loader_file "$LOADER_APP")" = engine ]; then
+      a=engine
+      if [ "$(loader_file "$LOADER_APP.engine")" = engine ] && ! there "$LOADER_APP.engine/Contents/SharedSupport"; then
+        safe_rm --quiet "$LOADER_APP.engine" || return 1
+      fi
+    else
+      a=old
+      if there "$LOADER_APP.old" && ! there "$LOADER_APP.old/Contents/SharedSupport"; then
+        safe_rm --quiet "$LOADER_APP.old" || return 1
+      fi
     fi
-    [ -x "$LOADER_APP/Contents/MacOS/wine" ] || return 1
+    if there "$LOADER_APP.$a"; then
+      log "the loader: can't rename $LOADER_APP aside ($LOADER_APP.$a is already there); keeping $LOADER_APP.new with SharedSupport"
+      return 1
+    fi
+    rename_dir "$LOADER_APP" "$LOADER_APP.$a" || return 1
+  fi
+  if ! there "$LOADER_APP"; then
+    if [ -d "$LOADER_APP.new" ] && real_dir "$LOADER_APP.new/Contents/SharedSupport"; then
+      rename_dir "$LOADER_APP.new" "$LOADER_APP" || return 1
+    elif [ -d "$LOADER_APP.old" ] && real_dir "$LOADER_APP.old/Contents/SharedSupport"; then
+      rename_dir "$LOADER_APP.old" "$LOADER_APP" || return 1
+    elif [ -d "$LOADER_APP.engine" ] && real_dir "$LOADER_APP.engine/Contents/SharedSupport"; then
+      rename_dir "$LOADER_APP.engine" "$LOADER_APP" || return 1
+    elif [ -d "$LOADER_APP.new" ]; then
+      rename_dir "$LOADER_APP.new" "$LOADER_APP" || return 1
+    elif [ -d "$LOADER_APP.old" ]; then
+      rename_dir "$LOADER_APP.old" "$LOADER_APP" || return 1
+    elif [ -d "$LOADER_APP.engine" ]; then
+      rename_dir "$LOADER_APP.engine" "$LOADER_APP" || return 1
+    fi
+    [ -x "$LOADER_APP/Contents/MacOS/wine" ] && real_dir "$LOADER_APP/Contents/SharedSupport" || return 1
     log "the loader: a switch cut short mended ($(loader_file "$LOADER_APP") in place)"
   fi
-  safe_rm --quiet "$LOADER_APP.new" "$LOADER_APP.old"
+  if there "$LOADER_APP" && ! real_dir "$LOADER_APP/Contents/SharedSupport"; then
+    if real_dir "$LOADER_APP.old/Contents/SharedSupport"; then
+      rename_dir "$LOADER_APP.old/Contents/SharedSupport" "$LOADER_APP/Contents/SharedSupport" || return 1
+    elif real_dir "$LOADER_APP.engine/Contents/SharedSupport"; then
+      rename_dir "$LOADER_APP.engine/Contents/SharedSupport" "$LOADER_APP/Contents/SharedSupport" || return 1
+    fi
+  fi
+  if there "$LOADER_APP.new"; then
+    ! there "$LOADER_APP.new/Contents/SharedSupport" || return 1
+    safe_rm --quiet "$LOADER_APP.new" || return 1
+  fi
+  if there "$LOADER_APP.old"; then
+    ! there "$LOADER_APP.old/Contents/SharedSupport" || return 1
+    safe_rm --quiet "$LOADER_APP.old" || return 1
+  fi
+  real_dir "$LOADER_APP/Contents/SharedSupport"
 }
 
 # metal_follow: Metal's cache to my loader in place, unless METAL_RECORD says it has moved: the
@@ -3303,11 +3438,13 @@ loader_settle() {
 # so it takes no lock itself: lock, status, Play and apply_engine_files settle it before.)
 loader_settled() {
   [ -z "$DRY" ] || return 0
-  case "$(loader_file "$LOADER_APP")" in
-    app|mine) metal_moved && return 0 ;;
-    none) ;;
-    *) return 0 ;;
-  esac
+  if real_dir "$LOADER_APP/Contents/SharedSupport"; then
+    case "$(loader_file "$LOADER_APP")" in
+      app|mine) metal_moved && return 0 ;;
+      none) ;;
+      *) return 0 ;;
+    esac
+  fi
   die "$APP_NAME couldn't finish putting its loader into the engine, so Wine doesn't start now (details in $LOGS/install.log). Quit Steam and the game, then try again, or click Repair."
 }
 
@@ -3404,8 +3541,9 @@ settle_engine() {
 }
 
 # install_engine [force]: the verified engine unpacked into $ENG (unless it's there already). The
-# app writes nothing into it afterwards but its DXMT tree and its unix libraries of mine
-# (apply_engine_files), and nothing at all inside wine.app.
+# runtime tarball (Mach9 v0.8.0+) already excludes the SDK and seals wine.app as shipped; nothing
+# inside $dst/wine.app is changed before engine_matches verifies it. Afterwards only the replaced
+# components in lib/ and, in a release, my loader around Contents/SharedSupport change.
 install_engine() {
   local dst="$SWAP/new"
   if engine_ok && [ "${1:-}" != force ]; then
@@ -3428,12 +3566,10 @@ install_engine() {
     # An archive downloaded in a browser carries the quarantine attribute and tar copies it onto
     # every file: the loader is notarized and would pass, the engine's ad hoc signed libraries not
     run xattr -dr com.apple.quarantine "$dst"
-    # its SDK (headers, link libraries, Wine's conformance tests, man pages) is not needed to run it
-    safe_rm --quiet "$dst/include" "$dst/lib/wine/tests" "$dst/lib/wine/x86_64-windows" "$dst/share/man"
     if [ "$ENGINE_CHECKS" = 1 ]; then
       engine_matches "$dst" || die "The unpacked Wine engine does not match the expected build."
     fi
-    [ -x "$dst/bin/wine" ] && [ -x "$dst/$ENGINE_LOADER_APP/Contents/MacOS/wine" ] || die "The unpacked Wine engine has no executable loader."
+    [ -x "$dst/bin/wine" ] && [ -x "$dst/$ENGINE_LOADER_APP/Contents/MacOS/wine" ] && real_dir "$dst/$ENGINE_LOADER_APP/Contents/SharedSupport/wine" || die "The unpacked Wine engine has no executable loader."
     echo "$ENGINE_SHA256" >"$dst/.gw2om-source"
     if [ -f "$MANIFEST" ] || [ "$SESSION_LOCKED" = repair ]; then
       write_manifest "$SWAP/manifest"
@@ -5986,11 +6122,17 @@ status_build() {
   f=$(macos_fallback)
   echo "fallback_version=$f"
   if [ -n "$f" ]; then echo "fallback_dmg=$(release_dmg "$f")"; else echo "fallback_dmg="; fi
-  # (an engine of another release counts: Repair replaces it, engine_installed=old)
-  [ -f "$MANIFEST" ] && [ -x "$ENG/bin/wine" ] && [ -x "$LOADER_APP/Contents/MacOS/wine" ] && [ -f "$BOTTLE/system.reg" ] && installed=yes
+  # (an engine of another release counts: Repair replaces it, engine_installed=old; pre-0.8.0
+  # engines kept wine.app under lib/wine/aarch64-unix/ rather than at $ENG/wine.app)
+  local loader_ok=no
+  if { [ -x "$LOADER_APP/Contents/MacOS/wine" ] && real_dir "$LOADER_APP/Contents/SharedSupport"; } ||
+    { engine_old && [ -x "$ENG/lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine" ]; }; then
+    loader_ok=yes
+  fi
+  [ -f "$MANIFEST" ] && [ -x "$ENG/bin/wine" ] && [ "$loader_ok" = yes ] && [ -f "$BOTTLE/system.reg" ] && installed=yes
   echo "installed=$installed"
   echo "installed_version=$(json_get "$MANIFEST" version)"
-  echo "engine_installed=$(if [ ! -x "$LOADER_APP/Contents/MacOS/wine" ]; then echo no; elif engine_ok; then echo yes; elif engine_known_old; then echo old; elif engine_old; then echo other; else echo no; fi)"
+  echo "engine_installed=$(if [ "$loader_ok" != yes ]; then echo no; elif engine_ok; then echo yes; elif engine_known_old; then echo old; elif engine_old; then echo other; else echo no; fi)"
 }
 status_graphics() {
   local b
@@ -6303,6 +6445,7 @@ write_manifest() {
   "engine_fex": "$ENGINE_FEX",
   "engine_dxmt": "$ENGINE_DXMT",
   "loader_sha256": "$ENGINE_LOADER_SHA256",
+  "winerealloc_sha256": "$ENGINE_WINEREALLOC_SHA256",
   "ntdll_sha256": "$ENGINE_NTDLL_SHA256",
   "winemac_sha256": "$ENGINE_WINEMAC_SHA256",
   "win32u_sha256": "$ENGINE_WIN32U_SHA256",
@@ -7083,7 +7226,7 @@ cmd_repair() {
 
 repair_files() {
   step "The Wine engine"
-  if engine_ok && { [ "$(graphics_state)" = other ] || libs_other || { [ "$ENGINE_CHECKS" = 1 ] && ! engine_matches "$ENG"; }; }; then
+  if engine_ok && { [ "$(graphics_state)" = other ] || libs_other || { [ "$ENGINE_CHECKS" = 1 ] && ! engine_matches "$ENG" installed; }; }; then
     warn "The engine's files changed; unpacking the engine again"
     install_engine force
   else

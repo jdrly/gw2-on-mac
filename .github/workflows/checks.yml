@@ -71,7 +71,7 @@ jobs:
           "$RUNNER_TEMP/actionlint" -color
 
   # The game's compatdb rules as gw2om.sh writes them (scripts/compatdb-check/rules, which
-  # test-sandbox.sh pins), read strictly with the crate Mach9 0.7.0's compatdb.so is built from
+  # test-sandbox.sh pins), read strictly with the crate Mach9 0.8.1's compatdb.so is built from
   compatdb:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -451,8 +451,8 @@ jobs:
                 *) echo 'int gw2om_check;' | clang -x c -dynamiclib -o "$d/files/$f" - ;;
               esac
             done
-            { echo "wine-12.0-rc1-0-g0000000"; echo "commit: $commit"; echo "base: $engine_wine"
-              echo "engine: Mach9 v0.7.0 (wine-v0.7.0-macos-arm64.tar.xz, sha256 $engine_sha)"
+            { echo "wine-12.0-rc2-0-g0000000"; echo "commit: $commit"; echo "base: $engine_wine"
+              echo "engine: Mach9 v0.8.1 (wine-v0.8.1-macos-arm64.tar.xz, sha256 $engine_sha)"
               for f in "$@"; do echo "$f: sha256 $(sum "$d/files/$f")"; done; } >"$d/files/VERSION"
             echo "LGPL" >"$d/files/COPYING.LIB" && echo "Wine's LICENSE" >"$d/files/LICENSE"
             tar -cJf "$d/$k-arm64-$commit.tar.xz" -C "$d/files" "$@" VERSION COPYING.LIB LICENSE
@@ -471,8 +471,8 @@ jobs:
             echo 'int gw2om_check;' | clang -x c -dynamiclib -o "$fd/files/aarch64-unix/lib${h}fex.so" -
           done
           { echo "FEX-2610-1-g1111111"; echo "commit: $commit"; echo "switches:"
-            echo "base: 7cfbcc683c86a9f239e076437afb44e89a1e3903 (FEX-2610-392-g7cfbcc6, athei/FEX, the tag engine-0.7.0)"
-            echo "engine: Mach9 v0.7.0 (wine-v0.7.0-macos-arm64.tar.xz, sha256 $engine_sha)"
+            echo "base: a51beb137fe357bd724a40a4fb5077601fed89fa (athei/FEX, Mach9 v0.8.1)"
+            echo "engine: Mach9 v0.8.1 (wine-v0.8.1-macos-arm64.tar.xz, sha256 $engine_sha)"
             for f in aarch64-windows/libarm64ecfex.dll aarch64-windows/libwow64fex.dll aarch64-unix/libarm64ecfex.so aarch64-unix/libwow64fex.so; do
               echo "$f: sha256 $(sum "$fd/files/$f")"
             done; } >"$fd/files/VERSION"
@@ -484,8 +484,8 @@ jobs:
           kd="$RUNNER_TEMP/kosmickrisp-asset"
           mkdir -p "$kd/files"
           echo 'int gw2om_check;' | clang -x c -dynamiclib -o "$kd/files/libvulkan_kosmickrisp.dylib" -
-          { echo "commit: $commit"; echo "base: 9931d345cf3f3cd0e9f0ff887026526ac9eaebf3"
-            echo "engine: Mach9 v0.7.0 (wine-v0.7.0-macos-arm64.tar.xz, sha256 $engine_sha)"
+          { echo "commit: $commit"; echo "base: ec4684d47860553b33891d8fe37675d36ad808d1"
+            echo "engine: Mach9 v0.8.1 (wine-v0.8.1-macos-arm64.tar.xz, sha256 $engine_sha)"
             echo "libvulkan_kosmickrisp.dylib: sha256 $(sum "$kd/files/libvulkan_kosmickrisp.dylib")"; } >"$kd/files/VERSION"
           echo "Mesa's licences" >"$kd/files/LICENSE.rst" && echo '{"ICD":{}}' >"$kd/files/kosmickrisp_mesa_icd.aarch64.json"
           tar -cJf "$kd/kosmickrisp-arm64-$commit.tar.xz" -C "$kd/files" libvulkan_kosmickrisp.dylib kosmickrisp_mesa_icd.aarch64.json LICENSE.rst VERSION

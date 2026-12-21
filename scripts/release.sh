@@ -69,9 +69,10 @@
 #                                    fixture feeds)
 #
 # Every mode that signs with my Developer ID puts my loader into the app
-# (Contents/Resources/components/loader/wine.app, docs/adr/0033): the engine's loader binary, taken
-# from the engine's archive (src/gw2om.sh's ENGINE_URL, checked against its ENGINE_SHA256 and
-# ENGINE_LOADER_SHA256, downloaded once into $GW2_ON_MAC_CACHE/downloads/<sha256>/), in a bundle with src/loader/Info.plist, its
+# (Contents/Resources/components/loader/wine.app, docs/adr/0033): the engine's loader binary and
+# winerealloc.dylib, taken from the engine's archive (src/gw2om.sh's ENGINE_URL, checked against its
+# ENGINE_SHA256, ENGINE_LOADER_SHA256 and ENGINE_WINEREALLOC_SHA256, downloaded once into
+# $GW2_ON_MAC_CACHE/downloads/<sha256>/), in a bundle with src/loader/Info.plist, its
 # en.lproj/InfoPlist.strings and my provisioning profile, signed with src/entitlements/loader.plist. The profile stays on my Mac:
 # LOADER_PROFILE, default work/signing/GW2_on_Mac_game_DevID.provisionprofile in my development
 # workspace (GW2_ON_MAC_WORKSPACE, default ../gw2-on-mac). It must grant the cross-architecture
@@ -318,9 +319,10 @@ profile_check() {
   [ -n "$ok" ] || { echo "$LOADER_PROFILE doesn't list the certificate of $IDENTITY: make a new one for $LOADER_ID with it" >&2; exit 1; }
 }
 loader_bundle() {
-  local url sha lsha dir name tarball member tmp l="$APP/Contents/Resources/components/loader/wine.app" info x
-  url="$(pin ENGINE_URL)" sha="$(pin ENGINE_SHA256)" lsha="$(pin ENGINE_LOADER_SHA256)"
-  [ -n "$url" ] && [ -n "$sha" ] && [ -n "$lsha" ] || { echo "No ENGINE_URL, ENGINE_SHA256 or ENGINE_LOADER_SHA256 line in src/gw2om.sh" >&2; exit 1; }
+  local url sha lsha rsha dir name tarball list member realloc tmp l="$APP/Contents/Resources/components/loader/wine.app" info x
+  url="$(pin ENGINE_URL)" sha="$(pin ENGINE_SHA256)" lsha="$(pin ENGINE_LOADER_SHA256)" rsha="$(pin ENGINE_WINEREALLOC_SHA256)"
+  [ -n "$url" ] && [ -n "$sha" ] && [ -n "$lsha" ] && [ -n "$rsha" ] ||
+    { echo "No ENGINE_URL, ENGINE_SHA256, ENGINE_LOADER_SHA256 or ENGINE_WINEREALLOC_SHA256 line in src/gw2om.sh" >&2; exit 1; }
   profile_check
   name="${url##*/}"
   dir="$CACHE/downloads/$sha"
@@ -399,23 +401,28 @@ loader_bundle() {
       fi
     )
   fi
-  # (awk reads the whole listing: tar would end with SIGPIPE under pipefail)
-  member="$(tar -tJf "$tarball" | awk '/\/lib\/wine\/aarch64-unix\/wine\.app\/Contents\/MacOS\/wine$/ && !f { print; f = 1 }')"
+  list="$(tar -tJf "$tarball")"
+  member="$(awk '/^[^\/]+\/wine\.app\/Contents\/MacOS\/wine$/ && !f { print; f = 1 }' <<<"$list")"
+  realloc="$(awk '/^[^\/]+\/wine\.app\/Contents\/Frameworks\/winerealloc\.dylib$/ && !f { print; f = 1 }' <<<"$list")"
   [ -n "$member" ] || { echo "The engine's archive has no wine.app/Contents/MacOS/wine" >&2; exit 1; }
+  [ -n "$realloc" ] || { echo "The engine's archive has no wine.app/Contents/Frameworks/winerealloc.dylib" >&2; exit 1; }
   tmp="$(mktemp -d)"
-  tar -xJf "$tarball" -C "$tmp" "$member"
+  tar -xJf "$tarball" -C "$tmp" "$member" "$realloc"
   [ "$(shasum -a 256 "$tmp/$member" | cut -d' ' -f1)" = "$lsha" ] || { rm -rf "$tmp"; echo "The engine's loader isn't the one src/gw2om.sh pins (ENGINE_LOADER_SHA256)" >&2; exit 1; }
-  echo "[release] my loader: the engine's loader binary in a bundle of mine ($LOADER_ID)"
+  [ "$(shasum -a 256 "$tmp/$realloc" | cut -d' ' -f1)" = "$rsha" ] || { rm -rf "$tmp"; echo "The engine's winerealloc.dylib isn't the one src/gw2om.sh pins (ENGINE_WINEREALLOC_SHA256)" >&2; exit 1; }
+  echo "[release] my loader: the engine's loader binary and winerealloc.dylib in a bundle of mine ($LOADER_ID)"
   rm -rf "$l"
-  mkdir -p "$l/Contents/MacOS"
+  mkdir -p "$l/Contents/MacOS" "$l/Contents/Frameworks"
   cp "$tmp/$member" "$l/Contents/MacOS/wine"
+  cp "$tmp/$realloc" "$l/Contents/Frameworks/winerealloc.dylib"
   rm -rf "$tmp"
   cp src/loader/Info.plist "$l/Contents/Info.plist"
   mkdir -p "$l/Contents/Resources/en.lproj"
   cp src/loader/en.lproj/InfoPlist.strings "$l/Contents/Resources/en.lproj/InfoPlist.strings"
   cp "$LOADER_PROFILE" "$l/Contents/embedded.provisionprofile"
+  sign "$l/Contents/Frameworks/winerealloc.dylib"
   sign --entitlements "$ENT/loader.plist" "$l"
-  codesign --verify --strict "$l"
+  codesign --verify --strict --deep "$l"
   info="$(codesign -dv "$l" 2>&1)"
   x="$(mktemp)"
   codesign -d --entitlements - --xml "$l" >"$x" 2>/dev/null || true
@@ -531,7 +538,8 @@ package() {
     # documented order (Autoupdate, Updater.app, the framework, each with the hardened runtime and
     # no --deep; build.sh removed its XPC services), then the app (app.plist: no exceptions). My
     # loader is signed before them (loader_bundle). The engine is downloaded at install time, signed
-    # by its author, and nothing goes inside its wine.app.
+    # by its author, and its loader's own files stay untouched (my components go into
+    # wine.app/Contents/SharedSupport/wine/lib/, and my loader moves Contents/SharedSupport across).
     echo "[release] signing nested code"
     loader_bundle
     sign "$APP/Contents/Resources/helpers/procpaths"

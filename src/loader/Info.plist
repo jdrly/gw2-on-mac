@@ -32,7 +32,7 @@
 	<key>CFBundleVersion</key>
 	<string>0</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>26.4</string>
+	<string>27.0</string>
 	<key>NSPrincipalClass</key>
 	<string>WineApplication</string>
 	<key>LSUIElement</key>

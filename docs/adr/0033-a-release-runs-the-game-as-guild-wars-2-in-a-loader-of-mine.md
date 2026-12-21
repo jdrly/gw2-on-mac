@@ -102,3 +102,27 @@ a provisioning profile embedded in the bundle and a signature by the profile's t
   itself.
 - **Removing the cache folders on Uninstall.** Uninstall never touched Metal's caches, and Mach9's
   folder may belong to another app.
+
+## Addendum (2026-12-21): Mach9 0.8.1 bundle layout
+
+From Mach9 0.8.0 on, the unpacked engine puts `wine.app` at the root (`$ENG/wine.app`) with the
+Wine runtime inside `wine.app/Contents/SharedSupport/wine` and relative `bin/`, `lib/`, and
+`share/` links pointing into it, and ships `Contents/Frameworks/winerealloc.dylib` next to
+`Contents/MacOS/wine`. Wine's `ntdll.so` (`init_paths`) finds the loader by taking
+`realpath_dirname(ntdll.so)` and stripping `/Contents/SharedSupport/wine/lib/wine`, so
+`Contents/SharedSupport` must stay a real directory inside the active `wine.app`, never a symlink
+to `wine.app.engine`.
+
+- **`scripts/release.sh`** extracts both `wine.app/Contents/MacOS/wine` (`ENGINE_LOADER_SHA256`)
+  and `wine.app/Contents/Frameworks/winerealloc.dylib` (`ENGINE_WINEREALLOC_SHA256`) from the
+  pinned engine archive, signs `winerealloc.dylib` inside `Contents/Frameworks/` before signing
+  `wine.app`, and verifies the bundle with `codesign --verify --strict --deep`.
+- **The disk journal now carries `Contents/SharedSupport` across the switch:** `loader_switch`
+  copies my bundle to `wine.app.copy`, renames it to `wine.app.new`, confirms the backup slot
+  (`wine.app.engine` or `wine.app.old`) is free before touching `SharedSupport`, moves
+  `wine.app/Contents/SharedSupport` into `wine.app.new/Contents/SharedSupport`, renames `wine.app`
+  aside, renames `wine.app.new` into `wine.app`, and removes `wine.app.old`.
+- **`loader_mend`** never deletes any bundle that holds `Contents/SharedSupport`. If a switch stops
+  right after moving `SharedSupport` into `wine.app.new` (leaving `wine.app` without
+  `SharedSupport` and `wine.app.new` holding it), `loader_mend` finishes forward by renaming
+  `wine.app` aside and moving `wine.app.new` into `wine.app`, preserving `SharedSupport` intact.

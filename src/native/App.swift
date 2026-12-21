@@ -831,7 +831,7 @@ enum AppActions {
     ]
   }
 
-  // "Engine mach9-v0.7.0 · DXMT fork e02a4d6 · ntdll 0a1b2c3 · winemac 4d5e6f7 · FEX bff3f7c ·
+  // "Engine mach9-v0.8.1 · DXMT fork e02a4d6 · ntdll 0a1b2c3 · winemac 4d5e6f7 · FEX bff3f7c ·
   // Sparkle 2.10.0" from Resources/VERSIONS (its lines "dxmt <commit> <version>", my fork's build in
   // the app, "ntdll <commit> <sha256>", "macdrv <commit> <sha256>" and "fex <commit> <sha256>", or
   // "none", my ntdll.so, winemac.so and FEX, and "engine <name> wine <commit> ...")
