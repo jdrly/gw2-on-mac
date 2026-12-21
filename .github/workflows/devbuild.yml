@@ -35,8 +35,8 @@
 #               valid signature, proved on copies. The app puts it into the engine whenever it
 #               carries it (#339).
 #   checks      the Checks workflow's jobs (lint, compatdb, build, sandbox, renders, addon) with those
-#               components and that version. A pull request's dry run runs the sandbox's settings
-#               group alone and no renders.
+#               components and that version. A pull request's dry run runs no sandbox group and no
+#               renders.
 #   package     scripts/release.sh --adhoc on the app the build job made (it never builds again):
 #               the DMG, its app compared with build.sh's file list, the record
 #               GW2-on-Mac-<version>.build.txt, and with publish the pre-release. Only this
@@ -49,8 +49,7 @@
 # publish false and no wine_commit, macdrv_commit or fex_commit; a dry run keeps the DMG and the
 # record as an artifact for 7 days. Checks runs every group on the same commit, and renders when
 # the change can reach them (docs/adr/0013), so the dry run proves what Checks can't (docs/adr/0022): the plan, my real DXMT staged with its
-# refusals, the build from it, settings on an app without my ntdll.so, winemac.so and FEX, and the
-# package. A run by hand, with publish false or not, runs every group and renders.
+# refusals, the build from it and the package. A run by hand, with publish false or not, runs every group and renders.
 name: Dev build
 
 on:
@@ -553,7 +552,7 @@ jobs:
     with:
       components: components
       version: ${{ needs.plan.outputs.version }}
-      groups: ${{ github.event_name == 'pull_request' && '["settings"]' || '' }}
+      groups: ${{ github.event_name == 'pull_request' && '[]' || '' }}
       renders: ${{ github.event_name != 'pull_request' }}
 
   package:

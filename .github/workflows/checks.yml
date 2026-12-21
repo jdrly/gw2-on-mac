@@ -8,7 +8,7 @@
 #
 # The Dev build workflow (devbuild.yml) calls the same jobs with the components it staged
 # (components: the name of an artifact of its run with prebuilt.tar) and the version to build. A
-# pull request's dry run also passes groups ["settings"] and renders false (docs/adr/0022).
+# pull request's dry run also passes groups [] and renders false (docs/adr/0022).
 name: Checks
 
 on:
@@ -26,7 +26,7 @@ on:
         type: string
         default: ""
       groups:
-        description: The sandbox groups to run as a JSON array, such as ["settings"]; empty is all five
+        description: The sandbox groups to run as a JSON array, such as ["settings"], or [] for none; empty is all five
         type: string
         default: ""
       renders:
@@ -607,7 +607,7 @@ jobs:
   # Keep the earlier conservative limits (from slow dev-build runners, runs 44464935469 and
   # 44448554814) until the five-group split has measured dev-build timings: 19 for settings, 24 for
   # sessions and addons, 21 for rest, and 20 for move.
-  # A caller's groups names fewer: a pull request's dry run runs settings alone (ADR 0022).
+  # A caller's groups names fewer: a pull request's dry run runs none (ADR 0022).
   sandbox:
     needs: [build, changes]
     if: needs.changes.outputs.app != '0' && needs.changes.outputs.sandbox_groups != '[]'
@@ -647,11 +647,10 @@ jobs:
       # release as gw2om.sh pins it, fresh and as Repair sees it with a file of mine in it, then the
       # same engine in my loader, whose signed bundle comes from my 0.2.4 release. A changed
       # Info.plist fails each. Nothing of either archive starts: tar, shasum and codesign only. It
-      # runs here and not in build, which every sandbox job waits for: when all five groups run,
-      # settings doesn't end last. A pull request's dry run leaves it to Checks.
+      # runs here and not in build, which every sandbox job waits for.
       - name: The engine check's pins
         id: pins
-        if: matrix.group == 'settings' && (inputs.components == '' || github.event_name != 'pull_request')
+        if: matrix.group == 'settings'
         run: |
           url=$(sed -n 's/^ENGINE_URL=//p' src/gw2om.sh | head -1)
           sha=$(sed -n 's/^ENGINE_SHA256=//p' src/gw2om.sh | head -1)

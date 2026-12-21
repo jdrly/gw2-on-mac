@@ -2331,7 +2331,9 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
   a valid signature. `release.sh` checks that the DMG's app has that commit's file with the sha256
   its `VERSION` names.
 - A pull request that changes the workflow, `checks.yml`, `build.sh`, `release.sh`,
-  `stage-components.sh`, `build-addon.sh` or `app-files.sh` runs it with `publish` false.
+  `stage-components.sh`, `build-addon.sh` or `app-files.sh` runs it with `publish` false, without
+  the sandbox and `renders`, which Checks runs on the same commit
+  ([ADR 0022](docs/adr/0022-a-pull-requests-dry-run-runs-settings-alone.md)).
 
 A dev build is signed ad hoc and not notarized. `gh release download` sets no quarantine
 attribute, so macOS opens it. After a download in a browser, `xattr -dr com.apple.quarantine

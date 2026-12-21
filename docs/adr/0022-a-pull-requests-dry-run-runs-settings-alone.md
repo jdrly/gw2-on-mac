@@ -37,6 +37,13 @@ not, runs every group and `renders`, as before.
   its own, is all four.
 - The dry run's `settings` job is a sixth macOS job, so it can wait for a runner while Checks
   holds five.
+- Amended 2026-12-22 (#543): a pull request's dry run runs no sandbox group either. I decided this
+  after `settings` in the dry run kept taking a sixth macOS runner, for about 4 minutes, from the five
+  Checks was using on the same commit. `devbuild.yml` now passes `groups` `[]`. The dry run still
+  proves the plan, my real DXMT staged with its refusals, the build from it and the package. What
+  it gives up are the 20 checks for an app without my `ntdll.so`, `winemac.so` and FEX: no pull
+  request runs them now, and a build I dispatch without those commits still does. That reverses the
+  first alternative below.
 
 ## Alternatives I rejected
 
