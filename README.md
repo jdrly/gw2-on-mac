@@ -2,7 +2,7 @@
 
 GW2 on Mac is a small macOS app I wrote to play [Guild Wars 2](https://www.guildwars2.com) on
 Apple silicon. It installs the game into a Wine engine and bottle of its own and starts it. The
-engine is athei's [Mach9](https://github.com/athei/mach9) 0.7.0, an arm64 Wine 12.0-rc1 that runs the
+engine is athei's [Mach9](https://github.com/athei/mach9) 0.8.1, an arm64 Wine 12.0-rc2 that runs the
 game's x86_64 code with FEX, used as it ships but for three parts: the game's Direct3D 11 goes to
 Metal through my DXMT fork, built for this engine, which the app puts into the engine's DXMT tree,
 and every Wine process loads my builds of Wine's `ntdll.so` and of its Mac driver, `winemac.so`,
@@ -656,7 +656,7 @@ nothing in `/Applications` besides itself.
 
 | Path | What | Uninstall |
 |---|---|---|
-| `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships, without its SDK, about 1 GB, with my DXMT fork's tree in `lib/wine/dxgi/dxmt`, my `ntdll.so` and `winemac.so` in `lib/wine/aarch64-unix`, my `mmdevapi.dll` in `lib/wine/aarch64-windows`, my FEX's three files unless `fex` is `engine`, and in a release my loader as `lib/wine/aarch64-unix/wine.app`, the engine's own next to each | removed |
+| `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships (`wine.app` with `Contents/SharedSupport/wine` and `bin/`, `lib/`, `share/` links into it), about 1 GB, with my DXMT fork's tree in `lib/wine/dxgi/dxmt`, my `ntdll.so` and `winemac.so` in `lib/wine/aarch64-unix`, my `mmdevapi.dll` in `lib/wine/aarch64-windows`, my FEX's three files unless `fex` is `engine`, and in a release my loader as `wine.app`, the engine's own next to each | removed |
 | `…/GW2 on Mac arm64/bottle/` | the game's Wine prefix with Steam, the game's files and the game's settings. About 75 GB, or no extra space for a clone of files on the same disk or a game moved from 0.1 | removed, with the game |
 | `…/GW2 on Mac arm64/settings.conf`, `state`, `install-manifest.json`, `dxmt.conf`, `compatdb.rules`, `compatdb.local`, `dev-switches.conf`, `bisect.conf`, `session`, `session.req`, `reshade-compiler` | settings, install state, what was installed, DXMT's options, the game's compatdb rules and my own, a development build's switches and its Metal 4 bisect, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
 | `…/GW2 on Mac arm64/callsites/` | the call-site list the app found in an installed game build it has no list for, `<sha256>.txt`, and how many sites it found, `<sha256>.found` | removed |
@@ -743,7 +743,7 @@ Storage, stays where it is.
 ```mermaid
 flowchart LR
     app["GW2 on Mac.app<br/>SwiftUI window"] -->|"runs"| sh["gw2om.sh<br/>install, play, settings"]
-    sh -->|"downloads, checks"| engine["Wine engine<br/>Mach9 0.7.0, Wine 12.0-rc1, FEX"]
+    sh -->|"downloads, checks"| engine["Wine engine<br/>Mach9 0.8.1, Wine 12.0-rc2, FEX"]
     sh -->|"creates"| bottle["Bottle<br/>Steam and the game"]
     engine -->|"runs"| game["Gw2-64.exe"]
     bottle --- game
@@ -757,28 +757,31 @@ bash 3.2. The window calls it for everything: `status`, `install`, `play`, `sett
 script reports back in lines that start with `@`, such as `@phase`, `@progress` and `@error`.
 
 The Wine engine is not in the app. It is athei's
-[Mach9 0.7.0](https://github.com/athei/mach9/releases/tag/v0.7.0), the release asset
-`wine-v0.7.0-macos-arm64.tar.xz`, built from Wine `athei/wine@af7a71d3524`, which is wine-12.0-rc1-76,
-FEX `7cfbcc683c8`, DXMT `athei/dxmt@b247b28180a` and the other components its release page lists. The script
+[Mach9 0.8.1](https://github.com/athei/mach9/releases/tag/v0.8.1), the release asset
+`wine-v0.8.1-macos-arm64.tar.xz`, built from Wine `athei/wine@ba2c1c0c41e`, which is wine-12.0-rc2-99,
+FEX `a51beb137fe`, DXMT `athei/dxmt@1308b66e930` and the other components its release page lists. The script
 downloads it at install time, pinned by size and sha256. The download resumes, retries and has a
 second address through GitHub's API. `status`, the manifest and Collect Logs name the three
 commits.
 
 After unpacking, the script takes the quarantine attribute off the whole tree. An archive downloaded
 in a browser and put into the downloads folder by hand carries it, and `tar` copies it onto every
-file. The loader is notarized and would pass, the engine's ad hoc signed libraries would not. Then
-it removes the SDK, which nothing reads at run time: `include/`, `lib/wine/tests/`,
-`lib/wine/x86_64-windows/` and `share/man/`. Last it checks the build, which means the sha256 of the loader
-`lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine`, of `ntdll.so`, of `winemac.so`, of
-`win32u.so`, of `mmdevapi.dll` and of FEX's three files, and `codesign --verify --strict` on `wine.app` with Mach9's team `WLKUUJD25W`
+file. The loader is notarized and would pass, the engine's ad hoc signed libraries would not. The
+runtime archive already excludes Mach9's SDK (shipped separately as `-dev.tar.xz`), and keeps the
+runtime inside `wine.app/Contents/SharedSupport/wine` with relative `bin/`, `lib/` and `share/`
+links into it. Before anything changes, the script checks the unpacked build: the sha256 of the
+loader `wine.app/Contents/MacOS/wine`, of `wine.app/Contents/Frameworks/winerealloc.dylib`, of
+`ntdll.so`, of `winemac.so`, of `win32u.so`, of `mmdevapi.dll`, of FEX's three files and of
+KosmicKrisp, and `codesign --verify --strict` on `wine.app` with Mach9's team `WLKUUJD25W`
 and the identifier `app.mach9.loader`. That reads the signature and starts nothing.
 
 The app writes nothing into the engine afterwards but its DXMT tree, `ntdll.so`, `winemac.so`,
-`mmdevapi.dll`, FEX's three files, KosmicKrisp and, in a release, my loader, and nothing at all inside `wine.app`.
+`mmdevapi.dll`, FEX's three files, KosmicKrisp and, in a release, my loader around
+`Contents/SharedSupport`.
 The loader is signed with an embedded provisioning profile, and a re-signed or edited loader exits.
 The check of the engine's `ntdll.so`, `winemac.so`, `win32u.so`, `mmdevapi.dll`, FEX files, KosmicKrisp and loader takes each
 where it is, in place or next to mine as `<file>.engine`. With my loader in place, the check also
-reads its signature: valid, by my team `3JT82CY6ZK`, with the identifier `cz.jandrly.gw2onmac.game`.
+reads its signature (without `Contents/SharedSupport`): valid, by my team `3JT82CY6ZK`, with the identifier `cz.jandrly.gw2onmac.game`.
 
 ### My loader
 
@@ -793,7 +796,9 @@ cross-architecture entitlement, signed with my Developer ID by `scripts/release.
 stays on my Mac. The development builds from GitHub's runners are signed ad hoc and can't carry it.
 
 It has no setting. When the app carries it and nothing of the engine runs, not even a leftover
-process, the app puts it in as `wine.app`, the engine's own kept next to it as `wine.app.engine`.
+process, the app moves `Contents/SharedSupport` (kept as a real directory, never a symlink, because
+Wine's `ntdll.so` locates `Contents/MacOS/wine` from `realpath_dirname(ntdll.so)`) into my bundle
+and puts it in as `wine.app`, the engine's own kept next to it as `wine.app.engine`.
 An app without it leaves the loader in place as it is, so a development build after a release
 keeps mine. Repair unpacks the engine again only when its files changed, and then puts mine back.
 
@@ -815,7 +820,8 @@ finished by the next status, Play, install lock or engine change, before any Win
 starts Wine on my loader before its cache has followed, or with no loader in place.
 
 My files are built for one engine, and each `VERSION` in `components/` names it in a line
-`engine: Mach9 v0.7.0 (wine-v0.7.0-macos-arm64.tar.xz, sha256 <the tarball's>)`. A `VERSION`
+`engine: Mach9 v0.8.1 (wine-v0.8.1-macos-arm64.tar.xz, sha256 <the tarball's>)` for Wine, FEX and
+KosmicKrisp, or `wine-v0.8.1-macos-arm64-dev.tar.xz` (`ENGINE_DEV_SHA256`) for DXMT. A `VERSION`
 without that line counts as built for Mach9 0.3.1, the engine before 0.4.0. Different releases
 can speak different wineserver protocols. None of my files go into
 the engine while it is another one than the app's pin (its `.gw2om-source` names another tarball,
@@ -889,13 +895,13 @@ copied next to it first, so a switch cut short leaves one of the two files in pl
 between the renames, and the next switch finishes it.
 
 `status` prints `wine` (the setting), `wine_file` (`mine`, `engine`, `other` or `none`, the file
-in place), `wine_commit` (its commit), `wine_release` (the Wine release my file is on, `12.0-rc1` from
-its `VERSION`'s `wine-12.0-rc1-…`, empty for the others), `wine_build` (my build's commit in this app)
+in place), `wine_commit` (its commit), `wine_release` (the Wine release my file is on, `12.0-rc2` from
+its `VERSION`'s `wine-12.0-rc2-…`, empty for the others), `wine_build` (my build's commit in this app)
 and `wine_ready`: `yes`, `switch` when the next start puts the asked-for file in, and `other` when
 the engine's own is neither in place nor next to it. Repair then unpacks the engine again. The
-*This Mac* panel's Engine cell shows `Wine 12.0-rc1 · d831f80` when my `ntdll.so` and `winemac.so`
+*This Mac* panel's Engine cell shows `Wine 12.0-rc2 · d831f80` when my `ntdll.so` and `winemac.so`
 from one build are in place, the engine's title with both of its own, and the engine's name with
-the other file, such as `Mach9 0.7.0 · ntdll d831f80` or `Mach9 0.7.0 · another winemac`, when
+the other file, such as `Mach9 0.8.1 · ntdll d831f80` or `Mach9 0.8.1 · another winemac`, when
 only one is mine. A Mac driver set cut short shows as `winemac and win32u mixed`.
 
 The app tells my file from the engine's by comparing it with `components/ntdll/ntdll.so`, not by
@@ -1484,7 +1490,7 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
 
 The engine's built-in rules already give every process DXMT, DPI awareness, raw mouse input from
 GameController and FEX's reduced x87 precision. The `compatdb` check on GitHub's runners reads each
-text the sandbox suite pins (`scripts/compatdb-check/rules`) with Mach9 0.7.0's `compatdb-core` and
+text the sandbox suite pins (`scripts/compatdb-check/rules`) with Mach9 0.8.1's `compatdb-core` and
 checks that it writes back byte for byte. Those texts have none of `DXMT_DEFAULTS`: the suite sets
 `GW2_ON_MAC_DXMT_DEFAULTS` empty while it compares them, since a dev build's DXMT tree names them
 and Checks' stand-in doesn't.
@@ -1988,7 +1994,7 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
 
 - `lint`: `shellcheck -S warning` on the bash scripts and `actionlint` on the workflows
 - `compatdb`: `scripts/compatdb-check`, a small Rust program, reads each rules text the sandbox
-  suite pins with Mach9 0.7.0's `compatdb-core` (`Table::parse_strict`) and checks that it writes
+  suite pins with Mach9 0.8.1's `compatdb-core` (`Table::parse_strict`) and checks that it writes
   back byte for byte. It needs `cargo`, so it runs only there, never in the app's build.
 - `build`: `bash -n` (macOS's 3.2) on the scripts, `stage-components.sh --fetch`, `./build.sh`,
   then the build's `VERSIONS` and component hashes in the run's summary. `build.sh` writes

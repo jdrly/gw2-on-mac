@@ -291,7 +291,7 @@ jobs:
           cp -R work/dxmt-arm64/install "$other"
           sed -i '' -E "s/^(engine: .*sha256 )[0-9a-f]{64}/\10000000000000000000000000000000000000000000000000000000000000000/" "$other/VERSION"
           refuse "VERSION names another engine" "$other"
-          grep -q 'names another engine than ENGINE_SHA256' "$RUNNER_TEMP/stage.txt"
+          grep -q 'names another engine than ENGINE_DEV_SHA256' "$RUNNER_TEMP/stage.txt"
 
       # Unpacked where stage-components.sh looks (work/ntdll-arm64/install,
       # work/mmdevapi-arm64/install, work/macdrv-arm64/install); with WINE_COMMIT or MACDRV_COMMIT
@@ -747,17 +747,17 @@ jobs:
           # (a build may have no ntdll.so of mine, but never the stand-in's)
           n="$copy/dist/$APP_NAME.app/Contents/Resources/components/ntdll"
           rm -rf "$RUNNER_TEMP/ntdll" && if [ -d "$n" ]; then cp -R "$n" "$RUNNER_TEMP/ntdll"; fi
-          mkdir -p "$n" && echo "stand-in wine-12.0-rc1-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
+          mkdir -p "$n" && echo "stand-in wine-12.0-rc2-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
           refuse "the stand-in ntdll.so" "bundles the stand-in ntdll.so" --adhoc --no-release
           rm -rf "$n" && if [ -d "$RUNNER_TEMP/ntdll" ]; then cp -R "$RUNNER_TEMP/ntdll" "$n"; fi
           n="$copy/dist/$APP_NAME.app/Contents/Resources/components/macdrv"
           rm -rf "$RUNNER_TEMP/macdrv" && if [ -d "$n" ]; then cp -R "$n" "$RUNNER_TEMP/macdrv"; fi
-          mkdir -p "$n" && echo "stand-in wine-12.0-rc1-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
+          mkdir -p "$n" && echo "stand-in wine-12.0-rc2-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
           refuse "the stand-in winemac.so" "bundles the stand-in winemac.so" --adhoc --no-release
           rm -rf "$n" && if [ -d "$RUNNER_TEMP/macdrv" ]; then cp -R "$RUNNER_TEMP/macdrv" "$n"; fi
           n="$copy/dist/$APP_NAME.app/Contents/Resources/components/mmdevapi"
           rm -rf "$RUNNER_TEMP/mmdevapi" && if [ -d "$n" ]; then cp -R "$n" "$RUNNER_TEMP/mmdevapi"; fi
-          mkdir -p "$n" && echo "stand-in wine-12.0-rc1-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
+          mkdir -p "$n" && echo "stand-in wine-12.0-rc2-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
           refuse "the stand-in mmdevapi.dll" "bundles the stand-in mmdevapi.dll" --adhoc --no-release
           rm -rf "$n" && if [ -d "$RUNNER_TEMP/mmdevapi" ]; then cp -R "$RUNNER_TEMP/mmdevapi" "$n"; fi
           n="$copy/dist/$APP_NAME.app/Contents/Resources/components/fex"

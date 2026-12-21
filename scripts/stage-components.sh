@@ -56,8 +56,9 @@
 # it no fex/), KK_BUILD=work/kosmickrisp-arm64/install (jdrly/mesa's asset
 # kosmickrisp-arm64-<commit>.tar.xz, unpacked; without it no kosmickrisp/) and
 # UISCALE_BUILD=work/ui-scale/build (relative to the workspace, or absolute). It
-# refuses a DXMT build, a Wine build, a FEX build or a KosmicKrisp build of mine for another engine than
-# src/gw2om.sh's ENGINE_SHA256 (its VERSION's engine: line; without one, Mach9 0.3.1), a Wine
+# refuses a DXMT build for another engine than src/gw2om.sh's ENGINE_DEV_SHA256, a Wine build, a
+# FEX build or a KosmicKrisp build of mine for another engine than src/gw2om.sh's ENGINE_SHA256
+# (its VERSION's engine: line; without one, Mach9 0.3.1), a Wine
 # build on another base than its ENGINE_WINE, a FEX build on another base than its ENGINE_FEX, a
 # KosmicKrisp build on another base than its ENGINE_MESA,
 # a winemetal.so, ntdll.so, winemac.so, libarm64ecfex.so or libvulkan_kosmickrisp.dylib without a valid signature, an ntdll.so, winemac.so, mmdevapi.dll, FEX or KosmicKrisp file that isn't the file its VERSION
@@ -120,20 +121,26 @@ die() { echo "stage-components: $*" >&2; exit 1; }
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 need() { for f in "$@"; do [ -f "$f" ] || die "missing $f"; done; }
 lock_get() { sed -n "s/^$1=//p" "$LOCK"; }
-# The engine gw2om.sh installs: the DXMT and Wine builds name its tarball's sha256
+# The engine gw2om.sh installs: Wine, FEX and KosmicKrisp name the runtime tarball's sha256
+# (ENGINE_SHA256), while DXMT builds against Mach9's split -dev tarball (ENGINE_DEV_SHA256).
 engine_sha="$(sed -n 's/^ENGINE_SHA256=\([0-9a-f]*\).*/\1/p' "$ROOT/src/gw2om.sh")"
 [ -n "$engine_sha" ] || die "no ENGINE_SHA256 in src/gw2om.sh"
+engine_dev_sha="$(sed -n 's/^ENGINE_DEV_SHA256=\([0-9a-f]*\).*/\1/p' "$ROOT/src/gw2om.sh")"
+[ -n "$engine_dev_sha" ] || die "no ENGINE_DEV_SHA256 in src/gw2om.sh"
 engine_name="$(sed -n 's/^ENGINE_NAME=\([^ ]*\).*/\1/p' "$ROOT/src/gw2om.sh")"
-# check_engine <VERSION>: that record of mine names the engine above, else the refusal says which
-# engine it names (a record without an engine: line is from before records named one: 0.3.1's)
+# check_engine <VERSION> [dev]: that record of mine names the engine above (ENGINE_DEV_SHA256 with
+# dev, for DXMT, else ENGINE_SHA256), else the refusal says which engine it names (a record without
+# an engine: line is from before records named one: 0.3.1's)
 check_engine() {
-  local named
-  grep -q "^engine: .*sha256 $engine_sha" "$1" && return 0
+  local want="$engine_sha" pin="ENGINE_SHA256" named
+  if [ "${2:-}" = dev ]; then want="$engine_dev_sha" pin="ENGINE_DEV_SHA256"; fi
+  grep -q "^engine: .*sha256 $want" "$1" && return 0
   named="$(sed -n 's/^engine: \(Mach9 [^ ]*\).*/\1/p' "$1" | head -1)"
-  die "$1 names another engine than ENGINE_SHA256 ($engine_sha): it is built for ${named:-Mach9 v0.3.1 (it has no engine: line)}, and src/gw2om.sh installs $engine_name"
+  die "$1 names another engine than $pin ($want): it is built for ${named:-Mach9 v0.3.1 (it has no engine: line)}, and src/gw2om.sh installs $engine_name"
 }
-# (the line a stand-in's VERSION has)
+# (the lines a stand-in's VERSION has)
 engine_line="engine: ${engine_name/mach9-/Mach9 } (stand-in record, sha256 $engine_sha)"
+engine_dev_line="engine: ${engine_name/mach9-/Mach9 } (stand-in record, sha256 $engine_dev_sha)"
 # and the commit of athei/wine it was built from, which my Wine builds' VERSION names as their base
 engine_wine="$(sed -n 's/^ENGINE_WINE=\([0-9a-f]*\).*/\1/p' "$ROOT/src/gw2om.sh")"
 [ -n "$engine_wine" ] || die "no ENGINE_WINE in src/gw2om.sh"
@@ -346,7 +353,7 @@ if [ "${1:-}" = --standin ]; then
       mkdir -p "$P/dxmt.new/$(dirname "$f")"
       echo "stand-in $f" >"$P/dxmt.new/$f"
     done
-    { echo "stand-in v0.80-0-g0000000 (not a build: scripts/stage-components.sh --standin)"; echo "$engine_line"; } >"$P/dxmt.new/VERSION"
+    { echo "stand-in v0.80-0-g0000000 (not a build: scripts/stage-components.sh --standin)"; echo "$engine_dev_line"; } >"$P/dxmt.new/VERSION"
     record "$P/dxmt.new"
     mv "$P/dxmt.new" "$P/dxmt"
     echo "dxmt stand-in by scripts/stage-components.sh --standin" >>"$P/STAGED"
@@ -356,7 +363,7 @@ if [ "${1:-}" = --standin ]; then
     wine_kind "$k"
     rm -rf "$P/$k.new" && mkdir -p "$P/$k.new"
     for f in $WK_FILE VERSION LICENSE COPYING.LIB; do echo "stand-in $f" >"$P/$k.new/$f"; done
-    { echo "stand-in wine-12.0-rc1-0-g0000000 (not a build: scripts/stage-components.sh --standin)"
+    { echo "stand-in wine-12.0-rc2-0-g0000000 (not a build: scripts/stage-components.sh --standin)"
       echo "commit: 0000000000000000000000000000000000000000"
       echo "$engine_line"
       case "$k" in
@@ -467,7 +474,7 @@ if [ "${1:-}" = --fetch ] || [ "${1:-}" = --verify-release ] || [ ! -d "$WS" ]; 
         die "missing or mismatched $k commit in prebuilt.lock or VERSION"
     done
     for f in $DXMT_FILES; do need "$P.new/dxmt/$f"; done
-    check_engine "$P.new/dxmt/VERSION"
+    check_engine "$P.new/dxmt/VERSION" dev
     grep -Eq '^commit: [0-9a-f]{40}$' "$P.new/dxmt/VERSION" || die "missing DXMT commit"
     need "$P.new/ui-scale/version.dll" "$P.new/ui-scale/gw2-ui-scale.ini"
     rm "$P.new/STAGED" "$P.new"/*/SHA256SUMS
@@ -496,10 +503,10 @@ KK_BUILD="$(in_ws "${KK_BUILD:-work/kosmickrisp-arm64/install}")"
 
 # DXMT: the PE DLLs and winemetal.so of one build always go together
 for f in $DXMT_FILES; do need "$DXMT_BUILD/$f"; done
-# Built for the engine gw2om.sh installs (VERSION's engine: line names its tarball's sha256), from
+# Built for the engine gw2om.sh installs (VERSION's engine: line names its -dev tarball's sha256), from
 # the commit asked for (DXMT_COMMIT, a full sha; the dev build sets it), and a winemetal.so with a
 # valid signature (the linker's: nothing signs it again before the engine loads it)
-check_engine "$DXMT_BUILD/VERSION"
+check_engine "$DXMT_BUILD/VERSION" dev
 [ -z "${DXMT_COMMIT:-}" ] || grep -qx "commit: $DXMT_COMMIT" "$DXMT_BUILD/VERSION" || die "$DXMT_BUILD/VERSION is not commit $DXMT_COMMIT"
 codesign --verify "$DXMT_BUILD/aarch64-unix/winemetal.so" || die "$DXMT_BUILD/aarch64-unix/winemetal.so has no valid signature"
 need "$UISCALE_BUILD/version.dll" "$UISCALE_BUILD/gw2-ui-scale.ini"
