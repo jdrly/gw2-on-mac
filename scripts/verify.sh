@@ -99,7 +99,7 @@ done
 classify_auto() {
   git rev-parse --verify "$BASE" >/dev/null 2>&1 ||
     { echo "verify: base ref '$BASE' not found (pass --base <ref>)" >&2; exit 1; }
-  local files f app=0 renders=0 addon=0 compatdb=0 need_all_sb=0 need_report_sb=0 need_settings_sb=0
+  local files f backend app=0 renders=0 addon=0 compatdb=0 need_all_sb=0 need_report_sb=0 need_settings_sb=0
   files="$({
     git diff --name-only "$BASE"...HEAD
     git diff --name-only HEAD
@@ -123,7 +123,10 @@ classify_auto() {
       *) app=1 ;;
     esac
     case "$f" in
-      src/gw2om.sh|src/collect-logs.sh|scripts/test-sandbox.sh|scripts/session-report.sh) ;;
+      src/gw2om.sh|src/collect-logs.sh|src/helpers/*|prebuilt.lock) ;;
+      scripts/test-sandbox.sh|scripts/pgrun.c|scripts/session-report.sh|scripts/verify.sh) ;;
+      scripts/release.sh|scripts/restage-mac.sh|scripts/stage-components.sh|scripts/app-files.sh|scripts/check-appcast.swift) ;;
+      .github/workflows/*|.github/actionlint.yaml) ;;
       scripts/compatdb-check/*|docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
       *) renders=1 ;;
     esac
@@ -137,10 +140,9 @@ classify_auto() {
     esac
   done <<<"$files"
 
-  if [ "$addon" = 0 ] && { git diff "$BASE"...HEAD -- src/gw2om.sh; git diff HEAD -- src/gw2om.sh; } |
-    grep -qE '^[-+]ENGINE_(URL|SHA256)='; then
-    addon=1
-  fi
+  backend="$(git diff "$BASE"...HEAD -- src/gw2om.sh; git diff HEAD -- src/gw2om.sh)"
+  if grep -qE '^[-+]ENGINE_(URL|SHA256)=' <<<"$backend"; then addon=1; fi
+  if grep -qE '^[-+](APP_NAME|ENGINE_NAME|LAST_01|MACOS_FALLBACKS)=' <<<"$backend"; then renders=1; fi
 
   [ "$compatdb" = 0 ] || add_gate compatdb
   if [ "$app" = 1 ]; then

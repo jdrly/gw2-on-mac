@@ -8,7 +8,7 @@
 #
 # The Dev build workflow (devbuild.yml) calls the same jobs with the components it staged
 # (components: the name of an artifact of its run with prebuilt.tar) and the version to build. A
-# pull request's dry run also passes groups ["settings"] and renders false (docs/adr/0022).
+# pull request's dry run also passes groups [] and renders false (docs/adr/0022).
 name: Checks
 
 on:
@@ -26,7 +26,7 @@ on:
         type: string
         default: ""
       groups:
-        description: The sandbox groups to run as a JSON array, such as ["settings"]; empty is all five
+        description: The sandbox groups to run as a JSON array, such as ["settings"], or [] for none; empty is all five
         type: string
         default: ""
       renders:
@@ -89,7 +89,10 @@ jobs:
   #   build.sh and test-sandbox.sh (docs/*, release-notes/*, *.md except THIRD_PARTY_NOTICES.md,
   #   addon/* except addon/ui-scale/gw2-ui-scale.ini, and scripts/build-addon.sh).
   # renders: skipped when app is 0 or when every file of the pull request is one the pictures and
-  #   the Swift model can't depend on (the list below). scripts/ui-render.swift starts no gw2om.sh.
+  #   the Swift model can't depend on (the list below: scripts, helpers, workflows, prebuilt.lock and
+  #   docs). A file that isn't on the list runs it. scripts/ui-render.swift starts no gw2om.sh, but
+  #   it reads four of its lines, so a change to one of those runs it too: APP_NAME, ENGINE_NAME,
+  #   LAST_01 and MACOS_FALLBACKS.
   # sandbox_groups: JSON array of sandbox groups to run. Pure Swift/UI pull requests
   #   (src/native/* other than Updates.swift, scripts/ui-render.*, src/art/*, src/fonts/*) output
   #   []; src/Info.plist and src/native/Updates.swift output ["settings"] (ADR 0018 bundle-id check);
@@ -131,7 +134,7 @@ jobs:
           elif [[ $GITHUB_EVENT_NAME == pull_request && -n $PR ]]; then
             # (a rename counts with both names)
             if files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | .filename, (.previous_filename // empty)') && [[ -n $files ]] &&
-              engine=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | select(.filename == "src/gw2om.sh") | (.patch // "PATCH MISSING")'); then
+              backend=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | select(.filename == "src/gw2om.sh") | (.patch // "PATCH MISSING")'); then
               app=0 renders=0 addon=0 need_all_sandbox=0 need_report_sandbox=0 need_settings_sandbox=0
               read="$(wc -l <<<"$files") file names"
               while IFS= read -r f; do
@@ -144,7 +147,10 @@ jobs:
                   *) app=1 ;;
                 esac
                 case "$f" in
-                  src/gw2om.sh|src/collect-logs.sh|scripts/test-sandbox.sh|scripts/session-report.sh) ;;
+                  src/gw2om.sh|src/collect-logs.sh|src/helpers/*|prebuilt.lock) ;;
+                  scripts/test-sandbox.sh|scripts/pgrun.c|scripts/session-report.sh|scripts/verify.sh) ;;
+                  scripts/release.sh|scripts/restage-mac.sh|scripts/stage-components.sh|scripts/app-files.sh|scripts/check-appcast.swift) ;;
+                  .github/workflows/*|.github/actionlint.yaml) ;;
                   scripts/compatdb-check/*|docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
                   *) renders=1 ;;
                 esac
@@ -166,8 +172,9 @@ jobs:
               else
                 sandbox_groups='[]'
               fi
-              # (GitHub leaves out the patch of a very large diff: then the addon runs)
-              if grep -qE '^[-+]ENGINE_(URL|SHA256)=|^PATCH MISSING$' <<<"$engine"; then addon=1; fi
+              # (GitHub leaves out the patch of a very large diff: then both run)
+              if grep -qE '^[-+]ENGINE_(URL|SHA256)=|^PATCH MISSING$' <<<"$backend"; then addon=1; fi
+              if grep -qE '^[-+](APP_NAME|ENGINE_NAME|LAST_01|MACOS_FALLBACKS)=|^PATCH MISSING$' <<<"$backend"; then renders=1; fi
             else
               echo "::warning::Couldn't read pull request #$PR's files, so app, renders, sandbox and addon run"
             fi
@@ -592,14 +599,15 @@ jobs:
           grep 'does not match the sha256 in prebuilt.lock' "$RUNNER_TEMP/stage.txt"
 
   # The suite as five groups side by side (scripts/test-sandbox.sh, GROUP): settings is the dry
-  # runs to Collect Logs on one Steam install, sessions is CALL_LIMIT plus Steam in the background
-  # to My loader and Metal's cache on an install it makes itself, addons is ReShade to Uninstall on
-  # an install it makes itself plus the ArenaNet route, failed first install and Stop waiting, rest
-  # is existing game files and dev-switches.conf, and move is the move of 0.1's install.
+  # runs to Collect Logs, then My loader and Metal's cache, on one Steam install, sessions is Steam
+  # in the background to Repair and Troubleshooting on an install it makes itself, addons is ReShade
+  # to Uninstall on an install it makes itself plus the ArenaNet route, failed first install and
+  # Stop waiting, rest is CALL_LIMIT, existing game files and dev-switches.conf, and move is the
+  # move of 0.1's install.
   # Keep the earlier conservative limits (from slow dev-build runners, runs 44464935469 and
   # 44448554814) until the five-group split has measured dev-build timings: 19 for settings, 24 for
   # sessions and addons, 21 for rest, and 20 for move.
-  # A caller's groups names fewer: a pull request's dry run runs settings alone (ADR 0022).
+  # A caller's groups names fewer: a pull request's dry run runs none (ADR 0022).
   sandbox:
     needs: [build, changes]
     if: needs.changes.outputs.app != '0' && needs.changes.outputs.sandbox_groups != '[]'
@@ -639,11 +647,10 @@ jobs:
       # release as gw2om.sh pins it, fresh and as Repair sees it with a file of mine in it, then the
       # same engine in my loader, whose signed bundle comes from my 0.2.4 release. A changed
       # Info.plist fails each. Nothing of either archive starts: tar, shasum and codesign only. It
-      # runs here and not in build, which every sandbox job waits for: when all five groups run,
-      # settings doesn't end last. A pull request's dry run leaves it to Checks.
+      # runs here and not in build, which every sandbox job waits for.
       - name: The engine check's pins
         id: pins
-        if: matrix.group == 'settings' && (inputs.components == '' || github.event_name != 'pull_request')
+        if: matrix.group == 'settings'
         run: |
           url=$(sed -n 's/^ENGINE_URL=//p' src/gw2om.sh | head -1)
           sha=$(sed -n 's/^ENGINE_SHA256=//p' src/gw2om.sh | head -1)

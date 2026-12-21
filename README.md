@@ -2029,7 +2029,9 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
   Pull requests that change only docs or addon files unreachable
   by `build.sh` skip `build`, `sandbox` and `renders` ([ADR 0013](docs/adr/0013-checks-skip-renders-and-addon-by-change.md)).
 - `renders`: `ui-render.sh`, with the PNGs as the run's `renders` artifact. A runner has no design
-  exports, so there are no `compare-*.png`.
+  exports, so there are no `compare-*.png`. A pull request that changes only scripts, helpers,
+  workflows, `prebuilt.lock` or docs skips it, unless it changes a line of `src/gw2om.sh` the
+  pictures or the Swift model read. A file `checks.yml` doesn't list runs it.
 - `addon`: `scripts/build-addon.sh` with Homebrew's mingw-w64, so the addon compiles and its native
   test runs, then the import bodies' stress test under Mach9's release with my FEX from
   `prebuilt.lock`: eight threads on four critical sections and two SLists for 10 million rounds,
@@ -2193,11 +2195,11 @@ Without one, those checks are skipped. It covers:
   by a development build
 
 `GROUP=settings scripts/test-sandbox.sh` runs only the first part of one Steam install's life,
-from the dry runs to Collect Logs. `GROUP=sessions` runs the `CALL_LIMIT` self-test plus Steam in
-the background to My loader and Metal's cache, on an install it makes itself first
-(`fixture_install`). `GROUP=addons` runs ReShade to Uninstall on its own `fixture_install`, then
-the ArenaNet route, a failed install and Stop waiting. `GROUP=rest` runs existing game files and a
-development build's switches. `GROUP=move` runs only the move of GW2 on Mac 0.1's install, which
+from the dry runs to Collect Logs, then My loader and Metal's cache on that install.
+`GROUP=sessions` runs Steam in the background to Repair and Troubleshooting, on an install it makes
+itself first (`fixture_install`). `GROUP=addons` runs ReShade to Uninstall on its own
+`fixture_install`, then the ArenaNet route, a failed install and Stop waiting. `GROUP=rest` runs the
+`CALL_LIMIT` self-test, existing game files and a development build's switches. `GROUP=move` runs only the move of GW2 on Mac 0.1's install, which
 also starts from nothing. Without `GROUP` the suite runs all five in file order, with the move
 between existing game files and the switches, and `sessions` and `addons` go on from the install
 `settings` made. Checks runs the five groups as five jobs. On one Mac, run them one at a
@@ -2318,7 +2320,10 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
 - The addon is built on the runner from the commit, with Homebrew's mingw-w64.
 - Checks' jobs run on that build: `lint`, `compatdb`, `build`, `sandbox` and `renders`, and
   `addon` builds the addon a second time, as on a pull request. Then `release.sh --adhoc` packages
-  the app the `build` job made and never builds it again.
+  the app the `build` job made and never builds it again. When Checks has passed on that
+  commit, or on the head of the pull request squashed into it with the same git tree, and the build
+  has all my components, only `sandbox (settings)` and `sandbox (rest)` run, without `renders`. A
+  notice on the run says which it was, or why everything runs ([ADR 0022](docs/adr/0022-a-pull-requests-dry-run-runs-settings-alone.md)).
 - The notes are `release-notes/<version>.md` when the commit has one. Otherwise the run writes
   them: the app's and the forks' commits, and a link to the DXMT fork's changes since the previous
   dev build's DXMT. The record names all five commits.
@@ -2329,7 +2334,9 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
   a valid signature. `release.sh` checks that the DMG's app has that commit's file with the sha256
   its `VERSION` names.
 - A pull request that changes the workflow, `checks.yml`, `build.sh`, `release.sh`,
-  `stage-components.sh`, `build-addon.sh` or `app-files.sh` runs it with `publish` false.
+  `stage-components.sh`, `build-addon.sh` or `app-files.sh` runs it with `publish` false, without
+  the sandbox and `renders`, which Checks runs on the same commit
+  ([ADR 0022](docs/adr/0022-a-pull-requests-dry-run-runs-settings-alone.md)).
 
 A dev build is signed ad hoc and not notarized. `gh release download` sets no quarantine
 attribute, so macOS opens it. After a download in a browser, `xattr -dr com.apple.quarantine
