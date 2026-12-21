@@ -32,7 +32,7 @@ a contents-only token reads its pull requests' files. Giving `devbuild.yml`'s `c
   request that still runs `renders` with that warning means the token lost its read.
 - Homebrew's mingw-w64 can move without any pull request. Every pull request used to notice that.
   Now the next addon change or the next dev build does.
-- A pull request that edits `checks.yml` runs both jobs, so its own run can't show a skip. Its
+- A pull request that edits `checks.yml` runs `addon`, so its own run can't show that skip. Its
   dev build dry run shows `addon` skipped.
 - `main`'s `checks.yml` is another file and keeps running both. I port this to it after a week
   on `arm64` without a wrong skip.
@@ -50,6 +50,16 @@ a contents-only token reads its pull requests' files. Giving `devbuild.yml`'s `c
   `scripts/build-addon.sh`. Pure docs and pure addon pull requests then run `lint`, `compatdb` and
   (for addon changes) `addon`, skipping the macOS app build and sandbox jobs. A dev build always
   sets `app=1`.
+- Amended 2026-12-22 (#543): the list `renders` skips also has `prebuilt.lock`, `src/helpers/`,
+  `.github/workflows/`, `.github/actionlint.yaml`, `scripts/pgrun.c`, `scripts/verify.sh`,
+  `scripts/release.sh`, `scripts/restage-mac.sh`, `scripts/stage-components.sh`,
+  `scripts/app-files.sh` and `scripts/check-appcast.swift`. A file nobody listed still runs it.
+  `src/gw2om.sh` stays on the list, but since #301 the Swift model check reads its `LAST_01` and
+  `MACOS_FALLBACKS`, and the pictures show its `APP_NAME` and `ENGINE_NAME`. A change to one of those
+  four lines now runs `renders` (read from the patch, as `ENGINE_URL` is for `addon`). Two things a
+  skip leaves out: the component commits in the About picture move with `prebuilt.lock`, and a pull
+  request that edits the `renders` job itself doesn't run it, so I check such a change with a Dev
+  build I dispatch without `wine_commit`, which runs everything (0022).
 
 Source: `advisor-plans/2026-11-17-ci/005-app-renders-addon-only-when-reached.md` in my
 workspace, for #236.

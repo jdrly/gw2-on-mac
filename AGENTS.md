@@ -27,7 +27,9 @@ over workarounds, one push per PR after review) live in
   sandbox jobs (running `lint`, `compatdb`, `build`, and `renders`), `src/Info.plist` /
   `src/native/Updates.swift` PRs run `sandbox (settings)`, `session-report.sh` /
   `collect-logs.sh`-only PRs run `settings`, `sessions`, `addons`, and `rest` (skipping `move`),
-  and `gw2om.sh` / build / workflow changes run all five groups.
+  and `gw2om.sh` / build / workflow changes run all five groups. `renders` runs for Swift/UI,
+  `build.sh` and any unlisted file, and skips when a PR changes only scripts, helpers, workflows,
+  `prebuilt.lock` or docs. Keep both classifiers (`checks.yml` and `scripts/verify.sh`) the same.
 - Every `#!/bin/bash` script must stay macOS `/bin/bash` 3.2 compatible (no `declare -A`, no
   `${var,,}`, no `mapfile`) and pass `/bin/bash -n` and `shellcheck -S warning`; workflows must
   pass `actionlint`.

@@ -2029,7 +2029,9 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
   Pull requests that change only docs or addon files unreachable
   by `build.sh` skip `build`, `sandbox` and `renders` ([ADR 0013](docs/adr/0013-checks-skip-renders-and-addon-by-change.md)).
 - `renders`: `ui-render.sh`, with the PNGs as the run's `renders` artifact. A runner has no design
-  exports, so there are no `compare-*.png`.
+  exports, so there are no `compare-*.png`. A pull request that changes only scripts, helpers,
+  workflows, `prebuilt.lock` or docs skips it, unless it changes a line of `src/gw2om.sh` the
+  pictures or the Swift model read. A file `checks.yml` doesn't list runs it.
 - `addon`: `scripts/build-addon.sh` with Homebrew's mingw-w64, so the addon compiles and its native
   test runs, then the import bodies' stress test under Mach9's release with my FEX from
   `prebuilt.lock`: eight threads on four critical sections and two SLists for 10 million rounds,
