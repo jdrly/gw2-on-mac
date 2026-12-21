@@ -840,7 +840,9 @@ launch_lock() {
 # The bottle's registry settings: RetinaMode and, for Gw2-64.exe, NativeFullscreen (from
 # settings.conf), EmulateModeset off and ShowCrashDialog off. Mach9's own launcher writes
 # EmulateModeset on; 0.1.x never writes it. I write it off, as N, so a bottle with Y from an
-# earlier 0.2 build loses it (#90). With Y, moving the cursor made the frame interval saw between
+# earlier 0.2 build loses it (#90). Mach9 0.8.1 turns it on again by a built-in compatdb rule, which
+# wins over this value, so the rules turn it off too (rules_text, docs/adr/0008).
+# With Y, moving the cursor made the frame interval saw between
 # 16.7 and 33 ms, where 0.1.x stays at 16.7: win32u fakes the game's mode set and drops its gamma
 # ramp (dlls/win32u/dc.c), so the window server flips the game's frames straight to the display and
 # each cursor update blocks a frame's swap (the value is measured in play, the gamma part read from
@@ -1279,7 +1281,11 @@ cdb_value() {
 #                      (bisect_lines) with its Play's mark (bisect_mark)
 # CefHost.exe, which the game starts for its launcher and the Trading Post, inherits the game's
 # variables: the rule takes the cache path and the switches away from it again (an empty value
-# unsets a variable), and the HUD while it is on. rundll32.exe gets the game's d3d11 and dxgi
+# unsets a variable), and the HUD while it is on. Every process gets emulate_modeset=false: Mach9
+# 0.8.1's built-in rules turn it on for all of them, and a rule wins over the registry's
+# EmulateModeset=N (apply_registry, docs/adr/0008). It is exe=* because the session's display modes
+# are the ones its desktop, explorer.exe, lists, so a rule for the game alone would leave it modes
+# the display doesn't have. rundll32.exe gets the game's d3d11 and dxgi
 # order while an addon is there, arcdps also at ReShade's chain path (ARC_CHAIN). arcdps does part
 # of its work in rundll32 with its own DLL: its crash window, with the entry point
 # c_exceptionerrormsg, and very likely its update (c_closeandupdate). In Wine's default order
@@ -1328,6 +1334,7 @@ rules_text() {
   )
   echo "$game;env=DXMT_SHADER_CACHE_PATH=$(cdb_value "$(dxmt_cache)")$entries"
   echo "$cef;env=DXMT_SHADER_CACHE_PATH=$removed"
+  echo "exe=*;emulate_modeset=false"
   [ -z "$rundll" ] || echo "$rundll"
 }
 # metal_present: my fork's present on Metal 4 for the game's rule, "in DXMT_MTL4_PRESENT=mtl3", or

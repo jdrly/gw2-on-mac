@@ -36,3 +36,24 @@ Gamma slider that works.
   `docs/research/arm64-cursor-present-2026-11-12.md`,
   `docs/research/arm64-direct-flip-macdrv-2026-11-12.md`; `plans/night/2026-11-11-plan.md`,
   2026-11-12 18:15, 23:00 and 23:15.
+
+## Addendum (2026-12-21): Mach9 0.8.1 turns it on in its compatdb
+
+Mach9 0.8.1 has a built-in compatdb rule, `exe=*;emulate_modeset=true` (athei/mach9 `bc50ac2`), and
+its Wine takes a rule's value over the registry's (`6ce6c942273`). My `N` in the registry decides
+nothing there any more, so the mode set would be faked again and the Gamma slider would do nothing.
+
+- `rules_text` writes `exe=*;emulate_modeset=false` into `compatdb.rules`, always, after
+  `CefHost.exe`'s rule. `compatdb.local` still comes last, so a line there wins.
+- It names every process, not `Gw2-64.exe`. The session's list of display modes is the one the
+  process that last refreshed it built, at the start the desktop's `explorer.exe`. With the rule on
+  the game alone, the desktop would list Wine's virtual modes, and the game would get
+  `DISP_CHANGE_BADMODE` for a size the display doesn't have.
+- The registry keeps `N`. It decides when no rule sets the key, as with
+  `exe=*;emulate_modeset=default` in `compatdb.local`.
+- A value under `AppDefaults\Gw2-64.exe\X11 Driver` has no effect on 0.8.1 any more. To turn it on
+  for a try, I write `exe=*;emulate_modeset=true` into `compatdb.local`.
+- A Steam session that was open while the app updated keeps its desktop's old value until Steam
+  quits.
+- I haven't played on this yet. The rule's text and its precedence are read from Mach9 0.8.1's
+  source, and `scripts/compatdb-check` reads the text with its `compatdb-core`.

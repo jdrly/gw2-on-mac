@@ -1046,7 +1046,9 @@ files it made can stay, such as cached downloads and logs.
    frame interval saw between 16.7 and 33 ms, where 0.1.x stays at 16.7. Wine fakes the game's
    mode set and drops its gamma ramp, so macOS flips the game's frames straight to the display,
    and each cursor update holds a frame back by a refresh. The game's Gamma slider did nothing
-   either. A value I set under `AppDefaults` for `Gw2-64.exe` stays as it is.
+   either. A value I set under `AppDefaults` for `Gw2-64.exe` stays as it is. On Mach9 0.8.1 the
+   rule `exe=*;emulate_modeset=false` decides instead of both
+   ([ADR 0008](docs/adr/0008-the-app-writes-emulatemodeset-off.md)).
 3. **Steam or ArenaNet's installer.** Steam's `SteamSetup.exe` comes from Valve's CDN and runs with
    `/S`. ArenaNet's installer goes through `gw2om.sh check-setup` first, which uses only macOS's
    `/usr/bin/openssl`. The file must be a PE x86_64 executable. Its Authenticode signature must be
@@ -1117,6 +1119,8 @@ text Mach9's compatdb reads. With everything on and raw mouse-look off they are:
 ```text
 exe=Gw2-64.exe;gcmouse=false;metal_hud=true;dll_overrides=d3d11,dxgi=n,b;dll_overrides=version=n,b;env=DXMT_SHADER_CACHE_PATH=<caches>/dxmt/Gw2-64.exe
 exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
+exe=*;emulate_modeset=false
+exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
 ```
 
 - `gcmouse=false` is there while raw mouse-look is off. It takes the game back from the engine's
@@ -1130,6 +1134,10 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   larger interface on, as before. With no such file Wine loads its own. Changing any *Larger
   interface* row refreshes an existing `compatdb.rules` immediately, so the next start from
   an open Steam picks up the change. My `compatdb.local` lines still come last.
+- `emulate_modeset=false` is always there. Mach9 0.8.1's built-in rules turn it on for every
+  process, and Wine takes a rule's value over the registry's `EmulateModeset=N`, so without this
+  line the game's Gamma slider does nothing again. It names every process because the session's
+  display modes are the ones its desktop, `explorer.exe`, lists.
 - `DXMT_SHADER_CACHE_PATH` keeps DXMT's shader cache for the game in the app's cache folder, never
   in the per-user one another DXMT setup may use: `dxmt/Gw2-64.exe` for the engine's own DXMT, as
   in 0.2.0-dev.1, and `fork/dxmt/Gw2-64.exe` while my fork is active. My fork doesn't read the
@@ -1489,7 +1497,8 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   `exe=Gw2-64.exe;env=DXMT_METAL4=0` in it, the game runs on Metal 3 whatever the *Metal* row says.
 
 The engine's built-in rules already give every process DXMT, DPI awareness, raw mouse input from
-GameController and FEX's reduced x87 precision. The `compatdb` check on GitHub's runners reads each
+GameController, faked display mode changes, which the app's rules turn off, and FEX's reduced x87
+precision. The `compatdb` check on GitHub's runners reads each
 text the sandbox suite pins (`scripts/compatdb-check/rules`) with Mach9 0.8.1's `compatdb-core` and
 checks that it writes back byte for byte. Those texts have none of `DXMT_DEFAULTS`: the suite sets
 `GW2_ON_MAC_DXMT_DEFAULTS` empty while it compares them, since a dev build's DXMT tree names them
