@@ -599,10 +599,11 @@ jobs:
           grep 'does not match the sha256 in prebuilt.lock' "$RUNNER_TEMP/stage.txt"
 
   # The suite as five groups side by side (scripts/test-sandbox.sh, GROUP): settings is the dry
-  # runs to Collect Logs on one Steam install, sessions is CALL_LIMIT plus Steam in the background
-  # to My loader and Metal's cache on an install it makes itself, addons is ReShade to Uninstall on
-  # an install it makes itself plus the ArenaNet route, failed first install and Stop waiting, rest
-  # is existing game files and dev-switches.conf, and move is the move of 0.1's install.
+  # runs to Collect Logs, then My loader and Metal's cache, on one Steam install, sessions is Steam
+  # in the background to Repair and Troubleshooting on an install it makes itself, addons is ReShade
+  # to Uninstall on an install it makes itself plus the ArenaNet route, failed first install and
+  # Stop waiting, rest is CALL_LIMIT, existing game files and dev-switches.conf, and move is the
+  # move of 0.1's install.
   # Keep the earlier conservative limits (from slow dev-build runners, runs 44464935469 and
   # 44448554814) until the five-group split has measured dev-build timings: 19 for settings, 24 for
   # sessions and addons, 21 for rest, and 20 for move.

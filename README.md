@@ -2195,11 +2195,11 @@ Without one, those checks are skipped. It covers:
   by a development build
 
 `GROUP=settings scripts/test-sandbox.sh` runs only the first part of one Steam install's life,
-from the dry runs to Collect Logs. `GROUP=sessions` runs the `CALL_LIMIT` self-test plus Steam in
-the background to My loader and Metal's cache, on an install it makes itself first
-(`fixture_install`). `GROUP=addons` runs ReShade to Uninstall on its own `fixture_install`, then
-the ArenaNet route, a failed install and Stop waiting. `GROUP=rest` runs existing game files and a
-development build's switches. `GROUP=move` runs only the move of GW2 on Mac 0.1's install, which
+from the dry runs to Collect Logs, then My loader and Metal's cache on that install.
+`GROUP=sessions` runs Steam in the background to Repair and Troubleshooting, on an install it makes
+itself first (`fixture_install`). `GROUP=addons` runs ReShade to Uninstall on its own
+`fixture_install`, then the ArenaNet route, a failed install and Stop waiting. `GROUP=rest` runs the
+`CALL_LIMIT` self-test, existing game files and a development build's switches. `GROUP=move` runs only the move of GW2 on Mac 0.1's install, which
 also starts from nothing. Without `GROUP` the suite runs all five in file order, with the move
 between existing game files and the switches, and `sessions` and `addons` go on from the install
 `settings` made. Checks runs the five groups as five jobs. On one Mac, run them one at a

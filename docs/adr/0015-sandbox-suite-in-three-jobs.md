@@ -57,6 +57,14 @@ build dry run of the same commit the three groups took 254, 270 and 411 s.
   two more than a full run's. Job limits stay at the earlier conservative caps (19 min for
   `settings`, 24 min for `sessions` and `addons`, 21 min for `rest`, 20 min for `move`) until the
   five-group split has measured dev-build timings.
+- Amended 2026-12-22 (#543): `sessions` had become the slowest group. In Checks runs 50905067867 and
+  50918784103 its job took 519 and 540 s, against 408 and 363 s for `rest`. The `CALL_LIMIT`
+  self-test (30 to 33 s) starts from nothing and moved to `rest`. "My loader and Metal's cache" (28 to
+  36 s) moved to `settings`, where it goes on from the install Collect Logs leaves. On those two runs'
+  numbers the jobs come to about 435 s for `settings`, 465 for `sessions`, 440 for `addons` and
+  `move` and 415 for `rest`. `move` is one long section, so the split can't get much below that. The
+  file's order, a run without `GROUP` and the 1,420 passes the groups add up to are unchanged. A
+  check that reads which switches a component names belongs in `settings` or `rest` (0022).
 
 ## Alternatives I rejected
 

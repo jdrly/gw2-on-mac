@@ -14,12 +14,14 @@
 # Env: SANDBOX (default work/app-sandbox/test in this repository, removed first), KEEP=1 (leave it
 #      for a look), SIGNED_PE (an x86_64 PE signed by ArenaNet; default the game's Gw2-64.exe in
 #      $GW2_ON_MAC_WORKSPACE/work/bottles, the workspace defaulting to ../gw2-on-mac)
-#      GROUP (all, the default; settings: the dry runs to Collect Logs, on one Steam install;
-#      sessions: CALL_LIMIT plus Steam in the background to My loader and Metal's cache, on an
-#      install it makes itself (fixture_install); addons: ReShade to Uninstall on an install it
-#      makes itself plus the ArenaNet route, failed first install and Stop waiting; rest: existing
-#      game files and dev-switches.conf; move: the move of GW2 on Mac 0.1's install, also from
-#      nothing. The Checks workflow runs the five as five jobs. On one Mac run one at a time: each
+#      GROUP (all, the default; settings: the dry runs to Collect Logs, then My loader and Metal's
+#      cache, on one Steam install; sessions: Steam in the background to Repair and Troubleshooting,
+#      on an install it makes itself (fixture_install); addons: ReShade to Uninstall on an install
+#      it makes itself plus the ArenaNet route, failed first install and Stop waiting; rest:
+#      CALL_LIMIT, existing game files and dev-switches.conf; move: the move of GW2 on Mac 0.1's
+#      install, also from nothing. The Checks workflow runs the five as five jobs. A check that
+#      reads which switches a component names goes into settings or rest: a dev build on a commit
+#      Checks has passed runs only those two (docs/adr/0022). On one Mac run one at a time: each
 #      ends every watch-session of this app)
 #      CALL_LIMIT (default 120: the seconds one gw2om.sh call may take before its check fails; the
 #      slowest check of a passing run took about 40 s)
@@ -295,6 +297,8 @@ watcher_up() { local i=0; until watcher_runs || [ $i -ge 20 ]; do sleep 0.1; i=$
 watch_done() { local i=0; while { watcher_runs || [ "$(sess stage)" != "done" ]; } && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; ! watcher_runs && [ "$(sess stage)" = "done" ]; }
 PAUSE="$SANDBOX/pause"
 wait_at() { local i=0; until [ -e "$PAUSE.at" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$PAUSE.at" ]; }
+wait_file() { local i=0; until [ -e "$1" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$1" ]; }
+LK="$APP/Contents/Resources/helpers/sessionlock"
 
 # dxgi_is fork|engine: the engine's DXMT trees as the app leaves them (lib/wine/dxgi). fork: dxmt is
 # the stand-in engine's tree with every file of the app's components/dxmt over it (its winemetal.so
@@ -669,7 +673,7 @@ TOTAL, minus reserved VM space   745.6G     7.3G     6.7G     1.4G      68K   51
 EOF
 chmod 755 "$SANDBOX/bin/vmmap"
 
-if in_group sessions; then
+if in_group rest; then
 section "A gw2om.sh call that doesn't end fails its check by name (CALL_LIMIT)"
 # (stand-ins for gw2om.sh, through the wrapper with a limit of 2 s, each in a checks folder of its
 # own: one never ends; one waits for its child with a TERM trap, which bash runs only once the child
@@ -2945,7 +2949,6 @@ check "  neither replacement stops Wine or keeps the install lock after a refuse
   eval '! g repair >/dev/null && ! g reinstall-engine >/dev/null && [ ! -e "$AD/.lock" ] && [ ! -s "$STANDIN_LOG" ]'
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
 
-LK="$APP/Contents/Resources/helpers/sessionlock"
 check "helpers/sessionlock is bundled and signed" eval '[ -x "$LK" ] && codesign --verify "$LK" 2>/dev/null'
 watch_done
 g set retina on >/dev/null   # (off since the Busy checks; back off below)
@@ -3265,7 +3268,6 @@ g set launchopts -maploadinfo >/dev/null
 # owner A holds the lock; contender B reads A's pid under the claim and pauses; A finishes, but
 # unlocking needs the claim too, so A waits; a fresh contender C waits for the claim and is
 # refused; B then finds A still running and is refused; A unlocks
-wait_file() { local i=0; until [ -e "$1" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$1" ]; }
 P1="$SANDBOX/pauseA" P2="$SANDBOX/pauseB"
 touch "$P1" "$P2"; rm -f "$P1.at" "$P2.at"
 # (A's pid is the lock's: the app's gw2om.sh itself, not the wrapper)
@@ -3427,7 +3429,10 @@ check "a second operation is refused while one runs (lock)" sh -c "'$G' repair 2
 rmdir "$AD/.lock"
 GW2_ON_MAC_ENGINE_CHECKS=1 "$G" play >"$SANDBOX/realwine.txt" 2>&1 || true
 check "the real engine's Wine never runs in a sandbox" has "$SANDBOX/realwine.txt" "Refusing to run the real Wine"
+fi
 
+if in_group settings; then
+# (alone, this group goes on from its own install as Collect Logs leaves it)
 section "My loader and Metal's cache (components/loader, docs/adr/0033)"
 # A stand-in of my loader in the clone (the stand-in engine's loader with a line of its own, in a
 # bundle with my bundle id), Metal's cache of the engine's loader in the per-user cache folder (a
