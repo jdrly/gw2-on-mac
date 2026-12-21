@@ -782,6 +782,8 @@ The loader is signed with an embedded provisioning profile, and a re-signed or e
 The check of the engine's `ntdll.so`, `winemac.so`, `win32u.so`, `mmdevapi.dll`, FEX files, KosmicKrisp and loader takes each
 where it is, in place or next to mine as `<file>.engine`. With my loader in place, the check also
 reads its signature (without `Contents/SharedSupport`): valid, by my team `3JT82CY6ZK`, with the identifier `cz.jandrly.gw2onmac.game`.
+`gw2om.sh check-engine <folder>` runs that check on an unpacked engine, and with `installed` as
+Repair runs it.
 
 ### My loader
 
@@ -799,6 +801,9 @@ It has no setting. When the app carries it and nothing of the engine runs, not e
 process, the app moves `Contents/SharedSupport` (kept as a real directory, never a symlink, because
 Wine's `ntdll.so` locates `Contents/MacOS/wine` from `realpath_dirname(ntdll.so)`) into my bundle
 and puts it in as `wine.app`, the engine's own kept next to it as `wine.app.engine`.
+My loader goes in first and my DXMT, `ntdll.so` and the other files after it, so an app with my
+loader never writes into Mach9's notarized bundle. While my loader can't go in, they wait with it,
+and Play says so and starts nothing unless they're all there already.
 An app without it leaves the loader in place as it is, so a development build after a release
 keeps mine. Repair unpacks the engine again only when its files changed, and then puts mine back.
 
@@ -1046,7 +1051,9 @@ files it made can stay, such as cached downloads and logs.
    frame interval saw between 16.7 and 33 ms, where 0.1.x stays at 16.7. Wine fakes the game's
    mode set and drops its gamma ramp, so macOS flips the game's frames straight to the display,
    and each cursor update holds a frame back by a refresh. The game's Gamma slider did nothing
-   either. A value I set under `AppDefaults` for `Gw2-64.exe` stays as it is.
+   either. A value I set under `AppDefaults` for `Gw2-64.exe` stays as it is. On Mach9 0.8.1 the
+   rule `exe=*;emulate_modeset=false` decides instead of both
+   ([ADR 0008](docs/adr/0008-the-app-writes-emulatemodeset-off.md)).
 3. **Steam or ArenaNet's installer.** Steam's `SteamSetup.exe` comes from Valve's CDN and runs with
    `/S`. ArenaNet's installer goes through `gw2om.sh check-setup` first, which uses only macOS's
    `/usr/bin/openssl`. The file must be a PE x86_64 executable. Its Authenticode signature must be
@@ -1117,6 +1124,8 @@ text Mach9's compatdb reads. With everything on and raw mouse-look off they are:
 ```text
 exe=Gw2-64.exe;gcmouse=false;metal_hud=true;dll_overrides=d3d11,dxgi=n,b;dll_overrides=version=n,b;env=DXMT_SHADER_CACHE_PATH=<caches>/dxmt/Gw2-64.exe
 exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
+exe=*;emulate_modeset=false
+exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
 ```
 
 - `gcmouse=false` is there while raw mouse-look is off. It takes the game back from the engine's
@@ -1130,6 +1139,10 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   larger interface on, as before. With no such file Wine loads its own. Changing any *Larger
   interface* row refreshes an existing `compatdb.rules` immediately, so the next start from
   an open Steam picks up the change. My `compatdb.local` lines still come last.
+- `emulate_modeset=false` is always there. Mach9 0.8.1's built-in rules turn it on for every
+  process, and Wine takes a rule's value over the registry's `EmulateModeset=N`, so without this
+  line the game's Gamma slider does nothing again. It names every process because the session's
+  display modes are the ones its desktop, `explorer.exe`, lists.
 - `DXMT_SHADER_CACHE_PATH` keeps DXMT's shader cache for the game in the app's cache folder, never
   in the per-user one another DXMT setup may use: `dxmt/Gw2-64.exe` for the engine's own DXMT, as
   in 0.2.0-dev.1, and `fork/dxmt/Gw2-64.exe` while my fork is active. My fork doesn't read the
@@ -1489,7 +1502,8 @@ exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
   `exe=Gw2-64.exe;env=DXMT_METAL4=0` in it, the game runs on Metal 3 whatever the *Metal* row says.
 
 The engine's built-in rules already give every process DXMT, DPI awareness, raw mouse input from
-GameController and FEX's reduced x87 precision. The `compatdb` check on GitHub's runners reads each
+GameController, faked display mode changes, which the app's rules turn off, and FEX's reduced x87
+precision. The `compatdb` check on GitHub's runners reads each
 text the sandbox suite pins (`scripts/compatdb-check/rules`) with Mach9 0.8.1's `compatdb-core` and
 checks that it writes back byte for byte. Those texts have none of `DXMT_DEFAULTS`: the suite sets
 `GW2_ON_MAC_DXMT_DEFAULTS` empty while it compares them, since a dev build's DXMT tree names them
@@ -1910,10 +1924,10 @@ same way and stages it as from the workspace. My `winemac.so` is the same with `
 `macdrv_sha256=`, my `mmdevapi.dll` with `mmdevapi_url=` and `mmdevapi_sha256=`, my FEX with
 `fex_url=` and `fex_sha256=`, and my KosmicKrisp with `kosmickrisp_url=` and `kosmickrisp_sha256=`.
 `prebuilt.lock` pins all six today:
-`components-2026-12-14-v070` (real signed arm64 DXMT `dded0db2` and `ui-scale` `version.dll`
+`components-2026-12-21-v081b` (real signed arm64 DXMT `a2f66f59` and `ui-scale` `version.dll`
 `8f088dfbfe6c` with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, #485), my `ntdll.so`,
-`winemac.so` and `mmdevapi.dll` at jdrly/wine `605b8c6604b`, my FEX at jdrly/FEX `c5dd8cf5b39`, and my KosmicKrisp
-at jdrly/mesa `591d217a627`. `build.sh` checks `prebuilt/` like any other build.
+`winemac.so` and `mmdevapi.dll` at jdrly/wine `6535dac62a5`, my FEX at jdrly/FEX `24838156f30`, and my KosmicKrisp
+at jdrly/mesa `cde48b051b6`. `build.sh` checks `prebuilt/` like any other build.
 
 Before I sign a stable release, `scripts/release.sh` runs `scripts/stage-components.sh --verify-release`
 on the app's copy of `components/`. It unpacks the six pinned archives separately, checks their
@@ -1954,7 +1968,7 @@ same source, which differs only in link timestamps, or this repository's with
 each setting in `addon/ui-scale/gw2-ui-scale.ini` has to be a `key=` line in the bundled ini and a
 string in the bundled `version.dll`. `imports`, `barge_cs`, `fast_qpc` and `launcher` stay commented
 in the shipped ini (gw2om.sh writes `launcher=` and `imports=` into the game folder's ini and sets
-the switch env vars in the game's rule). `components-2026-12-14-v070` ships `version.dll` `8f088dfbfe6c`
+the switch env vars in the game's rule). `components-2026-12-21-v081b` ships `version.dll` `8f088dfbfe6c`
 with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, and `release.sh` refuses a release
 from 0.2.2 on without `imports-only` or from 0.2.3 on without `launcher-size`. The script also
 builds `imports-stress.exe`,
@@ -2009,7 +2023,10 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
 - `sandbox (settings)`, `sandbox (sessions)`, `sandbox (addons)`, `sandbox (rest)` and
   `sandbox (move)`: `test-sandbox.sh` on that build, its five groups (`GROUP`, below) as five jobs
   side by side. Without my workspace, the ArenaNet route and the real arcdps are skipped, and each
-  skip shows as a notice on the run. Pull requests that change only docs or addon files unreachable
+  skip shows as a notice on the run. `settings` also runs `gw2om.sh check-engine` on Mach9's
+  pinned release, with and without a file of mine in it and inside my signed loader from my 0.2.4
+  release, and it has to refuse a changed `Info.plist`. It starts nothing of either.
+  Pull requests that change only docs or addon files unreachable
   by `build.sh` skip `build`, `sandbox` and `renders` ([ADR 0013](docs/adr/0013-checks-skip-renders-and-addon-by-change.md)).
 - `renders`: `ui-render.sh`, with the PNGs as the run's `renders` artifact. A runner has no design
   exports, so there are no `compare-*.png`.
@@ -2028,7 +2045,7 @@ What still needs my Mac is signing with my Developer ID, notarizing and publishi
 real arcdps's checks, and playing.
 
 `scripts/test-sandbox.sh` tests the backend of a built app end to end in `work/app-sandbox/test`,
-with 1049 checks on a Mac without my workspace. It uses a stand-in engine archive whose `bin/wine` only pretends, plays Steam's and
+with 1053 checks on a Mac without my workspace. It uses a stand-in engine archive whose `bin/wine` only pretends, plays Steam's and
 ArenaNet's downloads itself, and uses a clone of the game's own ArenaNet-signed `Gw2-64.exe` as the
 installer to check. That's `SIGNED_PE`, by default the copy in my development workspace's bottle.
 Without one, those checks are skipped. It covers:

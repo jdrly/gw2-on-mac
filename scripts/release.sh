@@ -420,6 +420,8 @@ loader_bundle() {
   mkdir -p "$l/Contents/Resources/en.lproj"
   cp src/loader/en.lproj/InfoPlist.strings "$l/Contents/Resources/en.lproj/InfoPlist.strings"
   cp "$LOADER_PROFILE" "$l/Contents/embedded.provisionprofile"
+  # (cp keeps what the download left on it: the quarantine and the developer portal's address)
+  xattr -c "$l/Contents/embedded.provisionprofile"
   sign "$l/Contents/Frameworks/winerealloc.dylib"
   sign --entitlements "$ENT/loader.plist" "$l"
   codesign --verify --strict --deep "$l"

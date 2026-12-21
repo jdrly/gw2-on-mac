@@ -121,6 +121,10 @@
 #                              runs
 #   gw2om.sh check-setup FILE  is FILE ArenaNet's Gw2Setup-64.exe: a PE x86_64 executable with a
 #                              valid Authenticode signature by ArenaNet ("@done <what>")
+#   gw2om.sh check-engine DIR [installed]
+#                              is the unpacked engine in DIR this app's, by its files' sha256 and
+#                              its signatures (engine_matches; it starts nothing): fresh, or with
+#                              installed as Repair checks one with my files in it
 #   gw2om.sh reset-shaders     deletes DXMT's caches (shaders, pipelines, recipes; my fork's and
 #                              the engine's DXMT's) in the app's own cache folder; never DXMT's in
 #                              the per-user cache folder
@@ -840,7 +844,9 @@ launch_lock() {
 # The bottle's registry settings: RetinaMode and, for Gw2-64.exe, NativeFullscreen (from
 # settings.conf), EmulateModeset off and ShowCrashDialog off. Mach9's own launcher writes
 # EmulateModeset on; 0.1.x never writes it. I write it off, as N, so a bottle with Y from an
-# earlier 0.2 build loses it (#90). With Y, moving the cursor made the frame interval saw between
+# earlier 0.2 build loses it (#90). Mach9 0.8.1 turns it on again by a built-in compatdb rule, which
+# wins over this value, so the rules turn it off too (rules_text, docs/adr/0008).
+# With Y, moving the cursor made the frame interval saw between
 # 16.7 and 33 ms, where 0.1.x stays at 16.7: win32u fakes the game's mode set and drops its gamma
 # ramp (dlls/win32u/dc.c), so the window server flips the game's frames straight to the display and
 # each cursor update blocks a frame's swap (the value is measured in play, the gamma part read from
@@ -1279,7 +1285,11 @@ cdb_value() {
 #                      (bisect_lines) with its Play's mark (bisect_mark)
 # CefHost.exe, which the game starts for its launcher and the Trading Post, inherits the game's
 # variables: the rule takes the cache path and the switches away from it again (an empty value
-# unsets a variable), and the HUD while it is on. rundll32.exe gets the game's d3d11 and dxgi
+# unsets a variable), and the HUD while it is on. Every process gets emulate_modeset=false: Mach9
+# 0.8.1's built-in rules turn it on for all of them, and a rule wins over the registry's
+# EmulateModeset=N (apply_registry, docs/adr/0008). It is exe=* because the session's display modes
+# are the ones its desktop, explorer.exe, lists, so a rule for the game alone would leave it modes
+# the display doesn't have. rundll32.exe gets the game's d3d11 and dxgi
 # order while an addon is there, arcdps also at ReShade's chain path (ARC_CHAIN). arcdps does part
 # of its work in rundll32 with its own DLL: its crash window, with the entry point
 # c_exceptionerrormsg, and very likely its update (c_closeandupdate). In Wine's default order
@@ -1328,6 +1338,7 @@ rules_text() {
   )
   echo "$game;env=DXMT_SHADER_CACHE_PATH=$(cdb_value "$(dxmt_cache)")$entries"
   echo "$cef;env=DXMT_SHADER_CACHE_PATH=$removed"
+  echo "exe=*;emulate_modeset=false"
   [ -z "$rundll" ] || echo "$rundll"
 }
 # metal_present: my fork's present on Metal 4 for the game's rule, "in DXMT_MTL4_PRESENT=mtl3", or
@@ -3448,20 +3459,21 @@ loader_settled() {
   die "$APP_NAME couldn't finish putting its loader into the engine, so Wine doesn't start now (details in $LOGS/install.log). Quit Steam and the game, then try again, or click Repair."
 }
 
-# apply_engine_files: dxmt_switch, lib_switch for each of UNIX_LIBS, fex_switch and kk_switch while no session
-# runs or starts (the session's lock, as apply_registry takes it), else at the next game start that
-# finds none (Play); loader_switch too, once no process of the engine runs at all. Nothing while
-# engine_refusal says why not: the engine's files stay as they are.
+# apply_engine_files: loader_switch once no process of the engine runs at all, then dxmt_switch,
+# lib_switch for each of UNIX_LIBS, mmdevapi_switch, fex_switch and kk_switch, while no session runs
+# or starts (the session's lock, as apply_registry takes it), else at the next game start that finds
+# none (Play). While this app's loader can't go in, the others wait for it (loader_takes_files).
+# Nothing while engine_refusal says why not: the engine's files stay as they are.
 apply_engine_files() {
   local k why
   if [ ! -x "$ENG/bin/wine" ]; then
     if [ -n "$DRY" ]; then
+      ! loader_bundled || echo "[dry-run] my loader ($LOADER_ID) in the engine"
       echo "[dry-run] $(dxmt_label "$(setting dxmt)") as the engine's DXMT tree"
       for k in $UNIX_LIBS; do echo "[dry-run] $(lib_label "$k" "$(lib_want "$k")") in the engine"; done
       echo "[dry-run] $(mmdevapi_label "$(mmdevapi_want)") in the engine"
       echo "[dry-run] $(fex_label "$(fex_want)") in the engine"
       echo "[dry-run] $(kk_label "$(kk_want)") in the engine"
-      ! loader_bundled || echo "[dry-run] my loader ($LOADER_ID) in the engine"
     fi
     return 0
   fi
@@ -3479,20 +3491,39 @@ apply_engine_files() {
     log "The engine's DXMT tree, unix libraries, FEX and KosmicKrisp wait for the next start without a running session"
     return 0
   fi
-  dxmt_switch
-  for k in $UNIX_LIBS; do lib_switch "$k"; done
-  mmdevapi_switch
-  fex_switch
-  kk_switch
-  # (the loader and Metal's cache only while nothing of the engine runs, leftovers too: they run
-  # as the loader and may have Metal's cache open)
+  # (my loader first, so that my files go into its SharedSupport and never into Mach9's notarized
+  # bundle. The loader and Metal's cache only while nothing of the engine runs, leftovers too: they
+  # run as the loader and may have Metal's cache open)
   if [ "$(busy_of "$(proc_list)")" = none ]; then
     loader_mend && loader_switch && metal_follow ||
       warn "$APP_NAME couldn't finish putting its loader into the engine (details in $LOGS/install.log). It tries again at the next start."
   elif loader_bundled || loader_unsettled; then
     log "The loader waits for the next start with nothing of the engine running"
   fi
+  if loader_takes_files; then
+    dxmt_switch
+    for k in $UNIX_LIBS; do lib_switch "$k"; done
+    mmdevapi_switch
+    fex_switch
+    kk_switch
+  else
+    log "The engine's DXMT tree, unix libraries, FEX and KosmicKrisp wait until my loader is in the engine"
+  fi
   registry_unlock
+}
+# loader_takes_files: my files may go into the engine's SharedSupport: it is in the loader in
+# place, and that isn't Mach9's own while this app carries mine. (An app without mine leaves
+# Mach9's loader there and puts them into it.)
+loader_takes_files() {
+  [ -z "$DRY" ] || return 0
+  real_dir "$LOADER_APP/Contents/SharedSupport" || return 1
+  ! loader_bundled || [ "$(loader_file "$LOADER_APP")" != engine ]
+}
+# engine_files_in: each file of the engine that the app swaps is the one Settings asks for
+engine_files_in() {
+  local k
+  for k in $UNIX_LIBS; do [ "$(lib_state "$k")" = yes ] || return 1; done
+  [ "$(graphics_state)/$(mmdevapi_state)/$(fex_state)/$(kk_state)" = yes/yes/yes/yes ]
 }
 
 # test_pause <point>: the tests' interleavings (a sandbox only): waits at <point> while the file
@@ -7461,8 +7492,9 @@ cmd_play() {
     apply_registry
     apply_engine_files
     write_dxmt_conf
-    # (no session on a loader switch cut short: the loader and Metal's cache would not match)
-    [ -n "$DRY" ] || ! loader_unsettled ||
+    # (no session on a loader switch cut short: the loader and Metal's cache would not match; nor
+    # on engine files that wait for my loader)
+    [ -n "$DRY" ] || { ! loader_unsettled && { loader_takes_files || engine_files_in; }; } ||
       die "$APP_NAME couldn't finish putting its loader into the engine, so the game doesn't start now (details in $LOGS/install.log). Quit Steam and click Play again, or click Repair."
   fi
   preload_rules
@@ -7962,6 +7994,15 @@ cmd_vmmap() {
   echo "@done $f"
 }
 
+# check-engine <dir> [installed]: engine_matches, with what codesign says on stderr
+cmd_check_engine() {
+  [ -d "${1:-}" ] || die "check-engine needs the folder of an unpacked engine."
+  case "${2:-}" in ""|installed) ;; *) die "check-engine takes installed or nothing after the folder." ;; esac
+  LOGFILE=/dev/stderr
+  engine_matches "$1" "${2:-fresh}" || die "The engine in $1 does not match the expected build."
+  echo "@done $1 is $ENGINE_TITLE"
+}
+
 cmd_fetch_engine() {
   open_log
   log "---- fetch-engine $ENGINE_URL"
@@ -7974,7 +8015,7 @@ cmd_fetch_engine() {
 # only the commands that just read run: nothing of this app's folders or of 0.1.x's is written, not
 # even a log, and status's recover is refused too.
 case "${1:-}" in
-  status|session-status|settings|scan|check-game|env|rules|bottle-user) ;;
+  status|session-status|settings|scan|check-game|check-engine|env|rules|bottle-user) ;;
   *) macos_gate ;;
 esac
 
@@ -8000,6 +8041,7 @@ case "${1:-}" in
   check-setup) shift; cmd_check_setup "$@" ;;
   scan) cmd_scan ;;
   check-game) shift; cmd_check_game "$@" ;;
+  check-engine) shift; cmd_check_engine "$@" ;;
   reset-shaders) cmd_reset_shaders ;;
   reinstall-engine) cmd_reinstall_engine ;;
   end-leftovers) cmd_end_leftovers ;;

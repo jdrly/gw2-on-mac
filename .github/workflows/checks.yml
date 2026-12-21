@@ -635,6 +635,72 @@ jobs:
           grep -E '^ +skip' "$RUNNER_TEMP/sandbox.txt" | sed 's/^ *skip */::notice title=sandbox skip::/' || true
           exit "$rc"
 
+      # engine_matches on real signatures (#541), which the suite's stand-ins don't have: Mach9's
+      # release as gw2om.sh pins it, fresh and as Repair sees it with a file of mine in it, then the
+      # same engine in my loader, whose signed bundle comes from my 0.2.4 release. A changed
+      # Info.plist fails each. Nothing of either archive starts: tar, shasum and codesign only. It
+      # runs here and not in build, which every sandbox job waits for: when all five groups run,
+      # settings doesn't end last. A pull request's dry run leaves it to Checks.
+      - name: The engine check's pins
+        id: pins
+        if: matrix.group == 'settings' && (inputs.components == '' || github.event_name != 'pull_request')
+        run: |
+          url=$(sed -n 's/^ENGINE_URL=//p' src/gw2om.sh | head -1)
+          sha=$(sed -n 's/^ENGINE_SHA256=//p' src/gw2om.sh | head -1)
+          [ -n "$url" ] && [ -n "$sha" ]
+          { echo "url=$url"; echo "sha=$sha"; } >>"$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.pins.outputs.sha != ''
+        with:
+          path: ${{ runner.temp }}/engine-check
+          key: engine-check-${{ steps.pins.outputs.sha }}-0.2.4
+
+      - name: The engine's and my loader's real signatures
+        if: steps.pins.outputs.sha != ''
+        env:
+          ENGINE_URL: ${{ steps.pins.outputs.url }}
+          ENGINE_SHA256: ${{ steps.pins.outputs.sha }}
+          DMG_URL: https://github.com/jdrly/gw2-on-mac/releases/download/v0.2.4/GW2-on-Mac-0.2.4.dmg
+          DMG_SHA256: a75707159c5f706b52a519c1ba06282767f4b784d6a3ab5342378a4bcabb964a
+        run: |
+          d="$RUNNER_TEMP/engine-check" e="$RUNNER_TEMP/engine" m="$RUNNER_TEMP/dmg"
+          mkdir -p "$d" "$e" "$m"
+          [ -f "$d/engine.tar.xz" ] || curl -fsSL --retry 3 -o "$d/engine.tar.xz" "$ENGINE_URL"
+          [ -f "$d/release.dmg" ] || curl -fsSL --retry 3 -o "$d/release.dmg" "$DMG_URL"
+          printf '%s\n' "$ENGINE_SHA256  $d/engine.tar.xz" "$DMG_SHA256  $d/release.dmg" | shasum -a 256 -c -
+          tar -xJf "$d/engine.tar.xz" -C "$e" --strip-components 1
+          passes() { echo "== $1: has to pass"; src/gw2om.sh check-engine "$e" ${2:+"$2"}; }
+          fails() {
+            echo "== $1: has to fail"
+            if src/gw2om.sh check-engine "$e" ${2:+"$2"}; then echo "::error::gw2om.sh took $1"; exit 1; fi
+          }
+          tampered() { # <bundle> <what>: its Info.plist changed for one check, then back
+            cp "$1/Contents/Info.plist" "$RUNNER_TEMP/Info.plist"
+            plutil -replace CFBundleName -string Changed "$1/Contents/Info.plist"
+            fails "$2" installed
+            cp "$RUNNER_TEMP/Info.plist" "$1/Contents/Info.plist"
+          }
+          passes "Mach9's release"
+          passes "Mach9's release as Repair checks it" installed
+          u="$e/wine.app/Contents/SharedSupport/wine/lib/wine/aarch64-unix"
+          mv "$u/ntdll.so" "$u/ntdll.so.engine"
+          echo "my ntdll.so" >"$u/ntdll.so"
+          passes "Mach9's bundle with a file of mine in it" installed
+          fails "Mach9's bundle with a file of mine in it as a fresh one"
+          tampered "$e/wine.app" "Mach9's bundle with another Info.plist"
+          diskutil image attach --readOnly --nobrowse --mountPoint "$m" "$d/release.dmg" >/dev/null 2>&1 ||
+            hdiutil attach -quiet -readonly -nobrowse -noverify -mountpoint "$m" "$d/release.dmg"
+          mv "$e/wine.app" "$e/wine.app.engine"
+          ditto "$m/GW2 on Mac.app/Contents/Resources/components/loader/wine.app" "$e/wine.app"
+          hdiutil detach -quiet "$m" || hdiutil detach -quiet -force "$m"
+          mv "$e/wine.app.engine/Contents/SharedSupport" "$e/wine.app/Contents/SharedSupport"
+          passes "the engine in my loader" installed
+          tampered "$e/wine.app" "my loader with another Info.plist"
+          tampered "$e/wine.app.engine" "Mach9's bundle next to my loader with another Info.plist"
+          passes "the engine in my loader again" installed
+          rm -rf "$e"
+
       # After a failed check: the first one in the summary, and the checks' files as an artifact
       # (each check's gw2om.sh output; a failed one's session, settings, state, logs and the
       # stand-in's log, which hold no secret: the sandbox has none)

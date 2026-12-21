@@ -1542,15 +1542,19 @@ section "The game's compatdb rules (compatdb.rules)"
 export GW2_ON_MAC_DXMT_DEFAULTS=
 FIX="$ROOT/scripts/compatdb-check/rules"
 rules_are() { g rules | sed "s|$H|/Users/me|g" | cmp -s - "$FIX/$1.rules"; }
+# (line 3 of each: Mach9 0.8.1's built-in emulate_modeset=true taken back for every process,
+# docs/adr/0008)
+MODESET="exe=*;emulate_modeset=false"
 # rules_l1 <name>: the pinned text with my FEX's FEX_DYNAMICL1CACHE=0 last in the game's rule and
 # unset last for CefHost.exe (fex_entries: FEX's own option, in with my FEX in place, #418)
-rules_l1() { [ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/$1.rules");env=FEX_DYNAMICL1CACHE=0|$(sed -n 2p "$FIX/$1.rules");env=FEX_DYNAMICL1CACHE=|" ]; }
+rules_l1() { [ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/$1.rules");env=FEX_DYNAMICL1CACHE=0|$(sed -n 2p "$FIX/$1.rules");env=FEX_DYNAMICL1CACHE=|$MODESET|" ]; }
 # (the engine's own ntdll.so and winemac.so, so no WINE_HEAT_* or WINE_MACDRV_* entry, until the
 # checks of my ntdll.so's and my Mac driver's switches below: launcher frames are in the rule
 # whenever my driver is)
 ! mine || g set wine engine >/dev/null
 ! drv || g set macdrv engine >/dev/null
-check "everything off: the cache path and Metal 3 (DXMT_METAL4=0) for the game, both taken away from CefHost.exe" rules_are off
+check "everything off: the cache path and Metal 3 (DXMT_METAL4=0) for the game, both taken away from CefHost.exe; display mode changes not faked in any process (exe=*;emulate_modeset=false)" \
+  eval 'rules_are off && [ "$(g rules | grep -cxF "$MODESET")" = 1 ]'
 g set metal 4 >/dev/null
 # (Metal 4's present, DXMT_MTL4_PRESENT=mtl3: in the rule only while my fork's tree in the engine
 # names it. The app's build may or may not, so the tree's DLLs give way to one without the name,
@@ -1570,10 +1574,10 @@ check "  one that names it: DXMT_MTL4_PRESENT=mtl3 right after DXMT_METAL4=1, un
 # right after at Metal 4 while the tree names them)
 printf 'x\0DXMT_MTL4_PRESENT\0DXMT_MTL4_PRESENT_FENCES\0' >"$MTREE/d3d11.dll"
 check "  one that names DXMT_MTL4_PRESENT_FENCES too: DXMT_MTL4_PRESENT_FENCES=1 right after the present, unset for CefHost.exe" \
-  eval '[ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/metal4-present.rules");env=DXMT_MTL4_PRESENT_FENCES=1|$(tail -1 "$FIX/metal4-present.rules");env=DXMT_MTL4_PRESENT_FENCES=|" ]'
+  eval '[ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/metal4-present.rules");env=DXMT_MTL4_PRESENT_FENCES=1|$(sed -n 2p "$FIX/metal4-present.rules");env=DXMT_MTL4_PRESENT_FENCES=|$MODESET|" ]'
 printf 'x\0DXMT_MTL4_PRESENT\0DXMT_MTL4_PRESENT_FENCES\0DXMT_MTL4_RENDER_FENCE_ALL_STAGES\0' >"$MTREE/d3d11.dll"
 check "  one that names DXMT_MTL4_RENDER_FENCE_ALL_STAGES too: DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 right after DXMT_MTL4_PRESENT_FENCES=1, unset for CefHost.exe" \
-  eval '[ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/metal4-present.rules");env=DXMT_MTL4_PRESENT_FENCES=1;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1|$(tail -1 "$FIX/metal4-present.rules");env=DXMT_MTL4_PRESENT_FENCES=;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=|" ]'
+  eval '[ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/metal4-present.rules");env=DXMT_MTL4_PRESENT_FENCES=1;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1|$(sed -n 2p "$FIX/metal4-present.rules");env=DXMT_MTL4_PRESENT_FENCES=;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=|$MODESET|" ]'
 g set metal 3 >/dev/null
 g status >"$SANDBOX/m-status.txt" 2>&1
 check "  at Metal 3: none of the three, and status says why" \
@@ -1585,7 +1589,7 @@ out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
 check "  a dry run of Play prints the game's rule with it" eval 'echo "$out" | grep -qxF "[dry-run] rule $(g rules | head -1)" && echo "$out" | grep -qE "^\[dry-run\] rule exe=Gw2-64.exe;.*;env=DXMT_METAL4=1(;env=DXMT_MTL4_PRESENT=mtl3(;env=DXMT_MTL4_PRESENT_FENCES=1)?)?(;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1)?$"'
 printf 'exe=Gw2-64.exe;env=DXMT_METAL4=0\n' >"$AD/compatdb.local"
 check "  a compatdb.local line comes after the rules, so its DXMT_METAL4=0 is the last word" \
-  eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | sed -n 3p)" = "exe=Gw2-64.exe;env=DXMT_METAL4=0" ] && printf "%s\n" "$R" | sed -n 1p | grep -qE ";env=DXMT_METAL4=1(;env=DXMT_MTL4_PRESENT=mtl3(;env=DXMT_MTL4_PRESENT_FENCES=1)?)?(;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1)?$"'
+  eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | sed -n 4p)" = "exe=Gw2-64.exe;env=DXMT_METAL4=0" ] && printf "%s\n" "$R" | sed -n 1p | grep -qE ";env=DXMT_METAL4=1(;env=DXMT_MTL4_PRESENT=mtl3(;env=DXMT_MTL4_PRESENT_FENCES=1)?)?(;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1)?$"'
 rm -f "$AD/compatdb.local"
 g set dxmt engine >/dev/null
 check "  the engine's own DXMT: no DXMT_METAL4 in the rules" rules_are engine-dxmt
@@ -1617,7 +1621,7 @@ check "a ReShade in the game folder: d3d11 and dxgi native first, d3dcompiler_47
 rm -f "$GD/d3d11.dll"
 g set rawmouse off >/dev/null
 check "raw mouse-look off: gcmouse=false for the game, nothing for CefHost.exe" \
-  eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | head -1)" = "exe=Gw2-64.exe;gcmouse=false;env=DXMT_SHADER_CACHE_PATH=$DXMT_CACHE;env=DXMT_METAL4=0" ] && [ "$(printf "%s\n" "$R" | tail -1)" = "exe=CefHost.exe;env=DXMT_SHADER_CACHE_PATH=;env=DXMT_METAL4=" ]'
+  eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | head -1)" = "exe=Gw2-64.exe;gcmouse=false;env=DXMT_SHADER_CACHE_PATH=$DXMT_CACHE;env=DXMT_METAL4=0" ] && [ "$(printf "%s\n" "$R" | sed -n 2p)" = "exe=CefHost.exe;env=DXMT_SHADER_CACHE_PATH=;env=DXMT_METAL4=" ]'
 g set hud on >/dev/null
 check "  and the HUD on: after exe, before metal_hud (Key::ALL's order)" rules_are rawmouse-off-hud
 g set hud off >/dev/null; g set rawmouse on >/dev/null
@@ -1643,7 +1647,7 @@ if fexb; then
   check "FEX's first code buffer, the engine's own FEX in place, my VERSION naming it: no FEX_INITIALCODEBUFFERMB" rules_are off
   g set fex mine >/dev/null
   check "  my FEX in place: FEX_INITIALCODEBUFFERMB=128 for the game, then FEX_DYNAMICL1CACHE=0, both unset for CefHost.exe" \
-    eval '[ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/off.rules");env=FEX_INITIALCODEBUFFERMB=128;env=FEX_DYNAMICL1CACHE=0|$(tail -1 "$FIX/off.rules");env=FEX_INITIALCODEBUFFERMB=;env=FEX_DYNAMICL1CACHE=|" ]'
+    eval '[ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/off.rules");env=FEX_INITIALCODEBUFFERMB=128;env=FEX_DYNAMICL1CACHE=0|$(sed -n 2p "$FIX/off.rules");env=FEX_INITIALCODEBUFFERMB=;env=FEX_DYNAMICL1CACHE=|$MODESET|" ]'
   fex_cb no
   check "  my FEX whose VERSION doesn't name it: FEX_DYNAMICL1CACHE=0 alone" rules_l1 off
   g set fex engine >/dev/null
@@ -1663,7 +1667,7 @@ if mine; then
   cp "$COMP/ntdll/VERSION" "$SANDBOX/ntdll-VERSION.real"
   if apflg; then
     check "my ntdll.so whose VERSION names WINE_HEAT_APFLG, every switch row off: WINE_HEAT_APFLG=1 alone for the game, unset for CefHost.exe" \
-      eval '[ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/off.rules");env=WINE_HEAT_APFLG=1|$(tail -1 "$FIX/off.rules");env=WINE_HEAT_APFLG=|" ]'
+      eval '[ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/off.rules");env=WINE_HEAT_APFLG=1|$(sed -n 2p "$FIX/off.rules");env=WINE_HEAT_APFLG=|$MODESET|" ]'
   fi
   grep -v '^switches:' "$SANDBOX/ntdll-VERSION.real" >"$COMP/ntdll/VERSION"
   check "  an ntdll.so VERSION without a switches: line: no WINE_HEAT_APFLG" rules_are off
@@ -1682,7 +1686,7 @@ if mine; then
     g set fex mine >/dev/null
     nt_switches " WINE_HEAT_MSYNC_UNREG WINE_HEAT_PROF_FEX"
     check "  and my FEX in place, my ntdll.so's VERSION naming it: WINE_HEAT_PROF_FEX=<build id>:<age>:<SizeOfImage> after it, before my FEX's FEX_INITIALCODEBUFFERMB=128 and FEX_DYNAMICL1CACHE=0, unset for CefHost.exe" \
-      eval '[ -n "$FEXID" ] && [ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/off.rules");env=WINE_HEAT_PROF_FEX=$FEXID;env=FEX_INITIALCODEBUFFERMB=128;env=FEX_DYNAMICL1CACHE=0|$(tail -1 "$FIX/off.rules");env=WINE_HEAT_PROF_FEX=;env=FEX_INITIALCODEBUFFERMB=;env=FEX_DYNAMICL1CACHE=|" ]'
+      eval '[ -n "$FEXID" ] && [ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/off.rules");env=WINE_HEAT_PROF_FEX=$FEXID;env=FEX_INITIALCODEBUFFERMB=128;env=FEX_DYNAMICL1CACHE=0|$(sed -n 2p "$FIX/off.rules");env=WINE_HEAT_PROF_FEX=;env=FEX_INITIALCODEBUFFERMB=;env=FEX_DYNAMICL1CACHE=|$MODESET|" ]'
     for sw in none - " WINE_HEAT_MSYNC_UNREG"; do
       nt_switches "$sw"
       check "  an ntdll.so VERSION with $([ "$sw" = none ] && echo "no switches: line" || { [ "$sw" = - ] && echo "an empty switches: line" || echo "a switches: line without it"; }): no WINE_HEAT_PROF_FEX" \
@@ -1831,7 +1835,7 @@ if mine; then
 fi
 rm -rf "$ODD"
 printf 'exe=Gw2-64.exe;env=FEX_HOSTFEATURES=disableavx\n' >"$AD/compatdb.local"
-check "compatdb.local is appended as it is" eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | tail -1)" = "exe=Gw2-64.exe;env=FEX_HOSTFEATURES=disableavx" ] && [ "$(printf "%s\n" "$R" | wc -l | tr -d " ")" = 3 ]'
+check "compatdb.local is appended as it is" eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | tail -1)" = "exe=Gw2-64.exe;env=FEX_HOSTFEATURES=disableavx" ] && [ "$(printf "%s\n" "$R" | wc -l | tr -d " ")" = 4 ]'
 # a dry run of play with every setting of 0.1.x's environment on in settings.conf
 cp "$AD/settings.conf" "$SANDBOX/settings.keep"
 sed -i '' -e 's/^metalfx=.*/metalfx=on/' -e 's/^hud=.*/hud=on/' -e 's/^debug=.*/debug=on/' "$AD/settings.conf"
@@ -3496,6 +3500,35 @@ metal_fixture "$MO" fresh
 g set dxmt fork >/dev/null 2>&1
 check "an earlier loader of mine in place: this app's replaces it, the engine's own stays next to it, Metal's cache where it was" \
   eval 'loader_is mine && has "$MO/com.apple.metal/16777235_355/functions.data" fresh && [ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ]'
+# A fresh engine: my loader goes in first, then my files into its SharedSupport, so none is ever
+# written into Mach9's notarized bundle. ss_sums: every file of a bundle's SharedSupport with its sha256
+ss_sums() { (cd "$1/Contents/SharedSupport" && find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort); }
+SAS=$(ss_sums "$SA")
+engine_loader_back
+rm -rf "$WA/Contents/SharedSupport" && cp -Rp "$SA/Contents/SharedSupport" "$WA/Contents/SharedSupport"
+cp "$SANDBOX/sleeper" "$ENG/bin/leftover"
+"$ENG/bin/leftover" 60 & lp=$!
+sleep 0.3
+g set dxmt fork >/dev/null 2>&1
+kill $lp 2>/dev/null; wait $lp 2>/dev/null; rm -f "$ENG/bin/leftover"
+check "a fresh engine and a leftover process of it: my files wait with my loader, and Mach9's bundle stays as it ships" \
+  eval 'loader_is engine && [ "$(ss_sums "$WA")" = "$SAS" ] && has "$LOGS/install.log" "wait until my loader is in the engine"'
+mkdir -p "$WA.engine/Contents" && echo "stray" >"$WA.engine/Contents/Info.plist"
+: >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?
+check "  my loader can't go in (a stray wine.app.engine): Play says so, starts no Wine and writes nothing into Mach9's bundle" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error $APP_NAME couldn.t finish putting its loader into the engine" && ! has "$STANDIN_LOG" "^wine " && [ "$(ss_sums "$WA")" = "$SAS" ]'
+watch_done
+rm -rf "$WA.engine"
+P="$SANDBOX/pause-loader"
+touch "$P"; rm -f "$P.at"
+GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-after-sharedsupport "$GW2OM" set dxmt fork >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
+wait_file "$P.at"
+kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
+check "  killed in the loader's switch: SharedSupport in my bundle, none of my files in it yet" \
+  eval '[ ! -e "$WA/Contents/SharedSupport" ] && [ "$(ss_sums "$WA.new")" = "$SAS" ]'
+g set dxmt fork >/dev/null 2>&1
+check "  the next start finishes it: my files in my loader's SharedSupport, Mach9's bundle next to it without one" \
+  eval 'loader_is mine && dxgi_is fork && [ "$(st kosmickrisp_ready)" = yes ]'
 # From the engine's loader once more (Repair unpacked the engine again, say), with Metal's cache
 # under the engine's id again (another Mach9 app used it): the move is recorded, so nothing moves
 engine_loader_back
@@ -6760,7 +6793,7 @@ if mine; then
     eval 'grep "^switches:" "$DEVKEEP/ntdll" | tr " " "\n" | grep -qx WINE_HEAT_APFLG'
 fi
 if ! grep -q '^stand-in' "$COMP/dxmt/VERSION" 2>/dev/null; then
-  check "  my real DXMT fork in components-2026-12-14-v070 names DXMT_MTL4_PRESENT, DXMT_MTL4_PRESENT_FENCES, DXMT_MTL4_RENDER_FENCE_ALL_STAGES and all eight DXMT_DEFAULTS" \
+  check "  my real DXMT fork in this build names DXMT_MTL4_PRESENT, DXMT_MTL4_PRESENT_FENCES, DXMT_MTL4_RENDER_FENCE_ALL_STAGES and all eight DXMT_DEFAULTS" \
     eval 'for e in DXMT_MTL4_PRESENT DXMT_MTL4_PRESENT_FENCES DXMT_MTL4_RENDER_FENCE_ALL_STAGES $RULEDX; do printf "%s\n" "$DXNAMES" | grep -qx "${e%%=*}" || exit 1; done'
 fi
 cp "$DEVF" "$RDEVF"

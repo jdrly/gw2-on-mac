@@ -17,7 +17,7 @@ numbers, so a number taken on one is not used on the other.
 | [0005](0005-the-0.2-settings-have-no-dxmt-wine-or-mac-driver-choice.md) | 2026-11-12 | The DXMT, Wine and Mac driver rows left the 0.2 Settings. The app runs my pieces, and the keys stay in the backend. |
 | [0006](0006-0.2-has-no-cooler-job-workers.md) | 2026-11-12 | The Cooler job workers row and its port to the arm64 engine are dropped. 0.1.x keeps the row, off by default from its next release (#248). |
 | [0007](0007-0.2-shows-itself-as-gw2-on-mac-and-keeps-its-own-name-on-disk.md) | 2026-11-12, superseded by 0018 | Nothing shown says "arm64". The bundle id and folders keep it, so 0.2 installs beside 0.1.x. |
-| [0008](0008-the-app-writes-emulatemodeset-off.md) | 2026-11-12 | `EmulateModeset`=`N`, for 0.1.x's behaviour and the Gamma slider. Not the cursor stutter's fix, as first recorded. |
+| [0008](0008-the-app-writes-emulatemodeset-off.md) | 2026-11-12, amended 2026-12-21 | `EmulateModeset`=`N`, for 0.1.x's behaviour and the Gamma slider. Not the cursor stutter's fix, as first recorded. On Mach9 0.8.1 the rule `exe=*;emulate_modeset=false` does it. |
 | [0009](0009-a-dev-build-starts-with-every-switch-on.md) | 2026-11-12, narrowed 2026-11-15 | Dev builds turn every fork switch on from `dev-switches.conf`. Not a cap below 60, and not a hot-path cost without a symptom seen in play. |
 | [0010](0010-0.2-defaults-to-metal-4-with-the-metal-3-present.md) | 2026-11-13 | The *Metal* row defaults to Metal 4 with `DXMT_MTL4_PRESENT=mtl3`. Supersedes the Metal 3 default of the day before. |
 | [0011](0011-the-project-rules-that-bind-the-app.md) | recorded 2026-11-17 | The project-wide rules in a sentence each, pointing to the workspace ADRs. |
