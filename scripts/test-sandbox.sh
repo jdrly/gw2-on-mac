@@ -3500,6 +3500,35 @@ metal_fixture "$MO" fresh
 g set dxmt fork >/dev/null 2>&1
 check "an earlier loader of mine in place: this app's replaces it, the engine's own stays next to it, Metal's cache where it was" \
   eval 'loader_is mine && has "$MO/com.apple.metal/16777235_355/functions.data" fresh && [ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ]'
+# A fresh engine: my loader goes in first, then my files into its SharedSupport, so none is ever
+# written into Mach9's notarized bundle. ss_sums: every file of a bundle's SharedSupport with its sha256
+ss_sums() { (cd "$1/Contents/SharedSupport" && find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort); }
+SAS=$(ss_sums "$SA")
+engine_loader_back
+rm -rf "$WA/Contents/SharedSupport" && cp -Rp "$SA/Contents/SharedSupport" "$WA/Contents/SharedSupport"
+cp "$SANDBOX/sleeper" "$ENG/bin/leftover"
+"$ENG/bin/leftover" 60 & lp=$!
+sleep 0.3
+g set dxmt fork >/dev/null 2>&1
+kill $lp 2>/dev/null; wait $lp 2>/dev/null; rm -f "$ENG/bin/leftover"
+check "a fresh engine and a leftover process of it: my files wait with my loader, and Mach9's bundle stays as it ships" \
+  eval 'loader_is engine && [ "$(ss_sums "$WA")" = "$SAS" ] && has "$LOGS/install.log" "wait until my loader is in the engine"'
+mkdir -p "$WA.engine/Contents" && echo "stray" >"$WA.engine/Contents/Info.plist"
+: >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?
+check "  my loader can't go in (a stray wine.app.engine): Play says so, starts no Wine and writes nothing into Mach9's bundle" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error $APP_NAME couldn.t finish putting its loader into the engine" && ! has "$STANDIN_LOG" "^wine " && [ "$(ss_sums "$WA")" = "$SAS" ]'
+watch_done
+rm -rf "$WA.engine"
+P="$SANDBOX/pause-loader"
+touch "$P"; rm -f "$P.at"
+GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-after-sharedsupport "$GW2OM" set dxmt fork >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
+wait_file "$P.at"
+kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
+check "  killed in the loader's switch: SharedSupport in my bundle, none of my files in it yet" \
+  eval '[ ! -e "$WA/Contents/SharedSupport" ] && [ "$(ss_sums "$WA.new")" = "$SAS" ]'
+g set dxmt fork >/dev/null 2>&1
+check "  the next start finishes it: my files in my loader's SharedSupport, Mach9's bundle next to it without one" \
+  eval 'loader_is mine && dxgi_is fork && [ "$(st kosmickrisp_ready)" = yes ]'
 # From the engine's loader once more (Repair unpacked the engine again, say), with Metal's cache
 # under the engine's id again (another Mach9 app used it): the move is recorded, so nothing moves
 engine_loader_back

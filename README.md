@@ -799,6 +799,9 @@ It has no setting. When the app carries it and nothing of the engine runs, not e
 process, the app moves `Contents/SharedSupport` (kept as a real directory, never a symlink, because
 Wine's `ntdll.so` locates `Contents/MacOS/wine` from `realpath_dirname(ntdll.so)`) into my bundle
 and puts it in as `wine.app`, the engine's own kept next to it as `wine.app.engine`.
+My loader goes in first and my DXMT, `ntdll.so` and the other files after it, so an app with my
+loader never writes into Mach9's notarized bundle. While my loader can't go in, they wait with it,
+and Play says so and starts nothing unless they're all there already.
 An app without it leaves the loader in place as it is, so a development build after a release
 keeps mine. Repair unpacks the engine again only when its files changed, and then puts mine back.
 
@@ -2037,7 +2040,7 @@ What still needs my Mac is signing with my Developer ID, notarizing and publishi
 real arcdps's checks, and playing.
 
 `scripts/test-sandbox.sh` tests the backend of a built app end to end in `work/app-sandbox/test`,
-with 1049 checks on a Mac without my workspace. It uses a stand-in engine archive whose `bin/wine` only pretends, plays Steam's and
+with 1053 checks on a Mac without my workspace. It uses a stand-in engine archive whose `bin/wine` only pretends, plays Steam's and
 ArenaNet's downloads itself, and uses a clone of the game's own ArenaNet-signed `Gw2-64.exe` as the
 installer to check. That's `SIGNED_PE`, by default the copy in my development workspace's bottle.
 Without one, those checks are skipped. It covers:

@@ -126,3 +126,11 @@ to `wine.app.engine`.
   right after moving `SharedSupport` into `wine.app.new` (leaving `wine.app` without
   `SharedSupport` and `wine.app.new` holding it), `loader_mend` finishes forward by renaming
   `wine.app` aside and moving `wine.app.new` into `wine.app`, preserving `SharedSupport` intact.
+- **My loader goes in before my other files** (#541). My DXMT, `ntdll.so`, `winemac.so`,
+  `mmdevapi.dll`, FEX and KosmicKrisp now live inside `Contents/SharedSupport`, and the first order
+  wrote them while that was still part of Mach9's notarized bundle. `apply_engine_files` runs
+  `loader_switch` first. While my loader can't go in, because a leftover process runs or a rename
+  fails, my files wait with it, and Play starts nothing unless they're all there already. An app
+  without my loader puts them into the bundle in place, as before.
+- **`scripts/release.sh`** takes the extended attributes off `embedded.provisionprofile` before it
+  signs, so the download's quarantine and address don't ship.

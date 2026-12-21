@@ -3455,20 +3455,21 @@ loader_settled() {
   die "$APP_NAME couldn't finish putting its loader into the engine, so Wine doesn't start now (details in $LOGS/install.log). Quit Steam and the game, then try again, or click Repair."
 }
 
-# apply_engine_files: dxmt_switch, lib_switch for each of UNIX_LIBS, fex_switch and kk_switch while no session
-# runs or starts (the session's lock, as apply_registry takes it), else at the next game start that
-# finds none (Play); loader_switch too, once no process of the engine runs at all. Nothing while
-# engine_refusal says why not: the engine's files stay as they are.
+# apply_engine_files: loader_switch once no process of the engine runs at all, then dxmt_switch,
+# lib_switch for each of UNIX_LIBS, mmdevapi_switch, fex_switch and kk_switch, while no session runs
+# or starts (the session's lock, as apply_registry takes it), else at the next game start that finds
+# none (Play). While this app's loader can't go in, the others wait for it (loader_takes_files).
+# Nothing while engine_refusal says why not: the engine's files stay as they are.
 apply_engine_files() {
   local k why
   if [ ! -x "$ENG/bin/wine" ]; then
     if [ -n "$DRY" ]; then
+      ! loader_bundled || echo "[dry-run] my loader ($LOADER_ID) in the engine"
       echo "[dry-run] $(dxmt_label "$(setting dxmt)") as the engine's DXMT tree"
       for k in $UNIX_LIBS; do echo "[dry-run] $(lib_label "$k" "$(lib_want "$k")") in the engine"; done
       echo "[dry-run] $(mmdevapi_label "$(mmdevapi_want)") in the engine"
       echo "[dry-run] $(fex_label "$(fex_want)") in the engine"
       echo "[dry-run] $(kk_label "$(kk_want)") in the engine"
-      ! loader_bundled || echo "[dry-run] my loader ($LOADER_ID) in the engine"
     fi
     return 0
   fi
@@ -3486,20 +3487,39 @@ apply_engine_files() {
     log "The engine's DXMT tree, unix libraries, FEX and KosmicKrisp wait for the next start without a running session"
     return 0
   fi
-  dxmt_switch
-  for k in $UNIX_LIBS; do lib_switch "$k"; done
-  mmdevapi_switch
-  fex_switch
-  kk_switch
-  # (the loader and Metal's cache only while nothing of the engine runs, leftovers too: they run
-  # as the loader and may have Metal's cache open)
+  # (my loader first, so that my files go into its SharedSupport and never into Mach9's notarized
+  # bundle. The loader and Metal's cache only while nothing of the engine runs, leftovers too: they
+  # run as the loader and may have Metal's cache open)
   if [ "$(busy_of "$(proc_list)")" = none ]; then
     loader_mend && loader_switch && metal_follow ||
       warn "$APP_NAME couldn't finish putting its loader into the engine (details in $LOGS/install.log). It tries again at the next start."
   elif loader_bundled || loader_unsettled; then
     log "The loader waits for the next start with nothing of the engine running"
   fi
+  if loader_takes_files; then
+    dxmt_switch
+    for k in $UNIX_LIBS; do lib_switch "$k"; done
+    mmdevapi_switch
+    fex_switch
+    kk_switch
+  else
+    log "The engine's DXMT tree, unix libraries, FEX and KosmicKrisp wait until my loader is in the engine"
+  fi
   registry_unlock
+}
+# loader_takes_files: my files may go into the engine's SharedSupport: it is in the loader in
+# place, and that isn't Mach9's own while this app carries mine. (An app without mine leaves
+# Mach9's loader there and puts them into it.)
+loader_takes_files() {
+  [ -z "$DRY" ] || return 0
+  real_dir "$LOADER_APP/Contents/SharedSupport" || return 1
+  ! loader_bundled || [ "$(loader_file "$LOADER_APP")" != engine ]
+}
+# engine_files_in: each file of the engine that the app swaps is the one Settings asks for
+engine_files_in() {
+  local k
+  for k in $UNIX_LIBS; do [ "$(lib_state "$k")" = yes ] || return 1; done
+  [ "$(graphics_state)/$(mmdevapi_state)/$(fex_state)/$(kk_state)" = yes/yes/yes/yes ]
 }
 
 # test_pause <point>: the tests' interleavings (a sandbox only): waits at <point> while the file
@@ -7468,8 +7488,9 @@ cmd_play() {
     apply_registry
     apply_engine_files
     write_dxmt_conf
-    # (no session on a loader switch cut short: the loader and Metal's cache would not match)
-    [ -n "$DRY" ] || ! loader_unsettled ||
+    # (no session on a loader switch cut short: the loader and Metal's cache would not match; nor
+    # on engine files that wait for my loader)
+    [ -n "$DRY" ] || { ! loader_unsettled && { loader_takes_files || engine_files_in; }; } ||
       die "$APP_NAME couldn't finish putting its loader into the engine, so the game doesn't start now (details in $LOGS/install.log). Quit Steam and click Play again, or click Repair."
   fi
   preload_rules
