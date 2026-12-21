@@ -2580,14 +2580,14 @@ loader_signed_dylib() {
 loader_signed_installed() {
   local tmp item rc=0
   tmp=$(mktemp -d) || return 1
-  mkdir -p "$tmp/wine.app/Contents" || { rm -rf "$tmp"; return 1; }
+  mkdir -p "$tmp/wine.app/Contents" || { safe_rm --quiet "$tmp"; return 1; }
   for item in "$1/Contents"/* "$1/Contents"/.[!.]* "$1/Contents"/..?*; do
     there "$item" || continue
     [ "${item##*/}" != SharedSupport ] || continue
-    ditto "$item" "$tmp/wine.app/Contents/${item##*/}" || { rm -rf "$tmp"; return 1; }
+    ditto "$item" "$tmp/wine.app/Contents/${item##*/}" || { safe_rm --quiet "$tmp"; return 1; }
   done
   loader_signed "$tmp/wine.app" "$2" "$3" || rc=$?
-  rm -rf "$tmp"
+  safe_rm --quiet "$tmp"
   return "$rc"
 }
 

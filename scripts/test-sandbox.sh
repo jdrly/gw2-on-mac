@@ -382,7 +382,7 @@ fex_is() {
 # mmdevapi.dll, FEX's three files and KosmicKrisp, which dxgi_is, ntdll_is, winemac_is, win32u_is,
 # mmdevapi_is, fex_is and kk_is check)
 engine_diff() {
-  diff -rq -x dxgi -x 'ntdll.so*' -x 'winemac.so*' -x 'win32u.so*' -x 'mmdevapi.dll*' -x 'xtajit64.dll*' -x 'libarm64ecfex.*' -x 'libvulkan_kosmickrisp.dylib*' "$S" "$ENG" 2>&1 | sed -e "s|$S|S|g" -e "s|$ENG|E|g" | LC_ALL=C sort | tr '\n' '|'
+  diff -rq --no-dereference -x dxgi -x 'ntdll.so*' -x 'winemac.so*' -x 'win32u.so*' -x 'mmdevapi.dll*' -x 'xtajit64.dll*' -x 'libarm64ecfex.*' -x 'libvulkan_kosmickrisp.dylib*' "$S" "$ENG" 2>&1 | sed -e "s|$S|S|g" -e "s|$ENG|E|g" | LC_ALL=C sort | tr '\n' '|'
   # (FEX's three files and mmdevapi.dll as settings.conf asks, since the diff leaves them out)
   fex_as_set || printf 'FEX not as settings.conf asks|'
   mmdevapi_as_set || printf 'mmdevapi.dll not as settings.conf asks|'
