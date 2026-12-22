@@ -106,16 +106,19 @@ static inline DWORD GetTickCount(void) { return 0; }
 static inline HANDLE CreateThread(void *a, size_t s, LPTHREAD_START_ROUTINE f, LPVOID p, DWORD fl, DWORD *id)
 { (void)a; (void)s; (void)f; (void)p; (void)fl; (void)id; return NULL; }
 static inline BOOL CloseHandle(HANDLE h) { (void)h; return 1; }
-/* the cinema detour's calls, never reached by the test (it tests cine_find and cine_tramp), and
- * the critical section import patch's */
+/* the detours' calls: memory near the game is what the test gives (test_alloc, NULL by default; the
+ * cinema detour's install is never reached, the test calls cine_find and cine_tramp), and the
+ * critical section import patch's */
+void *test_alloc(void *at, size_t n);
+void test_free(void *at);
 #define MEM_COMMIT 0x1000
 #define MEM_RESERVE 0x2000
 #define MEM_RELEASE 0x8000
 #define PAGE_READWRITE 0x04
 #define PAGE_EXECUTE_READ 0x20
 #define PAGE_EXECUTE_READWRITE 0x40
-static inline void *VirtualAlloc(void *a, size_t n, DWORD t, DWORD p) { (void)a; (void)n; (void)t; (void)p; return NULL; }
-static inline BOOL VirtualFree(void *a, size_t n, DWORD t) { (void)a; (void)n; (void)t; return 1; }
+static inline void *VirtualAlloc(void *a, size_t n, DWORD t, DWORD p) { (void)t; (void)p; return test_alloc(a, n); }
+static inline BOOL VirtualFree(void *a, size_t n, DWORD t) { (void)n; (void)t; test_free(a); return 1; }
 static inline BOOL VirtualProtect(void *a, size_t n, DWORD p, DWORD *old) { (void)p; *old = 0; return test_protect(a, n); }
 static inline BOOL QueryPerformanceFrequency(LARGE_INTEGER *f) { return test_qpf(f); }
 static inline BOOL QueryPerformanceCounter(LARGE_INTEGER *c) { return test_qpc(c); }

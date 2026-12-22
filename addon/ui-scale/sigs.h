@@ -54,6 +54,22 @@
 #define LAUNCHER_MONITOR_CALL 0x4b /* call [rip+x]: MonitorFromWindow's import slot */
 #define LAUNCHER_JUMP_LEN 12      /* mov rax,imm64; jmp rax */
 
+/* The deferred-update queue's two functions, for the counting probe (queue_probe=, docs/adr/0041):
+ * one appends an entry under the queue's lock and returns it, the other drains the queue under the
+ * same lock. The drain returns at once while either of two gate variables isn't 0, and its first
+ * two compares name them. Each pattern starts at the function's first byte, and every operand that
+ * moves between builds is masked. Neither function takes an argument. */
+#define SIG_QUEUE_APPEND \
+  "40 53 48 83 EC 40 48 8D 15 ?? ?? ?? ?? 48 8D 4C 24 50 E8 ?? ?? ?? ?? 48 8B 05 ?? ?? ?? ?? A8 01 75 ?? " \
+  "48 8B 1D ?? ?? ?? ?? 48 85 DB 0F 85"
+#define SIG_QUEUE_DRAIN \
+  "48 83 EC 38 83 3D ?? ?? ?? ?? 00 0F 87 ?? ?? ?? ?? 83 3D ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? " \
+  "48 8D 15 ?? ?? ?? ?? 48 8D 4C 24 40 E8"
+#define QUEUE_APPEND_LEN 6     /* push rbx; sub rsp,0x40: what the append detour's jump replaces */
+#define QUEUE_DRAIN_LEN  11    /* sub rsp,0x38; cmp dword [rip+gate],0: the drain detour's */
+#define QUEUE_GATE1_INSN 0x04  /* cmp dword [rip+gate],0: 7 bytes, the disp32 at +2 */
+#define QUEUE_GATE2_INSN 0x11
+
 /* FontContext layout (FontContext.cpp, read from GetScale, GetFont and the AFNT loader). */
 #define FC_VTABLE     0x00
 #define FC_LOADED     0x08  /* 1 once the AFNT font table is loaded */

@@ -6,6 +6,7 @@
 #include "../ui_scale.c"
 #include <pthread.h>
 #include <sched.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -17,7 +18,8 @@ static float g_w, g_h, g_px;
 static const uint16_t names[] = { 'a', 'b', 0, 0, 'c', 'd', 'e', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 static const uint32_t ranges[13][2] = { { 0x20, 0x7f }, { 0x80, 0xff }, { 0x100, 0x17f } };
 static const char *ini_scale, *ini_enabled, *ini_sans, *ini_keep, *ini_csspin, *ini_imports, *env_imports, *ini_barge_cs,
-  *env_barge_cs, *ini_fast_qpc, *env_fast_qpc, *ini_launcher;
+  *env_barge_cs, *ini_fast_qpc, *env_fast_qpc, *ini_launcher, *ini_queue_probe,
+  *env_queue_probe;
 static int failures, screen_w, screen_h;
 
 int test_bad_ptr(const void *p, size_t n) { (void)n; return p == NULL; }
@@ -33,6 +35,7 @@ const char *test_ini(const char *key)
   if (!strcmp(key, "barge_cs")) return ini_barge_cs;
   if (!strcmp(key, "fast_qpc")) return ini_fast_qpc;
   if (!strcmp(key, "launcher")) return ini_launcher;
+  if (!strcmp(key, "queue_probe")) return ini_queue_probe;
   return NULL;
 }
 const char *test_env(const char *name)
@@ -40,6 +43,7 @@ const char *test_env(const char *name)
   if (!strcmp(name, "GW2_UI_SCALE_IMPORTS")) return env_imports;
   if (!strcmp(name, "GW2_UI_SCALE_BARGE_CS")) return env_barge_cs;
   if (!strcmp(name, "GW2_UI_SCALE_FAST_QPC")) return env_fast_qpc;
+  if (!strcmp(name, "GW2_UI_SCALE_QUEUE_PROBE")) return env_queue_probe;
   return NULL;
 }
 
@@ -2368,6 +2372,185 @@ static void test_launcher(void)
   ini_launcher = NULL;
 }
 
+/* ---- the queue's counting probe (queue_probe=, #551) ---- */
+
+static uint8_t *alloc_page;  /* what VirtualAlloc gives next, once */
+static int allocs, frees;
+void *test_alloc(void *at, size_t n)
+{
+  (void)at; (void)n;
+  void *p = alloc_page;
+  alloc_page = NULL;
+  if (p) allocs++;
+  return p;
+}
+void test_free(void *at) { (void)at; frees++; }
+
+#define QF_CHECK CHECK
+#define QF_YIELD() sched_yield()
+#include "queue_fixture.h"
+
+static void *qf_thread(void *arg) { qf_worker((int)(intptr_t)arg); return NULL; }
+
+/* The functions without x86 code, for a Mac's arm64 cc: the same gate, then the same bodies */
+static uintptr_t qf_c_append(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
+{
+  CHECK(a == 1 && b == 2 && c == 3 && d == 4, "the append's arguments changed");
+  return qf_append_body();
+}
+static uintptr_t qf_c_drain(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
+{
+  CHECK(a == 1 && b == 2 && c == 3 && d == 4, "the drain's arguments changed");
+  return *qf_gate(0) || *qf_gate(1) ? 0 : qf_drain_body();
+}
+
+static void qf_run_counts(void)
+{
+  qf_check_counts();
+  pthread_t th[4];
+  qf_phases_begin(4, 2000);
+  for (int i = 0; i < 4; i++) pthread_create(&th[i], NULL, qf_thread, (void *)(intptr_t)i);
+  qf_phases_drain();
+  for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
+}
+
+/* The load (ui_scale_load) over the made-up image, the detours' page in the same mapping; 1 when the
+ * image is unchanged */
+static int queue_run(const char *name, const char *enabled, const char *ini, const char *env, int page, int fail_at)
+{
+  static uint8_t before[QF_SIZE];
+  printf("--- %s\n", name);
+  memcpy(before, qf_image, QF_SIZE);
+  ini_scale = ini_sans = ini_keep = ini_csspin = ini_imports = env_imports = ini_barge_cs = env_barge_cs =
+    ini_fast_qpc = env_fast_qpc = ini_launcher = NULL;
+  ini_enabled = enabled;
+  ini_queue_probe = ini;
+  env_queue_probe = env;
+  probe_on = protects = allocs = frees = 0;
+  protect_ok = 1;
+  protect_fail_at = fail_at;
+  alloc_page = page ? qf_image + QF_SIZE : NULL;
+  reset_log_cap();
+  ui_scale_load((uintptr_t)qf_image);
+  protect_fail_at = 0;
+  alloc_page = NULL;
+  ini_queue_probe = env_queue_probe = NULL;
+  return !memcmp(before, qf_image, QF_SIZE) && !probe_on;
+}
+
+static void test_queue_probe(void)
+{
+  int cnt, exec = 0;
+  uint8_t *m = MAP_FAILED;
+#ifdef __x86_64__
+  m = mmap(NULL, QF_SIZE + 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
+  exec = m != MAP_FAILED;
+#endif
+  if (!exec) m = mmap(NULL, QF_SIZE + 0x1000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  CHECK(m != MAP_FAILED, "mmap");
+  if (m == MAP_FAILED) return;
+
+  /* the scanner: none, one, two; one byte off; at the end and cut short; a masked byte is any byte */
+  static uint8_t t[64];
+  const char *sig = "11 22 ?? 44";
+  memset(t, 0, sizeof t);
+  CHECK(sig_scan(t, sizeof t, sig, &cnt) == -1 && cnt == 0, "no match must be refused, count %d", cnt);
+  memcpy(t + 60, "\x11\x22\x99\x44", 4);
+  CHECK(sig_scan(t, sizeof t, sig, &cnt) == 60 && cnt == 1, "one match, at the end");
+  CHECK(sig_scan(t, 63, sig, &cnt) == -1 && cnt == 0, "a match past the end");
+  memcpy(t + 8, "\x11\x22\x00\x44", 4);
+  CHECK(sig_scan(t, sizeof t, sig, &cnt) == -1 && cnt == 2, "two matches must be refused, count %d", cnt);
+  t[11] = 0x45;
+  CHECK(sig_scan(t, sizeof t, sig, &cnt) == 60 && cnt == 1, "one byte off is no match");
+
+  /* off, and every refusal: neither function changes */
+  qf_build(m, qf_append_body, qf_drain_body);
+  CHECK(queue_run("queue_probe not set", NULL, NULL, NULL, 1, 0) && strstr(log_cap, "queue probe: off"), "wrote");
+  CHECK(queue_run("queue_probe=0", NULL, "0", NULL, 1, 0) && !protects, "wrote");
+  CHECK(queue_run("queue_probe=yes", NULL, "yes", NULL, 1, 0) && strstr(log_cap, "is not 0 or 1"), "wrote");
+  CHECK(queue_run("queue_probe=1 in the ini, 0 in the environment", NULL, "1", "0", 1, 0), "wrote");
+  CHECK(queue_run("no memory near the game", NULL, "1", NULL, 0, 0) && strstr(log_cap, "no memory near"), "wrote");
+  static const char *const why[] = { "cannot make the detours executable", "cannot unprotect the append", "cannot unprotect the drain" };
+  for (int i = 0; i < 3; i++)
+    CHECK(queue_run(why[i], NULL, "1", NULL, 1, i + 1) && strstr(log_cap, why[i]) && protects == (i < 2 ? i + 1 : 4) &&
+          allocs == 1 && frees == 1, "wrote, kept the page or left the append writable (%d protects)", protects);
+  static const struct { const char *name; int at, copy; const char *want; } bad[] = {
+    { "no append", QF_APPEND, 0, "append's pattern matched 0 times and the drain's 1" },
+    { "no drain", QF_DRAIN, 0, "append's pattern matched 1 times and the drain's 0" },
+    { "two appends", QF_APPEND, 1, "append's pattern matched 2 times and the drain's 1" },
+    { "two drains", QF_DRAIN, 1, "append's pattern matched 1 times and the drain's 2" },
+  };
+  for (int i = 0; i < 4; i++) {
+    qf_build(m, qf_append_body, qf_drain_body);
+    if (bad[i].copy) memcpy(m + 0x1800, m + bad[i].at, 0x80);
+    else m[bad[i].at] ^= 0xff;
+    CHECK(queue_run(bad[i].name, NULL, "1", NULL, 1, 0) && strstr(log_cap, bad[i].want) && !allocs, "wrote, or not why");
+  }
+  qf_build(m, qf_append_body, qf_drain_body);
+  qf_rel(QF_DRAIN + QUEUE_GATE2_INSN + 2, QF_DRAIN + QUEUE_GATE2_INSN + 7, QF_SIZE);
+  CHECK(queue_run("a gate variable outside the image", NULL, "1", NULL, 1, 0) && strstr(log_cap, "gate variable 2"), "wrote");
+
+  /* on, at enabled=0 too: the two jumps, and nothing else */
+  for (int e = 0; e < 2; e++) {
+    static uint8_t want[QF_SIZE];
+    qf_build(m, qf_append_body, qf_drain_body);
+    CHECK(!queue_run(e ? "GW2_UI_SCALE_QUEUE_PROBE=1" : "queue_probe=1 at enabled=0", e ? NULL : "0", e ? "0" : "1",
+                     e ? "1" : NULL, 1, 0) && probe_on, "not installed");
+    CHECK(protects == 5 && !frees && strstr(log_cap, "queue probe: on"), "%d protects", protects);
+    memcpy(want, m, QF_SIZE);
+    qf_build(m, qf_append_body, qf_drain_body);
+    memcpy(m + QF_APPEND, want + QF_APPEND, QUEUE_APPEND_LEN);
+    memcpy(m + QF_DRAIN, want + QF_DRAIN, QUEUE_DRAIN_LEN);
+    CHECK(!memcmp(m, want, QF_SIZE), "something besides the two jumps changed");
+    CHECK(m[QF_APPEND] == 0xe9 && m[QF_DRAIN] == 0xe9 && m + QF_APPEND + 5 + sig_rel32(m + QF_APPEND + 1) == m + QF_SIZE &&
+          m + QF_DRAIN + 5 + sig_rel32(m + QF_DRAIN + 1) == m + QF_SIZE + PROBE_JUMP, "the jumps' targets");
+  }
+
+  /* the counts, through the detours alone, then through the written code where it can run */
+  queue_fn tramp[2] = { probe_append_orig, probe_drain_orig };
+  printf("--- the queue probe's counts\n");
+  probe_append_orig = qf_c_append;
+  probe_drain_orig = qf_c_drain;
+  qf_append = probe_append;
+  qf_drain = probe_drain;
+  qf_run_counts();
+  probe_append_orig = tramp[0];
+  probe_drain_orig = tramp[1];
+  if (exec) {
+    printf("--- the same through the jumps and the trampolines\n");
+    qf_append = (queue_fn)(uintptr_t)(m + QF_APPEND);
+    qf_drain = (queue_fn)(uintptr_t)(m + QF_DRAIN);
+    qf_run_counts();
+  } else printf("(not x86-64: the written code isn't run here, stress.c's probe mode runs it)\n");
+  reset_log_cap();
+  ui_scale_stop();
+  CHECK(strstr(log_cap, "queue probe, at exit: ") && strstr(log_cap, " 2000 drains, 1600 with entries, 2000 more calls gated"),
+        "the summary: %s", log_cap);
+  probe_on = 0;
+  reset_log_cap();
+  ui_scale_stop();
+  CHECK(!log_cap_len, "a summary though the probe is off");
+  munmap(m, QF_SIZE + 0x1000);
+
+  /* the game's own .text, when there */
+  size_t len = 0;
+  uintptr_t xva = 0;
+  uint32_t stamp = 0;
+  uint8_t *x = load_text(getenv("GW2_EXE"), &len, &xva, &stamp);
+  if (!x) { printf("(GW2_EXE not set or unreadable: the queue's patterns are not checked)\n"); return; }
+  queue_sites_t s;
+  char no[160] = "";
+  int ok = probe_find(x, len, (uintptr_t)x + len, (uintptr_t)x + 0x4000000, &s, no, sizeof no);
+  CHECK(ok, "the queue's functions not found in the real .text: %s", no);
+  if (ok) {
+    /* (each right after the padding between two functions) */
+    CHECK(((const uint8_t *)s.append)[-1] == 0xcc && ((const uint8_t *)s.drain)[-1] == 0xcc && s.gate[0] != s.gate[1],
+          "a pattern matched inside a function");
+    printf("real .text (build %08x): the append's and the drain's patterns matched once each\n", stamp);
+  }
+  free(x);
+}
+
 int main(void)
 {
   const float larger = 18.0f / 22.0f;
@@ -2475,6 +2658,7 @@ int main(void)
   test_barge_cs_game_tid();
   test_fast_qpc();
   test_launcher();
+  test_queue_probe();
 
   printf("%s (%d failure%s)\n", failures ? "FAILED" : "ok", failures, failures == 1 ? "" : "s");
   return failures != 0;

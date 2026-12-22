@@ -13,9 +13,13 @@
  * worker threads + 1 NORMAL helper thread + 1 spawned THREAD_PRIORITY_HIGHEST game thread (with
  * main() idle) hammering one shared critical section.
  *
+ * Probe mode (`probe [<phases> [<seconds>]]`): installs the queue's counting probe (#551) over a
+ * made-up image and checks its counts through the written code (queue_fixture.h).
+ *
  *   x86_64-w64-mingw32-gcc -O2 -I addon/ui-scale -o stress.exe addon/ui-scale/test/stress.c addon/ui-scale/imports.S
  *   wine stress.exe [<rounds> [<seconds> [freed=bodies]]]
  *   wine stress.exe barge [<rounds> [<seconds>]]
+ *   wine stress.exe probe [<phases> [<seconds>]]
  * scripts/build-addon.sh builds it. */
 #include "../ui_scale.c"
 
@@ -1007,7 +1011,7 @@ static DWORD WINAPI qpc_watchdog(LPVOID arg)
 {
   (void)arg;
   if (WaitForSingleObject(qpc_done_ev, qpc_timeout_sec * 1000) == WAIT_TIMEOUT) {
-    printf("FAIL a hang: fast qpc stress not done after %lu s\n", (unsigned long)qpc_timeout_sec);
+    printf("FAIL a hang: the stress test not done after %lu s\n", (unsigned long)qpc_timeout_sec);
     fflush(stdout);
     ExitProcess(2);
   }
@@ -1216,8 +1220,56 @@ static int run_qpc_stress(LONG64 rounds, DWORD seconds)
   return 0;
 }
 
+/* ---- the queue's counting probe (`imports-stress.exe probe`, #551) ---- */
+#define QF_CHECK(c, ...) do { if (!(c)) fail("queue probe: " __VA_ARGS__); } while (0)
+#define QF_YIELD() SwitchToThread()
+#include "queue_fixture.h"
+
+static DWORD WINAPI qf_thread(LPVOID arg) { qf_worker((int)(intptr_t)arg); return 0; }
+
+/* The addon's install over a made-up image, then the counts through the written jumps and
+ * trampolines: on one thread, and with 17 workers appending between the drains */
+static int run_queue_probe(int phases, DWORD seconds)
+{
+  setvbuf(stdout, NULL, _IONBF, 0);
+  InitializeCriticalSection(&log_lock);
+  uint8_t *m = VirtualAlloc(NULL, QF_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+  if (!m) { printf("FAIL VirtualAlloc: %lu\n", GetLastError()); return 1; }
+  qf_build(m, qf_append_body, qf_drain_body);
+  SetEnvironmentVariableA("GW2_UI_SCALE_QUEUE_PROBE", "1");
+  read_config();
+  probe_install((uintptr_t)m);
+  if (!probe_on || m[QF_APPEND] != 0xe9 || m[QF_DRAIN] != 0xe9) { printf("FAIL the queue probe didn't go in\n"); return 1; }
+  qf_append = (queue_fn)(uintptr_t)(m + QF_APPEND);
+  qf_drain = (queue_fn)(uintptr_t)(m + QF_DRAIN);
+  qf_check_counts();
+
+  HANDLE th[BARGE_WORKERS];
+  qpc_timeout_sec = seconds;
+  qpc_done_ev = CreateEventA(NULL, TRUE, FALSE, NULL);
+  HANDLE wd = qpc_done_ev ? CreateThread(NULL, 0, qpc_watchdog, NULL, 0, NULL) : NULL;
+  if (!wd) { printf("FAIL queue probe: watchdog setup failed\n"); return 1; }
+  qf_phases_begin(BARGE_WORKERS, phases);
+  for (int i = 0; i < BARGE_WORKERS; i++) {
+    th[i] = CreateThread(NULL, 0, qf_thread, (LPVOID)(intptr_t)i, 0, NULL);
+    if (!th[i]) { printf("FAIL queue probe: CreateThread %d failed\n", i); return 1; }
+  }
+  qf_phases_drain();
+  WaitForMultipleObjects(BARGE_WORKERS, th, TRUE, INFINITE);
+  SetEvent(qpc_done_ev);
+  WaitForSingleObject(wd, INFINITE);
+  ui_scale_stop();
+  printf("queue probe: %d phases of %d workers, %lld appends, max %ld a drain\n", phases, BARGE_WORKERS,
+         (long long)probe.drained, (long)probe.max);
+  if (failed) { printf("queue probe stress: FAILED (%ld)\n", (long)failed); return 1; }
+  printf("queue probe stress: passed\n");
+  return 0;
+}
+
 int main(int argc, char **argv)
 {
+  if (argc > 1 && !strcmp(argv[1], "probe"))
+    return run_queue_probe(argc > 2 ? atoi(argv[2]) : 5000, argc > 3 ? (DWORD)atoi(argv[3]) : 480);
   if (argc > 1 && !strcmp(argv[1], "barge")) {
     LONG64 rounds = argc > 2 ? _atoi64(argv[2]) : 540000;
     DWORD seconds = argc > 3 ? (DWORD)atoi(argv[3]) : 480;

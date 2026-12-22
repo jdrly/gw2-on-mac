@@ -4320,7 +4320,7 @@ bdxmt DXMT_MTL4_SERIALIZE DXMT_DEPENDENCY_COMPRESSION DXMT_MTL4_RENDER_FENCE_ALL
 # DXMT fork names it, which stands the bisect aside; set it to =0 in dev-switches.conf while
 # exercising the bisect plan itself, then remove that override below to verify the stand-aside
 # behaviour)
-printf 'version=31\nDXMT_MTL4_RENDER_FENCE_ALL_STAGES=0\n' >"$AD/dev-switches.conf"
+printf 'version=32\nDXMT_MTL4_RENDER_FENCE_ALL_STAGES=0\n' >"$AD/dev-switches.conf"
 g set metal 4 >/dev/null
 # bplay: a Play of the development build, its watcher done (no Steam comes, so it gives up at its
 # first look); what it printed in bplay.txt
@@ -4484,7 +4484,7 @@ check "  session.env and the session report say where it ended" \
 # bisect_ran refuses any log whose startup line ran with it. Overriding it to =0 in compatdb.local
 # or dev-switches.conf lets the bisect run again; exe=* in compatdb.local does not override the
 # game's rule.
-printf 'version=31\n' >"$AD/dev-switches.conf"
+printf 'version=32\n' >"$AD/dev-switches.conf"
 bplay
 dxlog clean "DXMT_DEPENDENCY_COMPRESSION=1 DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1"
 "$APP/Contents/Resources/session-report.sh" >"$SANDBOX/breport.txt" 2>&1
@@ -4507,7 +4507,7 @@ check "  overridden off in compatdb.local (Gw2-64.exe =0, uppercase CRLF, steam:
 check "  exe=* =0 in compatdb.local does not override the game's rule: bisect still stands aside" \
   eval '! blocal "exe=*;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=0" && ! bmark'
 rm -f "$AD/compatdb.local"
-printf 'version=31\nDXMT_MTL4_RENDER_FENCE_ALL_STAGES=0\n' >"$AD/dev-switches.conf"
+printf 'version=32\nDXMT_MTL4_RENDER_FENCE_ALL_STAGES=0\n' >"$AD/dev-switches.conf"
 check "  set to =0 in dev-switches.conf: bisect runs again with Play mark" \
   eval 'bdev rules | sed -n 1p | grep -q ";env=DXMT_DEPENDENCY_COMPRESSION=0" && bmark'
 check "  with =0 in dev-switches.conf, active via compatdb.local (Gw2-64.exe, uppercase CRLF, exe=steam:1284210): stands aside without Play mark" \
@@ -4519,11 +4519,11 @@ printf 'step=1\nsince=5\n' >"$AD/bisect.conf"
 check "  compatdb.local for CefHost.exe only while dev-switches.conf has =0: bisect still runs with Play mark" \
   eval 'blocal "exe=CefHost.exe;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1" && bmark'
 rm -f "$AD/compatdb.local"
-printf 'version=31\nDXMT_MTL4_RENDER_FENCE_ALL_STAGES=1\n' >"$AD/dev-switches.conf"
+printf 'version=32\nDXMT_MTL4_RENDER_FENCE_ALL_STAGES=1\n' >"$AD/dev-switches.conf"
 bplay
 check "  explicitly set to =1 in dev-switches.conf: stands aside and records dev-switches.conf as the reason" \
   eval 'brule none && grep -qF "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active in dev-switches.conf" "$LOGS/install.log" && grep -qF "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active in dev-switches.conf" "$LOGS/session.env"'
-printf 'version=31\n' >"$AD/dev-switches.conf"
+printf 'version=32\n' >"$AD/dev-switches.conf"
 bdxmt DXMT_MTL4_SERIALIZE DXMT_DEPENDENCY_COMPRESSION
 rm -f "$AD/bisect.conf"
 bplay
@@ -5797,6 +5797,19 @@ dev_files() { dg status >"$SANDBOX/dev-status.txt" 2>&1; dg rules >"$SANDBOX/dev
 rule_has() { sed -n 1p "$SANDBOX/dev-rules.txt" | grep -E ";env=$1(;|\$)" >/dev/null; }
 in_status() { line_has "$SANDBOX/dev-status.txt" "dev_switches=" "$1"; }
 out_status() { line_has "$SANDBOX/dev-status.txt" "dev_switches_out=" "$1"; }
+dev_active() {
+  local e
+  for e in "$@"; do
+    rule_has "$e" && in_status "$e" && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -qE ";env=${e%%=*}=(;|\$)" || return 1
+  done
+}
+dev_skipped() {
+  local why=$1 e
+  shift
+  for e in "$@"; do
+    ! grep -qF ";env=${e%%=*}=" "$SANDBOX/dev-rules.txt" && out_status "$e ($why)" || return 1
+  done
+}
 sampler_off() { sed -n 1p "$SANDBOX/dev-rules.txt" | grep -E ";env=FEX_ENTRYHEADERLOOKUP=0\$" >/dev/null && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -E ";env=FEX_ENTRYHEADERLOOKUP=(;|\$)" >/dev/null; }
 no_lookup() { ! grep -q FEX_ENTRYHEADERLOOKUP "$SANDBOX/dev-rules.txt"; }
 if fexb; then
@@ -6160,6 +6173,12 @@ dg set uiscale on >/dev/null 2>&1
 printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0' >"$DGD/version.dll"
 dev_files
 check "  uiscale on, the game's addon names all three: IMPORTS, BARGE_CS and FAST_QPC in, unset for CefHost.exe" addon_own "$ADDONALL" in
+check "  an addon from before the queue probe (#551): GW2_UI_SCALE_QUEUE_PROBE stays out of the rules and status says why" \
+  dev_skipped "the interface addon doesn't have it" GW2_UI_SCALE_QUEUE_PROBE=1
+printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0GW2_UI_SCALE_QUEUE_PROBE\0' >"$DGD/version.dll"
+dev_files
+check "  an addon that names it: GW2_UI_SCALE_QUEUE_PROBE=1 in the game and status, unset for CefHost.exe" \
+  dev_active GW2_UI_SCALE_QUEUE_PROBE=1
 printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0' >"$DGD/version.dll"
 dev_files
 check "  an addon from before #451 and #452: IMPORTS in, BARGE_CS and FAST_QPC out" \
@@ -6241,19 +6260,6 @@ check "  a DXMT_MTL4_PRESENT=done line of mine: in the rule after the rule's own
   eval 'sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=DXMT_METAL4=1;env=DXMT_MTL4_PRESENT=mtl3;(.*;)?env=DXMT_MTL4_PRESENT=done(;|\$)" && grep -q "^dev_switches=.*DXMT_MTL4_PRESENT=done" "$SANDBOX/dev-status.txt"'
 sed -i '' '/^DXMT_MTL4_PRESENT=done$/d' "$DEVF"
 printf 'DXMT_MTL4_RENDER_FENCE_ALL_STAGES\0DXMT_ELIDE_UNUSED_DS\0DXMT_MTL4_BLIT_RESIDENT_SKIP\0DXMT_ELIDE_UNUSED_STENCIL\0' >>"$DTREE/d3d11.dll"
-dev_active() {
-  local e
-  for e in "$@"; do
-    rule_has "$e" && in_status "$e" && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -qE ";env=${e%%=*}=(;|\$)" || return 1
-  done
-}
-dev_skipped() {
-  local why=$1 e
-  shift
-  for e in "$@"; do
-    ! grep -qF ";env=${e%%=*}=" "$SANDBOX/dev-rules.txt" && out_status "$e ($why)" || return 1
-  done
-}
 dev_files
 check "  at Metal 4 I get all three DXMT switches in the game and status, unset for CefHost.exe" \
   dev_active DXMT_ELIDE_UNUSED_DS=1 DXMT_MTL4_BLIT_RESIDENT_SKIP=1 DXMT_ELIDE_UNUSED_STENCIL=1
@@ -6734,7 +6740,14 @@ cp "$SANDBOX/devf.v30" "$DEVF"
 dg repair >/dev/null 2>&1
 tail -9 "$DEVF" >"$SANDBOX/devf.added"
 check "  upgrading version 30 adds the three unplayed switches at the end" \
-  eval '[ "$DEVVER" = 31 ] && [ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && added_ok "$SANDBOX/devf.added" "my DXMT fork|jdrly/dxmt#414|DXMT_ELIDE_UNUSED_STENCIL=1" "my ntdll.so|#527|WINE_HEAT_SPIN_ISB=1" "my FEX|#528|FEX_INLINECALLS_SMALL=16"'
+  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && added_ok "$SANDBOX/devf.added" "my DXMT fork|jdrly/dxmt#414|DXMT_ELIDE_UNUSED_STENCIL=1" "my ntdll.so|#527|WINE_HEAT_SPIN_ISB=1" "my FEX|#528|FEX_INLINECALLS_SMALL=16"'
+
+drop_rows "$DEVF" GW2_UI_SCALE_QUEUE_PROBE | sed '1s/.*/version=31/' >"$SANDBOX/devf.v31"
+cp "$SANDBOX/devf.v31" "$DEVF"
+dg repair >/dev/null 2>&1
+tail -3 "$DEVF" >"$SANDBOX/devf.added"
+check "  upgrading version 31 adds the queue probe at the end" \
+  eval '[ "$DEVVER" = 32 ] && [ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && added_ok "$SANDBOX/devf.added" "the interface addon|#551|GW2_UI_SCALE_QUEUE_PROBE=1"'
 
 # A release: no file, its defaults; a file there anyway changes nothing
 out=$(rg install steam 2>&1) && rc=0 || rc=$?
@@ -6792,7 +6805,7 @@ RGD="$RSTEAM/steamapps/common/Guild Wars 2"
 mkdir -p "$RGD"
 printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"4"\n}\n' >"$RSTEAM/steamapps/appmanifest_1284210.acf"
 echo "the release's stand-in game" >"$RGD/Gw2-64.exe"
-printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0' >"$RGD/version.dll"
+printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0GW2_UI_SCALE_QUEUE_PROBE\0' >"$RGD/version.dll"
 RSITES="$APP/Contents/Resources/callsites/$(shasum -a 256 "$RGD/Gw2-64.exe" | cut -d' ' -f1).txt"
 cp "$SHIPPED" "$RSITES"
 printf 'x\0DXMT_MTL4_PRESENT\0DXMT_MTL4_PRESENT_FENCES\0DXMT_MTL4_RENDER_FENCE_ALL_STAGES\0DXMT_WARM_JOBS\0DXMT_SKIP_SAME_SRV\0DXMT_COMPILE_DEMAND\0DXMT_RENAME_TRIM\0DXMT_PRESENT_SKIP_NIL\0DXMT_DRAIN_SPLITS\0DXMT_REFRESH_REQUERY\0DXMT_STEADY_SLEEP\0DXMT_ELIDE_UNUSED_DS\0DXMT_MTL4_BLIT_RESIDENT_SKIP\0DXMT_ELIDE_UNUSED_STENCIL\0' >"$RTREE/d3d11.dll"
@@ -6842,8 +6855,8 @@ if ! grep -q '^stand-in' "$COMP/dxmt/VERSION" 2>/dev/null; then
     eval 'for e in DXMT_MTL4_PRESENT DXMT_MTL4_PRESENT_FENCES DXMT_MTL4_RENDER_FENCE_ALL_STAGES $RULEDX; do printf "%s\n" "$DXNAMES" | grep -qx "${e%%=*}" || exit 1; done'
 fi
 cp "$DEVF" "$RDEVF"
-check "  a release omits the version 30 and 31 switches even when my files name them" \
-  eval '! grep -E "WINE_HEAT_ALERT_PARK|WINE_HEAT_SEM_ONE_SPIN|WINE_HEAT_SPIN_ISB|DXMT_ELIDE_UNUSED_DS|DXMT_ELIDE_UNUSED_STENCIL|DXMT_MTL4_BLIT_RESIDENT_SKIP|FEX_INLINECALLS_FALLTHROUGH|FEX_TIGHT_CAS|FEX_INLINECALLS_SMALL" "$SANDBOX/rel-rules.txt"'
+check "  a release omits the version 30, 31 and 32 switches even when my files name them" \
+  eval '! grep -E "WINE_HEAT_ALERT_PARK|WINE_HEAT_SEM_ONE_SPIN|WINE_HEAT_SPIN_ISB|DXMT_ELIDE_UNUSED_DS|DXMT_ELIDE_UNUSED_STENCIL|DXMT_MTL4_BLIT_RESIDENT_SKIP|FEX_INLINECALLS_FALLTHROUGH|FEX_TIGHT_CAS|FEX_INLINECALLS_SMALL|GW2_UI_SCALE_QUEUE_PROBE" "$SANDBOX/rel-rules.txt"'
 check "  the same rule with the file there by hand" eval '[ "$(rg rules 2>&1)" = "$(cat "$SANDBOX/rel-rules.txt")" ]'
 if fexb; then
   printf 'exe=Gw2-64.exe;env=FEX_HOSTFEATURES=enableafp\n' >"$RAD/compatdb.local"
