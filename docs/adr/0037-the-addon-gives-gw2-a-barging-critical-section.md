@@ -5,7 +5,7 @@ Decided 2026-12-04. Amended 2026-12-05 (#464, #469) and 2026-12-06 (#473, #485).
 In my 0.2.2-dev.8 busy Lion's Arch log, GW2's 17 job workers hit `lock_sleep` 88,635 times a second
 (1,753.55 per frame, 28.06 ms/frame cumulative across workers), and the game thread hit 6,346
 `alert_wake/s`, 6,018 `lspin_hit/s` and 743 `lock_sleep/s`, overwhelmingly on one critical section
-(`0x1426b28f0` in `GrDevWin360.cpp`).
+of the game's.
 
 Wine's `RtlEnterCriticalSection` increments `LockCount` for every waiter and leaves `LockCount >= 0`
 with `OwningThread == 0` during handoff. While a woken thread is still returning from the kernel,
