@@ -11,6 +11,9 @@
 #include <time.h>
 #include <unistd.h>
 
+/* The children I start before I give up on an EPERM from setpgid */
+enum { GROUP_TRIES = 5 };
+
 static long long now_ms(void)
 {
     struct timespec t;
@@ -41,6 +44,20 @@ static void diagnostics(FILE *log, char **args, pid_t pid, int limit)
           "echo 'The open FIFOs and pipes:'\n"
           "lsof -n -u \"$(id -u)\" 2>/dev/null | awk 'NR == 1 || $5 == \"FIFO\" || $5 == \"PIPE\"'", (char *)NULL);
     _exit(127);
+}
+
+/* The errno of the child's setpgid, or 0. The child writes it to report, which is close-on-exec, so
+ * an end of file there means that execv ran or that the child ended with an exit code of its own.
+ * Also 0 at the deadline, when the caller ends the child. */
+static int group_error(int report, long long deadline)
+{
+    struct pollfd end = {report, POLLIN, 0};
+    int error = 0, n;
+    do {
+        long long left = deadline - now_ms();
+        n = poll(&end, 1, left < 0 ? 0 : left > INT_MAX ? INT_MAX : (int)left);
+    } while (n < 0 && errno == EINTR);
+    return n > 0 && read(report, &error, sizeof error) == (ssize_t)sizeof error ? error : 0;
 }
 
 static void interrupt_write(int sig) { (void)sig; }
@@ -83,11 +100,39 @@ int main(int argc, char **argv)
 
     int pipes[2][2];
     if (pipe(pipes[0]) || pipe(pipes[1])) { perror("pipe"); return 1; }
-    long long deadline = now_ms() + 1000LL * limit;
-    pid_t pid = fork();
-    if (pid < 0) { perror("fork"); return 1; }
+    long long deadline;
+    pid_t pid;
+    int status;
+    /* macOS sometimes refuses the child's setpgid with EPERM (#547), so I try again with a new child.
+     * Only the child calls it: a call of mine at the same moment could race with it, and once
+     * group_error returns 0 before the deadline the group is there. A refused child has written
+     * nothing to pipes, so the next one gets the same two. */
+    for (int tries = 1;; tries++) {
+        int report[2];
+        if (pipe(report)) { perror("pipe"); return 1; }
+        fcntl(report[0], F_SETFD, FD_CLOEXEC);
+        fcntl(report[1], F_SETFD, FD_CLOEXEC);
+        deadline = now_ms() + 1000LL * limit;
+        pid = fork();
+        if (pid < 0) { perror("fork"); return 1; }
+        if (!pid) {
+            if (!setpgid(0, 0)) break;
+            int error = errno;
+            if (write(report[1], &error, sizeof error) < 0) perror("pgrun: write");
+            _exit(126);
+        }
+        close(report[1]);
+        int error = group_error(report[0], deadline);
+        close(report[0]);
+        if (!error) break;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        if (error == EPERM && tries < GROUP_TRIES) continue;
+        FILE *outs[] = {stderr, log};
+        for (int i = 0; i < 2; i++)
+            fprintf(outs[i], "pgrun: setpgid: %s (try %d, gw2om.sh not run)\n", strerror(error), tries);
+        return 126;
+    }
     if (!pid) {
-        if (setpgid(0, 0) && getpgrp() != getpid()) { perror("pgrun: setpgid"); _exit(126); }
         signal(SIGINT, SIG_DFL);
         signal(SIGQUIT, SIG_DFL);
         fclose(log);
@@ -102,7 +147,6 @@ int main(int argc, char **argv)
         _exit(127);
     }
 
-    setpgid(pid, pid);
     signal(SIGPIPE, SIG_IGN);
     struct sigaction action = {.sa_handler = interrupt_write};
     sigemptyset(&action.sa_mask);
@@ -114,7 +158,7 @@ int main(int argc, char **argv)
         close(pipes[i][1]);
         streams[i] = (struct pollfd){pipes[i][0], POLLIN, 0};
     }
-    int status, open_streams = 2, forward[] = {1, 2}, log_error = 0;
+    int open_streams = 2, forward[] = {1, 2}, log_error = 0;
     long long left;
     while ((left = deadline - now_ms()) > 0) {
         if (!open_streams) {

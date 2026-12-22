@@ -710,6 +710,46 @@ for stub in hangs:600 traps:601 resists:603 leaves:602 stalls:604; do
   fi
   pkill -f "^$SANDBOX/bin/holder" 2>/dev/null || true
 done
+# (macOS sometimes refuses the wrapper's setpgid with EPERM, #547. A build of the wrapper whose first
+# $REFUSE calls of it fail that way, each call a byte in $TRIES, and a stand-in for gw2om.sh that
+# says whether it leads its own group)
+cat >"$SANDBOX/limit/setpgid.h" <<'EOF'
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <unistd.h>
+static int refused_setpgid(pid_t pid, pid_t group)
+{
+    int fd = open(getenv("TRIES"), O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (fd < 0 || write(fd, "x", 1) != 1) _exit(99);
+    off_t calls = lseek(fd, 0, SEEK_END);
+    close(fd);
+    if (calls <= atoi(getenv("REFUSE"))) { errno = EPERM; return -1; }
+    return setpgid(pid, group);
+}
+#define setpgid refused_setpgid
+EOF
+printf '#!/bin/bash\n[ "$(ps -o pgid= -p $$ | tr -d " ")" = $$ ] && echo leads\necho problem >&2\nexit "$2"\n' >"$SANDBOX/bin/leader"
+chmod 755 "$SANDBOX/bin/leader"
+check "the wrapper builds without warnings, with a setpgid that can fail" \
+  clang -O2 -Wall -Wextra -Werror -include "$SANDBOX/limit/setpgid.h" -o "$SANDBOX/bin/refused" "$ROOT/scripts/pgrun.c"
+refused() { # <name> <refusals> <stand-in> <its exit code>: exit code/setpgid calls/stdout/stderr
+  local d="$SANDBOX/limit/$1" rc
+  mkdir -p "$d"
+  CHECK_OUT="$d/0001.txt" TRIES="$d/tries" REFUSE=$2 GW2OM="$SANDBOX/bin/$3" CALL_LIMIT=15 "$SANDBOX/bin/refused" status "$4" >"$d/out" 2>"$d/err"
+  rc=$?
+  echo "$rc/$(($(wc -c <"$d/tries")))/$(cat "$d/out")/$(cat "$d/err")"
+}
+check "  refused twice: the third try runs the call in its own group, with its output and exit code" \
+  [ "$(refused twice 2 leader 7)" = 7/3/leads/problem ]
+check "    its file has the call once and no refusal" \
+  [ "$(LC_ALL=C sort "$SANDBOX/limit/twice/0001.txt")" = "$(printf '$ gw2om.sh status 7\nleads\nproblem')" ]
+check "  gw2om.sh's own exit code 126 is no refusal: one try" [ "$(refused own 0 leader 126)" = 126/1/leads/problem ]
+check "  a gw2om.sh that isn't there: one try, exit code 127" \
+  [ "$(refused missing 0 no-such-file 0)" = "127/1//$SANDBOX/bin/no-such-file: No such file or directory" ]
+check "  refused every time: exit code 126 after 5 tries, the call not run, and it says so" \
+  [ "$(refused always 99 leader 0)" = "126/5//pgrun: setpgid: Operation not permitted (try 5, gw2om.sh not run)" ]
+check "    in the check's file too" has "$SANDBOX/limit/always/0001.txt" "^pgrun: setpgid: Operation not permitted"
 fi
 
 if in_group settings; then
