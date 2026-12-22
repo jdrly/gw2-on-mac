@@ -823,10 +823,14 @@ jobs:
           qrc=0
           "$e/bin/wine" imports-stress.exe qpc 1000000 480 >qpc-stress.txt 2>&1 || qrc=$?
           { grep -v '^compatdb' qpc-stress.txt || true; } | tee -a "$GITHUB_STEP_SUMMARY"
+          prc=0
+          "$e/bin/wine" imports-stress.exe probe 5000 480 >probe-stress.txt 2>&1 || prc=$?
+          { grep -v '^compatdb' probe-stress.txt || true; } | tee -a "$GITHUB_STEP_SUMMARY"
           echo "--- gw2-ui-scale.log"
           cat gw2-ui-scale.log || true
           "$e/bin/wineserver" -k || true
-          echo "exit $rc (barge $brc, qpc $qrc)"
+          echo "exit $rc (barge $brc, qpc $qrc, probe $prc)"
           [ "$rc" = 0 ] && grep -q '^imports stress: passed' stress.txt &&
             [ "$brc" = 0 ] && grep -q '^barge cs stress: passed' barge-stress.txt &&
-            [ "$qrc" = 0 ] && grep -q '^fast qpc stress: passed' qpc-stress.txt
+            [ "$qrc" = 0 ] && grep -q '^fast qpc stress: passed' qpc-stress.txt &&
+            [ "$prc" = 0 ] && grep -q '^queue probe stress: passed' probe-stress.txt

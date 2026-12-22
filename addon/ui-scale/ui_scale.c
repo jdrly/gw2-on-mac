@@ -14,7 +14,9 @@
  * kernel32 functions at x86 bodies in imports.S. One more code patch (launcher=, off by default,
  * 2026-12-03, docs/adr/0035) makes the launcher's DPI function return a set scale. Nothing else is
  * written: no other code, no file of the game, no pref. With enabled=0 the eight import slots and
- * the launcher's scale are all it does (docs/adr/0030).
+ * the launcher's scale are all it does (docs/adr/0030). The counting probe (queue_probe=, off by
+ * default, 2026-12-23, docs/adr/0041) is the one exception to all of the above: two more jumps, at
+ * enabled=0 too, around two of the game's functions that still run as they are.
  *
  * Every check passes before anything is written, or nothing is written. The table is watched
  * for reloads (a language change) and patched again. gw2-ui-scale.ini next to the DLL sets the
@@ -238,7 +240,7 @@ static uint64_t table_sig(const table_t *t)
 /* ---- the change ---- */
 
 enum { IMPORTS_OFF, IMPORTS_ON, IMPORTS_COUNT };
-static struct { int enabled, sans_keep, cinema, imports, barge_cs, fast_qpc; uint32_t keep; double scale, csspin, launcher; } cfg;  /* keep: bit per font index */
+static struct { int enabled, sans_keep, cinema, imports, barge_cs, fast_qpc, queue_probe; uint32_t keep; double scale, csspin, launcher; } cfg;  /* keep: bit per font index */
 
 static void read_config(void)
 {
@@ -306,12 +308,22 @@ static void read_config(void)
   else GetPrivateProfileStringA("ui-scale", "fast_qpc", "0", v, sizeof v, path);
   cfg.fast_qpc = !strcmp(v, "1");
   if (!cfg.fast_qpc && strcmp(v, "0")) ui_log("config: fast_qpc=%s is not 0 or 1; using 0 (off)", v);
-  ui_log("config %s: enabled=%d scale=%.3f sans=%s keep=%s cinema=%d csspin=%g imports=%s%s barge_cs=%d%s fast_qpc=%d%s launcher=%g", path,
+  /* queue_probe: off by default; GW2_UI_SCALE_QUEUE_PROBE wins over the ini */
+  char penv[16];
+  DWORD pen = GetEnvironmentVariableA("GW2_UI_SCALE_QUEUE_PROBE", penv, sizeof penv);
+  if (pen >= sizeof penv) snprintf(v, sizeof v, "(%lu characters)", (unsigned long)pen);
+  else if (pen) snprintf(v, sizeof v, "%s", penv);
+  else GetPrivateProfileStringA("ui-scale", "queue_probe", "0", v, sizeof v, path);
+  cfg.queue_probe = !strcmp(v, "1");
+  if (!cfg.queue_probe && strcmp(v, "0")) ui_log("config: queue_probe=%s is not 0 or 1; using 0 (off)", v);
+  ui_log("config %s: enabled=%d scale=%.3f sans=%s keep=%s cinema=%d csspin=%g imports=%s%s barge_cs=%d%s fast_qpc=%d%s "
+         "queue_probe=%d%s launcher=%g", path,
          cfg.enabled, cfg.scale, cfg.sans_keep ? "keep" : "cronos", keep, cfg.cinema, cfg.csspin,
          cfg.imports == IMPORTS_COUNT ? "count" : cfg.imports ? "1" : "0",
          en ? " (from GW2_UI_SCALE_IMPORTS)" : "", cfg.barge_cs,
          ben ? " (from GW2_UI_SCALE_BARGE_CS)" : "", cfg.fast_qpc,
-         qen ? " (from GW2_UI_SCALE_FAST_QPC)" : "", cfg.launcher);
+         qen ? " (from GW2_UI_SCALE_FAST_QPC)" : "", cfg.queue_probe,
+         pen ? " (from GW2_UI_SCALE_QUEUE_PROBE)" : "", cfg.launcher);
 }
 
 /* The Latin font table this remap knows (family 0, from the AFNT file 154945 and its glyph
@@ -675,21 +687,28 @@ static uintptr_t cine_find(const uint8_t *text, size_t tlen, uintptr_t tva, uint
   return tva + from;
 }
 
+/* `size` bytes, read-write, within a rel32's reach of the image lo..hi: below it first, then above.
+ * NULL when nothing is free there. */
+static uint8_t *near_page(uintptr_t lo, uintptr_t hi, size_t size)
+{
+  uint8_t *page = NULL;
+  for (int64_t d = 0x10000; !page && d < 0x7ff00000; d += 0x10000) {
+    uintptr_t below = (lo & ~(uintptr_t)0xffff) - (uintptr_t)d;
+    uintptr_t above = ((hi + 0xffff) & ~(uintptr_t)0xffff) + (uintptr_t)d - 0x10000;
+    if (below < lo && lo - below < 0x7ff00000)
+      page = VirtualAlloc((void *)below, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!page && above - lo < 0x7ff00000)
+      page = VirtualAlloc((void *)above, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  }
+  return page;
+}
+
 static void cine_install(void)
 {
   char why[160];
   uintptr_t site = cine_find(text_sec, text_len, (uintptr_t)text_sec, getter_va, why, sizeof why);
   if (!site) { ui_log("cinema text: %s; leaving it as it is", why); return; }
-  /* a page within rel32 reach of the game: below the image first, then above it */
-  uint8_t *page = NULL;
-  for (int64_t d = 0x10000; !page && d < 0x7ff00000; d += 0x10000) {
-    uintptr_t lo = (image & ~(uintptr_t)0xffff) - (uintptr_t)d;
-    uintptr_t hi = ((image_end + 0xffff) & ~(uintptr_t)0xffff) + (uintptr_t)d - 0x10000;
-    if (lo < image && image - lo < 0x7ff00000)
-      page = VirtualAlloc((void *)lo, 0x2000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    if (!page && hi - image < 0x7ff00000)
-      page = VirtualAlloc((void *)hi, 0x2000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-  }
+  uint8_t *page = near_page(image, image_end, 0x2000);
   if (!page) { ui_log("cinema text: no memory near the game for the detour; leaving it as it is"); return; }
   int n = cine_tramp(page, (uintptr_t)page, site + CINE_SITE_LEN, ctx + FC_INV_SCALE, (const uint8_t *)site);
   uint8_t jmp[CINE_SITE_LEN] = { 0xe9, 0, 0, 0, 0, 0x90, 0x90 };
@@ -1943,6 +1962,243 @@ static void imp_install(uintptr_t base)
   }
 }
 
+/* ---- the deferred-update queue's counting probe (queue_probe=, 2026-12-23, #551, docs/adr/0041) ----
+ * In busy scenes nearly half of the job workers' lock sleeps are on one critical section: the workers
+ * append small entries to a queue, and the queue is drained once their phase is over. Before I
+ * replace that lock I need two facts from a real session: how many entries a drain finds, and
+ * whether an append ever overlaps a drain. So this only counts. Two detours (sigs.h,
+ * SIG_QUEUE_APPEND and SIG_QUEUE_DRAIN) call the game's own functions, pass their arguments and
+ * results through and write nothing of the game's but the two jumps. Both go in or neither does:
+ * each pattern has to match exactly once, and both functions are writable before either changes.
+ * The jumps are written from DllMain, before the game's code runs. The counters are atomics, so the
+ * probe adds no lock. queue_probe=0, the default, leaves both functions as they are.
+ *
+ * What the overlap counts can't see: the caller fills an entry after the append has returned it, and
+ * that store is outside both functions. */
+#define PROBE_LOG_MS  60000  /* a summary line a minute, and none while nothing was counted */
+#define PROBE_BUCKETS 6
+#define PROBE_JUMP    16     /* room for a relay or a trampoline in the detours' page */
+static const LONG probe_le[PROBE_BUCKETS - 1] = { 16, 64, 256, 1024, 4096 };
+
+/* (four integer arguments passed on: more than either function takes) */
+typedef uintptr_t (WINAPI *queue_fn)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+static queue_fn probe_append_orig, probe_drain_orig;  /* the trampolines */
+static const volatile LONG *probe_gate[2];            /* the drain runs while both are 0 */
+static int probe_on;
+
+typedef struct {
+  /* the appends' cache line, written by every worker */
+  _Alignas(64) LONG in_flight;  /* appends entered and not yet returned */
+  LONG batch;                   /* appends returned since the last drain that ran */
+  LONG64 entered_in_drain;      /* appends that found a drain running when they entered */
+  LONG64 returned_in_drain;     /* and when they returned */
+  /* the drains' */
+  _Alignas(64) LONG draining;   /* drains entered and not yet returned */
+  LONG min, max;                /* entries of a drain that found any */
+  LONG64 gated;                 /* calls that a gate variable sent straight back */
+  LONG64 drains, filled;        /* calls that ran, and those that found entries */
+  LONG64 drained;               /* entries of all of them */
+  LONG64 with_append;           /* drains that found an append in flight at their entry or exit */
+  LONG64 gate_closed;           /* drains whose gate was closed again when they returned */
+  LONG64 hist[PROBE_BUCKETS];
+} probe_t;
+static probe_t probe;
+
+#define PROBE_ADD(p, n) __atomic_add_fetch((p), (n), __ATOMIC_SEQ_CST)
+#define PROBE_GET(p)    __atomic_load_n((p), __ATOMIC_SEQ_CST)
+
+static int probe_bucket(LONG n)
+{
+  int i = 0;
+  while (i < PROBE_BUCKETS - 1 && n > probe_le[i]) i++;
+  return i;
+}
+
+/* One drain that ran, with the n entries appended since the one before it */
+static void probe_batch(LONG n)
+{
+  PROBE_ADD(&probe.drains, 1);
+  if (n <= 0) return;
+  PROBE_ADD(&probe.filled, 1);
+  PROBE_ADD(&probe.drained, n);
+  PROBE_ADD(&probe.hist[probe_bucket(n)], 1);
+  LONG v = PROBE_GET(&probe.min);
+  while ((!v || n < v) && !__atomic_compare_exchange_n(&probe.min, &v, n, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
+  v = PROBE_GET(&probe.max);
+  while (n > v && !__atomic_compare_exchange_n(&probe.max, &v, n, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
+}
+
+/* Each side counts itself in before it looks at the other, so of an append and a drain that overlap
+ * at least the later one sees the other. */
+static uintptr_t WINAPI probe_append(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
+{
+  PROBE_ADD(&probe.in_flight, 1);
+  if (PROBE_GET(&probe.draining)) PROBE_ADD(&probe.entered_in_drain, 1);
+  uintptr_t r = probe_append_orig(a, b, c, d);
+  if (PROBE_GET(&probe.draining)) PROBE_ADD(&probe.returned_in_drain, 1);
+  PROBE_ADD(&probe.batch, 1);
+  PROBE_ADD(&probe.in_flight, -1);
+  return r;
+}
+
+static int probe_open(void) { return !PROBE_GET(probe_gate[0]) && !PROBE_GET(probe_gate[1]); }
+
+/* The function makes the same two reads right after these. A call that finds the gate closed drains
+ * nothing, so it counts as gated alone and the batch goes on. */
+static uintptr_t WINAPI probe_drain(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
+{
+  if (!probe_open()) {
+    PROBE_ADD(&probe.gated, 1);
+    return probe_drain_orig(a, b, c, d);
+  }
+  PROBE_ADD(&probe.draining, 1);
+  int overlap = PROBE_GET(&probe.in_flight) != 0;
+  LONG n = __atomic_exchange_n(&probe.batch, 0, __ATOMIC_SEQ_CST);
+  uintptr_t r = probe_drain_orig(a, b, c, d);
+  overlap |= PROBE_GET(&probe.in_flight) != 0;
+  if (overlap) PROBE_ADD(&probe.with_append, 1);
+  if (!probe_open()) PROBE_ADD(&probe.gate_closed, 1);
+  PROBE_ADD(&probe.draining, -1);
+  probe_batch(n);
+  return r;
+}
+
+/* The counts since the start, one line */
+static void probe_log(const char *when)
+{
+  LONG64 filled = PROBE_GET(&probe.filled), drained = PROBE_GET(&probe.drained), h[PROBE_BUCKETS];
+  for (int i = 0; i < PROBE_BUCKETS; i++) h[i] = PROBE_GET(&probe.hist[i]);
+  ui_log("queue probe, %s: %lld appends; %lld drains, %lld with entries, %lld more calls gated; entries a drain "
+         "min %ld avg %.1f max %ld; drains by entries: <=16 %lld, <=64 %lld, <=256 %lld, <=1024 %lld, <=4096 %lld, "
+         ">4096 %lld; overlap: %lld appends entered in a drain, %lld returned in one, %lld drains with an append in "
+         "flight, %lld drains whose gate closed", when, (long long)(drained + PROBE_GET(&probe.batch)),
+         (long long)PROBE_GET(&probe.drains), (long long)filled, (long long)PROBE_GET(&probe.gated),
+         (long)PROBE_GET(&probe.min), filled ? (double)drained / filled : 0.0, (long)PROBE_GET(&probe.max),
+         (long long)h[0], (long long)h[1], (long long)h[2], (long long)h[3], (long long)h[4], (long long)h[5],
+         (long long)PROBE_GET(&probe.entered_in_drain), (long long)PROBE_GET(&probe.returned_in_drain),
+         (long long)PROBE_GET(&probe.with_append), (long long)PROBE_GET(&probe.gate_closed));
+}
+
+static DWORD WINAPI probe_log_thread(LPVOID arg)
+{
+  (void)arg;
+  LONG64 last = 0;
+  for (;;) {
+    Sleep(PROBE_LOG_MS);
+    LONG64 now = PROBE_GET(&probe.drained) + PROBE_GET(&probe.batch) + PROBE_GET(&probe.drains);
+    if (now != last) probe_log("so far");
+    last = now;
+  }
+  return 0;
+}
+
+/* Both functions and the drain's two gate variables, or 0 and a reason. lo and hi are the image's
+ * bounds, where the variables have to be. */
+typedef struct { uintptr_t append, drain, gate[2]; } queue_sites_t;
+
+static int probe_find(const uint8_t *text, size_t tlen, uintptr_t lo, uintptr_t hi, queue_sites_t *s, char *why, size_t whylen)
+{
+  int ca, cd;
+  ptrdiff_t a = sig_scan(text, tlen, SIG_QUEUE_APPEND, &ca), d = sig_scan(text, tlen, SIG_QUEUE_DRAIN, &cd);
+  if (a < 0 || d < 0) {
+    snprintf(why, whylen, "the append's pattern matched %d times and the drain's %d, not once each (game update?)", ca, cd);
+    return 0;
+  }
+  s->append = (uintptr_t)text + a;
+  s->drain = (uintptr_t)text + d;
+  static const int insn[2] = { QUEUE_GATE1_INSN, QUEUE_GATE2_INSN };
+  for (int i = 0; i < 2; i++) {
+    s->gate[i] = s->drain + insn[i] + 7 + sig_rel32(text + d + insn[i] + 2);
+    if (s->gate[i] < lo || s->gate[i] > hi - 4 || (s->gate[i] & 3)) {
+      snprintf(why, whylen, "the drain's gate variable %d is not in the game's image", i + 1);
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* The detours' page: a relay to each of my functions (jmp [rip+0] and its address: this DLL can be
+ * out of a rel32's reach), then a trampoline for each of the game's, which runs the instructions the
+ * jump replaced and goes on after them. The drain's second one reads its gate variable relative to
+ * itself, so its displacement is made again for here. 0 when a target is out of reach. */
+enum { PROBE_RELAY_APPEND, PROBE_RELAY_DRAIN, PROBE_TRAMP_APPEND, PROBE_TRAMP_DRAIN, PROBE_CODES };
+
+static int probe_code(uint8_t *page, const queue_sites_t *s)
+{
+  static const uint8_t jmp_mem[6] = { 0xff, 0x25, 0, 0, 0, 0 };
+  uintptr_t to[2] = { (uintptr_t)probe_append, (uintptr_t)probe_drain };
+  memset(page, 0xcc, PROBE_CODES * PROBE_JUMP);
+  for (int i = 0; i < 2; i++) {
+    memcpy(page + i * PROBE_JUMP, jmp_mem, sizeof jmp_mem);
+    memcpy(page + i * PROBE_JUMP + sizeof jmp_mem, &to[i], sizeof to[i]);
+  }
+  uint8_t *a = page + PROBE_TRAMP_APPEND * PROBE_JUMP, *d = page + PROBE_TRAMP_DRAIN * PROBE_JUMP;
+  memcpy(a, (const void *)s->append, QUEUE_APPEND_LEN);
+  a[QUEUE_APPEND_LEN] = 0xe9;
+  memcpy(d, (const void *)s->drain, QUEUE_DRAIN_LEN);
+  d[QUEUE_DRAIN_LEN] = 0xe9;
+  return put_rel32(a + QUEUE_APPEND_LEN + 1, (uintptr_t)a + QUEUE_APPEND_LEN + 5, s->append + QUEUE_APPEND_LEN) &&
+         put_rel32(d + QUEUE_GATE1_INSN + 2, (uintptr_t)d + QUEUE_GATE1_INSN + 7, s->gate[0]) &&
+         put_rel32(d + QUEUE_DRAIN_LEN + 1, (uintptr_t)d + QUEUE_DRAIN_LEN + 5, s->drain + QUEUE_DRAIN_LEN);
+}
+
+static void probe_install(uintptr_t base)
+{
+  if (!cfg.queue_probe) { ui_log("queue probe: off (queue_probe=0)"); return; }
+  const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+  uintptr_t end = base + nt->OptionalHeader.SizeOfImage;
+  char why[160];
+  size_t tlen;
+  queue_sites_t s;
+  const uint8_t *text = text_of(base, &tlen);
+  if (!text || !probe_find(text, tlen, base, end, &s, why, sizeof why)) {
+    ui_log("queue probe: %s; neither function changed", text ? why : "no .text section");
+    return;
+  }
+  uint8_t *page = near_page(base, end, 0x1000);
+  if (!page) { ui_log("queue probe: no memory near the game for the detours; neither function changed"); return; }
+  uint8_t ja[QUEUE_APPEND_LEN], jd[QUEUE_DRAIN_LEN];
+  memset(ja, 0x90, sizeof ja);
+  memset(jd, 0x90, sizeof jd);
+  ja[0] = jd[0] = 0xe9;
+  DWORD olda, oldd, tmp;
+  const char *failed = NULL;
+  if (!probe_code(page, &s) || !put_rel32(ja + 1, s.append + 5, (uintptr_t)page + PROBE_RELAY_APPEND * PROBE_JUMP) ||
+      !put_rel32(jd + 1, s.drain + 5, (uintptr_t)page + PROBE_RELAY_DRAIN * PROBE_JUMP))
+    failed = "the detours are out of reach of the functions";
+  else if (!VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &tmp))
+    failed = "cannot make the detours executable";
+  else if (!VirtualProtect((void *)s.append, sizeof ja, PAGE_EXECUTE_READWRITE, &olda))
+    failed = "cannot unprotect the append";
+  else if (!VirtualProtect((void *)s.drain, sizeof jd, PAGE_EXECUTE_READWRITE, &oldd)) {
+    failed = "cannot unprotect the drain";
+    VirtualProtect((void *)s.append, sizeof ja, olda, &tmp);
+  }
+  if (failed) {
+    VirtualFree(page, 0, MEM_RELEASE);
+    ui_log("queue probe: %s; neither function changed", failed);
+    return;
+  }
+  FlushInstructionCache(GetCurrentProcess(), page, PROBE_CODES * PROBE_JUMP);
+  probe_gate[0] = (const volatile LONG *)s.gate[0];
+  probe_gate[1] = (const volatile LONG *)s.gate[1];
+  probe_append_orig = (queue_fn)(uintptr_t)(page + PROBE_TRAMP_APPEND * PROBE_JUMP);
+  probe_drain_orig = (queue_fn)(uintptr_t)(page + PROBE_TRAMP_DRAIN * PROBE_JUMP);
+  /* both writable: nothing from here on can fail */
+  memcpy((void *)s.append, ja, sizeof ja);
+  memcpy((void *)s.drain, jd, sizeof jd);
+  /* (in reverse: the two can share a page) */
+  VirtualProtect((void *)s.drain, sizeof jd, oldd, &tmp);
+  VirtualProtect((void *)s.append, sizeof ja, olda, &tmp);
+  FlushInstructionCache(GetCurrentProcess(), (void *)s.append, sizeof ja);
+  FlushInstructionCache(GetCurrentProcess(), (void *)s.drain, sizeof jd);
+  probe_on = 1;
+  ui_log("queue probe: on, the append's and the drain's patterns matched once each; it only counts, a line every %d s and "
+         "one at exit", PROBE_LOG_MS / 1000);
+  HANDLE h = CreateThread(NULL, 0, probe_log_thread, NULL, 0, NULL);
+  if (h) CloseHandle(h);
+}
+
 static DWORD WINAPI worker(LPVOID arg)
 {
   (void)arg;
@@ -2026,9 +2282,9 @@ static DWORD WINAPI worker(LPVOID arg)
 }
 
 /* At load in the game, from DllMain: before the game's own code makes its first critical section.
- * The config, csspin=, imports= and launcher=. 1 when the font worker (the font table, the cinema
+ * The config, csspin=, imports=, launcher= and queue_probe=. 1 when the font worker (the font table, the cinema
  * detour) should start. enabled=0 (the app's, with the larger interface off: #415, docs/adr/0030) is
- * the eight import slots and the launcher's scale alone: no spin count, no worker, so nothing reads
+ * the eight import slots, the launcher's scale and the queue's probe alone: no spin count, no worker, so nothing reads
  * or writes the font table and the cinema code stays as it is. gw2om.sh installs the addon with enabled=0 only when the DLL
  * holds UI_IMPORTS_ONLY: an addon from before this would watch the font table instead. */
 #define UI_IMPORTS_ONLY "gw2-on-mac ui-scale imports-only"
@@ -2036,12 +2292,21 @@ static int ui_scale_load(uintptr_t base)
 {
   read_config();
   if (!cfg.enabled)
-    ui_log("%s: enabled=0, so the eight import slots (imports=) and the launcher's scale (launcher=), nothing else",
+    ui_log("%s: enabled=0, so the eight import slots (imports=), the launcher's scale (launcher=) and the queue probe "
+           "(queue_probe=), nothing else",
            UI_IMPORTS_ONLY);
   cs_install(base);
   imp_install(base);
   launcher_install(base);
+  probe_install(base);
   return cfg.enabled;
+}
+
+/* At exit, from DllMain: the probe's last counts. Every other thread is gone by then, and Wine never
+ * waits for a critical section during shutdown, so a log lock one of them held can't stop it. */
+void ui_scale_stop(void)
+{
+  if (probe_on) probe_log("at exit");
 }
 
 void ui_scale_start(HINSTANCE self)

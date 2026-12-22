@@ -67,6 +67,6 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
     self = inst;
     DisableThreadLibraryCalls(inst);
     ui_scale_start(inst);
-  }
+  } else if (reason == DLL_PROCESS_DETACH) ui_scale_stop();
   return TRUE;
 }
