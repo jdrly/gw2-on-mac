@@ -1658,7 +1658,7 @@ hf_local_out() {
 #   addon   the interface addon (addon/ui-scale), which reads the variable in the game's process:
 #           while its version.dll is in the game folder (UI_MARK, whether for the larger interface,
 #           the import bodies alone or the launcher's size) and names the variable as a string, as
-#           for my DXMT fork. Since version 29 no row is one
+#           for my DXMT fork. Version 32's GW2_UI_SCALE_QUEUE_PROBE is the only row since version 29
 # A line that isn't in the table (one I added) goes in as it is. What stays out is said once in the
 # log at each start (launch), and status and the session report list what went in.
 #
@@ -1706,6 +1706,7 @@ DEV_SWITCHES="
 31 dxmt jdrly/dxmt#414 unplayed DXMT_ELIDE_UNUSED_STENCIL=1 On Metal 4 I detach the unused stencil attachment on depth-only passes.
 31 wine #527 unplayed WINE_HEAT_SPIN_ISB=1 I pause with ARM64 ISB and read the hardware counter directly while spinning on locks, events and semaphores.
 31 fex #528 unplayed FEX_INLINECALLS_SMALL=16 I inline closed, loop-free leaf functions of up to 16 x86 instructions even outside my callsite list.
+32 addon #551 unplayed GW2_UI_SCALE_QUEUE_PROBE=1 I count the entries the job workers append to one busy queue between two drains, and whether an append ever overlaps a drain, in gw2-ui-scale.log. It only counts (docs/adr/0041).
 "
 # Rows taken out of the table, "<version> <issue> <NAME=value> <off value>". dev_update brings a file
 # older than <version> up to it (dev_gone): the line as the table wrote it goes, with the comment and

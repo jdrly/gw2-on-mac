@@ -1460,6 +1460,11 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   rule has all eleven in every build now, and the table keeps `WINE_HEAT_SPIN` alone. A line as
   version 28 wrote it goes with its comment, a changed line stays and wins, and one I commented out
   becomes `FEX_HOSTFEATURES=disableapflg` or `NAME=0` under a comment, so it stays off.
+  Version 32 adds `GW2_UI_SCALE_QUEUE_PROBE=1` (#551,
+  [ADR 0041](docs/adr/0041-the-addon-counts-a-busy-queue-before-i-replace-its-lock.md)), a
+  measurement: the interface addon counts the entries the job workers append to one busy queue
+  between two drains, and whether an append ever overlaps a drain, and writes both into
+  `gw2-ui-scale.log`. It goes in on the addon's terms above, and a release never has it.
   A row whose variable a line of the file sets, *Faster locks* with the file's
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,
@@ -1966,8 +1971,8 @@ into `work/ui-scale/build` and runs its native test. Staging takes the workspace
 same source, which differs only in link timestamps, or this repository's with
 `UISCALE_BUILD="$PWD/work/ui-scale/build"`. `build.sh` refuses an addon older than its source:
 each setting in `addon/ui-scale/gw2-ui-scale.ini` has to be a `key=` line in the bundled ini and a
-string in the bundled `version.dll`. `imports`, `barge_cs`, `fast_qpc` and `launcher` stay commented
-in the shipped ini (gw2om.sh writes `launcher=` and `imports=` into the game folder's ini and sets
+string in the bundled `version.dll`. `imports`, `barge_cs`, `fast_qpc`, `queue_probe` and `launcher`
+stay commented in the shipped ini (gw2om.sh writes `launcher=` and `imports=` into the game folder's ini and sets
 the switch env vars in the game's rule). `components-2026-12-22-v081c` ships `version.dll` `8f088dfbfe6c`
 with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, and `release.sh` refuses a release
 from 0.2.2 on without `imports-only` or from 0.2.3 on without `launcher-size`. The script also
