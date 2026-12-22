@@ -265,6 +265,11 @@ ALL_MAC='Software\\\\Wine\\\\Mac Driver'
 ALL_X11='Software\\\\Wine\\\\X11 Driver'
 GW2_X11='Software\\\\Wine\\\\AppDefaults\\\\Gw2-64.exe\\\\X11 Driver'
 GW2_MAC='Software\\\\Wine\\\\AppDefaults\\\\Gw2-64.exe\\\\Mac Driver'
+# nfreg <y|n>: Native fullscreen's two values are that, each there once (docs/adr/0042)
+nfreg() {
+  reg "$GW2_MAC" NativeFullscreen "$1" && reg "$ALL_MAC" MonitorBelowHousing "$1" &&
+    [ "$(grep -c '^"NativeFullscreen"=' "$BOTTLE/user.reg")" = 1 ] && [ "$(grep -c '^"MonitorBelowHousing"=' "$BOTTLE/user.reg")" = 1 ]
+}
 # rundll <on|off>: the game's compatdb rules have rundll32.exe's line, d3d11 and dxgi native first
 # (arcdps's crash window and update), or no line for it
 rundll() {
@@ -912,6 +917,7 @@ check "  bin, lib, share and bin/wine still link into wine.app" \
   eval '[ "$(readlink "$ENG/bin")" = wine.app/Contents/SharedSupport/wine/bin ] && [ "$(readlink "$ENG/lib")" = wine.app/Contents/SharedSupport/wine/lib ] && [ "$(readlink "$ENG/share")" = wine.app/Contents/SharedSupport/wine/share ] && [ "$(readlink "$ENG/bin/wine")" = ../../../MacOS/wine ] && [ "$(readlink "$ENG/lib/wine/aarch64-unix/wine")" = ../../../../../MacOS/wine ]'
 check "  no Game Mode bundle (the engine's loader is the Game Mode app)" [ ! -e "$AD/gamemode" ]
 check "RetinaMode=y in the bottle" reg "$ALL_MAC" RetinaMode y
+check "MonitorBelowHousing=n in the bottle, Native fullscreen off (docs/adr/0042)" reg "$ALL_MAC" MonitorBelowHousing n
 check "EmulateModeset=N (0.1.x's behaviour, not Mach9's launcher's Y: #90)" reg "$ALL_X11" EmulateModeset N
 check "ShowCrashDialog=dword:0" eval 'regsec "Software\\\\\\\\Wine\\\\\\\\WineDbg" | grep -qx "\"ShowCrashDialog\"=dword:00000000"'
 check "  for Gw2-64.exe (AppDefaults) only NativeFullscreen=n, Native fullscreen off (docs/adr/0032), and no raw mouse-look values" \
@@ -1354,25 +1360,34 @@ check "set debug off: none of them" \
 g set retina off >/dev/null; check "set retina off: RetinaMode=n" reg "$ALL_MAC" RetinaMode n
 g set retina on >/dev/null; check "set retina on: RetinaMode=y" reg "$ALL_MAC" RetinaMode y
 check "  one value (not added twice)" [ "$(grep -c '^"RetinaMode"=' "$BOTTLE/user.reg")" = 1 ]
-# Native fullscreen (docs/adr/0032): NativeFullscreen for Gw2-64.exe alone, y while on, and my Mac
-# driver's nativefs channel for Gw2-64.exe in the game's WINEDEBUG, with and without Debug logging
+# Native fullscreen (docs/adr/0032): NativeFullscreen for Gw2-64.exe alone and MonitorBelowHousing
+# for the whole bottle (docs/adr/0042), both y while on, and my Mac driver's nativefs channel for
+# Gw2-64.exe in the game's WINEDEBUG, with and without Debug logging
 check "nativefs off by default, not greyed" [ "$(sett nativefs nativefs_state)" = off/ok ]
 # (a value the bottle's other registry settings would write back, EmulateModeset=Y, stays as it is)
 sed -i '' 's/^"EmulateModeset"="N"$/"EmulateModeset"="Y"/' "$BOTTLE/user.reg"
 cp "$BOTTLE/user.reg" "$SANDBOX/user.reg.nf" && cp "$AD/settings.conf" "$SANDBOX/settings.nf"
-check "set nativefs on: NativeFullscreen=y for Gw2-64.exe, the one such value; nothing else in user.reg (EmulateModeset=Y kept) or settings.conf changed" \
-  eval 'g set nativefs on >/dev/null && reg "$GW2_MAC" NativeFullscreen y && [ "$(grep -c "^\"NativeFullscreen\"=" "$BOTTLE/user.reg")" = 1 ] &&
-    diff <(grep -v "^\"NativeFullscreen\"=" "$SANDBOX/user.reg.nf") <(grep -v "^\"NativeFullscreen\"=" "$BOTTLE/user.reg") >/dev/null &&
+check "set nativefs on: NativeFullscreen=y for Gw2-64.exe and MonitorBelowHousing=y for the bottle, each once; nothing else in user.reg (EmulateModeset=Y kept) or settings.conf changed" \
+  eval 'g set nativefs on >/dev/null && nfreg y &&
+    diff <(grep -v -e "^\"NativeFullscreen\"=" -e "^\"MonitorBelowHousing\"=" "$SANDBOX/user.reg.nf") <(grep -v -e "^\"NativeFullscreen\"=" -e "^\"MonitorBelowHousing\"=" "$BOTTLE/user.reg") >/dev/null &&
     diff <(grep -v "^nativefs=" "$SANDBOX/settings.nf") <(grep -v "^nativefs=" "$AD/settings.conf") >/dev/null && grep -qx nativefs=on "$AD/settings.conf"'
 check "  the game's WINEDEBUG takes my Mac driver's nativefs channel for Gw2-64.exe, without Debug logging" \
   eval '[ "$(g env | grep ^WINEDEBUG=)" = WINEDEBUG=-all,Gw2-64.exe:warn+nativefs ]'
 check "  and with it, after its channels" \
   eval 'g set debug on >/dev/null && [ "$(g env | grep ^WINEDEBUG=)" = "WINEDEBUG=$WINEDEBUG_ON,Gw2-64.exe:warn+nativefs" ] && g set debug off >/dev/null'
-check "set nativefs off: NativeFullscreen=n, one value, no nativefs channel" \
-  eval 'g set nativefs off >/dev/null && reg "$GW2_MAC" NativeFullscreen n && [ "$(grep -c "^\"NativeFullscreen\"=" "$BOTTLE/user.reg")" = 1 ] && [ "$(g env | grep ^WINEDEBUG=)" = WINEDEBUG=-all ]'
+check "set nativefs off: NativeFullscreen=n and MonitorBelowHousing=n, each once, no nativefs channel" \
+  eval 'g set nativefs off >/dev/null && nfreg n && [ "$(g env | grep ^WINEDEBUG=)" = WINEDEBUG=-all ]'
 check "  and EmulateModeset=Y still there after set nativefs off" reg "$ALL_X11" EmulateModeset Y
 sed -i '' 's/^"EmulateModeset"="Y"$/"EmulateModeset"="N"/' "$BOTTLE/user.reg"
 rm -f "$SANDBOX/user.reg.nf" "$SANDBOX/settings.nf"
+# (a bottle from a build before MonitorBelowHousing, with Native fullscreen on: the app's next write
+# of the registry settings adds it, here through set retina)
+g set nativefs on >/dev/null && sed -i '' '/^"MonitorBelowHousing"=/d' "$BOTTLE/user.reg"
+check "  a bottle with nativefs on and no MonitorBelowHousing gets y with the other registry settings" \
+  eval '! grep -q MonitorBelowHousing "$BOTTLE/user.reg" && g set retina on >/dev/null && nfreg y'
+g set nativefs off >/dev/null && sed -i '' 's/^"MonitorBelowHousing"="n"$/"MonitorBelowHousing"="y"/' "$BOTTLE/user.reg"
+check "  and with nativefs off a leftover y goes back to n" \
+  eval 'reg "$ALL_MAC" MonitorBelowHousing y && g set retina on >/dev/null && nfreg n'
 check "status: gamemode=engine (nothing to switch)" [ "$(st gamemode)" = engine ]
 check "settings: rawmouse=on, mousespeed=1 by default" [ "$(sett rawmouse mousespeed)" = on/1 ]
 check "  no physkeys setting (refused, exit 2; not in the settings)" sh -c "'$G' set physkeys on >/dev/null; [ \$? = 2 ] && ! '$G' settings | grep -q '^physkeys='"
@@ -1387,7 +1402,7 @@ check "set retina off while a Play holds the session's lock: saved" sh -c "'$G' 
 check "  but the registry is left alone" reg "$ALL_MAC" RetinaMode y
 check "  and the lock is still the Play's" "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock"
 check "set nativefs on while a Play holds the session's lock: refused, the setting and the registry kept" \
-  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 and Steam first: Native fullscreen" && [ "$(sett nativefs)" = off ] && reg "$GW2_MAC" NativeFullscreen n'
+  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 and Steam first: Native fullscreen" && [ "$(sett nativefs)" = off ] && nfreg n'
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
 check "  once it's free, a setting writes the registry and lets the lock go" sh -c "'$G' set retina off >/dev/null && ! '$APP/Contents/Resources/helpers/sessionlock' held '$AD/.session.lock'"
 check "  RetinaMode=n" reg "$ALL_MAC" RetinaMode n
@@ -2259,7 +2274,9 @@ else
     eval '[ "$(grep -A1 "^winemac.so that ran: " "$Z/session-report.txt" | tr "\n" "|")" = "winemac.so that ran: the engine'"'"'s own, athei/wine $ENGINE_WINE|Its switches: none|" ]'
 fi
 # (Native fullscreen, docs/adr/0032: the setting from session.env, my Mac driver's NATIVEFS lines
-# from wine.log, as jdrly/wine 31029e1's nativefs_log writes them)
+# from wine.log, as jdrly/wine 31029e1's nativefs_log writes them, on a 14-inch MacBook with
+# MonitorBelowHousing: the Space's content is 949 of the display's 982 points, and the game asks for
+# the monitor below the camera housing, 66 pixels down)
 cp -p "$LOGS/session.env" "$SANDBOX/session.env.nf" && cp "$LOGS/wine.log" "$SANDBOX/wine.log.nf"
 nf_report() { "$APP/Contents/Resources/session-report.sh" 2>&1 | awk '/^Native fullscreen/ { p = 1; print; next } p && /^  / { print; next } { p = 0 }' | tr '\n' '|'; }
 check "  Native fullscreen off and no NATIVEFS line: no Native fullscreen lines" eval '[ -z "$(nf_report)" ]'
@@ -2268,17 +2285,17 @@ check "  on, and the driver wrote no NATIVEFS: on line: a warning" \
   eval '[ "$(nf_report)" = "Native fullscreen: on, not confirmed by the Mac driver (no NATIVEFS: on line)|  warning: the setting was on, the driver never said NATIVEFS: on (the engine'"'"'s own winemac.so ran, or mine without the option?)|" ]'
 cat >>"$LOGS/wine.log" <<'NF'
 warn:nativefs:macdrv_nativefs_start NATIVEFS: on (variant=A separateSpaces=1 screens=1)
-warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964)
-warn:nativefs:windowDidEnterFullScreen NATIVEFS: entered content=1512x982pt (3024x1964px) in 812 ms
+warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,66)-(3024,1964)
+warn:nativefs:windowDidEnterFullScreen NATIVEFS: entered content=1512x949pt (3024x1898px) in 812 ms
 warn:nativefs:windowWillExitFullScreen NATIVEFS: exit reason=user
-warn:nativefs:windowDidExitFullScreen NATIVEFS: exited frame=(0,0)-(3024,1964) in 640 ms
-warn:nativefs:windowWillEnterFullScreen NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964) (by hand)
+warn:nativefs:windowDidExitFullScreen NATIVEFS: exited frame=(0,66)-(3024,1964) in 640 ms
+warn:nativefs:windowWillEnterFullScreen NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,66)-(3024,1964) (by hand)
 warn:nativefs:windowDidFailToEnterFullScreen NATIVEFS: enter failed (try 1/3)
-warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964)
-warn:nativefs:windowDidEnterFullScreen NATIVEFS: entered content=1512x982pt (3024x1964px) in 790 ms
+warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,66)-(3024,1964)
+warn:nativefs:windowDidEnterFullScreen NATIVEFS: entered content=1512x949pt (3024x1898px) in 790 ms
 warn:nativefs:reconcile NATIVEFS: fight
 warn:nativefs:doOrderOut NATIVEFS: exit reason=hidden
-warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,0)-(3024,1964)
+warn:nativefs:reconcile NATIVEFS: enter screen=1 frame=1512x982pt scale=2 safeTop=32 request=(0,66)-(3024,1964)
 NF
 check "  with its lines: confirmed, entries, exits by reason, failures, the longest transition, and the open enter and the fight as warnings" \
   eval '[ "$(nf_report)" = "Native fullscreen: on, my Mac driver read it (NATIVEFS: on)|  entries: 2 entered, 4 started|  exits: 2 (user 1, hidden 1)|  failures: enter failed 1, fight 1|  longest transition: 812 ms (entering)|  warning: 1 enter without entered or enter failed; a fight over the window size|" ]'
@@ -2472,7 +2489,7 @@ check "set dxmt engine while it runs: saved, and the tree waits (the session's p
 check "set rawmouse off while it runs: saved, for the next game start with Steam still open (the rules are written at each)" \
   eval '[ "$("$G" set rawmouse off)" = "@done rawmouse=off. It takes effect the next time the game starts." ] && [ "$(sett rawmouse)" = off ] && g set rawmouse on >/dev/null'
 check "set nativefs on while it runs: refused, the setting and the registry kept" \
-  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 and Steam first: Native fullscreen" && [ "$(sett nativefs)" = off ] && reg "$GW2_MAC" NativeFullscreen n'
+  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 and Steam first: Native fullscreen" && [ "$(sett nativefs)" = off ] && nfreg n'
 check "set arcdps on while it runs: refused, nothing placed" eval '! "$G" set arcdps on >"$SANDBOX/arc.txt" 2>&1 && has "$SANDBOX/arc.txt" "Quit Guild Wars 2 and Steam first" && [ ! -e "$STEAM/steamapps/common/Guild Wars 2/d3d11.dll" ]'
 kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
 mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
@@ -6753,8 +6770,8 @@ check "  upgrading version 31 adds the queue probe at the end" \
 out=$(rg install steam 2>&1) && rc=0 || rc=$?
 check "a release's install: no dev-switches.conf, the rows at their defaults (fex mine), no dev_version" \
   eval '[ "$rc" = 0 ] && [ ! -e "$RDEVF" ] && grep -qx fastlocks=on "$RAD/settings.conf" && ! grep -q "^launcherframes=" "$RAD/settings.conf" && grep -qx fex=mine "$RAD/settings.conf" && ! grep -q "^dev_version=" "$RAD/settings.conf"'
-check "  Native fullscreen off: nativefs=off, NativeFullscreen=n for Gw2-64.exe" \
-  eval 'grep -qx nativefs=off "$RAD/settings.conf" && BOTTLE="$RAD/bottle" reg "$GW2_MAC" NativeFullscreen n'
+check "  Native fullscreen off: nativefs=off, NativeFullscreen=n for Gw2-64.exe, MonitorBelowHousing=n" \
+  eval 'grep -qx nativefs=off "$RAD/settings.conf" && BOTTLE="$RAD/bottle" nfreg n'
 # (from 0.2.2 on a release starts on my FEX when it carries it, and keeps the engine's own once I
 # set it: docs/adr/0025)
 if fexb; then

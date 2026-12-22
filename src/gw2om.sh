@@ -841,7 +841,18 @@ launch_lock() {
   return 1
 }
 
-# The bottle's registry settings: RetinaMode and, for Gw2-64.exe, NativeFullscreen (from
+# write_nativefs <on|off>: Native fullscreen's two values, always together: NativeFullscreen for
+# Gw2-64.exe, and MonitorBelowHousing for the whole bottle, as RetinaMode is, since its processes
+# share their monitors. With it my Mac driver starts the monitor below a MacBook's camera housing,
+# where a fullscreen Space starts, so the game's picture and its clicks agree (docs/adr/0042).
+write_nativefs() {
+  local v=n
+  [ "$1" != on ] || v=y
+  set_reg "$REG_GW2_MAC" NativeFullscreen "\"$v\""
+  set_reg "$REG_MAC" MonitorBelowHousing "\"$v\""
+}
+
+# The bottle's registry settings: RetinaMode and Native fullscreen's two values (from
 # settings.conf), EmulateModeset off and ShowCrashDialog off. Mach9's own launcher writes
 # EmulateModeset on; 0.1.x never writes it. I write it off, as N, so a bottle with Y from an
 # earlier 0.2 build loses it (#90). Mach9 0.8.1 turns it on again by a built-in compatdb rule, which
@@ -865,7 +876,7 @@ apply_registry() {
     return 0
   fi
   set_reg "$REG_MAC" RetinaMode "\"$([ "$(setting retina)" = on ] && echo y || echo n)\""
-  set_reg "$REG_GW2_MAC" NativeFullscreen "\"$([ "$(setting nativefs)" = on ] && echo y || echo n)\""
+  write_nativefs "$(setting nativefs)"
   set_reg "$REG_X11" EmulateModeset '"N"'
   set_reg "$REG_WINEDBG" ShowCrashDialog dword:00000000
   registry_unlock
@@ -890,9 +901,10 @@ apply_registry() {
 # the interface addon's import bodies for the game, also with the larger interface off; off: none,
 # and with the larger interface off no addon: #415, docs/adr/0030), which I can ask a player with a
 # problem to turn off from Terminal. nativefs (Native fullscreen (own Space), off by default:
-# docs/adr/0032) is NativeFullscreen=y|n for Gw2-64.exe in the bottle's registry (apply_registry),
+# docs/adr/0032) is NativeFullscreen=y|n for Gw2-64.exe in the bottle's registry (write_nativefs),
 # which my Mac driver reads (jdrly/gw2-on-mac#422): it moves the game's borderless, screen-covering
-# window into a fullscreen Space of its own. On, the game's WINEDEBUG also takes my driver's nativefs
+# window into a fullscreen Space of its own. MonitorBelowHousing=y|n goes with it for the whole
+# bottle (docs/adr/0042). On, the game's WINEDEBUG also takes my driver's nativefs
 # channel for Gw2-64.exe (game_env), for its NATIVEFS: lines in wine.log. set changes it only while
 # the game and Steam are closed. On this engine some
 # of the keys need pieces of mine that come in later steps: setting_state says so, the Settings
@@ -6360,8 +6372,8 @@ cmd_set() {
   fi
 }
 
-# set_nativefs <on|off>: settings.conf's nativefs and NativeFullscreen for Gw2-64.exe, that one
-# value, under the session's lock (registry_lock) and only while no session runs. Wine reads the
+# set_nativefs <on|off>: settings.conf's nativefs and its two registry values (write_nativefs), no
+# others, under the session's lock (registry_lock) and only while no session runs. Wine reads the
 # registry when its session starts and Steam passes the game's WINEDEBUG on, so a change while the
 # game or Steam runs, or while a Play is starting them, would only take effect after that session:
 # refused instead, as it is without the lock's helper.
@@ -6370,7 +6382,7 @@ set_nativefs() {
   registry_lock || die "$busy"
   if session_running; then registry_unlock; die "$busy"; fi
   write_settings nativefs "$1"
-  [ ! -f "$BOTTLE/user.reg" ] || set_reg "$REG_GW2_MAC" NativeFullscreen "\"$([ "$1" = on ] && echo y || echo n)\""
+  [ ! -f "$BOTTLE/user.reg" ] || write_nativefs "$1"
   registry_unlock
   echo "@done nativefs=$1. It takes effect the next time the game starts."
 }
