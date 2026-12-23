@@ -9,7 +9,12 @@
 #include <stdio.h>
 #include <strings.h>
 
+/* the calls through the queue's test image are x86 code in the game's convention */
+#ifdef __x86_64__
+#define WINAPI __attribute__((ms_abi))
+#else
 #define WINAPI
+#endif
 #define MAX_PATH 260
 typedef int BOOL;
 typedef uint32_t DWORD;
@@ -21,7 +26,7 @@ typedef wchar_t WCHAR;
 typedef void *HANDLE, *HINSTANCE, *HMODULE, *LPVOID;
 typedef const void *LPCVOID;
 typedef size_t SIZE_T;
-typedef DWORD (*LPTHREAD_START_ROUTINE)(LPVOID);
+typedef DWORD (WINAPI *LPTHREAD_START_ROUTINE)(LPVOID);
 typedef struct {
   void *DebugInfo;
   LONG LockCount;
@@ -74,6 +79,9 @@ uint64_t test_rdtsc(void);
 int test_thread_priority(DWORD tid);
 void test_log_write(const char *buf, size_t n);
 void test_yield(void);
+void test_switch(void);
+void test_sleep(DWORD ms);
+DWORD test_tick(void);
 void test_after_cas(volatile LONG *p, LONG v, LONG cmp);
 BOOL test_protect(void *a, size_t n);
 BOOL test_cs_init(void *cs, DWORD spin);
@@ -101,8 +109,9 @@ static inline DWORD GetModuleFileNameA(HMODULE m, char *b, DWORD n) { (void)m; (
 static inline int lstrcmpiW(const WCHAR *a, const WCHAR *b) { return wcscasecmp(a, b); }
 static inline int lstrcmpiA(const char *a, const char *b) { return strcasecmp(a, b); }
 static inline int GetSystemMetrics(int i) { return test_screen(i); }
-static inline void Sleep(DWORD ms) { (void)ms; }
-static inline DWORD GetTickCount(void) { return 0; }
+static inline void Sleep(DWORD ms) { test_sleep(ms); }
+static inline BOOL SwitchToThread(void) { test_switch(); return 1; }
+static inline DWORD GetTickCount(void) { return test_tick(); }
 static inline HANDLE CreateThread(void *a, size_t s, LPTHREAD_START_ROUTINE f, LPVOID p, DWORD fl, DWORD *id)
 { (void)a; (void)s; (void)f; (void)p; (void)fl; (void)id; return NULL; }
 static inline BOOL CloseHandle(HANDLE h) { (void)h; return 1; }

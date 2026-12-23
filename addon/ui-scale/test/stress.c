@@ -16,10 +16,18 @@
  * Probe mode (`probe [<phases> [<seconds>]]`): installs the queue's counting probe (#551) over a
  * made-up image and checks its counts through the written code (queue_fixture.h).
  *
+ * Queue mode (`queue <joined|overflow|late> [<seconds>]`): installs the queue's lock-free pool (#555)
+ * over a made-up image and has 17 workers append through the written jumps (lockfree_fixture.h).
+ * joined: as the game does it, all done before each drain. overflow: the same with a pool of 512, so
+ * most entries go to the list, and gates that close in the middle of drains. late: drains while the
+ * workers append and fill. Every entry has to run once, whole and in its thread's order, and nothing
+ * may wait in the first two.
+ *
  *   x86_64-w64-mingw32-gcc -O2 -I addon/ui-scale -o stress.exe addon/ui-scale/test/stress.c addon/ui-scale/imports.S
  *   wine stress.exe [<rounds> [<seconds> [freed=bodies]]]
  *   wine stress.exe barge [<rounds> [<seconds>]]
  *   wine stress.exe probe [<phases> [<seconds>]]
+ *   wine stress.exe queue <joined|overflow|late> [<seconds>]
  * scripts/build-addon.sh builds it. */
 #include "../ui_scale.c"
 
@@ -1221,7 +1229,7 @@ static int run_qpc_stress(LONG64 rounds, DWORD seconds)
 }
 
 /* ---- the queue's counting probe (`imports-stress.exe probe`, #551) ---- */
-#define QF_CHECK(c, ...) do { if (!(c)) fail("queue probe: " __VA_ARGS__); } while (0)
+#define QF_CHECK(c, ...) do { if (!(c)) fail("queue: " __VA_ARGS__); } while (0)
 #define QF_YIELD() SwitchToThread()
 #include "queue_fixture.h"
 
@@ -1266,8 +1274,65 @@ static int run_queue_probe(int phases, DWORD seconds)
   return 0;
 }
 
+/* ---- the queue's lock-free pool (`imports-stress.exe queue`, #555) ---- */
+static CRITICAL_SECTION lff_cs;
+#define LFF_LOCK()   EnterCriticalSection(&lff_cs)
+#define LFF_UNLOCK() LeaveCriticalSection(&lff_cs)
+#include "lockfree_fixture.h"
+
+static DWORD WINAPI lff_thread(LPVOID arg) { lff_worker((int)(intptr_t)arg); return 0; }
+
+static DWORD lff_start, lff_ms;
+static int lff_more(int phase) { return phase <= 16 || GetTickCount() - lff_start < lff_ms; }
+
+static int run_queue_lockfree(const char *name, DWORD seconds)
+{
+  static const char *const names[] = { [LFF_JOINED] = "joined", [LFF_OVERFLOW] = "overflow", [LFF_LATE] = "late" };
+  int mode = 0;
+  while (mode < 3 && strcmp(name, names[mode])) mode++;
+  if (mode == 3) { printf("FAIL queue: no mode %s\n", name); return 1; }
+  setvbuf(stdout, NULL, _IONBF, 0);
+  InitializeCriticalSection(&log_lock);
+  InitializeCriticalSection(&lff_cs);
+  uint8_t *m = VirtualAlloc(NULL, QF_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+  if (!m) { printf("FAIL VirtualAlloc: %lu\n", GetLastError()); return 1; }
+  lff_build(m);
+  if (mode == LFF_OVERFLOW) lockfree.cap = 512;
+  SetEnvironmentVariableA("GW2_UI_SCALE_QUEUE_LOCKFREE", "1");
+  read_config();
+  lockfree_install((uintptr_t)m);
+  if (!lockfree_on || m[QF_APPEND] != 0xe9 || m[QF_DRAIN] != 0xe9) { printf("FAIL the lock-free pool didn't go in\n"); return 1; }
+  qf_append = (queue_fn)(uintptr_t)(m + QF_APPEND);
+  qf_drain = (queue_fn)(uintptr_t)(m + QF_DRAIN);
+
+  HANDLE th[BARGE_WORKERS];
+  qpc_timeout_sec = seconds + 110;
+  qpc_done_ev = CreateEventA(NULL, TRUE, FALSE, NULL);
+  HANDLE wd = qpc_done_ev ? CreateThread(NULL, 0, qpc_watchdog, NULL, 0, NULL) : NULL;
+  if (!wd) { printf("FAIL queue: watchdog setup failed\n"); return 1; }
+  lff_phases_begin(mode, BARGE_WORKERS);
+  for (int i = 0; i < BARGE_WORKERS; i++) {
+    th[i] = CreateThread(NULL, 0, lff_thread, (LPVOID)(intptr_t)(i + 1), 0, NULL);
+    if (!th[i]) { printf("FAIL queue: CreateThread %d failed\n", i); return 1; }
+  }
+  lff_start = GetTickCount();
+  lff_ms = seconds * 1000;
+  int phases = lff_phases_drain(lff_more);
+  WaitForMultipleObjects(BARGE_WORKERS, th, TRUE, INFINITE);
+  SetEvent(qpc_done_ev);
+  WaitForSingleObject(wd, INFINITE);
+  ui_scale_stop();
+  printf("queue %s: %d phases of %d workers, pool of %u: %lld entries, largest %lld, spilled %lld, waits %lld, aborted %lld\n",
+         name, phases, BARGE_WORKERS, (unsigned)lockfree.cap, (long long)lff_ran, (long long)lockfree.largest,
+         (long long)lockfree.spilled, (long long)lockfree.waits, (long long)lockfree.aborted);
+  if (failed) { printf("queue %s stress: FAILED (%ld)\n", name, (long)failed); return 1; }
+  printf("queue %s stress: passed\n", name);
+  return 0;
+}
+
 int main(int argc, char **argv)
 {
+  if (argc > 2 && !strcmp(argv[1], "queue")) return run_queue_lockfree(argv[2], argc > 3 ? (DWORD)atoi(argv[3]) : 10);
   if (argc > 1 && !strcmp(argv[1], "probe"))
     return run_queue_probe(argc > 2 ? atoi(argv[2]) : 5000, argc > 3 ? (DWORD)atoi(argv[3]) : 480);
   if (argc > 1 && !strcmp(argv[1], "barge")) {

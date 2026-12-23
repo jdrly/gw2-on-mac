@@ -19,7 +19,7 @@ static const uint16_t names[] = { 'a', 'b', 0, 0, 'c', 'd', 'e', 0, 0, 0, 0, 0, 
 static const uint32_t ranges[13][2] = { { 0x20, 0x7f }, { 0x80, 0xff }, { 0x100, 0x17f } };
 static const char *ini_scale, *ini_enabled, *ini_sans, *ini_keep, *ini_csspin, *ini_imports, *env_imports, *ini_barge_cs,
   *env_barge_cs, *ini_fast_qpc, *env_fast_qpc, *ini_launcher, *ini_queue_probe,
-  *env_queue_probe;
+  *env_queue_probe, *ini_queue_lockfree, *env_queue_lockfree;
 static int failures, screen_w, screen_h;
 
 int test_bad_ptr(const void *p, size_t n) { (void)n; return p == NULL; }
@@ -36,6 +36,7 @@ const char *test_ini(const char *key)
   if (!strcmp(key, "fast_qpc")) return ini_fast_qpc;
   if (!strcmp(key, "launcher")) return ini_launcher;
   if (!strcmp(key, "queue_probe")) return ini_queue_probe;
+  if (!strcmp(key, "queue_lockfree")) return ini_queue_lockfree;
   return NULL;
 }
 const char *test_env(const char *name)
@@ -44,6 +45,7 @@ const char *test_env(const char *name)
   if (!strcmp(name, "GW2_UI_SCALE_BARGE_CS")) return env_barge_cs;
   if (!strcmp(name, "GW2_UI_SCALE_FAST_QPC")) return env_fast_qpc;
   if (!strcmp(name, "GW2_UI_SCALE_QUEUE_PROBE")) return env_queue_probe;
+  if (!strcmp(name, "GW2_UI_SCALE_QUEUE_LOCKFREE")) return env_queue_lockfree;
   return NULL;
 }
 
@@ -131,6 +133,12 @@ static char log_cap[4096];
 static size_t log_cap_len;
 static pthread_mutex_t log_cap_mu = PTHREAD_MUTEX_INITIALIZER;
 void test_yield(void) { if (ps_per_turn) clock_ps += ps_per_turn; if (yield_hook) yield_hook(); }
+/* a wait's later steps: with a hook, time is what the sleeps add up to */
+static void (*switch_hook)(void), (*sleep_hook)(void);
+static DWORD tick_ms;
+void test_switch(void) { if (switch_hook) switch_hook(); else sched_yield(); }
+void test_sleep(DWORD ms) { tick_ms += ms; if (sleep_hook) sleep_hook(); else usleep(ms * 1000); }
+DWORD test_tick(void) { return tick_ms; }
 void test_after_cas(volatile LONG *p, LONG v, LONG cmp) { if (cas_hook) cas_hook(p, v, cmp); }
 int test_thread_priority(DWORD tid)
 {
@@ -2374,13 +2382,14 @@ static void test_launcher(void)
 
 /* ---- the queue's counting probe (queue_probe=, #551) ---- */
 
-static uint8_t *alloc_page;  /* what VirtualAlloc gives next, once */
+static uint8_t *alloc_page, *alloc_pool;  /* what VirtualAlloc gives next, once: near the game, and anywhere */
 static int allocs, frees;
 void *test_alloc(void *at, size_t n)
 {
-  (void)at; (void)n;
-  void *p = alloc_page;
-  alloc_page = NULL;
+  (void)n;
+  uint8_t **next = at ? &alloc_page : &alloc_pool;
+  void *p = *next;
+  *next = NULL;
   if (p) allocs++;
   return p;
 }
@@ -2393,12 +2402,12 @@ void test_free(void *at) { (void)at; frees++; }
 static void *qf_thread(void *arg) { qf_worker((int)(intptr_t)arg); return NULL; }
 
 /* The functions without x86 code, for a Mac's arm64 cc: the same gate, then the same bodies */
-static uintptr_t qf_c_append(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
+static uintptr_t WINAPI qf_c_append(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
 {
   CHECK(a == 1 && b == 2 && c == 3 && d == 4, "the append's arguments changed");
   return qf_append_body();
 }
-static uintptr_t qf_c_drain(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
+static uintptr_t WINAPI qf_c_drain(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
 {
   CHECK(a == 1 && b == 2 && c == 3 && d == 4, "the drain's arguments changed");
   return *qf_gate(0) || *qf_gate(1) ? 0 : qf_drain_body();
@@ -2503,7 +2512,7 @@ static void test_queue_probe(void)
     memcpy(m + QF_DRAIN, want + QF_DRAIN, QUEUE_DRAIN_LEN);
     CHECK(!memcmp(m, want, QF_SIZE), "something besides the two jumps changed");
     CHECK(m[QF_APPEND] == 0xe9 && m[QF_DRAIN] == 0xe9 && m + QF_APPEND + 5 + sig_rel32(m + QF_APPEND + 1) == m + QF_SIZE &&
-          m + QF_DRAIN + 5 + sig_rel32(m + QF_DRAIN + 1) == m + QF_SIZE + PROBE_JUMP, "the jumps' targets");
+          m + QF_DRAIN + 5 + sig_rel32(m + QF_DRAIN + 1) == m + QF_SIZE + QUEUE_JUMP, "the jumps' targets");
   }
 
   /* the counts, through the detours alone, then through the written code where it can run */
@@ -2540,7 +2549,7 @@ static void test_queue_probe(void)
   if (!x) { printf("(GW2_EXE not set or unreadable: the queue's patterns are not checked)\n"); return; }
   queue_sites_t s;
   char no[160] = "";
-  int ok = probe_find(x, len, (uintptr_t)x + len, (uintptr_t)x + 0x4000000, &s, no, sizeof no);
+  int ok = queue_find(x, len, (uintptr_t)x + len, (uintptr_t)x + 0x4000000, &s, no, sizeof no);
   CHECK(ok, "the queue's functions not found in the real .text: %s", no);
   if (ok) {
     /* (each right after the padding between two functions) */
@@ -2548,6 +2557,410 @@ static void test_queue_probe(void)
           "a pattern matched inside a function");
     printf("real .text (build %08x): the append's and the drain's patterns matched once each\n", stamp);
   }
+  free(x);
+}
+
+/* ---- the queue's lock-free pool (queue_lockfree=, #555) ---- */
+
+static pthread_mutex_t lff_mu;
+#define LFF_LOCK()   pthread_mutex_lock(&lff_mu)
+#define LFF_UNLOCK() pthread_mutex_unlock(&lff_mu)
+#include "lockfree_fixture.h"
+
+static _Alignas(128) uint8_t lf_pool[LOCKFREE_CAP * sizeof(queue_slot_t)];
+static int lf_exec;
+
+/* The functions without x86 code, for a Mac's arm64 cc: the image's lock, then the same bodies */
+static uintptr_t WINAPI lff_c_append(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
+{
+  (void)a; (void)b; (void)c; (void)d;
+  void *guard;
+  lff_enter(&guard, qf_image + LFF_CS);
+  return lff_append_body();
+}
+static uintptr_t WINAPI lff_c_drain(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
+{
+  (void)a; (void)b; (void)c; (void)d;
+  if (lff_closed()) return 0;
+  void *guard;
+  lff_enter(&guard, qf_image + LFF_CS);
+  return lff_drain_body();
+}
+
+/* The load over the image, the detours' page and the pool as given; 1 when the image is unchanged */
+static int lf_probe;  /* queue_probe= in the ini beside it */
+static int lf_run(const char *name, const char *enabled, const char *ini, const char *env, int page, int pool, int fail_at)
+{
+  static uint8_t before[QF_SIZE];
+  printf("--- %s\n", name);
+  memcpy(before, qf_image, QF_SIZE);
+  ini_scale = ini_sans = ini_keep = ini_csspin = ini_imports = env_imports = ini_barge_cs = env_barge_cs =
+    ini_fast_qpc = env_fast_qpc = ini_launcher = env_queue_probe = NULL;
+  ini_enabled = enabled;
+  ini_queue_probe = lf_probe ? "1" : NULL;
+  ini_queue_lockfree = ini;
+  env_queue_lockfree = env;
+  lockfree_on = probe_on = protects = allocs = frees = 0;
+  protect_ok = 1;
+  protect_fail_at = fail_at;
+  alloc_page = page ? qf_image + QF_SIZE : NULL;
+  alloc_pool = pool ? lf_pool : NULL;
+  reset_log_cap();
+  ui_scale_load((uintptr_t)qf_image);
+  protect_fail_at = 0;
+  alloc_page = alloc_pool = NULL;
+  ini_queue_lockfree = env_queue_lockfree = ini_queue_probe = NULL;
+  return !memcmp(before, qf_image, QF_SIZE) && !lockfree_on;
+}
+static int lf_refused(const char *name, const char *why)
+{
+  int ok = lf_run(name, NULL, "1", NULL, 1, 1, 0) && strstr(log_cap, why) && strstr(log_cap, "neither function changed") && !allocs;
+  if (!ok) printf("  want \"%s\"\n", why);
+  return ok;
+}
+
+/* The held-back stores: what a caller still has to do while the drain waits */
+static uintptr_t held;
+static uint32_t held_op;  /* (its number too, or 3 for op 0) */
+static int held_at, sleeps;
+static void lf_finish_held(void)
+{
+  if (++sleeps == held_at) lff_finish(held, held_op, held_op ? held_op : 3);
+  if (sleeps > 100000) { printf("FAIL the drain waits for a slot nobody fills\n"); exit(1); }
+}
+
+static uintptr_t lf_next;
+static void lf_append_inside(void) { if (lff_ran == 3) lff_put(1, lf_next); }
+static void lf_nested(void) { LONG64 n = lff_ran; lff_drain(); CHECK(lff_ran == n, "a nested drain ran entries"); }
+static LONG64 lf_close_after;
+static void lf_close(void) { if (lff_ran == lf_close_after) *qf_gate(1) = 1; }
+static void lf_close_first(void) { lff_before = NULL; *qf_gate(0) = 1; }
+static uintptr_t WINAPI lf_no_list(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d)
+{
+  static lff_node_t n;
+  (void)a; (void)b; (void)c; (void)d;
+  return (uintptr_t)&n;
+}
+
+static void *lff_thread(void *arg) { lff_worker((int)(intptr_t)arg); return NULL; }
+static int lf_phases_max;
+static int lf_more(int p) { return p <= lf_phases_max; }
+static void lf_threads(int mode, int phases)
+{
+  pthread_t th[4];
+  lff_phases_begin(mode, 4);
+  lf_phases_max = phases;
+  for (int i = 0; i < 4; i++) pthread_create(&th[i], NULL, lff_thread, (void *)(intptr_t)(i + 1));
+  int n = lff_phases_drain(lf_more);
+  for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
+  printf("  %d phases, %lld entries, %lld spilled, %lld waits, %lld aborted\n", n, (long long)lff_ran, (long long)lff_spilled,
+         (long long)lockfree.waits, (long long)lockfree.aborted);
+}
+
+/* What the pool does, through qf_append and qf_drain */
+static void lf_behaviour(void)
+{
+  const uint32_t cap = lockfree.cap;
+
+  /* batches in append order, the pool first and the rest from the list, exactly the entries of each */
+  const uint32_t batch[] = { 0, 1, cap - 1, cap, cap + 1, 2 * cap };
+  uintptr_t s = 0;
+  LONG64 spilled = 0;
+  lff_reset();
+  for (int i = 0; i < 6; i++) {
+    *qf_gate(i & 1) = 1;
+    for (uint32_t k = 0; k < batch[i]; k++) lff_put(1, ++s);
+    if (batch[i] > cap) spilled += batch[i] - cap;
+    lff_drain();
+    CHECK(lockfree.drains == i && lockfree_left() == (batch[i] < cap ? batch[i] : cap), "a gated drain ran");
+    *qf_gate(i & 1) = 0;
+    lff_drain();
+    CHECK(lff_clean((LONG64)s) && lff_spilled == spilled && lockfree.drains == i + 1, "a batch of %u", batch[i]);
+  }
+  CHECK(lockfree.largest == 2 * (LONG64)cap && !lockfree.waits && !lockfree.aborted, "largest %lld", (long long)lockfree.largest);
+
+  /* a gate closed after 10 entries, and right after the pool's last one: the rest waits, in order */
+  for (int last = 0; last < 2; last++) {
+    lff_reset();
+    for (s = 1; s <= cap + 5; s++) lff_put(1, s);
+    lf_close_after = last ? cap : 10;
+    lff_after = lf_close;
+    lff_drain();
+    CHECK(lff_ran == lf_close_after && lockfree.head == lf_close_after && lockfree.tail >= cap && lockfree.aborted == 1 &&
+          lockfree_listed() && !lockfree.draining && !lff_depth, "not stopped where the gate closed");
+    for (int k = 0; k < 3; k++) lff_put(1, s++);  /* behind the rest */
+    *qf_gate(1) = 0;
+    lff_drain();
+    CHECK(lff_clean(cap + 8) && lockfree.aborted == 1, "the rest after the gate");
+  }
+
+  /* closed between the drain's look and the entry's own: the entry appends itself again, at the end */
+  lff_reset();
+  for (s = 1; s <= 4; s++) lff_put(1, s);
+  lff_any_order = 1;
+  lff_before = lf_close_first;
+  lff_drain();
+  CHECK(!lff_ran && lockfree.head == 1 && lockfree.tail == 5, "the entry in flight");
+  *qf_gate(0) = 0;
+  lff_drain();
+  CHECK(lff_clean(4) && lff_seen[0] == 2 && lff_seen[2] == 4 && lff_seen[3] == 1, "the entry in flight goes last");
+
+  /* a drain and an append from inside an entry */
+  lff_reset();
+  for (s = 1; s <= 5; s++) lff_put(1, s);
+  lff_after = lf_nested;
+  lff_drain();
+  CHECK(lff_clean(5) && lockfree.drains == 1, "nested drains");
+  for (int full = 0; full < 2; full++) {
+    lff_reset();
+    for (s = 1; s <= (full ? cap : 5); s++) lff_put(1, s);
+    lf_next = s;
+    lff_after = lf_append_inside;
+    lff_drain();
+    CHECK(lff_clean((LONG64)s) && lff_spilled == full, "an append from inside an entry");
+  }
+
+  /* the last store held back, for each op, by a few pauses, a switch or some sleep */
+  for (uint32_t op = 0; op < 3; op++)
+    for (int turns = 1; turns < 400; turns = turns * 3 + 1) {
+      lff_reset();
+      lff_any_order = 1;
+      held_op = op;
+      held_at = turns;
+      sleeps = 0;
+      held = qf_append(0, 0, 0, 0);
+      lff_fill(held, op, 1, op ? op : 3);
+      yield_hook = switch_hook = sleep_hook = lf_finish_held;
+      lff_drain();
+      yield_hook = switch_hook = sleep_hook = NULL;
+      CHECK(sleeps == turns && lff_clean(1) && lockfree.waits == 1, "op %u finished after %d turns: %d turns, %lld waits", op,
+            turns, sleeps, (long long)lockfree.waits);
+    }
+  /* a real value like the marker: taken after a second, and said once */
+  lff_reset();
+  reset_log_cap();
+  for (int i = 0; i < 2; i++) {
+    uintptr_t e = qf_append(0, 0, 0, 0);
+    lff_fill(e, 0, 1, 3);
+  }
+  lff_any_order = 1;
+  printf("(two bad entries are meant to be next)\n");
+  sleeps = held_at = 0;
+  sleep_hook = lf_finish_held;
+  lff_drain();
+  sleep_hook = NULL;
+  CHECK(lff_ran == 2 && lockfree.waits == 2 && lockfree.stuck_logged && strstr(log_cap, "a real value can equal the marker") &&
+        !strstr(strstr(log_cap, "not filled") + 1, "not filled"), "a value like the marker");
+  /* an op 1 later than that is still waited for */
+  lff_reset();
+  held = qf_append(0, 0, 0, 0);
+  held_op = 1;
+  held_at = 3000;
+  sleeps = 0;
+  lff_fill(held, 1, 1, 1);
+  sleep_hook = lf_finish_held;
+  lff_drain();
+  sleep_hook = NULL;
+  CHECK(lff_clean(1) && lockfree.waits == 1 && strstr(log_cap, "still waiting"), "an op 1 after 3 s");
+
+  /* a drain empties a full pool while an append waits for the lock: the entry belongs in the pool */
+  lff_reset();
+  for (s = 1; s <= cap; s++) lff_put(1, s);
+  lff_in_enter = lff_drain;
+  uintptr_t e = lff_put(1, s);
+  CHECK(e == (uintptr_t)lockfree.pool && !lff_spilled && lff_ran == cap && lockfree.tail == 1, "a late append into a reset pool");
+  sleeps = held_at = 0;
+  sleep_hook = lf_finish_held;
+  lff_put(1, s + 1);
+  lff_drain();
+  sleep_hook = NULL;
+  CHECK(lff_clean(cap + 2) && !lockfree.waits, "after the late append");
+
+  /* a gate that stays closed: tail stays at cap and can't wrap */
+  lff_reset();
+  queue_fn listed = lockfree.append_orig;
+  lockfree.append_orig = lf_no_list;
+  *qf_gate(0) = 1;
+  uint32_t most = 0;
+  for (int i = 0; i < 1 << 20; i++) {
+    qf_append(0, 0, 0, 0);
+    if (lockfree.tail > most) most = lockfree.tail;
+  }
+  CHECK(most <= cap + 1 && lockfree.spilled == (1 << 20) - (LONG64)cap, "tail %u, spilled %lld", most, (long long)lockfree.spilled);
+  lockfree.append_orig = listed;
+
+  /* threads: as the game has them, with overflow and closing gates, and with drains during fills */
+  lf_threads(LFF_JOINED, 400);
+  lf_threads(LFF_LATE, 400);
+  lockfree.cap = 512;
+  lf_threads(LFF_OVERFLOW, 400);
+  lockfree.cap = cap;
+}
+
+static void test_queue_lockfree(void)
+{
+  uint8_t *m = MAP_FAILED;
+#ifdef __x86_64__
+  m = mmap(NULL, QF_SIZE + 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
+  lf_exec = m != MAP_FAILED;
+#endif
+  if (!lf_exec) m = mmap(NULL, QF_SIZE + 0x1000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  CHECK(m != MAP_FAILED, "mmap");
+  if (m == MAP_FAILED) return;
+  pthread_mutexattr_t rec;
+  pthread_mutexattr_init(&rec);
+  pthread_mutexattr_settype(&rec, PTHREAD_MUTEX_RECURSIVE);
+  pthread_mutex_init(&lff_mu, &rec);
+
+  /* off */
+  lff_build(m);
+  CHECK(lf_run("queue_lockfree not set", NULL, NULL, NULL, 1, 1, 0) && strstr(log_cap, "queue lockfree: off") && !allocs, "wrote");
+  CHECK(lf_run("queue_lockfree=yes", NULL, "yes", NULL, 1, 1, 0) && strstr(log_cap, "queue_lockfree=yes is not 0 or 1"), "wrote");
+  CHECK(lf_run("queue_lockfree=1 in the ini, 0 in the environment", NULL, "1", "0", 1, 1, 0), "wrote");
+
+  /* every refusal: the image is as it was, and the log says why */
+  CHECK(lf_run("no memory near the game", NULL, "1", NULL, 0, 1, 0) && strstr(log_cap, "queue lockfree: no memory near") &&
+        allocs == frees, "wrote, or kept the pool");
+  CHECK(lf_run("no memory for the pool", NULL, "1", NULL, 1, 0, 0) && strstr(log_cap, "queue lockfree: no memory for the pool") &&
+        !allocs, "wrote");
+  static const char *const why[] = { "cannot make the detours executable", "cannot unprotect the append", "cannot unprotect the drain" };
+  for (int i = 0; i < 3; i++)
+    CHECK(lf_run(why[i], NULL, "1", NULL, 1, 1, i + 1) && strstr(log_cap, why[i]) && protects == (i < 2 ? i + 1 : 4) &&
+          allocs == 2 && frees == 2, "wrote, kept memory or left the append writable (%d protects)", protects);
+  static const struct { int at, copy; const char *want; } sig[] = {
+    { QF_APPEND, 0, "append's pattern matched 0 times and the drain's 1" }, { QF_DRAIN, 0, "append's pattern matched 1 times and the drain's 0" },
+    { QF_APPEND, 1, "append's pattern matched 2 times and the drain's 1" }, { QF_DRAIN, 1, "append's pattern matched 1 times and the drain's 2" },
+  };
+  for (int i = 0; i < 4; i++) {
+    lff_build(m);
+    if (sig[i].copy) memcpy(m + 0x1800, m + sig[i].at, 0x80);
+    else m[sig[i].at] ^= 0xff;
+    CHECK(lf_refused("a pattern's count", sig[i].want), "wrote, or not why");
+  }
+  /* each body's last byte */
+  static const char *const body[QB_N] = { "the drain is not", "the append is not", "op 0's function is not", "the end of op 0's function is not", "ops 1 and 2's function is not" };
+  for (int b = 0; b < QB_N; b++) {
+    lff_build(m);
+    m[lff_body(b) + queue_bodies[b].len - 1] ^= 1;
+    CHECK(lf_refused("a changed byte in a body", body[b]), "wrote, or not why");
+  }
+  /* each displacement alone leads somewhere else: another place disagrees, or the code there is unknown */
+  for (int r = 0; r < QUEUE_NREFS; r++) {
+    const queue_ref_t *f = &queue_refs[r];
+    int at = lff_body(f->body) + f->disp;
+    lff_build(m);
+    put32(m + at, (uint32_t)sig_rel32(m + at) + 8);
+    CHECK(lf_refused("a displacement off", f->what == QT_OP0 || f->what == QT_OP12 ? "is not the code I know" : "than the code before it"),
+          "reference %d: wrote, or not why", r);
+  }
+  /* all of a target's displacements agree, but on a place it can't be */
+  for (int t = 0; t < QT_APPEND; t++)
+    for (int far = 0; far < 2; far++) {
+      lff_build(m);
+      int to = far ? QF_SIZE + 0x100000 : t >= QT_CODE ? QF_GATE1 : lff_target[t] + 1;  /* (a variable, or unaligned) */
+      for (int r = 0; r < QUEUE_NREFS; r++) {
+        int at = lff_body(queue_refs[r].body) + queue_refs[r].disp;
+        if (queue_refs[r].what == t) qf_rel(at, at + 4 + queue_refs[r].imm, to + queue_refs[r].add);
+      }
+      CHECK(lf_refused("a target in the wrong place", "is not in the game's"), "target %d: wrote, or not why", t);
+    }
+  /* a third caller, by a call and by a jump */
+  for (int i = 0; i < 2; i++) {
+    lff_build(m);
+    m[0x1900] = 0xe8 + i;
+    qf_rel(0x1901, 0x1905, QF_APPEND);
+    CHECK(lf_refused("a third caller of the append", "2 of the append's two callers found, and 1 others"), "wrote, or not why");
+  }
+  /* already in use */
+  for (int i = 0; i < 3; i++) {
+    lff_build(m);
+    if (i < 2) *qf_gate(i) = 1;
+    else *lff_first(LFF_LIST) = 0x1000;
+    CHECK(lf_refused(i < 2 ? "a closed gate at the start" : "an entry at the start", "already in use"), "wrote, or not why");
+  }
+
+  /* with the probe: it goes in when the pool can't, and stays out beside it */
+  lf_probe = 1;
+  lff_build(m);
+  m[LFF_OP12 + 0x60] ^= 1;
+  CHECK(!lf_run("refused, with queue_probe=1", NULL, "1", NULL, 1, 1, 0) && !lockfree_on && probe_on &&
+        strstr(log_cap, "ops 1 and 2's function is not") && strstr(log_cap, "queue probe: on"), "the probe didn't take over");
+  lff_build(m);
+  CHECK(!lf_run("both on", NULL, "1", NULL, 1, 1, 0) && lockfree_on && !probe_on &&
+        strstr(log_cap, "queue probe: off, the lock-free pool has"), "the probe is in too");
+  lf_probe = 0;
+
+  /* on, at enabled=0 too: the two jumps, and nothing else */
+  for (int e = 0; e < 2; e++) {
+    static uint8_t want[QF_SIZE];
+    lff_build(m);
+    CHECK(!lf_run(e ? "GW2_UI_SCALE_QUEUE_LOCKFREE=1" : "queue_lockfree=1 at enabled=0", e ? NULL : "0", e ? "0" : "1",
+                  e ? "1" : NULL, 1, 1, 0) && lockfree_on, "not installed");
+    CHECK(protects == 5 && allocs == 2 && !frees && strstr(log_cap, "queue lockfree: on, 16384 slots of 128 bytes"), "%d protects", protects);
+    memcpy(want, m, QF_SIZE);
+    lff_build(m);
+    memcpy(m + QF_APPEND, want + QF_APPEND, QUEUE_APPEND_LEN);
+    memcpy(m + QF_DRAIN, want + QF_DRAIN, QUEUE_DRAIN_LEN);
+    CHECK(!memcmp(m, want, QF_SIZE), "something besides the two jumps changed");
+    CHECK(m[QF_APPEND] == 0xe9 && m[QF_DRAIN] == 0xe9, "no jumps");
+  }
+  CHECK(!((uintptr_t)&lockfree.tail & 127) && !((uintptr_t)&lockfree.head & 127) && !((uintptr_t)&lockfree.pool & 127) &&
+        !((uintptr_t)lockfree.pool & 127) && sizeof *lockfree.pool == 128, "cache lines");
+
+  /* what it does: my functions alone, then through the written code where it can run */
+  queue_fn tramp[2] = { lockfree.append_orig, lockfree.drain_orig };
+  void *(WINAPI *enter)(void **, void *) = lockfree.enter;
+  printf("--- the pool\n");
+  qf_append = (queue_fn)(uintptr_t)lockfree_append;
+  qf_drain = (queue_fn)(uintptr_t)lockfree_drain;
+  lockfree.append_orig = lff_c_append;
+  lockfree.drain_orig = lff_c_drain;
+  lockfree.enter = lff_enter;
+  lockfree.leave = lff_leave;
+  void (WINAPI *op0)(uintptr_t, uintptr_t, uintptr_t, const void *, const void *) = lockfree.op0;
+  void (WINAPI *op12)(uintptr_t, uintptr_t, uint32_t) = lockfree.op12;
+  lockfree.op0 = lff_op0;
+  lockfree.op12 = lff_op12;
+  lf_behaviour();
+  if (lf_exec) {
+    printf("--- the same through the jumps, the trampolines and the image's functions\n");
+    qf_append = (queue_fn)(uintptr_t)(m + QF_APPEND);
+    qf_drain = (queue_fn)(uintptr_t)(m + QF_DRAIN);
+    lockfree.append_orig = tramp[0];
+    lockfree.drain_orig = tramp[1];
+    lockfree.enter = enter;
+    lockfree.leave = (void (WINAPI *)(void *))(uintptr_t)(m + LFF_LEAVE);
+    lockfree.op0 = op0;
+    lockfree.op12 = op12;
+    lf_behaviour();
+  } else printf("(not x86-64: the written code isn't run here, stress.c's queue mode runs it)\n");
+
+  /* the summary, with entries left in the pool and in the list */
+  lff_reset();
+  for (uintptr_t s = 1; s <= LOCKFREE_CAP + 2; s++) lff_put(1, s);
+  lff_drain();
+  *qf_gate(0) = 1;
+  for (uintptr_t s = 1; s <= LOCKFREE_CAP + 1; s++) lff_put(1, s);
+  reset_log_cap();
+  ui_scale_stop();
+  CHECK(strstr(log_cap, "queue lockfree, at exit: appends 32771, drains 1, largest batch 16386, spilled 3, waits 0, aborted 0, "
+                        "left 16384 and more in the game's list"), "the summary: %s", log_cap);
+  lockfree_on = 0;
+  lockfree_bodies = queue_bodies;
+  munmap(m, QF_SIZE + 0x1000);
+
+  /* the game's own .text, when there: the patterns, the four functions' hashes and every reference */
+  size_t len = 0;
+  uintptr_t xva = 0;
+  uint32_t stamp = 0;
+  uint8_t *x = load_text(getenv("GW2_EXE"), &len, &xva, &stamp);
+  if (!x) { printf("(GW2_EXE not set or unreadable: the queue's functions are not checked)\n"); return; }
+  queue_sites_t sites;
+  uintptr_t at[QT_N];
+  char no[160] = "";
+  int ok = lockfree_find(x, len, (uintptr_t)x, (uintptr_t)x + 0x4000000, queue_bodies, &sites, at, no, sizeof no);
+  CHECK(ok, "the real .text: %s", no);
+  if (ok) printf("real .text (build %08x): the four functions are the ones I know, with two callers of the append\n", stamp);
   free(x);
 }
 
@@ -2659,6 +3072,7 @@ int main(void)
   test_fast_qpc();
   test_launcher();
   test_queue_probe();
+  test_queue_lockfree();
 
   printf("%s (%d failure%s)\n", failures ? "FAILED" : "ok", failures, failures == 1 ? "" : "s");
   return failures != 0;

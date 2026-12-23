@@ -16,7 +16,9 @@
  * written: no other code, no file of the game, no pref. With enabled=0 the eight import slots and
  * the launcher's scale are all it does (docs/adr/0030). The counting probe (queue_probe=, off by
  * default, 2026-12-23, docs/adr/0041) is the one exception to all of the above: two more jumps, at
- * enabled=0 too, around two of the game's functions that still run as they are.
+ * enabled=0 too, around two of the game's functions that still run as they are. The lock-free pool
+ * (queue_lockfree=, off by default, 2026-12-23, docs/adr/0043) takes the same two jumps instead and
+ * replaces what the two functions do.
  *
  * Every check passes before anything is written, or nothing is written. The table is watched
  * for reloads (a language change) and patched again. gw2-ui-scale.ini next to the DLL sets the
@@ -240,7 +242,7 @@ static uint64_t table_sig(const table_t *t)
 /* ---- the change ---- */
 
 enum { IMPORTS_OFF, IMPORTS_ON, IMPORTS_COUNT };
-static struct { int enabled, sans_keep, cinema, imports, barge_cs, fast_qpc, queue_probe; uint32_t keep; double scale, csspin, launcher; } cfg;  /* keep: bit per font index */
+static struct { int enabled, sans_keep, cinema, imports, barge_cs, fast_qpc, queue_probe, queue_lockfree; uint32_t keep; double scale, csspin, launcher; } cfg;  /* keep: bit per font index */
 
 static void read_config(void)
 {
@@ -316,14 +318,23 @@ static void read_config(void)
   else GetPrivateProfileStringA("ui-scale", "queue_probe", "0", v, sizeof v, path);
   cfg.queue_probe = !strcmp(v, "1");
   if (!cfg.queue_probe && strcmp(v, "0")) ui_log("config: queue_probe=%s is not 0 or 1; using 0 (off)", v);
+  /* queue_lockfree: off by default; GW2_UI_SCALE_QUEUE_LOCKFREE wins over the ini */
+  char lenv[16];
+  DWORD len = GetEnvironmentVariableA("GW2_UI_SCALE_QUEUE_LOCKFREE", lenv, sizeof lenv);
+  if (len >= sizeof lenv) snprintf(v, sizeof v, "(%lu characters)", (unsigned long)len);
+  else if (len) snprintf(v, sizeof v, "%s", lenv);
+  else GetPrivateProfileStringA("ui-scale", "queue_lockfree", "0", v, sizeof v, path);
+  cfg.queue_lockfree = !strcmp(v, "1");
+  if (!cfg.queue_lockfree && strcmp(v, "0")) ui_log("config: queue_lockfree=%s is not 0 or 1; using 0 (off)", v);
   ui_log("config %s: enabled=%d scale=%.3f sans=%s keep=%s cinema=%d csspin=%g imports=%s%s barge_cs=%d%s fast_qpc=%d%s "
-         "queue_probe=%d%s launcher=%g", path,
+         "queue_probe=%d%s queue_lockfree=%d%s launcher=%g", path,
          cfg.enabled, cfg.scale, cfg.sans_keep ? "keep" : "cronos", keep, cfg.cinema, cfg.csspin,
          cfg.imports == IMPORTS_COUNT ? "count" : cfg.imports ? "1" : "0",
          en ? " (from GW2_UI_SCALE_IMPORTS)" : "", cfg.barge_cs,
          ben ? " (from GW2_UI_SCALE_BARGE_CS)" : "", cfg.fast_qpc,
          qen ? " (from GW2_UI_SCALE_FAST_QPC)" : "", cfg.queue_probe,
-         pen ? " (from GW2_UI_SCALE_QUEUE_PROBE)" : "", cfg.launcher);
+         pen ? " (from GW2_UI_SCALE_QUEUE_PROBE)" : "", cfg.queue_lockfree,
+         len ? " (from GW2_UI_SCALE_QUEUE_LOCKFREE)" : "", cfg.launcher);
 }
 
 /* The Latin font table this remap knows (family 0, from the AFNT file 154945 and its glyph
@@ -1962,6 +1973,406 @@ static void imp_install(uintptr_t base)
   }
 }
 
+/* ---- the deferred-update queue's two functions, for queue_lockfree= and queue_probe= ---- */
+
+#define QUEUE_JUMP 16  /* room for a relay or a trampoline in the detours' page */
+
+/* (four integer arguments passed on: more than either function takes) */
+typedef uintptr_t (WINAPI *queue_fn)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+
+static uintptr_t image_end_of(uintptr_t base)
+{
+  const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+  return base + nt->OptionalHeader.SizeOfImage;
+}
+
+/* Both functions and the drain's two gate variables, or 0 and a reason. lo and hi are the image's
+ * bounds, where the variables have to be. */
+typedef struct { uintptr_t append, drain, gate[2]; } queue_sites_t;
+
+static int queue_find(const uint8_t *text, size_t tlen, uintptr_t lo, uintptr_t hi, queue_sites_t *s, char *why, size_t whylen)
+{
+  int ca, cd;
+  ptrdiff_t a = sig_scan(text, tlen, SIG_QUEUE_APPEND, &ca), d = sig_scan(text, tlen, SIG_QUEUE_DRAIN, &cd);
+  if (a < 0 || d < 0) {
+    snprintf(why, whylen, "the append's pattern matched %d times and the drain's %d, not once each (game update?)", ca, cd);
+    return 0;
+  }
+  s->append = (uintptr_t)text + a;
+  s->drain = (uintptr_t)text + d;
+  static const int insn[2] = { QUEUE_GATE1_INSN, QUEUE_GATE2_INSN };
+  for (int i = 0; i < 2; i++) {
+    s->gate[i] = s->drain + insn[i] + 7 + sig_rel32(text + d + insn[i] + 2);
+    if (s->gate[i] < lo || s->gate[i] > hi - 4 || (s->gate[i] & 3)) {
+      snprintf(why, whylen, "the drain's gate variable %d is not in the game's image", i + 1);
+      return 0;
+    }
+  }
+  return 1;
+}
+
+/* The detours' page: a relay to each of my functions (jmp [rip+0] and its address: this DLL can be
+ * out of a rel32's reach), then a trampoline for each of the game's, which runs the instructions the
+ * jump replaced and goes on after them. The drain's second one reads its gate variable relative to
+ * itself, so its displacement is made again for here. 0 when a target is out of reach. */
+enum { QUEUE_RELAY_APPEND, QUEUE_RELAY_DRAIN, QUEUE_TRAMP_APPEND, QUEUE_TRAMP_DRAIN, QUEUE_CODES };
+
+static int queue_code(uint8_t *page, const queue_sites_t *s, uintptr_t my_append, uintptr_t my_drain)
+{
+  static const uint8_t jmp_mem[6] = { 0xff, 0x25, 0, 0, 0, 0 };
+  uintptr_t to[2] = { my_append, my_drain };
+  memset(page, 0xcc, QUEUE_CODES * QUEUE_JUMP);
+  for (int i = 0; i < 2; i++) {
+    memcpy(page + i * QUEUE_JUMP, jmp_mem, sizeof jmp_mem);
+    memcpy(page + i * QUEUE_JUMP + sizeof jmp_mem, &to[i], sizeof to[i]);
+  }
+  uint8_t *a = page + QUEUE_TRAMP_APPEND * QUEUE_JUMP, *d = page + QUEUE_TRAMP_DRAIN * QUEUE_JUMP;
+  memcpy(a, (const void *)s->append, QUEUE_APPEND_LEN);
+  a[QUEUE_APPEND_LEN] = 0xe9;
+  memcpy(d, (const void *)s->drain, QUEUE_DRAIN_LEN);
+  d[QUEUE_DRAIN_LEN] = 0xe9;
+  return put_rel32(a + QUEUE_APPEND_LEN + 1, (uintptr_t)a + QUEUE_APPEND_LEN + 5, s->append + QUEUE_APPEND_LEN) &&
+         put_rel32(d + QUEUE_GATE1_INSN + 2, (uintptr_t)d + QUEUE_GATE1_INSN + 7, s->gate[0]) &&
+         put_rel32(d + QUEUE_DRAIN_LEN + 1, (uintptr_t)d + QUEUE_DRAIN_LEN + 5, s->drain + QUEUE_DRAIN_LEN);
+}
+
+/* Jumps from the game's two functions to mine, whose originals go on through *append_orig and
+ * *drain_orig. NULL, or what failed, and then neither function has changed. */
+static const char *queue_detour(uintptr_t base, uintptr_t end, const queue_sites_t *s, uintptr_t my_append,
+                                uintptr_t my_drain, queue_fn *append_orig, queue_fn *drain_orig)
+{
+  uint8_t *page = near_page(base, end, 0x1000);
+  if (!page) return "no memory near the game for the detours";
+  uint8_t ja[QUEUE_APPEND_LEN], jd[QUEUE_DRAIN_LEN];
+  memset(ja, 0x90, sizeof ja);
+  memset(jd, 0x90, sizeof jd);
+  ja[0] = jd[0] = 0xe9;
+  DWORD olda, oldd, tmp;
+  const char *failed = NULL;
+  if (!queue_code(page, s, my_append, my_drain) ||
+      !put_rel32(ja + 1, s->append + 5, (uintptr_t)page + QUEUE_RELAY_APPEND * QUEUE_JUMP) ||
+      !put_rel32(jd + 1, s->drain + 5, (uintptr_t)page + QUEUE_RELAY_DRAIN * QUEUE_JUMP))
+    failed = "the detours are out of reach of the functions";
+  else if (!VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &tmp))
+    failed = "cannot make the detours executable";
+  else if (!VirtualProtect((void *)s->append, sizeof ja, PAGE_EXECUTE_READWRITE, &olda))
+    failed = "cannot unprotect the append";
+  else if (!VirtualProtect((void *)s->drain, sizeof jd, PAGE_EXECUTE_READWRITE, &oldd)) {
+    failed = "cannot unprotect the drain";
+    VirtualProtect((void *)s->append, sizeof ja, olda, &tmp);
+  }
+  if (failed) {
+    VirtualFree(page, 0, MEM_RELEASE);
+    return failed;
+  }
+  FlushInstructionCache(GetCurrentProcess(), page, QUEUE_CODES * QUEUE_JUMP);
+  *append_orig = (queue_fn)(uintptr_t)(page + QUEUE_TRAMP_APPEND * QUEUE_JUMP);
+  *drain_orig = (queue_fn)(uintptr_t)(page + QUEUE_TRAMP_DRAIN * QUEUE_JUMP);
+  /* both writable: nothing from here on can fail */
+  memcpy((void *)s->append, ja, sizeof ja);
+  memcpy((void *)s->drain, jd, sizeof jd);
+  /* (in reverse: the two can share a page) */
+  VirtualProtect((void *)s->drain, sizeof jd, oldd, &tmp);
+  VirtualProtect((void *)s->append, sizeof ja, olda, &tmp);
+  FlushInstructionCache(GetCurrentProcess(), (void *)s->append, sizeof ja);
+  FlushInstructionCache(GetCurrentProcess(), (void *)s->drain, sizeof jd);
+  return NULL;
+}
+
+/* ---- the queue without its lock (queue_lockfree=, 2026-12-23, #555, docs/adr/0043) ----
+ * The game's append takes a lock only to give each entry its place in an order. Mine gives it a slot
+ * of a fixed pool with one atomic increment. The drain keeps the lock, since nothing contends for it
+ * there, runs the pool's entries in order with the game's own two update functions, then has the
+ * game's drain run what didn't fit.
+ *
+ * An append only returns the entry, and its caller fills it afterwards. The game's threads join
+ * before a drain, but I can't prove that for every one of them, so each empty slot carries a marker
+ * in the fields a caller writes last, and the drain waits until it is gone. waits= in the log counts
+ * those, and in the game it should stay 0.
+ *
+ * Once the pool is full, every append goes to the game's own list until a drain has emptied both, so
+ * the pool and then the list is the order they came in. queue_lockfree=0, the default, leaves both
+ * functions as they are. */
+#define LOCKFREE_CAP      16384        /* slots: twice the largest batch my probe saw (7,917) */
+#define LOCKFREE_LOG_MS   60000        /* a summary line a minute, and none while nothing was drained */
+#define LOCKFREE_STUCK_MS 1000         /* an entry unfilled this long is worth a line */
+#define OP_EMPTY          0xffffffffu  /* no op the game has */
+#define MAX_EMPTY         0x7fa55aa5u  /* a signalling NaN: arithmetic never gives one */
+
+/* The game's entry, on cache lines of its own. Its list links stay unused, since a slot is never on
+ * a list. Ops 1 and 2 fill arg1 and arg2 and write op last; op 0 writes op first and max[2] last. */
+typedef struct {
+  _Alignas(128) uint64_t links[2];
+  uint32_t op, unused;
+  uintptr_t arg2, arg1, arg3;
+  uint32_t min[3], max[3];  /* floats, only passed on */
+} queue_slot_t;
+_Static_assert(offsetof(queue_slot_t, op) == 0x10 && offsetof(queue_slot_t, arg2) == 0x18 &&
+               offsetof(queue_slot_t, arg1) == 0x20 && offsetof(queue_slot_t, arg3) == 0x28 &&
+               offsetof(queue_slot_t, min) == 0x30 && offsetof(queue_slot_t, max) == 0x3c &&
+               sizeof(queue_slot_t) == 0x80, "the game's entry in a 128-byte slot");
+
+static struct {
+  _Alignas(128) uint32_t tail;  /* the next free slot; at cap or above, the pool is full */
+  /* everything on this line only under the game's lock */
+  _Alignas(128) uint32_t head;  /* the next slot to run */
+  int draining;
+  LONG64 ran;                   /* entries run from the pool */
+  LONG64 spilled, spilled_ran;  /* entries that went to the game's list, and of those the ones run */
+  LONG64 drains, aborted;       /* drains that ran, and those a gate stopped before the end */
+  LONG64 waits, largest;        /* entries the drain waited for; the most entries of one drain */
+  int stuck_logged;
+  /* set once, at the install */
+  _Alignas(128) queue_slot_t *pool;
+  uint32_t cap;
+  const volatile LONG *gate[2];
+  volatile uintptr_t *list;     /* the first entry of the game's list: 0 or bit 0 set for none */
+  void *lock;
+  void *(WINAPI *enter)(void **guard, void *lock);  /* the game's own, so what barge_cs= changed is used */
+  void (WINAPI *leave)(void *guard);
+  void (WINAPI *op0)(uintptr_t, uintptr_t, uintptr_t, const void *min, const void *max);
+  void (WINAPI *op12)(uintptr_t, uintptr_t, uint32_t is_op2);
+  queue_fn append_orig, drain_orig;
+} lockfree = { .cap = LOCKFREE_CAP };
+static int lockfree_on;
+
+static uintptr_t WINAPI lockfree_append(void)
+{
+  for (;;) {
+    uint32_t i = __atomic_fetch_add(&lockfree.tail, 1, __ATOMIC_SEQ_CST);
+    if (i < lockfree.cap) return (uintptr_t)&lockfree.pool[i];
+    void *guard;
+    lockfree.enter(&guard, lockfree.lock);
+    /* a drain may have reset the pool while I waited: then this entry belongs in it, or it would
+     * run after entries that came later */
+    if (__atomic_load_n(&lockfree.tail, __ATOMIC_ACQUIRE) < lockfree.cap) { lockfree.leave(guard); continue; }
+    __atomic_store_n(&lockfree.tail, lockfree.cap, __ATOMIC_SEQ_CST);  /* so it never wraps */
+    uintptr_t entry = lockfree.append_orig(0, 0, 0, 0);                /* the lock is recursive */
+    lockfree.spilled++;
+    lockfree.leave(guard);
+    return entry;
+  }
+}
+
+static int lockfree_open(void)
+{
+  return !__atomic_load_n(lockfree.gate[0], __ATOMIC_ACQUIRE) && !__atomic_load_n(lockfree.gate[1], __ATOMIC_ACQUIRE);
+}
+static int lockfree_listed(void) { uintptr_t e = *lockfree.list; return e && !(e & 1); }
+/* The pool's entries not run yet */
+static uint32_t lockfree_left(void)
+{
+  uint32_t t = __atomic_load_n(&lockfree.tail, __ATOMIC_ACQUIRE), h = __atomic_load_n(&lockfree.head, __ATOMIC_RELAXED);
+  if (t > lockfree.cap) t = lockfree.cap;
+  return t > h ? t - h : 0;  /* (the log's thread can read the two around a reset) */
+}
+
+/* Returns the slot's op once its caller has written its last field. The caller only stores to it
+ * after its append returned, so it needs nothing this thread holds. */
+static uint32_t lockfree_ready(queue_slot_t *s)
+{
+  DWORD since = 0;
+  for (int turn = 0;; turn++) {
+    uint32_t op = __atomic_load_n(&s->op, __ATOMIC_ACQUIRE);
+    if (op == 1 || op == 2 || (op == 0 && __atomic_load_n(&s->max[2], __ATOMIC_ACQUIRE) != MAX_EMPTY)) return op;
+    if (!turn) lockfree.waits++;
+    if (turn < 64) { YieldProcessor(); continue; }
+    if (turn == 64) { since = GetTickCount(); SwitchToThread(); continue; }
+    if (GetTickCount() - since >= LOCKFREE_STUCK_MS) {
+      if (!lockfree.stuck_logged) {
+        lockfree.stuck_logged = 1;
+        ui_log("queue lockfree: slot %u not filled after %d ms, op %x; %s", (unsigned)(s - lockfree.pool), LOCKFREE_STUCK_MS,
+               (unsigned)op, op ? "still waiting" : "a real value can equal the marker, so I take it");
+      }
+      if (!op) return op;
+    }
+    Sleep(1);
+  }
+}
+
+static uintptr_t WINAPI lockfree_drain(void)
+{
+  if (!lockfree_open()) return 0;
+  void *guard;
+  lockfree.enter(&guard, lockfree.lock);
+  if (lockfree.draining) { lockfree.leave(guard); return 0; }  /* called by an entry of the drain below */
+  lockfree.draining = 1;
+  LONG64 before = lockfree.ran + lockfree.spilled_ran;
+  int done = 0;
+  while (!done) {
+    uint32_t raw = __atomic_load_n(&lockfree.tail, __ATOMIC_ACQUIRE), t = raw < lockfree.cap ? raw : lockfree.cap;
+    /* a gate that closes stops it here, and the next drain goes on at head */
+    while (lockfree.head < t && lockfree_open()) {
+      queue_slot_t *s = &lockfree.pool[lockfree.head];
+      uint32_t op = lockfree_ready(s);
+      lockfree.head++;
+      if (op == 0) lockfree.op0(s->arg1, s->arg2, s->arg3, s->min, s->max);
+      else lockfree.op12(s->arg1, s->arg2, op == 2);
+      lockfree.ran++;
+      /* empty again before the reset below can hand it out */
+      s->max[2] = MAX_EMPTY;
+      __atomic_store_n(&s->op, OP_EMPTY, __ATOMIC_RELEASE);
+    }
+    if (lockfree.head < t) break;
+    if (lockfree_listed()) {
+      lockfree.drain_orig(0, 0, 0, 0);
+      if (lockfree_listed()) break;
+    }
+    lockfree.spilled_ran = lockfree.spilled;
+    if (!lockfree_open()) break;
+    /* back to the pool's start, unless more came since I read tail: those go first */
+    done = __atomic_compare_exchange_n(&lockfree.tail, &raw, 0, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    if (done) lockfree.head = 0;
+  }
+  LONG64 n = lockfree.ran + lockfree.spilled_ran - before;
+  if (n > lockfree.largest) lockfree.largest = n;
+  lockfree.drains++;
+  if (!done) lockfree.aborted++;
+  lockfree.draining = 0;
+  lockfree.leave(guard);
+  return 0;
+}
+
+/* The counts since the start, one line. Kept by the drain and the full pool's appends, so an append
+ * into the pool costs one atomic and no more. */
+#define LOCKFREE_GET(f) ((long long)__atomic_load_n(&lockfree.f, __ATOMIC_RELAXED))
+static void lockfree_log(const char *when)
+{
+  uint32_t left = lockfree_left();
+  ui_log("queue lockfree, %s: appends %lld, drains %lld, largest batch %lld, spilled %lld, waits %lld, aborted %lld, left %u%s",
+         when, LOCKFREE_GET(ran) + LOCKFREE_GET(spilled) + left, LOCKFREE_GET(drains), LOCKFREE_GET(largest),
+         LOCKFREE_GET(spilled), LOCKFREE_GET(waits), LOCKFREE_GET(aborted), left,
+         lockfree_listed() ? " and more in the game's list" : "");
+}
+
+static DWORD WINAPI lockfree_log_thread(LPVOID arg)
+{
+  (void)arg;
+  LONG64 last = 0;
+  for (;;) {
+    Sleep(LOCKFREE_LOG_MS);
+    LONG64 now = LOCKFREE_GET(drains) + LOCKFREE_GET(spilled);
+    if (now != last) lockfree_log("so far");
+    last = now;
+  }
+  return 0;
+}
+
+static uint64_t queue_body_hash(const uint8_t *code, const queue_body_t *b)
+{
+  uint64_t h = 0xcbf29ce484222325ull;
+  for (int i = 0, d = 0; i < b->len; i++) {
+    while (d < b->ndisp && i >= b->disp[d] + 4) d++;
+    h = (h ^ (d < b->ndisp && i >= b->disp[d] ? 0 : code[i])) * 0x100000001b3ull;
+  }
+  return h;
+}
+
+/* Where everything the pool uses is (at, by QT_), or 0 and a reason. Only the two patterns are searched
+ * for: every address comes from the displacements in the four functions, whose bodies have to be the
+ * ones I read (bodies: sigs.h's, or a test's). Only the append's two known callers may call it. */
+static int lockfree_find(const uint8_t *text, size_t tlen, uintptr_t lo, uintptr_t hi, const queue_body_t *bodies,
+                         queue_sites_t *s, uintptr_t at[QT_N], char *why, size_t whylen)
+{
+  static const char *const body_name[QB_N] = { "the drain", "the append", "op 0's function", "the end of op 0's function",
+                                               "ops 1 and 2's function" };
+  static const char *const target[QT_N] = { "gate 1", "gate 2", "the lock", "the list", "the free list", "enter", "leave",
+                                            "link", "op 0's function", "ops 1 and 2's function", "the append" };
+  if (!queue_find(text, tlen, lo, hi, s, why, whylen)) return 0;
+  uintptr_t tlo = (uintptr_t)text, thi = tlo + tlen;
+  memset(at, 0, QT_N * sizeof *at);
+  at[QT_APPEND] = s->append;
+  for (int b = 0, r = 0; b < QB_N; b++) {
+    uintptr_t code = (b == QB_DRAIN ? s->drain : b == QB_APPEND ? s->append : at[b == QB_OP12 ? QT_OP12 : QT_OP0]) + bodies[b].start;
+    if (code < tlo || code >= thi || thi - code < bodies[b].len) {
+      snprintf(why, whylen, "%s is not in the game's code", body_name[b]);
+      return 0;
+    }
+    if (queue_body_hash((const uint8_t *)code, &bodies[b]) != bodies[b].hash) {
+      snprintf(why, whylen, "%s is not the code I know (game update?)", body_name[b]);
+      return 0;
+    }
+    for (; r < QUEUE_NREFS && queue_refs[r].body == b; r++) {
+      const queue_ref_t *f = &queue_refs[r];
+      uintptr_t to = code + f->disp + 4 + f->imm + sig_rel32((const uint8_t *)code + f->disp) - f->add;
+      if (!at[f->what]) at[f->what] = to;
+      if (at[f->what] != to) {
+        snprintf(why, whylen, "%s has another address for %s than the code before it", body_name[b], target[f->what]);
+        return 0;
+      }
+    }
+  }
+  for (int i = 0; i < QT_N; i++) {
+    int code = i >= QT_CODE;
+    /* (room for the lock and for a list's header; aligned as the pointers in them are) */
+    if (code ? at[i] < tlo || at[i] >= thi : at[i] < lo || at[i] > hi - 0x28 || (at[i] & (i <= QT_GATE2 ? 3 : 7))) {
+      snprintf(why, whylen, "%s is not in the game's %s", target[i], code ? "code" : "image");
+      return 0;
+    }
+  }
+  const uintptr_t known[2] = { at[QT_OP0] + bodies[QB_OP0_END].start, at[QT_OP12] + QUEUE_OP12_CALL };
+  int calls = 0, others = 0;
+  for (size_t i = 0; i + 5 <= tlen; i++) {
+    if ((text[i] & 0xfe) != 0xe8 || tlo + i + 5 + sig_rel32(text + i + 1) != at[QT_APPEND]) continue;
+    if (tlo + i == known[0] || tlo + i == known[1]) calls++;
+    else others++;
+  }
+  if (calls != 2 || others) {
+    snprintf(why, whylen, "%d of the append's two callers found, and %d others", calls, others);
+    return 0;
+  }
+  return 1;
+}
+
+static const queue_body_t *lockfree_bodies = queue_bodies;  /* (a test has its own) */
+
+static void lockfree_install(uintptr_t base)
+{
+  if (!cfg.queue_lockfree) { ui_log("queue lockfree: off (queue_lockfree=0)"); return; }
+  uintptr_t end = image_end_of(base), at[QT_N];
+  char why[160] = "no .text section";
+  size_t tlen;
+  queue_sites_t s;
+  const uint8_t *text = text_of(base, &tlen);
+  if (!text || !lockfree_find(text, tlen, base, end, lockfree_bodies, &s, at, why, sizeof why)) {
+    ui_log("queue lockfree: %s; neither function changed", why);
+    return;
+  }
+  lockfree.gate[0] = (const volatile LONG *)at[QT_GATE1];
+  lockfree.gate[1] = (const volatile LONG *)at[QT_GATE2];
+  lockfree.list = (volatile uintptr_t *)(at[QT_LIST] + QUEUE_FIRST);
+  if (!lockfree_open() || lockfree_listed()) {
+    ui_log("queue lockfree: the queue is already in use; neither function changed");
+    return;
+  }
+  /* (VirtualAlloc's memory starts on a page) */
+  size_t size = lockfree.cap * sizeof *lockfree.pool;
+  lockfree.pool = VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (!lockfree.pool) { ui_log("queue lockfree: no memory for the pool; neither function changed"); return; }
+  for (uint32_t i = 0; i < lockfree.cap; i++) {
+    lockfree.pool[i].op = OP_EMPTY;
+    lockfree.pool[i].max[2] = MAX_EMPTY;
+  }
+  lockfree.lock = (void *)at[QT_LOCK];
+  lockfree.enter = (void *(WINAPI *)(void **, void *))at[QT_ENTER];
+  lockfree.leave = (void (WINAPI *)(void *))at[QT_LEAVE];
+  lockfree.op0 = (void (WINAPI *)(uintptr_t, uintptr_t, uintptr_t, const void *, const void *))at[QT_OP0];
+  lockfree.op12 = (void (WINAPI *)(uintptr_t, uintptr_t, uint32_t))at[QT_OP12];
+  const char *failed = queue_detour(base, end, &s, (uintptr_t)lockfree_append, (uintptr_t)lockfree_drain, &lockfree.append_orig,
+                                    &lockfree.drain_orig);
+  if (failed) {
+    VirtualFree(lockfree.pool, 0, MEM_RELEASE);
+    lockfree.pool = NULL;
+    ui_log("queue lockfree: %s; neither function changed", failed);
+    return;
+  }
+  lockfree_on = 1;
+  ui_log("queue lockfree: on, %u slots of %u bytes; the four functions are the ones I know; a line every %d s and one at exit",
+         (unsigned)lockfree.cap, (unsigned)sizeof *lockfree.pool, LOCKFREE_LOG_MS / 1000);
+  HANDLE h = CreateThread(NULL, 0, lockfree_log_thread, NULL, 0, NULL);
+  if (h) CloseHandle(h);
+}
+
 /* ---- the deferred-update queue's counting probe (queue_probe=, 2026-12-23, #551, docs/adr/0041) ----
  * In busy scenes nearly half of the job workers' lock sleeps are on one critical section: the workers
  * append small entries to a queue, and the queue is drained once their phase is over. Before I
@@ -1977,11 +2388,8 @@ static void imp_install(uintptr_t base)
  * that store is outside both functions. */
 #define PROBE_LOG_MS  60000  /* a summary line a minute, and none while nothing was counted */
 #define PROBE_BUCKETS 6
-#define PROBE_JUMP    16     /* room for a relay or a trampoline in the detours' page */
 static const LONG probe_le[PROBE_BUCKETS - 1] = { 16, 64, 256, 1024, 4096 };
 
-/* (four integer arguments passed on: more than either function takes) */
-typedef uintptr_t (WINAPI *queue_fn)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 static queue_fn probe_append_orig, probe_drain_orig;  /* the trampolines */
 static const volatile LONG *probe_gate[2];            /* the drain runs while both are 0 */
 static int probe_on;
@@ -2092,106 +2500,24 @@ static DWORD WINAPI probe_log_thread(LPVOID arg)
   return 0;
 }
 
-/* Both functions and the drain's two gate variables, or 0 and a reason. lo and hi are the image's
- * bounds, where the variables have to be. */
-typedef struct { uintptr_t append, drain, gate[2]; } queue_sites_t;
-
-static int probe_find(const uint8_t *text, size_t tlen, uintptr_t lo, uintptr_t hi, queue_sites_t *s, char *why, size_t whylen)
-{
-  int ca, cd;
-  ptrdiff_t a = sig_scan(text, tlen, SIG_QUEUE_APPEND, &ca), d = sig_scan(text, tlen, SIG_QUEUE_DRAIN, &cd);
-  if (a < 0 || d < 0) {
-    snprintf(why, whylen, "the append's pattern matched %d times and the drain's %d, not once each (game update?)", ca, cd);
-    return 0;
-  }
-  s->append = (uintptr_t)text + a;
-  s->drain = (uintptr_t)text + d;
-  static const int insn[2] = { QUEUE_GATE1_INSN, QUEUE_GATE2_INSN };
-  for (int i = 0; i < 2; i++) {
-    s->gate[i] = s->drain + insn[i] + 7 + sig_rel32(text + d + insn[i] + 2);
-    if (s->gate[i] < lo || s->gate[i] > hi - 4 || (s->gate[i] & 3)) {
-      snprintf(why, whylen, "the drain's gate variable %d is not in the game's image", i + 1);
-      return 0;
-    }
-  }
-  return 1;
-}
-
-/* The detours' page: a relay to each of my functions (jmp [rip+0] and its address: this DLL can be
- * out of a rel32's reach), then a trampoline for each of the game's, which runs the instructions the
- * jump replaced and goes on after them. The drain's second one reads its gate variable relative to
- * itself, so its displacement is made again for here. 0 when a target is out of reach. */
-enum { PROBE_RELAY_APPEND, PROBE_RELAY_DRAIN, PROBE_TRAMP_APPEND, PROBE_TRAMP_DRAIN, PROBE_CODES };
-
-static int probe_code(uint8_t *page, const queue_sites_t *s)
-{
-  static const uint8_t jmp_mem[6] = { 0xff, 0x25, 0, 0, 0, 0 };
-  uintptr_t to[2] = { (uintptr_t)probe_append, (uintptr_t)probe_drain };
-  memset(page, 0xcc, PROBE_CODES * PROBE_JUMP);
-  for (int i = 0; i < 2; i++) {
-    memcpy(page + i * PROBE_JUMP, jmp_mem, sizeof jmp_mem);
-    memcpy(page + i * PROBE_JUMP + sizeof jmp_mem, &to[i], sizeof to[i]);
-  }
-  uint8_t *a = page + PROBE_TRAMP_APPEND * PROBE_JUMP, *d = page + PROBE_TRAMP_DRAIN * PROBE_JUMP;
-  memcpy(a, (const void *)s->append, QUEUE_APPEND_LEN);
-  a[QUEUE_APPEND_LEN] = 0xe9;
-  memcpy(d, (const void *)s->drain, QUEUE_DRAIN_LEN);
-  d[QUEUE_DRAIN_LEN] = 0xe9;
-  return put_rel32(a + QUEUE_APPEND_LEN + 1, (uintptr_t)a + QUEUE_APPEND_LEN + 5, s->append + QUEUE_APPEND_LEN) &&
-         put_rel32(d + QUEUE_GATE1_INSN + 2, (uintptr_t)d + QUEUE_GATE1_INSN + 7, s->gate[0]) &&
-         put_rel32(d + QUEUE_DRAIN_LEN + 1, (uintptr_t)d + QUEUE_DRAIN_LEN + 5, s->drain + QUEUE_DRAIN_LEN);
-}
-
 static void probe_install(uintptr_t base)
 {
   if (!cfg.queue_probe) { ui_log("queue probe: off (queue_probe=0)"); return; }
-  const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
-  uintptr_t end = base + nt->OptionalHeader.SizeOfImage;
+  if (lockfree_on) { ui_log("queue probe: off, the lock-free pool has the same two functions (queue_lockfree=1)"); return; }
+  uintptr_t end = image_end_of(base);
   char why[160];
   size_t tlen;
   queue_sites_t s;
   const uint8_t *text = text_of(base, &tlen);
-  if (!text || !probe_find(text, tlen, base, end, &s, why, sizeof why)) {
+  if (!text || !queue_find(text, tlen, base, end, &s, why, sizeof why)) {
     ui_log("queue probe: %s; neither function changed", text ? why : "no .text section");
     return;
   }
-  uint8_t *page = near_page(base, end, 0x1000);
-  if (!page) { ui_log("queue probe: no memory near the game for the detours; neither function changed"); return; }
-  uint8_t ja[QUEUE_APPEND_LEN], jd[QUEUE_DRAIN_LEN];
-  memset(ja, 0x90, sizeof ja);
-  memset(jd, 0x90, sizeof jd);
-  ja[0] = jd[0] = 0xe9;
-  DWORD olda, oldd, tmp;
-  const char *failed = NULL;
-  if (!probe_code(page, &s) || !put_rel32(ja + 1, s.append + 5, (uintptr_t)page + PROBE_RELAY_APPEND * PROBE_JUMP) ||
-      !put_rel32(jd + 1, s.drain + 5, (uintptr_t)page + PROBE_RELAY_DRAIN * PROBE_JUMP))
-    failed = "the detours are out of reach of the functions";
-  else if (!VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &tmp))
-    failed = "cannot make the detours executable";
-  else if (!VirtualProtect((void *)s.append, sizeof ja, PAGE_EXECUTE_READWRITE, &olda))
-    failed = "cannot unprotect the append";
-  else if (!VirtualProtect((void *)s.drain, sizeof jd, PAGE_EXECUTE_READWRITE, &oldd)) {
-    failed = "cannot unprotect the drain";
-    VirtualProtect((void *)s.append, sizeof ja, olda, &tmp);
-  }
-  if (failed) {
-    VirtualFree(page, 0, MEM_RELEASE);
-    ui_log("queue probe: %s; neither function changed", failed);
-    return;
-  }
-  FlushInstructionCache(GetCurrentProcess(), page, PROBE_CODES * PROBE_JUMP);
   probe_gate[0] = (const volatile LONG *)s.gate[0];
   probe_gate[1] = (const volatile LONG *)s.gate[1];
-  probe_append_orig = (queue_fn)(uintptr_t)(page + PROBE_TRAMP_APPEND * PROBE_JUMP);
-  probe_drain_orig = (queue_fn)(uintptr_t)(page + PROBE_TRAMP_DRAIN * PROBE_JUMP);
-  /* both writable: nothing from here on can fail */
-  memcpy((void *)s.append, ja, sizeof ja);
-  memcpy((void *)s.drain, jd, sizeof jd);
-  /* (in reverse: the two can share a page) */
-  VirtualProtect((void *)s.drain, sizeof jd, oldd, &tmp);
-  VirtualProtect((void *)s.append, sizeof ja, olda, &tmp);
-  FlushInstructionCache(GetCurrentProcess(), (void *)s.append, sizeof ja);
-  FlushInstructionCache(GetCurrentProcess(), (void *)s.drain, sizeof jd);
+  const char *failed = queue_detour(base, end, &s, (uintptr_t)probe_append, (uintptr_t)probe_drain, &probe_append_orig,
+                                    &probe_drain_orig);
+  if (failed) { ui_log("queue probe: %s; neither function changed", failed); return; }
   probe_on = 1;
   ui_log("queue probe: on, the append's and the drain's patterns matched once each; it only counts, a line every %d s and "
          "one at exit", PROBE_LOG_MS / 1000);
@@ -2282,9 +2608,9 @@ static DWORD WINAPI worker(LPVOID arg)
 }
 
 /* At load in the game, from DllMain: before the game's own code makes its first critical section.
- * The config, csspin=, imports=, launcher= and queue_probe=. 1 when the font worker (the font table, the cinema
+ * The config, csspin=, imports=, launcher=, queue_lockfree= and queue_probe=. 1 when the font worker (the font table, the cinema
  * detour) should start. enabled=0 (the app's, with the larger interface off: #415, docs/adr/0030) is
- * the eight import slots, the launcher's scale and the queue's probe alone: no spin count, no worker, so nothing reads
+ * the eight import slots, the launcher's scale and the queue's pool or probe alone: no spin count, no worker, so nothing reads
  * or writes the font table and the cinema code stays as it is. gw2om.sh installs the addon with enabled=0 only when the DLL
  * holds UI_IMPORTS_ONLY: an addon from before this would watch the font table instead. */
 #define UI_IMPORTS_ONLY "gw2-on-mac ui-scale imports-only"
@@ -2292,20 +2618,22 @@ static int ui_scale_load(uintptr_t base)
 {
   read_config();
   if (!cfg.enabled)
-    ui_log("%s: enabled=0, so the eight import slots (imports=), the launcher's scale (launcher=) and the queue probe "
-           "(queue_probe=), nothing else",
+    ui_log("%s: enabled=0, so the eight import slots (imports=), the launcher's scale (launcher=) and the queue's pool or "
+           "probe (queue_lockfree=, queue_probe=), nothing else",
            UI_IMPORTS_ONLY);
   cs_install(base);
   imp_install(base);
   launcher_install(base);
+  lockfree_install(base);  /* before the probe, which only goes in without it */
   probe_install(base);
   return cfg.enabled;
 }
 
-/* At exit, from DllMain: the probe's last counts. Every other thread is gone by then, and Wine never
+/* At exit, from DllMain: the pool's or the probe's last counts. Every other thread is gone by then, and Wine never
  * waits for a critical section during shutdown, so a log lock one of them held can't stop it. */
 void ui_scale_stop(void)
 {
+  if (lockfree_on) lockfree_log("at exit");
   if (probe_on) probe_log("at exit");
 }
 
