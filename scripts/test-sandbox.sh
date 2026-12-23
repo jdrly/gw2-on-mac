@@ -4337,7 +4337,7 @@ bdxmt DXMT_MTL4_SERIALIZE DXMT_DEPENDENCY_COMPRESSION DXMT_MTL4_RENDER_FENCE_ALL
 # DXMT fork names it, which stands the bisect aside; set it to =0 in dev-switches.conf while
 # exercising the bisect plan itself, then remove that override below to verify the stand-aside
 # behaviour)
-printf 'version=32\nDXMT_MTL4_RENDER_FENCE_ALL_STAGES=0\n' >"$AD/dev-switches.conf"
+printf 'version=33\nDXMT_MTL4_RENDER_FENCE_ALL_STAGES=0\n' >"$AD/dev-switches.conf"
 g set metal 4 >/dev/null
 # bplay: a Play of the development build, its watcher done (no Steam comes, so it gives up at its
 # first look); what it printed in bplay.txt
@@ -4501,7 +4501,7 @@ check "  session.env and the session report say where it ended" \
 # bisect_ran refuses any log whose startup line ran with it. Overriding it to =0 in compatdb.local
 # or dev-switches.conf lets the bisect run again; exe=* in compatdb.local does not override the
 # game's rule.
-printf 'version=32\n' >"$AD/dev-switches.conf"
+printf 'version=33\n' >"$AD/dev-switches.conf"
 bplay
 dxlog clean "DXMT_DEPENDENCY_COMPRESSION=1 DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1"
 "$APP/Contents/Resources/session-report.sh" >"$SANDBOX/breport.txt" 2>&1
@@ -4524,7 +4524,7 @@ check "  overridden off in compatdb.local (Gw2-64.exe =0, uppercase CRLF, steam:
 check "  exe=* =0 in compatdb.local does not override the game's rule: bisect still stands aside" \
   eval '! blocal "exe=*;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=0" && ! bmark'
 rm -f "$AD/compatdb.local"
-printf 'version=32\nDXMT_MTL4_RENDER_FENCE_ALL_STAGES=0\n' >"$AD/dev-switches.conf"
+printf 'version=33\nDXMT_MTL4_RENDER_FENCE_ALL_STAGES=0\n' >"$AD/dev-switches.conf"
 check "  set to =0 in dev-switches.conf: bisect runs again with Play mark" \
   eval 'bdev rules | sed -n 1p | grep -q ";env=DXMT_DEPENDENCY_COMPRESSION=0" && bmark'
 check "  with =0 in dev-switches.conf, active via compatdb.local (Gw2-64.exe, uppercase CRLF, exe=steam:1284210): stands aside without Play mark" \
@@ -4536,11 +4536,11 @@ printf 'step=1\nsince=5\n' >"$AD/bisect.conf"
 check "  compatdb.local for CefHost.exe only while dev-switches.conf has =0: bisect still runs with Play mark" \
   eval 'blocal "exe=CefHost.exe;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1" && bmark'
 rm -f "$AD/compatdb.local"
-printf 'version=32\nDXMT_MTL4_RENDER_FENCE_ALL_STAGES=1\n' >"$AD/dev-switches.conf"
+printf 'version=33\nDXMT_MTL4_RENDER_FENCE_ALL_STAGES=1\n' >"$AD/dev-switches.conf"
 bplay
 check "  explicitly set to =1 in dev-switches.conf: stands aside and records dev-switches.conf as the reason" \
   eval 'brule none && grep -qF "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active in dev-switches.conf" "$LOGS/install.log" && grep -qF "DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 is active in dev-switches.conf" "$LOGS/session.env"'
-printf 'version=32\n' >"$AD/dev-switches.conf"
+printf 'version=33\n' >"$AD/dev-switches.conf"
 bdxmt DXMT_MTL4_SERIALIZE DXMT_DEPENDENCY_COMPRESSION
 rm -f "$AD/bisect.conf"
 bplay
@@ -5552,6 +5552,8 @@ V26WINE="WINE_HEAT_APFLG=1"
 V26FEX="FEX_HOSTFEATURES=enableapflg"
 V28DXMT="DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1"
 GONE29="$V25FEX $V25ADDON $V26WINE $V26FEX $V28DXMT"
+# Version 33's row of DEV_GONE: the queue probe (#551), whose place the lock-free pool takes (#555)
+GONE33="GW2_UI_SCALE_QUEUE_PROBE=1"
 # Of versions 23's and 24's, my FEX's that the game's rule has right after FEX_INITIALCODEBUFFERMB=128
 # in this order while my FEX's record names them (gw2om.sh's FEX_DEFAULTS), all but FEX_INLINECALLS,
 # which needs the game build's call-site list. RULEFEXT has FEX_DYNAMICL1CACHE=0 in its place too:
@@ -6190,12 +6192,14 @@ dg set uiscale on >/dev/null 2>&1
 printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0' >"$DGD/version.dll"
 dev_files
 check "  uiscale on, the game's addon names all three: IMPORTS, BARGE_CS and FAST_QPC in, unset for CefHost.exe" addon_own "$ADDONALL" in
-check "  an addon from before the queue probe (#551): GW2_UI_SCALE_QUEUE_PROBE stays out of the rules and status says why" \
-  dev_skipped "the interface addon doesn't have it" GW2_UI_SCALE_QUEUE_PROBE=1
 printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0GW2_UI_SCALE_QUEUE_PROBE\0' >"$DGD/version.dll"
 dev_files
-check "  an addon that names it: GW2_UI_SCALE_QUEUE_PROBE=1 in the game and status, unset for CefHost.exe" \
-  dev_active GW2_UI_SCALE_QUEUE_PROBE=1
+check "  an addon from before the lock-free pool (#555): GW2_UI_SCALE_QUEUE_LOCKFREE stays out of the rules and status says why" \
+  dev_skipped "the interface addon doesn't have it" GW2_UI_SCALE_QUEUE_LOCKFREE=1
+printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0GW2_UI_SCALE_QUEUE_PROBE\0GW2_UI_SCALE_QUEUE_LOCKFREE\0' >"$DGD/version.dll"
+dev_files
+check "  an addon that names it: GW2_UI_SCALE_QUEUE_LOCKFREE=1 in the game and status, unset for CefHost.exe, and no GW2_UI_SCALE_QUEUE_PROBE" \
+  eval 'dev_active GW2_UI_SCALE_QUEUE_LOCKFREE=1 && ! grep -q GW2_UI_SCALE_QUEUE_PROBE "$SANDBOX/dev-rules.txt"'
 printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0' >"$DGD/version.dll"
 dev_files
 check "  an addon from before #451 and #452: IMPORTS in, BARGE_CS and FAST_QPC out" \
@@ -6352,7 +6356,7 @@ check "a second start (Repair) changes neither file and adds nothing" \
 sed -i '' -e 's/^version=.*/version=0/' -e '/^WINE_HEAT_SPIN=/d' -e "/the Faster locks row's two spins/d" "$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "Play with the file older than the table: it would write the file (dry run)" \
-  eval 'grep -qxF "[dry-run] write $DEVF" <<<"$out" && grep -qxF "dev-switches.conf: version $DEVVER, switched on: WINE_HEAT_SPIN=lock=20:game,event=30:game; out of the list: DXMT_MTL4_PRESENT=mtl3 $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29" <<<"$out"'
+  eval 'grep -qxF "[dry-run] write $DEVF" <<<"$out" && grep -qxF "dev-switches.conf: version $DEVVER, switched on: WINE_HEAT_SPIN=lock=20:game,event=30:game; out of the list: DXMT_MTL4_PRESENT=mtl3 $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29 $GONE33" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the newer switch at the end, on, under its comment; the commented-out line and mine kept" \
   eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && [ "$(tail -1 "$DEVF")" = WINE_HEAT_SPIN=lock=20:game,event=30:game ] && tail -2 "$DEVF" | head -1 | grep -q "^# my ntdll.so " && grep -qx "#MY_OFF_SWITCH=1" "$DEVF" && grep -qx MY_OWN_SWITCH=1 "$DEVF"'
@@ -6415,10 +6419,10 @@ spin_old() { # <line>: the file as the build of version $old would have it, <lin
 }
 for old in 12 13; do
   if [ "$old" = 12 ]; then
-    oldline=$GONE13 oldgone="$GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29"
+    oldline=$GONE13 oldgone="$GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29 $GONE33"
     oldcomment="# my ntdll.so (#14,#45), unplayed: the Faster locks row's two spins, and the job workers spin 5 µs on their semaphore before they sleep. While this line is here, its value replaces the row's."
   else
-    oldline=$GONE14 oldgone="$GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29"
+    oldline=$GONE14 oldgone="$GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29 $GONE33"
     oldcomment="# my ntdll.so (#14,#45,#368), unplayed: the Faster locks row's two spins, and every other job worker spins before a lock sleep too, so one session compares the two halves: each thread's row in the heat log says spin 1 or spin 0. Needs my ntdll.so from jdrly/wine#59 on: an older one doesn't know the scope and leaves the lock spin off. While this line is here, its value replaces the row's."
   fi
   drop_rows "$SANDBOX/devf.full" WINE_HEAT_SPIN | sed "s/^version=.*/version=$old/" >"$SANDBOX/devf.spinrest"
@@ -6462,7 +6466,7 @@ v3_present() { # <line>: the file as a version-3 build would have it, <line> las
 v3_present DXMT_MTL4_PRESENT=mtl3
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 3 with DXMT_MTL4_PRESENT=mtl3: Play would switch nothing on and say it left the list (dry run)" \
-  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: DXMT_MTL4_PRESENT=mtl3 $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29" <<<"$out"'
+  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: DXMT_MTL4_PRESENT=mtl3 $GONE8 $GONE9 $GONE10 $GONE11 $GONE13 $GONE14 $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29 $GONE33" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the line, its comment and the empty line above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now"
 v3_present DXMT_MTL4_PRESENT=done
@@ -6519,7 +6523,7 @@ v14_gone() { # <the WINE_MACDRV_CALL line> <the DXMT_PRESENTER_FREE line> <the F
 v14_gone WINE_MACDRV_CALL=quiet DXMT_PRESENTER_FREE=1 FEX_LEA32BITADDS=1
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 14 with the ten lines my forks drop: Play would switch nothing on and say they left the list (dry run)" \
-  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29" <<<"$out"'
+  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE15 $GONE16 $GONE18 $GONE23 $GONE24 $GONE27 $GONE29 $GONE33" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the ten lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now15"
 v14_gone WINE_MACDRV_CALL=loud '#DXMT_PRESENTER_FREE=1' ''
@@ -6555,7 +6559,7 @@ v22_file() { # <version> <rows, "label|ref|line" a line>: devf.now23 at <version
 v22_file 22 "$V22ROWS" >"$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 22 with the nine lines the rule has now: Play would switch nothing on and say they left the list (dry run)" \
-  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE23 $GONE24 $GONE27 $GONE29" <<<"$out"'
+  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE23 $GONE24 $GONE27 $GONE29 $GONE33" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the nine lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now23"
 v22_file 22 "" >"$DEVF"
@@ -6609,7 +6613,7 @@ v23_file() { # <version> <rows, "label|ref|line" a line>: devf.now24 at <version
 v23_file 23 "$V23ROWS" >"$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 23 with the twelve lines the rule has now: Play would switch nothing on and say they left the list (dry run)" \
-  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE24 $GONE27 $GONE29" <<<"$out"'
+  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE24 $GONE27 $GONE29 $GONE33" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the twelve lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now24"
 v23_file 23 "" >"$DEVF"
@@ -6666,7 +6670,7 @@ v26_prio() { # <line, or nothing>: devf.now27 at version 26, with WINE_HEAT_GAME
 v26_prio WINE_HEAT_GAME_PRIO=1
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 26 with WINE_HEAT_GAME_PRIO=1: Play would switch nothing on and say it left the list (dry run)" \
-  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE27 $GONE29" <<<"$out"'
+  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE27 $GONE29 $GONE33" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: WINE_HEAT_GAME_PRIO=1, its comment and the empty line above it gone, version $DEVVER, the rest as it was" \
   same "$DEVF" "$SANDBOX/devf.now27"
@@ -6714,7 +6718,7 @@ v28_file() { # <version> <rows, "label|ref|line" a line>: devf.now29 at <version
 v28_file 28 "$V28ROWS" >"$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 28 with the eleven lines the rule has now: Play would switch nothing on and say they left the list (dry run)" \
-  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE29" <<<"$out"'
+  eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE29 $GONE33" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the eleven lines, their comments and the empty lines above them gone, version $DEVVER, the rest as it was" same "$DEVF" "$SANDBOX/devf.now29"
 v28_file 28 "" >"$DEVF"
@@ -6759,12 +6763,34 @@ tail -9 "$DEVF" >"$SANDBOX/devf.added"
 check "  upgrading version 30 adds the three unplayed switches at the end" \
   eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && added_ok "$SANDBOX/devf.added" "my DXMT fork|jdrly/dxmt#414|DXMT_ELIDE_UNUSED_STENCIL=1" "my ntdll.so|#527|WINE_HEAT_SPIN_ISB=1" "my FEX|#528|FEX_INLINECALLS_SMALL=16"'
 
-drop_rows "$DEVF" GW2_UI_SCALE_QUEUE_PROBE | sed '1s/.*/version=31/' >"$SANDBOX/devf.v31"
-cp "$SANDBOX/devf.v31" "$DEVF"
+# (version 32's file: the probe's line under the comment that build wrote, at the end; and the same
+# file with that line commented out, with one I changed, and with one I add after the update)
+cp "$DEVF" "$SANDBOX/devf.now33"
+v32_file() { # <the probe's line>
+  { echo version=32; drop_rows "$SANDBOX/devf.now33" GW2_UI_SCALE_QUEUE_LOCKFREE | sed 1d; echo
+    echo "# the interface addon (#551), unplayed: what the build of version 32 said"; echo "$1"; } >"$DEVF"
+}
+v32_file GW2_UI_SCALE_QUEUE_PROBE=1
+out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
+check "  upgrading version 32: Play would switch the lock-free pool on and say the probe left the list (dry run)" \
+  eval '[ "$DEVVER" = 33 ] && grep -qxF "dev-switches.conf: version $DEVVER, switched on: GW2_UI_SCALE_QUEUE_LOCKFREE=1; out of the list: $GONE33" <<<"$out"'
 dg repair >/dev/null 2>&1
 tail -3 "$DEVF" >"$SANDBOX/devf.added"
-check "  upgrading version 31 adds the queue probe at the end" \
-  eval '[ "$DEVVER" = 32 ] && [ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && added_ok "$SANDBOX/devf.added" "the interface addon|#551|GW2_UI_SCALE_QUEUE_PROBE=1"'
+check "  updated: the probe's line and comment gone, the pool's at the end, the rest as it was" \
+  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && ! grep -q -e QUEUE_PROBE -e "(#551)" "$DEVF" && added_ok "$SANDBOX/devf.added" "the interface addon|#555|GW2_UI_SCALE_QUEUE_LOCKFREE=1" && [ "$(LC_ALL=C sort "$DEVF")" = "$(LC_ALL=C sort "$SANDBOX/devf.now33")" ]'
+for hand in "#GW2_UI_SCALE_QUEUE_PROBE=1" GW2_UI_SCALE_QUEUE_PROBE=0; do
+  v32_file "$hand"
+  dg repair >/dev/null 2>&1
+  check "  a version-32 file with $hand: kept, with the pool's line after it" \
+    eval 'grep -qxF "$hand" "$DEVF" && [ "$(tail -1 "$DEVF")" = GW2_UI_SCALE_QUEUE_LOCKFREE=1 ]'
+done
+cp "$SANDBOX/devf.now33" "$DEVF"
+echo GW2_UI_SCALE_QUEUE_PROBE=1 >>"$DEVF"
+dg repair >/dev/null 2>&1
+dev_files
+check "  the probe's line added by hand at version 33: kept, and in the rule" \
+  eval '[ "$(tail -1 "$DEVF")" = GW2_UI_SCALE_QUEUE_PROBE=1 ] && rule_has GW2_UI_SCALE_QUEUE_PROBE=1'
+cp "$SANDBOX/devf.now33" "$DEVF"
 
 # A release: no file, its defaults; a file there anyway changes nothing
 out=$(rg install steam 2>&1) && rc=0 || rc=$?
@@ -6822,7 +6848,7 @@ RGD="$RSTEAM/steamapps/common/Guild Wars 2"
 mkdir -p "$RGD"
 printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"4"\n}\n' >"$RSTEAM/steamapps/appmanifest_1284210.acf"
 echo "the release's stand-in game" >"$RGD/Gw2-64.exe"
-printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0GW2_UI_SCALE_QUEUE_PROBE\0' >"$RGD/version.dll"
+printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0GW2_UI_SCALE_QUEUE_PROBE\0GW2_UI_SCALE_QUEUE_LOCKFREE\0' >"$RGD/version.dll"
 RSITES="$APP/Contents/Resources/callsites/$(shasum -a 256 "$RGD/Gw2-64.exe" | cut -d' ' -f1).txt"
 cp "$SHIPPED" "$RSITES"
 printf 'x\0DXMT_MTL4_PRESENT\0DXMT_MTL4_PRESENT_FENCES\0DXMT_MTL4_RENDER_FENCE_ALL_STAGES\0DXMT_WARM_JOBS\0DXMT_SKIP_SAME_SRV\0DXMT_COMPILE_DEMAND\0DXMT_RENAME_TRIM\0DXMT_PRESENT_SKIP_NIL\0DXMT_DRAIN_SPLITS\0DXMT_REFRESH_REQUERY\0DXMT_STEADY_SLEEP\0DXMT_ELIDE_UNUSED_DS\0DXMT_MTL4_BLIT_RESIDENT_SKIP\0DXMT_ELIDE_UNUSED_STENCIL\0' >"$RTREE/d3d11.dll"
@@ -6872,8 +6898,8 @@ if ! grep -q '^stand-in' "$COMP/dxmt/VERSION" 2>/dev/null; then
     eval 'for e in DXMT_MTL4_PRESENT DXMT_MTL4_PRESENT_FENCES DXMT_MTL4_RENDER_FENCE_ALL_STAGES $RULEDX; do printf "%s\n" "$DXNAMES" | grep -qx "${e%%=*}" || exit 1; done'
 fi
 cp "$DEVF" "$RDEVF"
-check "  a release omits the version 30, 31 and 32 switches even when my files name them" \
-  eval '! grep -E "WINE_HEAT_ALERT_PARK|WINE_HEAT_SEM_ONE_SPIN|WINE_HEAT_SPIN_ISB|DXMT_ELIDE_UNUSED_DS|DXMT_ELIDE_UNUSED_STENCIL|DXMT_MTL4_BLIT_RESIDENT_SKIP|FEX_INLINECALLS_FALLTHROUGH|FEX_TIGHT_CAS|FEX_INLINECALLS_SMALL|GW2_UI_SCALE_QUEUE_PROBE" "$SANDBOX/rel-rules.txt"'
+check "  a release omits the switches of versions 30 to 33 even when my files name them" \
+  eval '! grep -E "WINE_HEAT_ALERT_PARK|WINE_HEAT_SEM_ONE_SPIN|WINE_HEAT_SPIN_ISB|DXMT_ELIDE_UNUSED_DS|DXMT_ELIDE_UNUSED_STENCIL|DXMT_MTL4_BLIT_RESIDENT_SKIP|FEX_INLINECALLS_FALLTHROUGH|FEX_TIGHT_CAS|FEX_INLINECALLS_SMALL|GW2_UI_SCALE_QUEUE_PROBE|GW2_UI_SCALE_QUEUE_LOCKFREE" "$SANDBOX/rel-rules.txt"'
 check "  the same rule with the file there by hand" eval '[ "$(rg rules 2>&1)" = "$(cat "$SANDBOX/rel-rules.txt")" ]'
 if fexb; then
   printf 'exe=Gw2-64.exe;env=FEX_HOSTFEATURES=enableafp\n' >"$RAD/compatdb.local"

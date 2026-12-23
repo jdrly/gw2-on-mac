@@ -18,7 +18,7 @@ static LONG *qf_gate(int i) { return (LONG *)(qf_image + (i ? QF_GATE2 : QF_GATE
 static void qf_rel(int at, int end, int to) { int32_t v = to - end; memcpy(qf_image + at, &v, 4); }
 
 /* The image in m (QF_SIZE bytes, zeroed here), its two functions calling append_body and drain_body */
-static void qf_build(uint8_t *m, uintptr_t (*append_body)(void), uintptr_t (*drain_body)(void))
+static void qf_build(uint8_t *m, uintptr_t (WINAPI *append_body)(void), uintptr_t (WINAPI *drain_body)(void))
 {
   uint8_t b[256], mask[256];
   uint64_t to;
@@ -74,13 +74,13 @@ static void qf_build(uint8_t *m, uintptr_t (*append_body)(void), uintptr_t (*dra
 #define QF_NODE ((uintptr_t)0x123456789abcdef0ull)
 static LONG64 qf_appended, qf_drained;
 static void (*qf_in_append)(void), (*qf_in_drain)(void);
-static uintptr_t qf_append_body(void)
+static uintptr_t WINAPI qf_append_body(void)
 {
   __atomic_add_fetch(&qf_appended, 1, __ATOMIC_SEQ_CST);
   if (qf_in_append) qf_in_append();
   return QF_NODE;
 }
-static uintptr_t qf_drain_body(void)
+static uintptr_t WINAPI qf_drain_body(void)
 {
   __atomic_add_fetch(&qf_drained, 1, __ATOMIC_SEQ_CST);
   if (qf_in_drain) qf_in_drain();

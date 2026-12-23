@@ -826,11 +826,19 @@ jobs:
           prc=0
           "$e/bin/wine" imports-stress.exe probe 5000 480 >probe-stress.txt 2>&1 || prc=$?
           { grep -v '^compatdb' probe-stress.txt || true; } | tee -a "$GITHUB_STEP_SUMMARY"
+          # the queue's lock-free pool (#555), 10 s a mode, each in its own process
+          lrc=0
+          for m in joined overflow late; do
+            "$e/bin/wine" imports-stress.exe queue "$m" 10 >"queue-$m.txt" 2>&1 || lrc=$?
+            { grep -v '^compatdb' "queue-$m.txt" || true; } | tee -a "$GITHUB_STEP_SUMMARY"
+            grep -q "^queue $m stress: passed" "queue-$m.txt" || lrc="no pass in $m"
+          done
           echo "--- gw2-ui-scale.log"
           cat gw2-ui-scale.log || true
           "$e/bin/wineserver" -k || true
-          echo "exit $rc (barge $brc, qpc $qrc, probe $prc)"
+          echo "exit $rc (barge $brc, qpc $qrc, probe $prc, queue $lrc)"
           [ "$rc" = 0 ] && grep -q '^imports stress: passed' stress.txt &&
             [ "$brc" = 0 ] && grep -q '^barge cs stress: passed' barge-stress.txt &&
             [ "$qrc" = 0 ] && grep -q '^fast qpc stress: passed' qpc-stress.txt &&
-            [ "$prc" = 0 ] && grep -q '^queue probe stress: passed' probe-stress.txt
+            [ "$prc" = 0 ] && grep -q '^queue probe stress: passed' probe-stress.txt &&
+            [ "$lrc" = 0 ]

@@ -54,8 +54,8 @@
 #define LAUNCHER_MONITOR_CALL 0x4b /* call [rip+x]: MonitorFromWindow's import slot */
 #define LAUNCHER_JUMP_LEN 12      /* mov rax,imm64; jmp rax */
 
-/* The deferred-update queue's two functions, for the counting probe (queue_probe=, docs/adr/0041):
- * one appends an entry under the queue's lock and returns it, the other drains the queue under the
+/* The deferred-update queue's two functions, for the counting probe (queue_probe=, docs/adr/0041)
+ * and the lock-free pool (queue_lockfree=, docs/adr/0043): one appends an entry under the queue's lock and returns it, the other drains the queue under the
  * same lock. The drain returns at once while either of two gate variables isn't 0, and its first
  * two compares name them. Each pattern starts at the function's first byte, and every operand that
  * moves between builds is masked. Neither function takes an argument. */
@@ -69,6 +69,45 @@
 #define QUEUE_DRAIN_LEN  11    /* sub rsp,0x38; cmp dword [rip+gate],0: the drain detour's */
 #define QUEUE_GATE1_INSN 0x04  /* cmp dword [rip+gate],0: 7 bytes, the disp32 at +2 */
 #define QUEUE_GATE2_INSN 0x11
+
+/* What queue_lockfree= checks beyond the two patterns. The pool replaces what the append and the
+ * drain do, so both have to be, byte for byte, the functions I read, and so do the parts of the two
+ * update functions that append. Their code isn't here: each body is its length and an FNV-1a 64
+ * hash, taken with every 4-byte displacement (disp, offsets in the body) as zero, since those move
+ * between builds. One of the update functions takes op 0's entries, the other ops 1 and 2. */
+enum { QB_DRAIN, QB_APPEND, QB_OP0, QB_OP0_END, QB_OP12, QB_N };
+typedef struct { uint16_t start, len; uint64_t hash; uint8_t ndisp, disp[16]; } queue_body_t;
+static __attribute__((unused)) const queue_body_t queue_bodies[QB_N] = {
+  [QB_DRAIN]   = { 0, 206, 0x67c2890e841d6b27ull, 13,
+                   { 0x06, 0x13, 0x21, 0x2b, 0x32, 0x46, 0x71, 0x82, 0x8c, 0x9a, 0xa1, 0xac, 0xc5 } },
+  [QB_APPEND]  = { 0, 255, 0x1f88e2c4ee9bf0eaull, 16,
+                   { 0x09, 0x13, 0x1a, 0x25, 0x33, 0x65, 0x78, 0x92, 0x99, 0x9e, 0xb3, 0xba, 0xbf, 0xd5, 0xe3, 0xf2 } },
+  [QB_OP0]     = { 0, 78, 0xc9ff961da21660ecull, 3, { 0x19, 0x26, 0x43 } },
+  [QB_OP0_END] = { 0x1b9, 62, 0x6b75da6e09a8c0bcull, 1, { 0x01 } },
+  [QB_OP12]    = { 0, 173, 0x644fa6657952222full, 5, { 0x11, 0x23, 0x53, 0x80, 0x85 } },
+};
+/* What those displacements lead to. Every address comes from one of them, and the ones that name the
+ * same thing have to agree. A compare with an immediate byte ends one byte after its displacement
+ * (imm). The game's lists are a header whose first entry's pointer is at QUEUE_FIRST. */
+#define QUEUE_FIRST 0x10
+enum { QT_GATE1, QT_GATE2, QT_LOCK, QT_LIST, QT_FREE, QT_ENTER, QT_LEAVE, QT_LINK, QT_OP0, QT_OP12, QT_APPEND, QT_N };
+#define QT_CODE QT_ENTER  /* the first of the functions; those before it are variables */
+typedef struct { uint8_t body, disp, imm, what, add; } queue_ref_t;
+static __attribute__((unused)) const queue_ref_t queue_refs[] = {
+  { QB_DRAIN, 0x06, 1, QT_GATE1, 0 }, { QB_DRAIN, 0x13, 1, QT_GATE2, 0 }, { QB_DRAIN, 0x21, 0, QT_LOCK, 0 },
+  { QB_DRAIN, 0x2b, 0, QT_ENTER, 0 }, { QB_DRAIN, 0xc5, 0, QT_LEAVE, 0 },
+  { QB_DRAIN, 0x32, 0, QT_LIST, QUEUE_FIRST }, { QB_DRAIN, 0x46, 0, QT_LIST, QUEUE_FIRST },
+  { QB_DRAIN, 0xa1, 0, QT_LIST, QUEUE_FIRST }, { QB_DRAIN, 0xac, 0, QT_LIST, QUEUE_FIRST },
+  { QB_DRAIN, 0x71, 0, QT_OP0, 0 }, { QB_DRAIN, 0x82, 0, QT_OP12, 0 },
+  { QB_DRAIN, 0x8c, 0, QT_FREE, 0 }, { QB_DRAIN, 0x9a, 0, QT_LINK, 0 },
+  { QB_APPEND, 0x09, 0, QT_LOCK, 0 }, { QB_APPEND, 0x13, 0, QT_ENTER, 0 }, { QB_APPEND, 0xf2, 0, QT_LEAVE, 0 },
+  { QB_APPEND, 0x1a, 0, QT_FREE, QUEUE_FIRST }, { QB_APPEND, 0x25, 0, QT_FREE, QUEUE_FIRST },
+  { QB_APPEND, 0xd5, 0, QT_LIST, 0 }, { QB_APPEND, 0xe3, 0, QT_LINK, 0 },
+  { QB_OP0, 0x26, 1, QT_GATE1, 0 }, { QB_OP0, 0x43, 1, QT_GATE2, 0 }, { QB_OP0_END, 0x01, 0, QT_APPEND, 0 },
+  { QB_OP12, 0x11, 1, QT_GATE1, 0 }, { QB_OP12, 0x23, 1, QT_GATE2, 0 }, { QB_OP12, 0x85, 0, QT_APPEND, 0 },
+};
+#define QUEUE_OP12_CALL 0x84  /* ops 1 and 2's call of the append; op 0's is where QB_OP0_END starts */
+#define QUEUE_NREFS ((int)(sizeof queue_refs / sizeof *queue_refs))
 
 /* FontContext layout (FontContext.cpp, read from GetScale, GetFont and the AFNT loader). */
 #define FC_VTABLE     0x00

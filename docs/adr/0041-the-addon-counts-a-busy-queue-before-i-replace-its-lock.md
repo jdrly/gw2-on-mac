@@ -1,7 +1,7 @@
 # The interface addon counts a busy queue before I replace its lock
 
 Decided 2026-12-23. Status: accepted. `arm64` only. Issue #551. Extends ADR 0029 and follows ADR
-0037.
+0037. ADR 0043 is the replacement, and dev builds have it instead of the probe from version 33 on.
 
 In my 0.3.0-dev.8 session's busy scenes, nearly half of the job workers' lock sleeps were on one
 critical section of the game's. The workers append small entries to a deferred-update queue under
