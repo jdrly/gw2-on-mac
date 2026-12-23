@@ -2,7 +2,7 @@
  *
  *   scripts/gw2.zsh wine 'C:\…\ui-scale-probe.exe' [seconds]   (default 300)
  *
- * Finds the running Gw2-64.exe, locates the FontContext and the UI layout globals by code
+ * Finds the running Gw2-64.exe, locates the font context and the UI layout globals by code
  * pattern (sigs.h), dumps the font size table once, then logs every change of the Interface
  * Size state. It only reads (PROCESS_VM_READ); it writes nothing into the game.
  * Output goes to stdout and ui-scale-probe.log next to the exe. */

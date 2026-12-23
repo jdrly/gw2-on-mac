@@ -221,7 +221,7 @@ static uint32_t effective_family(const table_t *t)
   return f < t->nfam && t->fam[f].nsteps ? f : 0;
 }
 
-/* What FontContext::GetScale returns for the current state (0x140a64d30 in the 2026-10-27 build). */
+/* What the game's GetScale returns for the current state. */
 static double game_scale(const table_t *t, int32_t size)
 {
   if (size < 0) return 1.0 + 0.1 * size;
@@ -575,7 +575,7 @@ static void log_fonts(const table_t *t, uint32_t f)
     }
 }
 
-/* The fonts FontContext has built (GetFont's cache), "index:height", for the log. */
+/* The fonts the game has built (GetFont's cache), "index:height", for the log. */
 static void log_cache(void)
 {
   char line[700];
@@ -630,7 +630,7 @@ static int still_applied(void)
  * units, pixel height / scale, times the cinema's own scale: the UI scale divides it and nothing
  * multiplies it back. Every Interface Size therefore draws it about as tall as Normal, scaled from
  * the step's raster, and the remap (a raster 1.36x larger, a scale 1.36x larger) changes nothing.
- * A detour after that GetFont call divides the stored height by 1/scale (FontContext +0x14,
+ * A detour after that GetFont call divides the stored height by 1/scale (font context +0x14,
  * read live): the text then is its font's pixel height, drawn 1:1 like the rest of the UI. At
  * Normal 1/scale is 1 and nothing changes. This is the addon's one code patch: 7 bytes at the
  * site, the rest in a page of its own next to the game. cinema=0 in the ini leaves it out. */
@@ -684,7 +684,7 @@ static int cine_tramp(uint8_t *c, uintptr_t va, uintptr_t back, uintptr_t inv_va
 static uintptr_t cine_site, cine_page;
 static cine_slots_t *cine_slots;
 
-/* The site, checked: the pattern once, its call is the FontContext getter, and the height's use
+/* The site, checked: the pattern once, its call is the font context's getter, and the height's use
  * follows. 0 and a reason otherwise. */
 static uintptr_t cine_find(const uint8_t *text, size_t tlen, uintptr_t tva, uintptr_t getter, char *why, size_t whylen)
 {

@@ -6,7 +6,7 @@ Decided 2026-11-29. Status: accepted. `arm64` only. Its default, off, superseded
 On 0.2 every call from the game into a Windows DLL leaves FEX's translated code and comes back.
 #175's session counted 36,800 such exits a frame on the game thread at the busy spot, about 16 ns
 each, and 33,000 of them go to eight kernel32 functions of 3 to 45 native instructions: the thread
-id (12,100 a frame from one assert in `GrLuid.cpp`), a TLS slot, the critical sections and the
+id (12,100 a frame from one assert of the game's), a TLS slot, the critical sections and the
 SLists. Their round trips and entry thunks hold 2.05% of the game thread (the study
 `advisor-plans/2026-11-28-native-exits/STUDY.md` in my workspace).
 
