@@ -1,6 +1,7 @@
 # Native fullscreen is off by default
 
-Decided 2026-11-30. Status: accepted. `arm64` only.
+Decided 2026-11-30, amended 2026-12-23 by ADR 0042 (#553): `nativefs` also writes
+`MonitorBelowHousing`, for the whole bottle. Status: accepted. `arm64` only.
 
 My Mac driver gets SWTOR on Mac's native fullscreen (jdrly/gw2-on-mac#422, ported from SWTOR on
 Mac's `winemac-native-fullscreen.patch`): with the option `NativeFullscreen` on, it moves the game's

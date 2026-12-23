@@ -379,7 +379,7 @@ chosen, and the main window's *Engine* and *Graphics* checks name the files in p
 | | Quit Steam when the game quits | `quitsteam` | on | kept | shown while the previous setting is on |
 | | Launch options | `launchopts` | none | kept | arguments for `Gw2-64.exe`, using letters, digits and `-_.:=,/+` |
 | | Quit GW2 on Mac after launching | | off | kept | the app quits once Play has started Steam or the game |
-| | Native fullscreen (own Space) | `nativefs` | off | new | in fullscreen the game gets its own Space, like native Mac games: Cmd-Tab and swipes slide to it and back. While another app is in front the game isn't drawn, so a recording or stream of it from the same Mac freezes. `NativeFullscreen=y` for `Gw2-64.exe` in the bottle's registry, which my `winemac.so` reads (`n` while off), and my driver's `nativefs` channel for `Gw2-64.exe` in the game's `WINEDEBUG`, with or without *Debug logging*: its `NATIVEFS:` lines in `wine.log`, which the session report sums up. Changes only while the game and Steam are closed. The engine's own `winemac.so` ignores the option ([ADR 0032](docs/adr/0032-native-fullscreen-is-off-by-default.md)) |
+| | Native fullscreen (own Space) | `nativefs` | off | new | in fullscreen the game gets its own Space, like native Mac games: Cmd-Tab and swipes slide to it and back. While another app is in front the game isn't drawn, so a recording or stream of it from the same Mac freezes. `NativeFullscreen=y` for `Gw2-64.exe` in the bottle's registry, which my `winemac.so` reads (`n` while off), with `MonitorBelowHousing` the same for the whole bottle, so that on a MacBook with a camera housing the game's monitor starts below it, as the Space does ([ADR 0042](docs/adr/0042-native-fullscreen-starts-the-monitor-below-the-camera-housing.md)), and my driver's `nativefs` channel for `Gw2-64.exe` in the game's `WINEDEBUG`, with or without *Debug logging*: its `NATIVEFS:` lines in `wine.log`, which the session report sums up. Changes only while the game and Steam are closed. The engine's own `winemac.so` ignores the option ([ADR 0032](docs/adr/0032-native-fullscreen-is-off-by-default.md)) |
 | Mouse | Raw mouse-look | `rawmouse` | on | kept | on, the game's raw input is the mouse's own counts from GameController; off, it is the pointer's movement, see below |
 | | Mouse-look speed | `mousespeed` | 1× | kept | a factor on the mouse's own counts, from 0.5× to 3×, which my `winemac.so` applies before the game gets them (`WINE_MACDRV_MOUSE_SCALE`). The game's own camera settings apply on top. Greyed while *Raw mouse-look* is off, while the engine's own `winemac.so` is chosen, or while my file in this app doesn't have the switch |
 | Updates | Check automatically | `updates` | on | kept | Sparkle checks for new versions. Off in development builds, which have no update feed |
@@ -1042,8 +1042,9 @@ files it made can stay, such as cached downloads and logs.
 1. **The engine.** Check macOS, download, unpack, take the quarantine off, remove the SDK, check
    the build, then put my DXMT fork into its DXMT tree and my `ntdll.so` and `winemac.so` in
    place, as above.
-2. **The bottle.** `wineboot`, then `settings.conf`, `dxmt.conf` and three values in `user.reg`:
-   `RetinaMode` under `Software\Wine\Mac Driver`, `EmulateModeset=N` under
+2. **The bottle.** `wineboot`, then `settings.conf`, `dxmt.conf` and five values in `user.reg`:
+   `RetinaMode` and `MonitorBelowHousing` under `Software\Wine\Mac Driver`, `NativeFullscreen` under
+   `Software\Wine\AppDefaults\Gw2-64.exe\Mac Driver`, `EmulateModeset=N` under
    `Software\Wine\X11 Driver` and `ShowCrashDialog=dword:0` under `Software\Wine\WineDbg`.
    Mach9's own launcher writes `EmulateModeset=Y`. 0.1.x never writes it, and I write `N`, so a
    bottle with `Y` from an earlier 0.2 build gets `N` at its next start without a running session
@@ -1929,9 +1930,9 @@ same way and stages it as from the workspace. My `winemac.so` is the same with `
 `macdrv_sha256=`, my `mmdevapi.dll` with `mmdevapi_url=` and `mmdevapi_sha256=`, my FEX with
 `fex_url=` and `fex_sha256=`, and my KosmicKrisp with `kosmickrisp_url=` and `kosmickrisp_sha256=`.
 `prebuilt.lock` pins all six today:
-`components-2026-12-22-v081c` (real signed arm64 DXMT `a7d25487` and `ui-scale` `version.dll`
-`8f088dfbfe6c` with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, #485), my `ntdll.so`,
-`winemac.so` and `mmdevapi.dll` at jdrly/wine `6535dac62a5`, my FEX at jdrly/FEX `24838156f30`, and my KosmicKrisp
+`components-2026-12-23-v081d` (real signed arm64 DXMT `a7d25487` and `ui-scale` `version.dll`
+`352eee4881b1` with `imports-only`, `launcher-size`, `barge_cs`, `fast_qpc` and `queue_probe`, #551), my `ntdll.so`,
+`winemac.so` and `mmdevapi.dll` at jdrly/wine `3c5750422f5`, my FEX at jdrly/FEX `24838156f30`, and my KosmicKrisp
 at jdrly/mesa `cde48b051b6`. `build.sh` checks `prebuilt/` like any other build.
 
 Before I sign a stable release, `scripts/release.sh` runs `scripts/stage-components.sh --verify-release`
@@ -1973,8 +1974,8 @@ same source, which differs only in link timestamps, or this repository's with
 each setting in `addon/ui-scale/gw2-ui-scale.ini` has to be a `key=` line in the bundled ini and a
 string in the bundled `version.dll`. `imports`, `barge_cs`, `fast_qpc`, `queue_probe` and `launcher`
 stay commented in the shipped ini (gw2om.sh writes `launcher=` and `imports=` into the game folder's ini and sets
-the switch env vars in the game's rule). `components-2026-12-22-v081c` ships `version.dll` `8f088dfbfe6c`
-with `imports-only`, `launcher-size`, `barge_cs` and `fast_qpc`, and `release.sh` refuses a release
+the switch env vars in the game's rule). `components-2026-12-23-v081d` ships `version.dll` `352eee4881b1`
+with `imports-only`, `launcher-size`, `barge_cs`, `fast_qpc` and `queue_probe`, and `release.sh` refuses a release
 from 0.2.2 on without `imports-only` or from 0.2.3 on without `launcher-size`. The script also
 builds `imports-stress.exe`,
 the stress test of the import bodies (`addon/ui-scale/test/stress.c`), which Checks runs under the
@@ -2071,10 +2072,12 @@ Without one, those checks are skipped. It covers:
 - my `winemac.so` the same way, switched apart from `ntdll.so`, with the `WINE_MACDRV_*` entry in
   the rules and none while the engine's own is chosen, `macsurface` in `WINEDEBUG`, and the
   report's `macsurface` line from a stand-in `wine.log`
-- *Native fullscreen*: off by default with `NativeFullscreen=n` for `Gw2-64.exe` in a dev build and
-  a release, `set nativefs on` and `off` changing that one value and nothing else, the `nativefs`
-  channel in `WINEDEBUG` with and without Debug logging, `set` refused while the game or the
-  session runs, and the report's block from a stand-in `wine.log`
+- *Native fullscreen*: off by default with `NativeFullscreen=n` for `Gw2-64.exe` and
+  `MonitorBelowHousing=n` for the bottle in a dev build and a release, `set nativefs on` and `off`
+  changing those two values and nothing else, a bottle without `MonitorBelowHousing` getting it with
+  the other registry settings, the `nativefs` channel in `WINEDEBUG` with and without Debug logging,
+  `set` refused while the game or the session runs, and the report's block from a stand-in
+  `wine.log`
 - my `winemac.so` with the engine's own `win32u.so` restored over an earlier build's copy,
   Play refusing a mix while Steam runs and finishing the switch after Steam quits, and Repair
   recovering a missing original
