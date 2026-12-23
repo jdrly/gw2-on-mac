@@ -152,7 +152,7 @@
 #   GW2_ON_MAC_ENGINE_FEX_DLL_SHA256, GW2_ON_MAC_ENGINE_FEX_SO_SHA256,
 #   GW2_ON_MAC_ENGINE_KK_SHA256   a stand-in engine's own files (engine_matches, graphics,
 #                              unix_lib, mmdevapi_file, fex_file, kk_file)
-#   GW2_ON_MAC_LSREGISTER      a stand-in for macOS's lsregister (loader_register). Without it a
+#   GW2_ON_MAC_LSREGISTER      a stand-in for macOS's lsregister (ls_register). Without it a
 #                              sandbox registers nothing
 #   GW2_ON_MAC_FEX_SWITCHES    rows for FEX_SWITCHES, whose table is empty until a switch of mine
 #                              has one (the rules check's fork and any rows)
@@ -336,6 +336,11 @@ STATE="$APPDIR/state"                 # route, stage (none|waiting_game|finished
                                       # Play of a move)
 MANIFEST="$APPDIR/install-manifest.json"
 DXMT_CONF="$APPDIR/dxmt.conf"
+# What the game is to macOS: a bundle with a name, a bundle id and an icon, and nothing that runs
+# (identity_stage, docs/adr/0045). The Dock shows a bundle by its folder's name, so the folder has it
+IDENTITY_NAME="Guild Wars 2"
+IDENTITY_APP="$APPDIR/$IDENTITY_NAME.app"
+IDENTITY_ID=cz.jandrly.gw2onmac.gw2
 # The game's compatdb rules (WINE_COMPATDB_FILE): written at each start, read by every process of
 # the bottle when it starts. compatdb.local, if I create one, is appended as it is (FEX switches to
 # try); nothing of the app writes it.
@@ -402,6 +407,7 @@ LAST_01_DMG="https://github.com/jdrly/gw2-on-mac/releases/download/v$LAST_01/GW2
 MACOS_FALLBACKS="26.5:0.2.4 26.0:$LAST_01"
 # What uninstall removes in APPDIR (the folder itself goes too once empty; gamemode is what a build
 # of this line before the Mach9 engine made). Not .session.lock: a lock file stays, held or not.
+# IDENTITY_APP goes too, apart from these, since it is unregistered first (identity_remove).
 APP_FILES="engine bottle gamemode settings.conf state install-manifest.json dxmt.conf compatdb.rules compatdb.local dev-switches.conf engine.new bottle.new session session.req reshade-compiler 0.1-addons callsites bisect.conf"
 LOGFILE=/dev/null
 
@@ -1297,7 +1303,8 @@ cdb_value() {
 #                      bodies and their switches (addon_imports), then, in a development build, the lines of
 #                      dev-switches.conf (dev_entries) and the Metal 4 bisect's step
 #                      (bisect_lines) with its Play's mark (bisect_mark). Right after the cache,
-#                      the icon my Mac driver gives the game in the Dock and Cmd+Tab (app_icon)
+#                      the icon my Mac driver gives the game in the Dock and Cmd+Tab (app_icon),
+#                      then its name and bundle (app_identity)
 # CefHost.exe, which the game starts for its launcher and the Trading Post, inherits the game's
 # variables: the rule takes the cache path and the switches away from it again (an empty value
 # unsets a variable), and the HUD while it is on. Every process gets emulate_modeset=false: Mach9
@@ -1348,6 +1355,7 @@ rules_text() {
     if [ -n "$e" ]; then entries="$entries;env=$e" removed="$removed;env=${e%%=*}="; fi
   done < <(
     app_icon
+    app_identity
     printf '%s\n' "$metal" "$present" "$fences" "$rfence" "$sync" "$dxdef"
     cat <(heat_entries) <(fex_entries) <(addon_imports) <(dev_entries) \
       <(bisect_lines | sed -n 's/^in //p') <(bisect_mark) <(sampler_fex)
@@ -1369,6 +1377,18 @@ app_icon() {
     echo WINE_MAC_APP_ICON=bundle
   elif [ -f "$RES/AppIcon.icns" ]; then
     echo "WINE_MAC_APP_ICON=$(cdb_value "$RES/AppIcon.icns")"
+  fi
+}
+# app_identity: who the game is to macOS, for my Mac driver (docs/adr/0045): WINE_MAC_APP_NAME always,
+# and while IDENTITY_APP is there with its Info.plist and an icon, its path and its bundle id. The
+# driver gives them to LaunchServices before the game comes to the foreground; without them the Dock
+# says "wine". In the rule, as app_icon's, so Steam stays Steam.
+app_identity() {
+  echo "WINE_MAC_APP_NAME=$(cdb_value "$IDENTITY_NAME")"
+  if [ -f "$IDENTITY_APP/Contents/Info.plist" ] &&
+    { [ -s "$IDENTITY_APP/Contents/Resources/Assets.car" ] || [ -s "$IDENTITY_APP/Contents/Resources/AppIcon.icns" ]; }; then
+    echo "WINE_MAC_APP_BUNDLE=$(cdb_value "$IDENTITY_APP")"
+    echo "WINE_MAC_APP_BUNDLE_ID=$IDENTITY_ID"
   fi
 }
 # metal_present: my fork's present on Metal 4 for the game's rule, "in DXMT_MTL4_PRESENT=mtl3", or
@@ -3256,7 +3276,7 @@ LOADER_TEAM=3JT82CY6ZK
 # into it ("moved", the last line)
 METAL_RECORD="$APPDIR/metal-cache-moved"
 METAL_PARTS="com.apple.metal com.apple.metalfe"
-# macOS's tool that records a bundle in LaunchServices (loader_register). A sandbox never gets the
+# macOS's tool that records a bundle in LaunchServices (ls_register). A sandbox never gets the
 # real one, only the stand-in GW2_ON_MAC_LSREGISTER names, if any
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 [ -z "$ROOT" ] || LSREGISTER="${GW2_ON_MAC_LSREGISTER:-}"
@@ -3294,13 +3314,81 @@ loader_unsettled() {
   case "$(loader_file "$LOADER_APP")" in app|mine) ! metal_moved ;; *) return 1 ;; esac
 }
 
-# loader_register: the loader in place recorded in LaunchServices again. The Game Mode banner asks it
-# for the icon by bundle id, and it would keep the record of the loader that was there before, with
-# no icon (docs/adr/0044). Never in a dry run; a failure changes only what macOS shows.
-loader_register() {
+# ls_register -f|-u <bundle>: the bundle recorded in LaunchServices again, or taken out of it. Never
+# in a dry run; a failure changes only what macOS shows.
+ls_register() {
   [ -z "$DRY" ] && [ -n "$LSREGISTER" ] || return 0
-  "$LSREGISTER" -f "$LOADER_APP" >/dev/null 2>&1 || true
+  "$LSREGISTER" "$1" "$2" >/dev/null 2>&1 || true
 }
+# loader_register: the loader in place recorded in LaunchServices again, which would keep the record
+# of the loader that was there before, with no icon (docs/adr/0044)
+loader_register() { ls_register -f "$LOADER_APP"; }
+
+# identity_plist: IDENTITY_APP's Info.plist, with a key for each icon file this app has
+identity_plist() {
+  local s='\t<key>%s</key>\n\t<string>%s</string>\n'
+  echo '<?xml version="1.0" encoding="UTF-8"?>'
+  echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+  echo '<plist version="1.0">'
+  echo '<dict>'
+  # shellcheck disable=SC2059
+  { printf "$s" CFBundleIdentifier "$IDENTITY_ID" CFBundleName "$IDENTITY_NAME" CFBundleDisplayName "$IDENTITY_NAME" \
+      CFBundlePackageType APPL CFBundleShortVersionString 0 CFBundleVersion 0
+    [ ! -s "$RES/Assets.car" ] || printf "$s" CFBundleIconName AppIcon
+    [ ! -s "$RES/AppIcon.icns" ] || printf "$s" CFBundleIconFile AppIcon.icns
+    printf "$s" LSApplicationCategoryType public.app-category.games; }
+  printf '\t<key>%s</key>\n\t<true/>\n' LSSupportsGameMode GCSupportsGameMode
+  echo '</dict>'
+  echo '</plist>'
+}
+# identity_make <folder>: IDENTITY_APP made there; identity_whole <folder>: it is this app's, the icons
+# and Info.plist byte for byte
+identity_make() {
+  local f
+  mkdir -p "$1/Contents/Resources" || return 1
+  for f in Assets.car AppIcon.icns; do [ ! -s "$RES/$f" ] || cp "$RES/$f" "$1/Contents/Resources/$f" || return 1; done
+  identity_plist >"$1/Contents/Info.plist"
+}
+identity_whole() {
+  local f
+  identity_plist | cmp -s - "$1/Contents/Info.plist" || return 1
+  for f in Assets.car AppIcon.icns; do [ ! -s "$RES/$f" ] || cmp -s "$RES/$f" "$1/Contents/Resources/$f" || return 1; done
+}
+# identity_stage: IDENTITY_APP made, or made again when it isn't this app's any more, and registered.
+# macOS keeps the blank icon of a bundle id it once met without one, whatever comes later
+# (docs/adr/0045), so this id never exists without an icon: the bundle is made whole as <it>.new,
+# whose name isn't an app's, renamed into place and only then registered. An app without
+# an icon file makes none. The one before goes aside as <it>.old, an empty folder the first time,
+# and goes last: while it is there, the next call does it all again. A failure stops nothing: without
+# the bundle the game's rule doesn't name one (app_identity).
+identity_stage() {
+  local new="$IDENTITY_APP.new" old="$IDENTITY_APP.old"
+  [ -s "$RES/Assets.car" ] || [ -s "$RES/AppIcon.icns" ] || return 0
+  if real_dir "$IDENTITY_APP" && ! there "$new" && ! there "$old" && identity_whole "$IDENTITY_APP"; then return 0; fi
+  if [ -n "$DRY" ]; then echo "[dry-run] $IDENTITY_APP ($IDENTITY_ID) with the app's icon"; return 0; fi
+  if ! { safe_rm --quiet "$new" "$old" && identity_make "$new" && identity_whole "$new"; } 2>>"$LOGFILE"; then
+    log "$IDENTITY_APP couldn't be made"
+    safe_rm --quiet "$new" || true
+    return 0
+  fi
+  # (cp takes the quarantine attribute of an app copied out of a browser's download along)
+  xattr -dr com.apple.quarantine "$new" 2>/dev/null || true
+  if there "$IDENTITY_APP"; then rename_dir "$IDENTITY_APP" "$old"; else mkdir "$old"; fi &&
+    rename_dir "$new" "$IDENTITY_APP" || { log "$IDENTITY_APP couldn't be renamed into place"; return 0; }
+  test_pause identity-in-place
+  ls_register -f "$IDENTITY_APP"
+  safe_rm --quiet "$old" || true
+  log "$IDENTITY_APP ($IDENTITY_ID) made with the app's icon"
+}
+# identity_remove: IDENTITY_APP taken out of LaunchServices and removed, with what a staging cut
+# short left (Uninstall, and an install that failed)
+identity_remove() {
+  ! there "$IDENTITY_APP" || ls_register -u "$IDENTITY_APP"
+  safe_rm "$IDENTITY_APP" "$IDENTITY_APP.new" "$IDENTITY_APP.old" || true
+}
+# identity_orphan: it goes when an install that failed or was killed left neither an engine nor a
+# manifest behind
+identity_orphan() { [ -f "$MANIFEST" ] || there "$ENG" || identity_remove; }
 
 # loader_switch: this app's loader into place (the caller has made sure that nothing of the engine
 # runs, and mended what a switch before left): copied next to it as wine.app.copy, renamed to
@@ -3519,6 +3607,7 @@ loader_settled() {
 # lib_switch for each of UNIX_LIBS, mmdevapi_switch, fex_switch and kk_switch, while no session runs
 # or starts (the session's lock, as apply_registry takes it), else at the next game start that finds
 # none (Play). While this app's loader can't go in, the others wait for it (loader_takes_files).
+# The game's own bundle (identity_stage) goes with them, though it isn't in the engine.
 # Nothing while engine_refusal says why not: the engine's files stay as they are.
 apply_engine_files() {
   local k why
@@ -3530,6 +3619,7 @@ apply_engine_files() {
       echo "[dry-run] $(mmdevapi_label "$(mmdevapi_want)") in the engine"
       echo "[dry-run] $(fex_label "$(fex_want)") in the engine"
       echo "[dry-run] $(kk_label "$(kk_want)") in the engine"
+      identity_stage
     fi
     return 0
   fi
@@ -3565,6 +3655,7 @@ apply_engine_files() {
   else
     log "The engine's DXMT tree, unix libraries, FEX and KosmicKrisp wait until my loader is in the engine"
   fi
+  identity_stage
   registry_unlock
 }
 # loader_takes_files: my files may go into the engine's SharedSupport: it is in the loader in
@@ -5679,6 +5770,7 @@ move_recover() {
       safe_rm "$APPDIR/$c" && log "removed $c (the stopped install)" || true
     done
     set +f
+    identity_orphan
   fi
   rm -f "$MOVE_UNDO"
   safe_rm --quiet "$MOVE_SNAP"
@@ -6542,7 +6634,7 @@ write_manifest() {
   "fex_dll_sha256": "$ENGINE_FEX_DLL_SHA256",
   "fex_so_sha256": "$ENGINE_FEX_SO_SHA256",
   "dxmt_fork": "$DXMT_VERSION",
-  "app_files": ["$(echo $APP_FILES | sed 's/ /", "/g')"],
+  "app_files": ["$(echo $APP_FILES | sed 's/ /", "/g')", "${IDENTITY_APP##*/}"],
   "logs": "$LOGS",
   "caches": ["$CACHE"]
 }
@@ -6588,6 +6680,7 @@ on_install_exit() {
     if [ -n "${IMPORT_DST:-}" ] && [ -e "$IMPORT_DST" ]; then safe_rm ${w:+"$w"} "$IMPORT_DST" && log "removed $IMPORT_DST (install failed)" || true; fi
     if [ -n "${IMPORT_ACF:-}" ] && [ -e "$IMPORT_ACF" ]; then rm -f "$IMPORT_ACF"; fi
     rm -f "$APPDIR"/*.new.$$ 2>/dev/null || true
+    identity_orphan
     [ -n "$kept" ] || rm -f "$MOVE_UNDO"
     log "install failed (status $st)"
   fi
@@ -7552,6 +7645,9 @@ cmd_play() {
     # on engine files that wait for my loader)
     [ -n "$DRY" ] || { ! loader_unsettled && { loader_takes_files || engine_files_in; }; } ||
       die "$APP_NAME couldn't finish putting its loader into the engine, so the game doesn't start now (details in $LOGS/install.log). Quit Steam and click Play again, or click Repair."
+  else
+    # (Steam still open: only the game reads this one, when it starts)
+    identity_stage
   fi
   preload_rules
   if [ -z "$DRY" ]; then
@@ -7923,6 +8019,7 @@ uninstall_files() {
   for c in $APP_FILES; do
     if [ -e "$APPDIR/$c" ]; then safe_rm ${UNINSTALL_WITH:+"$UNINSTALL_WITH"} "${APPDIR:?}/$c" || die "$APP_NAME kept $APPDIR/$c: a game is in it (details in $LOGS/install.log)."; fi
   done
+  identity_remove
   # (DXMT's caches are in it: $CACHE/dxmt)
   if [ -d "$CACHE" ]; then safe_rm "$CACHE" && say "Removed the caches, DXMT's with them ($CACHE)" || true; fi
   log "uninstall complete"

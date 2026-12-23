@@ -1,3 +1,3 @@
-exe=Gw2-64.exe;env=DXMT_SHADER_CACHE_PATH=/Users/a%25b%3Bc%09d é/Library/Caches/GW2 on Mac arm64/fork/dxmt/Gw2-64.exe;env=DXMT_METAL4=0
-exe=CefHost.exe;env=DXMT_SHADER_CACHE_PATH=;env=DXMT_METAL4=
+exe=Gw2-64.exe;env=DXMT_SHADER_CACHE_PATH=/Users/a%25b%3Bc%09d é/Library/Caches/GW2 on Mac arm64/fork/dxmt/Gw2-64.exe;env=WINE_MAC_APP_NAME=Guild Wars 2;env=DXMT_METAL4=0
+exe=CefHost.exe;env=DXMT_SHADER_CACHE_PATH=;env=WINE_MAC_APP_NAME=;env=DXMT_METAL4=
 exe=*;emulate_modeset=false
