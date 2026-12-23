@@ -1,4 +1,4 @@
-/* Native test of ui_scale.c's checks and remap against a fake FontContext shaped like the one
+/* Native test of ui_scale.c's checks and remap against a fake font context shaped like the one
  * measured on 2026-10-28: family 0 is the known table (sizes from ui_scale.c's `known`), with a
  * unique first name/range per entry so a copy can be traced; families 1, 5 and 6 are made up.
  * scripts/build-ui-scale.zsh runs it.
@@ -248,8 +248,10 @@ static int targets(const uint8_t *c, uintptr_t va, int off, int end, uintptr_t w
 }
 
 /* The real Gw2-64.exe's .text, read-only, when GW2_EXE names it (scripts/build-ui-scale.zsh
- * passes the bottle's copy): the patterns must find the cinema site found by the analysis. *stamp
- * is the exe's TimeDateStamp, which names the build. */
+ * passes the bottle's copy): each pattern must match once in it, and what the match leads to must
+ * be inside the image. *stamp is the exe's TimeDateStamp, which names the build. exe_lo and exe_hi
+ * are the image's bounds. */
+static uintptr_t exe_lo, exe_hi;
 static uint8_t *load_text(const char *path, size_t *len, uintptr_t *va, uint32_t *stamp)
 {
   FILE *f = path ? fopen(path, "rb") : NULL;
@@ -261,9 +263,13 @@ static uint8_t *load_text(const char *path, size_t *len, uintptr_t *va, uint32_t
   if (got < sizeof h || pe > sizeof h - 0x200 || memcmp(h + pe, "PE\0\0", 4)) { fclose(f); return NULL; }
   uint16_t nsec, optsz;
   uint64_t base;
+  uint32_t isize;
   memcpy(&nsec, h + pe + 6, 2);
   memcpy(&optsz, h + pe + 20, 2);
   memcpy(&base, h + pe + 24 + 24, 8);
+  memcpy(&isize, h + pe + 24 + 56, 4);
+  exe_lo = (uintptr_t)base;
+  exe_hi = (uintptr_t)(base + isize);
   memcpy(stamp, h + pe + 8, 4);
   uint8_t *out = NULL;
   for (int i = 0; i < nsec && pe + 24 + optsz + 40 * (i + 1) <= sizeof h; i++) {
@@ -280,14 +286,24 @@ static uint8_t *load_text(const char *path, size_t *len, uintptr_t *va, uint32_t
   return out;
 }
 
+/* `va` in load_text's .text is a getter (lea rax,[rip+x]; ret) of something inside the image, past
+ * .text */
+static int exe_getter(const uint8_t *x, size_t len, uintptr_t xva, uintptr_t va)
+{
+  if (va < xva || va - xva + 8 > len) return 0;
+  const uint8_t *g = x + (va - xva);
+  uintptr_t to = va + 7 + sig_rel32(g + 3);
+  return !memcmp(g, "\x48\x8d\x05", 3) && g[7] == 0xc3 && to >= xva + len && to < exe_hi;
+}
+
 static void test_cinema(void)
 {
   printf("--- cinema text detour\n");
   const uint8_t lea[CINE_SITE_LEN] = { 0x4c, 0x8d, 0xb6, 0xfc, 0x02, 0x00, 0x00 };
   uint8_t c[CINE_SLOTS];
   memset(c, 0xcc, sizeof c);
-  /* the 2026-10-27 build's addresses, a page just below the image */
-  uintptr_t va = 0x13fff0000, back = 0x140a5e453, inv = 0x14268af70 + FC_INV_SCALE, s = va + CINE_SLOTS;
+  /* made-up addresses: an image at 0x10000000, a page just below it */
+  uintptr_t va = 0x0fff0000, back = 0x10200047, inv = 0x12000000 + FC_INV_SCALE, s = va + CINE_SLOTS;
   int n = cine_tramp(c, va, back, inv, lea);
   CHECK(n == 84, "trampoline is %d bytes, want 84", n);
   CHECK(!memcmp(c, "\x48\x89\x1d", 3) && targets(c, va, 3, 7, s + offsetof(cine_slots_t, key)), "mov [key], rbx");
@@ -311,7 +327,7 @@ static void test_cinema(void)
   static uint8_t t[0x400];
   uint8_t pb[256], pm[256], ub[64], um[64];
   int pn = sig_parse(SIG_CINE_TEXT_FONT, pb, pm, 256), un = sig_parse(SIG_CINE_TEXT_USE, ub, um, 64);
-  uintptr_t tva = 0x140001000, getter = tva + 0x300;
+  uintptr_t tva = 0x10001000, getter = tva + 0x300;
   memset(t, 0x90, sizeof t);
   memcpy(t + 0x40, pb, pn);
   put32(t + 0x41, (uint32_t)(getter - (tva + 0x45)));
@@ -334,9 +350,11 @@ static void test_cinema(void)
   if (w >= 0) {
     uintptr_t g = xva + w + 13 + sig_rel32(x + w + 9);
     uintptr_t site = cine_find(x, len, xva, g, why, sizeof why);
-    printf("real .text: getter %#lx, cinema site %#lx%s%s\n", (unsigned long)g, (unsigned long)site, site ? "" : ": ", site ? "" : why);
+    printf("real .text (build %08x): getter %#lx, cinema site %#lx%s%s\n", stamp, (unsigned long)g,
+           (unsigned long)site, site ? "" : ": ", site ? "" : why);
     CHECK(site, "cinema site not found in the real .text: %s", why);
-    if (stamp == 0x6ad7acf4) CHECK(g == 0x140a64c20 && site == 0x140a5e44c, "not the analysed addresses (build 6ad7acf4)");
+    CHECK(exe_getter(x, len, xva, g), "FontSetSize's call is not to a getter of a variable in the image");
+    CHECK(!site || (site >= xva && site + CINE_SITE_LEN <= xva + len), "the cinema site is outside .text");
     if (site) CHECK(!memcmp(x + (site - xva), lea, CINE_SITE_LEN), "the site is not lea r14,[rsi+0x2fc]");
   }
   free(x);
@@ -2363,7 +2381,7 @@ static void test_launcher(void)
   protect_ok = 0;
   CHECK(launcher_run("launcher=2, VirtualProtect fails", NULL, "2"), "wrote the function it could not unprotect");
 
-  /* the game's own exe, when there: the function at 0x1413d4b60 in the 2026-11-26 build */
+  /* the game's own exe, when there: the function once, its getter's variable and its import slot */
   size_t len = 0;
   uintptr_t xva = 0;
   uint32_t stamp = 0;
@@ -2371,11 +2389,15 @@ static void test_launcher(void)
   uintptr_t xslot = exe_import(getenv("GW2_EXE"), "MonitorFromWindow");
   if (!x) { printf("(GW2_EXE not set or unreadable: the real launcher function is not checked)\n"); ini_launcher = NULL; return; }
   uintptr_t site = launcher_find(x, len, xva, xslot, why, sizeof why);
-  printf("real .text: MonitorFromWindow's slot %#lx, the launcher's DPI function %#lx%s%s\n", (unsigned long)xslot,
-         (unsigned long)site, site ? "" : ": ", site ? "" : why);
+  printf("real .text (build %08x): MonitorFromWindow's slot %#lx, the launcher's DPI function %#lx%s%s\n", stamp,
+         (unsigned long)xslot, (unsigned long)site, site ? "" : ": ", site ? "" : why);
   CHECK(site, "the launcher's DPI function not found in the real .text: %s", why);
-  /* the builds of 2026-11-17 (6afcb045) and 2026-11-26 (6b060d3a, the research's) */
-  if (stamp == 0x6afcb045 || stamp == 0x6b060d3a) CHECK(site == 0x1413d4b60, "not +13d4b60 (build %08x)", stamp);
+  if (site) {  /* (launcher_find takes one match only, and its call through xslot) */
+    CHECK(site >= xva && site + LAUNCHER_MONITOR_CALL + 6 <= xva + len, "the launcher's DPI function is outside .text");
+    CHECK(exe_getter(x, len, xva, site + LAUNCHER_GETTER_CALL + 5 + sig_rel32(x + (site - xva) + LAUNCHER_GETTER_CALL + 1)),
+          "its first call is not to a getter of a variable in the image");
+    CHECK(xslot >= exe_lo && xslot + 8 <= exe_hi && (xslot < xva || xslot >= xva + len), "the import slot is not data of the image");
+  }
   free(x);
   ini_launcher = NULL;
 }

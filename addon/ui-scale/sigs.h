@@ -7,11 +7,11 @@
 #include <stdint.h>
 #include <string.h>
 
-/* FontContext's SetSize wrapper: calls the FontContext getter (lea rax,[rip+ctx]; ret),
+/* The font context's SetSize wrapper: calls the font context's getter (lea rax,[rip+ctx]; ret),
  * then jumps to vtable slot 0x28, which stores Interface Size - 1 at ctx+0x10. */
 #define SIG_FONT_SET_SIZE \
   "40 53 48 83 EC 20 8B D9 E8 ?? ?? ?? ?? 48 8B C8 48 8B 10 4C 8B 42 28 8B D3 48 83 C4 20 5B 49 FF E0"
-/* FontContext::GetScale, vtable slot 0: 1 + 0.1*size below 0, else a ratio of font heights. */
+/* The font context's GetScale, vtable slot 0: 1 + 0.1*size below 0, else a ratio of font heights. */
 #define SIG_FONT_GET_SCALE \
   "40 53 48 83 EC 40 83 79 10 F6 48 8B D9 7F ?? 41 B8 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 48 8D 0D ?? ?? ?? ?? " \
   "E8 ?? ?? ?? ?? 8B 43 10 85 C0 79 ?? 66 0F 6E C0 0F 5B C0 F3 0F 59 05"
@@ -24,13 +24,12 @@
 #define UI_LAYOUT_PIXEL_INSN  0x2c
 #define UI_LAYOUT_WIDTH_INSN  0x34
 
-/* Cinema text (Arena\Engine\Cinema\Content, 0x140a5e390 in the 2026-10-27 build: the subtitles
- * of story cinematics). It calls GetFont itself (FontContext getter, vtable slot 0x30) with the
- * text's font key and stores the font's height in UI units (pixel height * 1/scale) at +0x2d8;
- * the glyph height (+0x5cd) and the line pitch (0x140a5f039) are that times the cinema's own
- * scale (+0x2f8) and the DPI factor (+0x2f4), with no UI scale. The detour goes on the
- * `lea r14,[rsi+0x2fc]` right after the GetFont call (+0x28), which only runs after GetFont
- * wrote +0x2d8; the jump back is to the instruction after it. */
+/* Cinema text (the subtitles of story cinematics). The function that sets its font calls GetFont
+ * itself (the font context's getter, vtable slot 0x30) with the text's font key and stores the
+ * font's height in UI units (pixel height * 1/scale) at +0x2d8; the glyph height (+0x5cd) and the
+ * line pitch are that times the cinema's own scale (+0x2f8) and the DPI factor (+0x2f4), with no UI
+ * scale. The detour goes on the `lea r14,[rsi+0x2fc]` right after the GetFont call (+0x28), which
+ * only runs after GetFont wrote +0x2d8; the jump back is to the instruction after it. */
 #define SIG_CINE_TEXT_FONT \
   "E8 ?? ?? ?? ?? 4C 8D 8E D8 02 00 00 48 C7 44 24 20 00 00 00 00 4D 8B C7 48 8B D3 48 8B 08 4C 8B 51 30 " \
   "48 8B C8 41 FF D2 4C 8D B6 FC 02 00 00 49 83 3F 00 48 89 9E D0 02 00 00"
@@ -43,10 +42,10 @@
 #define CINE_HEIGHT    0x2d8 /* cinema text: font height in UI units (GetFont's out) */
 #define CINE_SCREEN    0x2e8 /* then the cinema screen's +0x4c, +0x48, the DPI factor x/y, the cinema scale (+0x50) */
 
-/* The launcher's DPI function (LauncherCoherent.cpp, 0x1413d4b60 in the 2026-11-26 build): 1.0,
- * or with the game's DPI Scaling option on (the graphics settings' getter, vtable slot 0xb8, bit 3)
- * the launcher's monitor DPI / 96. The window, its bitmap, the page's `scale` and the mouse mapping
- * all follow its result. The research is docs/research/launcher-retina-2026-12-03.md. */
+/* The launcher's DPI function: 1.0, or with the game's DPI Scaling option on (the graphics
+ * settings' getter, vtable slot 0xb8, bit 3) the launcher's monitor DPI / 96. The window, its
+ * bitmap, the page's `scale` and the mouse mapping all follow its result. The research is
+ * docs/research/launcher-retina-2026-12-03.md. */
 #define SIG_LAUNCHER_DPI \
   "40 53 48 83 EC 30 0F 29 74 24 20 48 8B D9 F3 0F 10 35 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B C8 48 8B 10 " \
   "4C 8B 82 B8 00 00 00 BA 03 00 00 00 41 FF D0 85 C0 0F 84 ?? ?? ?? ?? 48 83 BB 50 01 00 00 00"
@@ -109,7 +108,7 @@ static __attribute__((unused)) const queue_ref_t queue_refs[] = {
 #define QUEUE_OP12_CALL 0x84  /* ops 1 and 2's call of the append; op 0's is where QB_OP0_END starts */
 #define QUEUE_NREFS ((int)(sizeof queue_refs / sizeof *queue_refs))
 
-/* FontContext layout (FontContext.cpp, read from GetScale, GetFont and the AFNT loader). */
+/* The font context's layout, as GetScale, GetFont and the font table's loader use it. */
 #define FC_VTABLE     0x00
 #define FC_LOADED     0x08  /* 1 once the AFNT font table is loaded */
 #define FC_FAMILY     0x0c  /* font family (language) */
@@ -132,7 +131,7 @@ static __attribute__((unused)) const queue_ref_t queue_refs[] = {
 #define FC_REC_PTR    0x08
 #define FC_REC_COUNT  0x14
 #define FC_REC_SIZE   32
-/* font entries: 24 bytes, pixel height at +0x08 (the "height" of FontContext.cpp's asserts) */
+/* font entries: 24 bytes, pixel height at +0x08 */
 #define FC_ENTRY_SIZE   24
 #define FC_ENTRY_HEIGHT 0x08
 

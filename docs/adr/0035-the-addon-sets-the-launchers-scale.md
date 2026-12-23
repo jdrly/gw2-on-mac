@@ -5,12 +5,11 @@ the eight import slots are the only memory of the game the addon writes".
 
 With Retina on, Wine draws everything at two Wine pixels a point. GW2's launcher is a 1120×976
 window, so on my Mac it shows at 560×488 points, half its Windows size (#440). GW2 already knows
-how to draw it larger. Its own function `0x1413d4b60` (the 2026-11-26 build) returns the monitor's
-DPI / 96, and the launcher sizes its window, its bitmap, the page's `scale` and its mouse mapping
-from that one number. It only does so while the game's own *DPI Scaling* option is on, though, and
-that same option stretches and blurs the game's interface at any DPI above 96. The research, read
-from GW2's code and Wine's source, is `docs/research/launcher-retina-2026-12-03.md` in my research
-repo.
+how to draw it larger. A function of its own returns the monitor's DPI / 96, and the launcher sizes
+its window, its bitmap, the page's `scale` and its mouse mapping from that one number. It only does
+so while the game's own *DPI Scaling* option is on, though, and that same option stretches and blurs
+the game's interface at any DPI above 96. The research, read from GW2's code and Wine's source, is
+`docs/research/launcher-retina-2026-12-03.md` in my research repo.
 
 On my Mac (2026-12-03), with the bottle at 192 and 144 DPI and DPI Scaling on, the launcher filled
 its window at 2× and 1.5×, sharp, and clicks and drags landed. 2× was too large for me, and with
