@@ -797,6 +797,12 @@ the same binary, byte for byte athei's code, in a bundle named "Guild Wars 2" wi
 cross-architecture entitlement, signed with my Developer ID by `scripts/release.sh`. The profile
 stays on my Mac. The development builds from GitHub's runners are signed ad hoc and can't carry it.
 
+My loader also carries the app's icon ([ADR 0044](docs/adr/0044-my-loader-carries-the-apps-icon.md)),
+which macOS's Game Mode banner shows for the game. LaunchServices leads the banner to it by bundle id,
+so the app registers my loader there (`lsregister -f`) each time it puts it in place. The Dock and
+Finder take the name "Guild Wars 2" from the bundle's `en.lproj/InfoPlist.strings`, and only while
+`CFBundleDisplayName` is the folder's name, `wine`.
+
 It has no setting. When the app carries it and nothing of the engine runs, not even a leftover
 process, the app moves `Contents/SharedSupport` (kept as a real directory, never a symlink, because
 Wine's `ntdll.so` locates `Contents/MacOS/wine` from `realpath_dirname(ntdll.so)`) into my bundle
@@ -1220,6 +1226,12 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   measured that in the game yet. The session report prints FEX's line count and lines a second,
   so one session with Debug logging shows it.
   `CefHost.exe`'s rule unsets each of them again with an empty value.
+- `WINE_MAC_APP_ICON` comes right after the cache path and tells my `winemac.so` which icon the game
+  has in Cmd+Tab and the Dock ([ADR 0044](docs/adr/0044-my-loader-carries-the-apps-icon.md)):
+  `bundle` keeps the icon of [my loader](#my-loader) while it is in place and has one, else it is the
+  path of the app's `AppIcon.icns`. Without it, or with a driver that doesn't know it, the game shows
+  its Windows icon, which has no margin and looks too large. Steam keeps its own icon, and
+  `CefHost.exe`'s rule unsets it.
 - The `WINE_MACDRV_*` entries are my `winemac.so`'s, rows of the same table. Each goes in only
   while my driver is in place, whatever `wine` says, and `CefHost.exe`'s rule unsets it. Launcher
   frames, `WINE_MACDRV_SURFACE=copy,skip`, have no row and are always in, after the `WINE_HEAT_*`
@@ -1519,7 +1531,8 @@ precision. The `compatdb` check on GitHub's runners reads each
 text the sandbox suite pins (`scripts/compatdb-check/rules`) with Mach9 0.8.1's `compatdb-core` and
 checks that it writes back byte for byte. Those texts have none of `DXMT_DEFAULTS`: the suite sets
 `GW2_ON_MAC_DXMT_DEFAULTS` empty while it compares them, since a dev build's DXMT tree names them
-and Checks' stand-in doesn't.
+and Checks' stand-in doesn't. Only `app-icon.rules` has `WINE_MAC_APP_ICON`: the suite moves the app's
+`AppIcon.icns` away for the others.
 
 A setting change that only changes the rules or `dxmt.conf` takes effect at the next game start.
 One that changes the environment, the registry or the engine's files (`ncpu`, `debug`, `retina`,

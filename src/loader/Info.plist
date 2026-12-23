@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- My loader's bundle (scripts/release.sh, docs/adr/0033): Mach9's loader's Info.plist with my
-     name and bundle id. Every process Wine starts runs as it, so macOS shows them as "Guild Wars 2",
-     and Metal keeps their shader cache under cz.jandrly.gw2onmac.game. The folder stays wine.app,
-     the path Wine starts processes through; the Dock and Finder show a bundle by its folder's name,
-     so en.lproj/InfoPlist.strings gives it a localized one (LSHasLocalizedDisplayName). -->
+     name, bundle id and icon. Every process Wine starts runs as it, so macOS shows them as "Guild
+     Wars 2", and Metal keeps their shader cache under cz.jandrly.gw2onmac.game. The folder stays
+     wine.app, the path Wine starts processes through. The name comes from en.lproj/InfoPlist.strings
+     (LSHasLocalizedDisplayName), which the Dock and Finder use only while CFBundleDisplayName here is
+     the folder's name, so it has to stay "wine". The icon is the app's own: release.sh copies its
+     Assets.car (CFBundleIconName) and AppIcon.icns (CFBundleIconFile) next to the strings, and the
+     Game Mode banner reads them from here (docs/adr/0044). -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleExecutable</key>
@@ -14,11 +17,15 @@
 	<key>CFBundleName</key>
 	<string>Guild Wars 2</string>
 	<key>CFBundleDisplayName</key>
-	<string>Guild Wars 2</string>
+	<string>wine</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>LSHasLocalizedDisplayName</key>
 	<true/>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon.icns</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.games</string>
 	<key>LSSupportsGameMode</key>
