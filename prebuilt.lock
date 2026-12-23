@@ -10,9 +10,9 @@
 # https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-<commit>.tar.xz and
 # its sha256, as GitHub reports it. Without them the checks add a stand-in for each
 # (scripts/stage-components.sh --standin).
-tag=components-2026-12-23-v081d
-file=gw2-on-mac-components-2026-12-23-v081d.tar.xz
-sha256=73cede2f2af32decc941a16a06a32b26fb1376866af65c17407bf43dd8ee1ff0
+tag=components-2026-12-23-v081e
+file=gw2-on-mac-components-2026-12-23-v081e.tar.xz
+sha256=c14baa2497a4528cefc0c7edf3033a1e6c530b28190b54d858f1de671c938900
 ntdll_url=https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-3c5750422f51874316fb7e189c692419e5ff8820.tar.xz
 ntdll_sha256=5071795de8357a5e021c5eb5e24683aac306a1d37ed681f9b530ac9035597077
 macdrv_url=https://github.com/jdrly/wine/releases/download/arm64-builds/macdrv-arm64-3c5750422f51874316fb7e189c692419e5ff8820.tar.xz
