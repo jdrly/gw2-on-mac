@@ -1,6 +1,8 @@
 # My loader carries the app's icon
 
-Decided 2026-12-23. Status: accepted. `arm64` only. Issue #560. Amends ADR 0033.
+Decided 2026-12-23, amended the same day by ADR 0045 (#565): `CFBundleDisplayName` is "Guild Wars 2"
+again, and the Game Mode banner and the Dock take the game's icon and name from a bundle of its own.
+Status: accepted. `arm64` only. Issue #560. Amends ADR 0033.
 
 With my loader in place, the Game Mode banner showed a blank white square for the game. In Cmd+Tab
 and the Dock the game's icon looked too large next to every other app. macOS draws these in two ways:
@@ -11,9 +13,9 @@ and the Dock the game's icon looked too large next to every other app. macOS dra
 - **Cmd+Tab and the Dock** show what the process sets as its own icon. Wine's Mac driver sets the
   Windows icon of `Gw2-64.exe`, which fills the whole square, without the margin a Mac icon has.
 
-ADR 0033 also set `CFBundleDisplayName` to "Guild Wars 2". The Dock and Finder use a bundle's
-localized name only while `CFBundleDisplayName` is the name of its folder, here `wine`. So they
-passed over `en.lproj/InfoPlist.strings` and said "wine".
+ADR 0033 also set `CFBundleDisplayName` to "Guild Wars 2", and the Dock said "wine". I took it that
+the Dock uses a bundle's localized name (`en.lproj/InfoPlist.strings`) only while
+`CFBundleDisplayName` is the name of its folder. On macOS 27.2 the Dock doesn't use it then either.
 
 ## Decision
 
@@ -31,24 +33,20 @@ passed over `en.lproj/InfoPlist.strings` and said "wine".
 - **It is an `env=` entry of the game's compatdb rule**, not of the session's environment. Steam
   starts the game and passes its environment on, so there Steam would get the game's icon too.
   `CefHost.exe`'s rule unsets it, like every other entry.
-- **`CFBundleDisplayName` is `wine`.** With it, `LSHasLocalizedDisplayName` and
-  `InfoPlist.strings` give the bundle the name "Guild Wars 2". `CFBundleName` stays "Guild Wars 2".
+- **`CFBundleDisplayName` was to be `wine`**, for `InfoPlist.strings` to give the bundle its name. It
+  didn't, so ADR 0045 sets it back to "Guild Wars 2".
 
 ## Consequences
 
 - An install with an earlier loader of mine gets the new one at the next start with nothing of the
   engine running. The app already compares the two bundles file for file outside `SharedSupport`.
 - A `winemac.so` without the variable ignores it. Cmd+Tab and the Dock change once `prebuilt.lock`
-  pins one that has it. The banner needs only the loader.
+  pins one that has it. A Mac that never met my loader without an icon needs only the loader for the
+  banner. Any other keeps the blank one for that bundle id, and needs ADR 0045's bundle.
 - A development build signed ad hoc carries no loader of mine, so on a fresh engine its banner still
   shows Mach9's loader.
 - The sandbox checks the files, the keys, the registration's calls and the rule, not what macOS
-  draws. Still to check on my Mac with a signed build on macOS 27:
-  - `ISIcon(bundleIdentifier: "cz.jandrly.gw2onmac.game")` and the banner show the icon.
-  - Cmd+Tab and the Dock show it at the size of the other apps, with a `winemac.so` that has the
-    variable.
-  - The Dock, Finder, Mission Control and Activity Monitor all say "Guild Wars 2", and none of them
-    "wine".
+  draws. ADR 0045 lists what is still to check on my Mac.
 
 ## Alternatives I rejected
 

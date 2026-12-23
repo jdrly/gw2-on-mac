@@ -15,7 +15,7 @@
 #      for a look), SIGNED_PE (an x86_64 PE signed by ArenaNet; default the game's Gw2-64.exe in
 #      $GW2_ON_MAC_WORKSPACE/work/bottles, the workspace defaulting to ../gw2-on-mac)
 #      GROUP (all, the default; settings: the dry runs to Collect Logs, then My loader and Metal's
-#      cache, on one Steam install; sessions: Steam in the background to Repair and Troubleshooting,
+#      cache and the game's own bundle, on one Steam install; sessions: Steam in the background to Repair and Troubleshooting,
 #      on an install it makes itself (fixture_install); addons: ReShade to Uninstall on an install
 #      it makes itself plus the ArenaNet route, failed first install and Stop waiting; rest:
 #      CALL_LIMIT, existing game files and dev-switches.conf; move: the move of GW2 on Mac 0.1's
@@ -292,6 +292,31 @@ ad_list() {
   for f in "$AD"/* "$AD"/.[!.]*; do
     { [ -e "$f" ] || [ -L "$f" ]; } && [ "${f##*/}" != .session.lock ] && printf '%s\n' "${f##*/}"
   done | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'
+}
+# lsr_standin: from here on a stand-in for macOS's lsregister (docs/adr/0044) that writes down what it
+# was called with, and what the bundle's Contents and Resources held right then. lsr_calls: the calls
+# alone; lsr_clear: none so far
+LSR_LOG="$SANDBOX/lsregister.log"
+lsr_standin() {
+  export GW2_ON_MAC_LSREGISTER="$SANDBOX/lsregister"
+  cat >"$GW2_ON_MAC_LSREGISTER" <<EOF
+#!/bin/sh
+echo "\$*" >>"$LSR_LOG"
+(cd "\$2/Contents" && ls . Resources) | tr '\\n' ' ' >>"$LSR_LOG.held"
+EOF
+  chmod 755 "$GW2_ON_MAC_LSREGISTER"
+  lsr_clear
+}
+lsr_clear() { : >"$LSR_LOG"; : >"$LSR_LOG.held"; }
+lsr_calls() { cat "$LSR_LOG"; }
+# the game's own bundle (docs/adr/0045). identity_is: it has the app's icons, byte for byte, and
+# nothing of a staging is left
+IA="$AD/Guild Wars 2.app"
+identity_is() {
+  same "$IA/Contents/Resources/Assets.car" "$APP/Contents/Resources/Assets.car" &&
+    same "$IA/Contents/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns" &&
+    [ "$(plutil -extract CFBundleIdentifier raw -o - "$IA/Contents/Info.plist")" = cz.jandrly.gw2onmac.gw2 ] &&
+    [ ! -e "$IA.new" ] && [ ! -e "$IA.old" ]
 }
 # the session's file, and waits (up to 10 s) for its watcher to reach a stage or end
 sess() { sed -n "s/^$1=//p" "$AD/session" 2>/dev/null; }
@@ -1612,9 +1637,10 @@ rules_l1() { [ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 
 # whenever my driver is)
 ! mine || g set wine engine >/dev/null
 ! drv || g set macdrv engine >/dev/null
-check "Mach9's loader in the engine: WINE_MAC_APP_ICON for the game is the app's own AppIcon.icns, unset for CefHost.exe" rules_are app-icon
-# (the other pinned texts are without it: the app's icon is away until "Play")
-mv "$APP/Contents/Resources/AppIcon.icns" "$SANDBOX/AppIcon.away"
+check "Mach9's loader in the engine: the game's icon is the app's own AppIcon.icns, then its name, its bundle and that one's id, all unset for CefHost.exe" rules_are app-icon
+# (the other pinned texts have the name alone: the app's icons and the game's bundle are away until
+# "Play", and without an icon the app doesn't make the bundle again)
+mkdir "$SANDBOX/icons.away" && mv "$APP/Contents/Resources/AppIcon.icns" "$APP/Contents/Resources/Assets.car" "$IA" "$SANDBOX/icons.away/"
 check "everything off: the cache path and Metal 3 (DXMT_METAL4=0) for the game, both taken away from CefHost.exe; display mode changes not faked in any process (exe=*;emulate_modeset=false)" \
   eval 'rules_are off && [ "$(g rules | grep -cxF "$MODESET")" = 1 ]'
 g set metal 4 >/dev/null
@@ -1683,7 +1709,7 @@ check "a ReShade in the game folder: d3d11 and dxgi native first, d3dcompiler_47
 rm -f "$GD/d3d11.dll"
 g set rawmouse off >/dev/null
 check "raw mouse-look off: gcmouse=false for the game, nothing for CefHost.exe" \
-  eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | head -1)" = "exe=Gw2-64.exe;gcmouse=false;env=DXMT_SHADER_CACHE_PATH=$DXMT_CACHE;env=DXMT_METAL4=0" ] && [ "$(printf "%s\n" "$R" | sed -n 2p)" = "exe=CefHost.exe;env=DXMT_SHADER_CACHE_PATH=;env=DXMT_METAL4=" ]'
+  eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | head -1)" = "exe=Gw2-64.exe;gcmouse=false;env=DXMT_SHADER_CACHE_PATH=$DXMT_CACHE;env=WINE_MAC_APP_NAME=Guild Wars 2;env=DXMT_METAL4=0" ] && [ "$(printf "%s\n" "$R" | sed -n 2p)" = "exe=CefHost.exe;env=DXMT_SHADER_CACHE_PATH=;env=WINE_MAC_APP_NAME=;env=DXMT_METAL4=" ]'
 g set hud on >/dev/null
 check "  and the HUD on: after exe, before metal_hud (Key::ALL's order)" rules_are rawmouse-off-hud
 g set hud off >/dev/null; g set rawmouse on >/dev/null
@@ -1913,7 +1939,8 @@ cp "$SANDBOX/settings.keep" "$AD/settings.conf"
 
 ! mine || [ ! -f "$SANDBOX/ntdll-VERSION.real" ] || cp "$SANDBOX/ntdll-VERSION.real" "$COMP/ntdll/VERSION"
 unset GW2_ON_MAC_DXMT_DEFAULTS
-mv "$SANDBOX/AppIcon.away" "$APP/Contents/Resources/AppIcon.icns"
+check "no icon in the app: the game's own bundle was never made in all that" [ ! -e "$IA" ]
+mv "$SANDBOX/icons.away/AppIcon.icns" "$SANDBOX/icons.away/Assets.car" "$APP/Contents/Resources/" && mv "$SANDBOX/icons.away/Guild Wars 2.app" "$IA" && rmdir "$SANDBOX/icons.away"
 section "Play"
 : >"$STANDIN_LOG"
 out=$(WINE_HEAT_NO_AVX=1 g play 2>&1) && rc=0 || rc=$?
@@ -3510,12 +3537,8 @@ mkdir -p "$ML/Contents/MacOS" "$ML/Contents/Frameworks" "$ML/Contents/Resources"
 { cat "$S/$WINEREALLOC"; echo "# my winerealloc"; } >"$ML/Contents/Frameworks/winerealloc.dylib"
 cp "$ROOT/src/loader/Info.plist" "$ML/Contents/Info.plist"
 echo "my Assets.car" >"$ML/Contents/Resources/Assets.car"; echo "my AppIcon.icns" >"$ML/Contents/Resources/AppIcon.icns"
-# LaunchServices (docs/adr/0044): a stand-in for lsregister that writes down what it was called with.
 # registered <n>: my loader in place was registered <n> times since the last lsr_clear, and nothing else
-export GW2_ON_MAC_LSREGISTER="$SANDBOX/lsregister"
-LSR_LOG="$SANDBOX/lsregister.log"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\n' "$LSR_LOG" >"$GW2_ON_MAC_LSREGISTER" && chmod 755 "$GW2_ON_MAC_LSREGISTER"
-lsr_clear() { : >"$LSR_LOG"; }
+lsr_standin
 registered() { [ "$(wc -l <"$LSR_LOG" | tr -d ' ')" = "$1" ] && [ "$(grep -cxF -e "-f $WA" "$LSR_LOG")" = "$1" ]; }
 # lsregister_for <GW2_ON_MAC_ROOT>: the lsregister gw2om.sh would call there without the stand-in
 lsregister_for() { (ROOT=$1; unset GW2_ON_MAC_LSREGISTER; eval "$(grep '^[^#]*LSREGISTER=' "$GW2OM")"; echo "$LSREGISTER"); }
@@ -3527,8 +3550,8 @@ icon_is() {
     [ "$(printf '%s\n' "$r" | sed -n 2p | tr ';' '\n' | grep '^env=WINE_MAC_APP_ICON=')" = "env=WINE_MAC_APP_ICON=" ]
 }
 plist_is() { [ "$(plutil -extract "$1" raw -o - "$ROOT/src/loader/Info.plist")" = "$2" ]; }
-check "my loader's Info.plist: the app's icon by both keys, and CFBundleDisplayName the folder's name, so the Dock and Finder take \"Guild Wars 2\" from InfoPlist.strings" \
-  eval 'plist_is CFBundleIconName AppIcon && plist_is CFBundleIconFile AppIcon.icns && plist_is CFBundleDisplayName wine && plist_is CFBundleName "Guild Wars 2" && plist_is LSHasLocalizedDisplayName true && grep -qxF "CFBundleDisplayName = \"Guild Wars 2\";" "$ROOT/src/loader/en.lproj/InfoPlist.strings"'
+check "my loader's Info.plist: the app's icon by both keys, and \"Guild Wars 2\" by every name" \
+  eval 'plist_is CFBundleIconName AppIcon && plist_is CFBundleIconFile AppIcon.icns && plist_is CFBundleDisplayName "Guild Wars 2" && plist_is CFBundleName "Guild Wars 2" && plist_is LSHasLocalizedDisplayName true && grep -qxF "CFBundleDisplayName = \"Guild Wars 2\";" "$ROOT/src/loader/en.lproj/InfoPlist.strings"'
 check "lsregister: macOS's own on a real install, none in a sandbox" \
   eval '[ -x "$(lsregister_for "")" ] && [ -z "$(lsregister_for "$SANDBOX")" ]'
 lsr_clear
@@ -3754,6 +3777,76 @@ engine_loader_back
 rm -rf "$COMP/loader" "$MO" "$MN" "$MN.0.1" "$MR"
 unset GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256 GW2_ON_MAC_LSREGISTER
 check "the engine's own loader back by hand for the checks after these" eval 'loader_is engine && [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]'
+
+section "The game's own bundle (Guild Wars 2.app, docs/adr/0045)"
+# identity_key <key> <value>: its Info.plist says so. staged: it is whole, and was registered once,
+# with its Info.plist and both icons there already, and nothing else was
+identity_key() { [ "$(plutil -extract "$1" raw -o - "$IA/Contents/Info.plist")" = "$2" ]; }
+staged() { identity_is && [ "$(lsr_calls)" = "-f $IA" ] && has "$LSR_LOG.held" "Info.plist.*AppIcon.icns.*Assets.car"; }
+# identity_rule <NAME=value>...: the game's rule has exactly these WINE_MAC_APP_* entries but the
+# icon's, in this order, and CefHost.exe's unsets each
+identity_rule() {
+  local r want="" unset="" e
+  for e; do want="$want|env=WINE_MAC_APP_$e" unset="$unset|env=WINE_MAC_APP_${e%%=*}="; done
+  r=$(g rules | tr ';' '\n' | grep -e '^exe=' -e '^env=WINE_MAC_APP_' | grep -v '^env=WINE_MAC_APP_ICON=' | tr '\n' '|')
+  case "$r" in "exe=Gw2-64.exe$want|exe=CefHost.exe$unset|exe=*|"*) ;; *) echo "    the rules: $r"; return 1 ;; esac
+}
+check "in the app's folder since the install, with the app's icons" identity_is
+check "  its Info.plist: an id of its own, the name three times over, both icons, a game with Game Mode, nothing to run" \
+  eval 'plutil -lint "$IA/Contents/Info.plist" >/dev/null && identity_key CFBundleName "Guild Wars 2" && identity_key CFBundleDisplayName "Guild Wars 2" && identity_key CFBundlePackageType APPL && identity_key CFBundleShortVersionString 0 && identity_key CFBundleVersion 0 && identity_key CFBundleIconName AppIcon && identity_key CFBundleIconFile AppIcon.icns && identity_key LSApplicationCategoryType public.app-category.games && identity_key LSSupportsGameMode true && identity_key GCSupportsGameMode true && ! grep -q CFBundleExecutable "$IA/Contents/Info.plist"'
+check "  the game's rule names it, and CefHost.exe's unsets all three" identity_rule "NAME=Guild Wars 2" "BUNDLE=$IA" BUNDLE_ID=cz.jandrly.gw2onmac.gw2
+lsr_standin
+g set dxmt fork >/dev/null 2>&1
+check "  already this app's: not made or registered again" eval 'identity_is && [ -z "$(lsr_calls)" ]'
+rm -rf "$IA"
+out=$(GW2_ON_MAC_DRY_RUN=1 g set dxmt fork 2>&1)
+check "gone: a dry run names it, and neither makes nor registers it" \
+  eval 'echo "$out" | grep -qF "[dry-run] $IA (cz.jandrly.gw2onmac.gw2) with the app" && [ ! -e "$IA" ] && [ ! -e "$IA.new" ] && [ -z "$(lsr_calls)" ]'
+check "  the game's rule has its name alone" identity_rule "NAME=Guild Wars 2"
+g set dxmt fork >/dev/null 2>&1
+check "  the next change of the engine's files makes it, registered once, its icons in it by then" staged
+# (each way it can differ, and each command that puts it right)
+echo "<!-- an earlier release's -->" >>"$IA/Contents/Info.plist"; lsr_clear
+g set dxmt fork >/dev/null 2>&1
+check "another Info.plist: made again, and registered again" eval 'staged && ! grep -q earlier "$IA/Contents/Info.plist"'
+echo more >>"$IA/Contents/Resources/Assets.car"; lsr_clear
+g repair >/dev/null 2>&1
+check "  another Assets.car: Repair does it" staged
+rm "$IA/Contents/Resources/AppIcon.icns"; lsr_clear
+: >"$STANDIN_LOG"; GW2_ON_MAC_WATCH_GRACE=0 g play >/dev/null 2>&1; started
+check "  no AppIcon.icns: Play does it, before the game's rules are written" eval 'staged && has "$AD/compatdb.rules" ";env=WINE_MAC_APP_BUNDLE=$IA;"'
+watch_done
+cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe"
+"$ENG/bin/steam.exe" 60 & sp=$!
+sleep 0.3
+echo more >>"$IA/Contents/Resources/AppIcon.icns"; lsr_clear
+g play >/dev/null 2>&1
+check "  another AppIcon.icns, with Steam still open: Play does it too" staged
+kill $sp 2>/dev/null; wait $sp 2>/dev/null; rm -f "$ENG/bin/steam.exe"
+watch_done
+# killed once it is in place, before it is registered
+rm -rf "$IA"; lsr_clear
+P="$SANDBOX/pause-identity"
+touch "$P"; rm -f "$P.at"
+GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=identity-in-place "$GW2OM" set dxmt fork >/dev/null 2>&1 & kp=$!
+wait_file "$P.at"
+kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
+check "killed between its rename and its registration: whole, and not registered" eval '[ -s "$IA/Contents/Resources/AppIcon.icns" ] && [ -d "$IA.old" ] && [ -z "$(lsr_calls)" ]'
+g set dxmt fork >/dev/null 2>&1
+check "  the next change registers it" staged
+# an app with one of the two icon files, then with neither
+mkdir "$SANDBOX/icons.away" && mv "$APP/Contents/Resources/Assets.car" "$SANDBOX/icons.away/"
+g set dxmt fork >/dev/null 2>&1
+check "an app with AppIcon.icns alone: the bundle has that one, and names only that one" \
+  eval '[ "$(ls "$IA/Contents/Resources")" = AppIcon.icns ] && identity_key CFBundleIconFile AppIcon.icns && ! grep -q CFBundleIconName "$IA/Contents/Info.plist"'
+mv "$APP/Contents/Resources/AppIcon.icns" "$SANDBOX/icons.away/"; rm -rf "$IA"; lsr_clear
+g set dxmt fork >/dev/null 2>&1
+check "an app with no icon: no bundle, nothing registered, and the game's rule has its name alone" \
+  eval '[ ! -e "$IA" ] && [ ! -e "$IA.new" ] && [ -z "$(lsr_calls)" ] && identity_rule "NAME=Guild Wars 2"'
+mv "$SANDBOX/icons.away/Assets.car" "$SANDBOX/icons.away/AppIcon.icns" "$APP/Contents/Resources/" && rmdir "$SANDBOX/icons.away"
+g set dxmt fork >/dev/null 2>&1
+check "  with the icons back: made and registered" staged
+unset GW2_ON_MAC_LSREGISTER
 fi
 
 if in_group addons; then
@@ -4609,8 +4702,13 @@ GW2_ON_MAC_WATCH_GRACE=60 "$G" play >/dev/null 2>&1; started; watcher_up
 wp=$(sess watcher_pid)
 check "a session's watcher waits for the game" kill -0 "$wp"
 mkdir -p "$CACHE/downloads" && echo x >"$CACHE/downloads/x"
+# (what a staging of the game's own bundle cut short left goes too)
+mkdir -p "$IA.new/Contents"; lsr_standin
 out=$(g uninstall 2>&1) && rc=0 || rc=$?
+unset GW2_ON_MAC_LSREGISTER
 check "uninstall exits 0" [ "$rc" = 0 ]
+check "the game's own bundle taken out of LaunchServices once, while it was still there, then removed" \
+  eval '[ "$(lsr_calls)" = "-u $IA" ] && has "$LSR_LOG.held" "Info.plist.*AppIcon.icns.*Assets.car" && [ ! -e "$IA" ] && [ ! -e "$IA.new" ]'
 check "the phases 1-3" [ "$(echo "$out" | grep '^@phase' | tr '\n' ' ')" = "@phase 1 @phase 2 @phase 3 " ]
 check "the app's folder holds only the ReShade folder (engine, bottle with the game, settings, the session gone)" [ "$(ad_list)" = ReShade ]
 check "  the ReShade folder stays with the player's preset, and uninstall names it" eval 'has "$RSF/Presets/Mine.ini" preset && echo "$out" | grep -qF "your ReShade presets and shaders in $RSF."'

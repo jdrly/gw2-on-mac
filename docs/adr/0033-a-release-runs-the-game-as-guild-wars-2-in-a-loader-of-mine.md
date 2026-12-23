@@ -1,7 +1,7 @@
 # A release runs the game as "Guild Wars 2" in a loader of mine
 
-Decided 2026-11-30, amended 2026-12-23 by ADR 0044 (#560): `CFBundleDisplayName` is `wine`, and the
-bundle has the app's icon. Status: accepted. `arm64` only.
+Decided 2026-11-30, amended 2026-12-23 by ADR 0044 (#560): the bundle has the app's icon, and by ADR
+0045 (#565): the Dock takes the game's name from another bundle. Status: accepted. `arm64` only.
 
 Every process Wine starts in the bottle runs as the engine's loader, `wine.app`. Mach9's bundle
 names it "Mach9" with the bundle id `app.mach9.loader`. Since 0.2.2.1's native fullscreen gives the
@@ -136,12 +136,12 @@ to `wine.app.engine`.
 - **`scripts/release.sh`** takes the extended attributes off `embedded.provisionprofile` before it
   signs, so the download's quarantine and address don't ship.
 
-## Addendum (2026-12-23): the display name is `wine`, and the bundle has an icon
+## Addendum (2026-12-23): the bundle has an icon, and the Dock's name comes from elsewhere
 
-[ADR 0044](0044-my-loader-carries-the-apps-icon.md) changes `CFBundleDisplayName` in
-`src/loader/Info.plist` from "Guild Wars 2" to `wine`. The Dock and Finder apply
-`en.lproj/InfoPlist.strings` (`LSHasLocalizedDisplayName`) only while `CFBundleDisplayName` is the
-folder's name, so with "Guild Wars 2" there they still said "wine". `CFBundleName` and the localized
-name stay "Guild Wars 2". That all four places (the Dock, Finder, Mission Control, Activity Monitor)
-then say "Guild Wars 2" is still to check on my Mac with a signed build. My loader also carries the
-app's icon now.
+My loader also carries the app's icon ([ADR 0044](0044-my-loader-carries-the-apps-icon.md)).
+`en.lproj/InfoPlist.strings` doesn't do what I put it there for: on macOS 27.2 the Dock still says
+"wine" for `wine.app`, with "Guild Wars 2" as `CFBundleDisplayName` and with `wine`. So the key stays
+"Guild Wars 2", which Mission Control and Activity Monitor read, and the game gets its name in the
+Dock from `Guild Wars 2.app`, a bundle of its own that my Mac driver names to LaunchServices
+([ADR 0045](0045-the-game-has-a-bundle-of-its-own-for-macos.md)). My loader keeps its bundle id, so
+its profile and Metal's cache stay as they are.

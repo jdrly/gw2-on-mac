@@ -659,6 +659,7 @@ nothing in `/Applications` besides itself.
 | `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships (`wine.app` with `Contents/SharedSupport/wine` and `bin/`, `lib/`, `share/` links into it), about 1 GB, with my DXMT fork's tree in `lib/wine/dxgi/dxmt`, my `ntdll.so` and `winemac.so` in `lib/wine/aarch64-unix`, my `mmdevapi.dll` in `lib/wine/aarch64-windows`, my FEX's three files unless `fex` is `engine`, and in a release my loader as `wine.app`, the engine's own next to each | removed |
 | `…/GW2 on Mac arm64/bottle/` | the game's Wine prefix with Steam, the game's files and the game's settings. About 75 GB, or no extra space for a clone of files on the same disk or a game moved from 0.1 | removed, with the game |
 | `…/GW2 on Mac arm64/settings.conf`, `state`, `install-manifest.json`, `dxmt.conf`, `compatdb.rules`, `compatdb.local`, `dev-switches.conf`, `bisect.conf`, `session`, `session.req`, `reshade-compiler` | settings, install state, what was installed, DXMT's options, the game's compatdb rules and my own, a development build's switches and its Metal 4 bisect, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
+| `…/GW2 on Mac arm64/Guild Wars 2.app` | the game's name, bundle id and icon for macOS, and nothing that runs ([My loader](#my-loader)) | taken out of LaunchServices and removed |
 | `…/GW2 on Mac arm64/callsites/` | the call-site list the app found in an installed game build it has no list for, `<sha256>.txt`, and how many sites it found, `<sha256>.found` | removed |
 | `…/GW2 on Mac arm64/ReShade/` | ReShade's settings, log, presets, shaders, textures and screenshots | kept |
 | `…/GW2 on Mac arm64/.session.lock` | the game session's lock (a `flock`), which Play, Repair, Reinstall the engine, the move and Rollback take | kept: a lock file is never removed while anyone may hold it |
@@ -798,10 +799,17 @@ cross-architecture entitlement, signed with my Developer ID by `scripts/release.
 stays on my Mac. The development builds from GitHub's runners are signed ad hoc and can't carry it.
 
 My loader also carries the app's icon ([ADR 0044](docs/adr/0044-my-loader-carries-the-apps-icon.md)),
-which macOS's Game Mode banner shows for the game. LaunchServices leads the banner to it by bundle id,
-so the app registers my loader there (`lsregister -f`) each time it puts it in place. The Dock and
-Finder take the name "Guild Wars 2" from the bundle's `en.lproj/InfoPlist.strings`, and only while
-`CFBundleDisplayName` is the folder's name, `wine`.
+and the app registers it with LaunchServices (`lsregister -f`) each time it puts it in place.
+
+What macOS calls the game, and the icon Game Mode's banner shows, come from another bundle,
+`Guild Wars 2.app` in the app's folder
+([ADR 0045](docs/adr/0045-the-game-has-a-bundle-of-its-own-for-macos.md)). The Dock names a bundle by
+its folder, so with `wine.app` alone it says "wine", and macOS keeps the blank icon of a bundle id it
+once met without one, as my loader's was in earlier releases. The bundle has an id of its own,
+`cz.jandrly.gw2onmac.gw2`, the name and the app's icon, and nothing in it runs. The app registers it
+only once its icon is in it, makes it again at the next Play or Repair when it differs from the app's
+files, and takes it out of LaunchServices at Uninstall. My `winemac.so` tells macOS that the game
+belongs to it, through the game's rule ([below](#the-games-environment)).
 
 It has no setting. When the app carries it and nothing of the engine runs, not even a leftover
 process, the app moves `Contents/SharedSupport` (kept as a real directory, never a symlink, because
@@ -1232,6 +1240,11 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   path of the app's `AppIcon.icns`. Without it, or with a driver that doesn't know it, the game shows
   its Windows icon, which has no margin and looks too large. Steam keeps its own icon, and
   `CefHost.exe`'s rule unsets it.
+- `WINE_MAC_APP_NAME=Guild Wars 2` comes after it, always, and while `Guild Wars 2.app` is in the
+  app's folder with an icon, `WINE_MAC_APP_BUNDLE`, its path, and `WINE_MAC_APP_BUNDLE_ID`
+  ([ADR 0045](docs/adr/0045-the-game-has-a-bundle-of-its-own-for-macos.md)). With them my `winemac.so`
+  gives the game its name in the Dock, Cmd+Tab and the menu bar. A driver that doesn't know them
+  ignores them, and `CefHost.exe`'s rule unsets them.
 - The `WINE_MACDRV_*` entries are my `winemac.so`'s, rows of the same table. Each goes in only
   while my driver is in place, whatever `wine` says, and `CefHost.exe`'s rule unsets it. Launcher
   frames, `WINE_MACDRV_SURFACE=copy,skip`, have no row and are always in, after the `WINE_HEAT_*`
@@ -1531,8 +1544,8 @@ precision. The `compatdb` check on GitHub's runners reads each
 text the sandbox suite pins (`scripts/compatdb-check/rules`) with Mach9 0.8.1's `compatdb-core` and
 checks that it writes back byte for byte. Those texts have none of `DXMT_DEFAULTS`: the suite sets
 `GW2_ON_MAC_DXMT_DEFAULTS` empty while it compares them, since a dev build's DXMT tree names them
-and Checks' stand-in doesn't. Only `app-icon.rules` has `WINE_MAC_APP_ICON`: the suite moves the app's
-`AppIcon.icns` away for the others.
+and Checks' stand-in doesn't. Only `app-icon.rules` has `WINE_MAC_APP_ICON` and the game's bundle: the
+suite moves the app's icon files and that bundle away for the others.
 
 A setting change that only changes the rules or `dxmt.conf` takes effect at the next game start.
 One that changes the environment, the registry or the engine's files (`ncpu`, `debug`, `retina`,
@@ -1662,7 +1675,7 @@ and never writes the file.
 macOS turns Game Mode on only for a process whose executable sits in a bundle with
 `LSSupportsGameMode`. On this engine every Wine process runs as the loader in `wine.app`, whose
 `Info.plist` carries `LSSupportsGameMode`, `GCSupportsGameMode` and the games category, so the app
-builds nothing and has nothing to switch. `status` prints `gamemode=engine`, and the main window's
+has nothing to switch. The banner's icon comes from `Guild Wars 2.app` ([My loader](#my-loader)). `status` prints `gamemode=engine`, and the main window's
 *Game Mode* check says so. Settings has no row for it since #269. Whether the game gets Game Mode
 when Steam starts it, rather than Launch Services, is still to be seen in play.
 
@@ -2225,7 +2238,7 @@ Without one, those checks are skipped. It covers:
   by a development build
 
 `GROUP=settings scripts/test-sandbox.sh` runs only the first part of one Steam install's life,
-from the dry runs to Collect Logs, then My loader and Metal's cache on that install.
+from the dry runs to Collect Logs, then My loader and Metal's cache and the game's own bundle on that install.
 `GROUP=sessions` runs Steam in the background to Repair and Troubleshooting, on an install it makes
 itself first (`fixture_install`). `GROUP=addons` runs ReShade to Uninstall on its own
 `fixture_install`, then the ArenaNet route, a failed install and Stop waiting. `GROUP=rest` runs the
