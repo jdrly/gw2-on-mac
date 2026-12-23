@@ -1466,6 +1466,12 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   measurement: the interface addon counts the entries the job workers append to one busy queue
   between two drains, and whether an append ever overlaps a drain, and writes both into
   `gw2-ui-scale.log`. It goes in on the addon's terms above, and a release never has it.
+  Version 33 takes the probe out again and adds `GW2_UI_SCALE_QUEUE_LOCKFREE=1` (#555,
+  [ADR 0043](docs/adr/0043-the-addon-gives-the-busy-queue-a-lock-free-pool.md)): the interface addon
+  gives each entry of that queue a slot of a fixed pool with one atomic increment instead of the
+  queue's lock, and logs its counts to the same file. It goes in on the same terms, and a release never
+  has it. The probe's line as version 32 wrote it goes with its comment, and a changed or commented-out
+  line stays as it is. The two patch the same functions, so with both on the probe stays out.
   A row whose variable a line of the file sets, *Faster locks* with the file's
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,
@@ -1972,13 +1978,14 @@ into `work/ui-scale/build` and runs its native test. Staging takes the workspace
 same source, which differs only in link timestamps, or this repository's with
 `UISCALE_BUILD="$PWD/work/ui-scale/build"`. `build.sh` refuses an addon older than its source:
 each setting in `addon/ui-scale/gw2-ui-scale.ini` has to be a `key=` line in the bundled ini and a
-string in the bundled `version.dll`. `imports`, `barge_cs`, `fast_qpc`, `queue_probe` and `launcher`
-stay commented in the shipped ini (gw2om.sh writes `launcher=` and `imports=` into the game folder's ini and sets
-the switch env vars in the game's rule). `components-2026-12-23-v081d` ships `version.dll` `352eee4881b1`
-with `imports-only`, `launcher-size`, `barge_cs`, `fast_qpc` and `queue_probe`, and `release.sh` refuses a release
-from 0.2.2 on without `imports-only` or from 0.2.3 on without `launcher-size`. The script also
-builds `imports-stress.exe`,
-the stress test of the import bodies (`addon/ui-scale/test/stress.c`), which Checks runs under the
+string in the bundled `version.dll`. `imports`, `barge_cs`, `fast_qpc`, `queue_lockfree`,
+`queue_probe` and `launcher` stay commented in the shipped ini (gw2om.sh writes `launcher=` and
+`imports=` into the game folder's ini and sets the switch env vars in the game's rule).
+`components-2026-12-23-v081d` ships `version.dll` `352eee4881b1` with `imports-only`,
+`launcher-size`, `barge_cs`, `fast_qpc` and `queue_probe`, not yet with `queue_lockfree`, and
+`release.sh` refuses a release from 0.2.2 on without `imports-only` or from 0.2.3 on without
+`launcher-size`. The script also builds `imports-stress.exe`, the stress test of the import bodies
+and of the queue's probe and pool (`addon/ui-scale/test/stress.c`), which Checks runs under the
 arm64 engine.
 
 **What build.sh does.** It checks `prebuilt/` again, compiles `src/native/*.swift` for arm64 and the
@@ -2042,8 +2049,9 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
   test runs, then the import bodies' stress test under Mach9's release with my FEX from
   `prebuilt.lock`: eight threads on four critical sections and two SLists for 10 million rounds,
   half through the bodies and half through kernel32, with a ninth thread unmapping entries of one
-  list while the others pop. The app's build takes `version.dll` from the components archive
-  instead.
+  list while the others pop. The same program then tests the barging lock, the user-space clock and
+  the queue's probe, and the queue's lock-free pool with 17 workers, 10 s in each of three processes.
+  The app's build takes `version.dll` from the components archive instead.
 
 The Dev build workflow calls the same jobs with my real DXMT fork and the addon built on the
 runner instead of the archive and the stand-in ([Releasing](#releasing)).
