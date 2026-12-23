@@ -1600,7 +1600,7 @@ section "The game's compatdb rules (compatdb.rules)"
 # of its own). On again at "Play".
 export GW2_ON_MAC_DXMT_DEFAULTS=
 FIX="$ROOT/scripts/compatdb-check/rules"
-rules_are() { g rules | sed "s|$H|/Users/me|g" | cmp -s - "$FIX/$1.rules"; }
+rules_are() { g rules | sed "s|$H|/Users/me|g; s|$APP|/Applications/$APP_NAME.app|g" | cmp -s - "$FIX/$1.rules"; }
 # (line 3 of each: Mach9 0.8.1's built-in emulate_modeset=true taken back for every process,
 # docs/adr/0008)
 MODESET="exe=*;emulate_modeset=false"
@@ -1612,6 +1612,9 @@ rules_l1() { [ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 
 # whenever my driver is)
 ! mine || g set wine engine >/dev/null
 ! drv || g set macdrv engine >/dev/null
+check "Mach9's loader in the engine: WINE_MAC_APP_ICON for the game is the app's own AppIcon.icns, unset for CefHost.exe" rules_are app-icon
+# (the other pinned texts are without it: the app's icon is away until "Play")
+mv "$APP/Contents/Resources/AppIcon.icns" "$SANDBOX/AppIcon.away"
 check "everything off: the cache path and Metal 3 (DXMT_METAL4=0) for the game, both taken away from CefHost.exe; display mode changes not faked in any process (exe=*;emulate_modeset=false)" \
   eval 'rules_are off && [ "$(g rules | grep -cxF "$MODESET")" = 1 ]'
 g set metal 4 >/dev/null
@@ -1910,6 +1913,7 @@ cp "$SANDBOX/settings.keep" "$AD/settings.conf"
 
 ! mine || [ ! -f "$SANDBOX/ntdll-VERSION.real" ] || cp "$SANDBOX/ntdll-VERSION.real" "$COMP/ntdll/VERSION"
 unset GW2_ON_MAC_DXMT_DEFAULTS
+mv "$SANDBOX/AppIcon.away" "$APP/Contents/Resources/AppIcon.icns"
 section "Play"
 : >"$STANDIN_LOG"
 out=$(WINE_HEAT_NO_AVX=1 g play 2>&1) && rc=0 || rc=$?
@@ -3492,7 +3496,7 @@ if in_group settings; then
 # (alone, this group goes on from its own install as Collect Logs leaves it)
 section "My loader and Metal's cache (components/loader, docs/adr/0033)"
 # A stand-in of my loader in the clone (the stand-in engine's loader with a line of its own, in a
-# bundle with my bundle id), Metal's cache of the engine's loader in the per-user cache folder (a
+# bundle with my Info.plist and icon files), Metal's cache of the engine's loader in the per-user cache folder (a
 # file in each of its two parts, and the gpuarchiver that stays), and the stand-in engine's loader
 # known by its sha256, as the real one is by the pin
 watch_done
@@ -3501,10 +3505,33 @@ GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256=$(shasum -a 256 "$S/$WINEREALLOC" | cut -d'
 export GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256
 WA="$ENG/wine.app" SA="$S/wine.app" ML="$COMP/loader/wine.app"
 MR="$AD/metal-cache-moved"
-mkdir -p "$ML/Contents/MacOS" "$ML/Contents/Frameworks"
+mkdir -p "$ML/Contents/MacOS" "$ML/Contents/Frameworks" "$ML/Contents/Resources"
 { cat "$S/$LOADER"; echo "# my loader"; } >"$ML/Contents/MacOS/wine" && chmod 755 "$ML/Contents/MacOS/wine"
 { cat "$S/$WINEREALLOC"; echo "# my winerealloc"; } >"$ML/Contents/Frameworks/winerealloc.dylib"
-printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n\t<key>CFBundleIdentifier</key>\n\t<string>cz.jandrly.gw2onmac.game</string>\n</dict>\n</plist>\n' >"$ML/Contents/Info.plist"
+cp "$ROOT/src/loader/Info.plist" "$ML/Contents/Info.plist"
+echo "my Assets.car" >"$ML/Contents/Resources/Assets.car"; echo "my AppIcon.icns" >"$ML/Contents/Resources/AppIcon.icns"
+# LaunchServices (docs/adr/0044): a stand-in for lsregister that writes down what it was called with.
+# registered <n>: my loader in place was registered <n> times since the last lsr_clear, and nothing else
+export GW2_ON_MAC_LSREGISTER="$SANDBOX/lsregister"
+LSR_LOG="$SANDBOX/lsregister.log"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\n' "$LSR_LOG" >"$GW2_ON_MAC_LSREGISTER" && chmod 755 "$GW2_ON_MAC_LSREGISTER"
+lsr_clear() { : >"$LSR_LOG"; }
+registered() { [ "$(wc -l <"$LSR_LOG" | tr -d ' ')" = "$1" ] && [ "$(grep -cxF -e "-f $WA" "$LSR_LOG")" = "$1" ]; }
+# lsregister_for <GW2_ON_MAC_ROOT>: the lsregister gw2om.sh would call there without the stand-in
+lsregister_for() { (ROOT=$1; unset GW2_ON_MAC_LSREGISTER; eval "$(grep '^[^#]*LSREGISTER=' "$GW2OM")"; echo "$LSREGISTER"); }
+# icon_is <value>: WINE_MAC_APP_ICON in the game's rule, unset again for CefHost.exe
+icon_is() {
+  local r
+  r=$(g rules)
+  [ "$(printf '%s\n' "$r" | sed -n 1p | tr ';' '\n' | grep '^env=WINE_MAC_APP_ICON=')" = "env=WINE_MAC_APP_ICON=$1" ] &&
+    [ "$(printf '%s\n' "$r" | sed -n 2p | tr ';' '\n' | grep '^env=WINE_MAC_APP_ICON=')" = "env=WINE_MAC_APP_ICON=" ]
+}
+plist_is() { [ "$(plutil -extract "$1" raw -o - "$ROOT/src/loader/Info.plist")" = "$2" ]; }
+check "my loader's Info.plist: the app's icon by both keys, and CFBundleDisplayName the folder's name, so the Dock and Finder take \"Guild Wars 2\" from InfoPlist.strings" \
+  eval 'plist_is CFBundleIconName AppIcon && plist_is CFBundleIconFile AppIcon.icns && plist_is CFBundleDisplayName wine && plist_is CFBundleName "Guild Wars 2" && plist_is LSHasLocalizedDisplayName true && grep -qxF "CFBundleDisplayName = \"Guild Wars 2\";" "$ROOT/src/loader/en.lproj/InfoPlist.strings"'
+check "lsregister: macOS's own on a real install, none in a sandbox" \
+  eval '[ -x "$(lsregister_for "")" ] && [ -z "$(lsregister_for "$SANDBOX")" ]'
+lsr_clear
 MO="${USERCACHE}app.mach9.loader" MN="${USERCACHE}cz.jandrly.gw2onmac.game"
 # metal_fixture <folder> <word>: Metal's two parts in it, a file in each saying <word>
 metal_fixture() {
@@ -3527,7 +3554,11 @@ loader_is() {
 }
 # engine_loader_back: the engine's own loader in place again with Contents/SharedSupport, by hand
 engine_loader_back() { mv "$WA/Contents/SharedSupport" "$WA.engine/Contents/SharedSupport" && rm -rf "$WA" && mv "$WA.engine" "$WA"; }
-check "the engine's own loader in place before" loader_is engine
+check "the engine's own loader in place before, and the game's icon is the app's AppIcon.icns" \
+  eval 'loader_is engine && icon_is "$APP/Contents/Resources/AppIcon.icns"'
+out=$(GW2_ON_MAC_DRY_RUN=1 g set dxmt fork 2>&1)
+check "  a dry run names my loader, and neither puts it in nor registers it" \
+  eval 'echo "$out" | grep -qF "[dry-run] my loader (cz.jandrly.gw2onmac.game) into the engine" && loader_is engine && registered 0'
 cp "$SANDBOX/sleeper" "$ENG/bin/leftover"
 "$ENG/bin/leftover" 60 & lp=$!
 sleep 0.3
@@ -3549,6 +3580,7 @@ rm -f "$ENG/bin/steam.exe"
 out=$(g set dxmt fork 2>&1)
 check "once nothing runs: my loader in the engine, the engine's own next to it as wine.app.engine, saying so" \
   eval 'loader_is mine && echo "$out" | grep -qxF "The loader: mine (cz.jandrly.gw2onmac.game, \"Guild Wars 2\") is in the engine, the engine'"'"'s own kept next to it as wine.app.engine"'
+check "  registered in LaunchServices once, and the game's icon is the bundle's" eval 'registered 1 && icon_is bundle'
 check "  Metal's cache renamed into cz.jandrly.gw2onmac.game (the same folder, by its inode), app.mach9.loader left with its gpuarchiver alone, the move recorded" \
   eval '[ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ] && has "$MN/com.apple.metalfe/modules.timestamp" warm && [ ! -e "$MO/com.apple.metal" ] && [ ! -e "$MO/com.apple.metalfe" ] && has "$MO/com.apple.gpuarchiver/gpuarchiver-1/PersistentState" old && [ "$(cat "$MR")" = "$(printf "mine\nmoved")" ]'
 check "  another DXMT setup's caches in the per-user cache folder untouched" other_dxmt_kept
@@ -3562,6 +3594,17 @@ metal_fixture "$MO" fresh
 g set dxmt fork >/dev/null 2>&1
 check "an earlier loader of mine in place: this app's replaces it, the engine's own stays next to it, Metal's cache where it was" \
   eval 'loader_is mine && has "$MO/com.apple.metal/16777235_355/functions.data" fresh && [ "$(stat -f %i "$MN/com.apple.metal")" = "$MI" ]'
+# A loader of mine from before it had an icon: the same binary, without the icon's files and keys
+rm "$WA/Contents/Resources/Assets.car" "$WA/Contents/Resources/AppIcon.icns"
+plutil -remove CFBundleIconName "$WA/Contents/Info.plist"; plutil -remove CFBundleIconFile "$WA/Contents/Info.plist"
+check "a loader of mine without an icon in place: the game's icon is the app's AppIcon.icns" icon_is "$APP/Contents/Resources/AppIcon.icns"
+lsr_clear
+g set dxmt fork >/dev/null 2>&1
+check "  this app's replaces it, registered once, and the game's icon is the bundle's" \
+  eval 'loader_is mine && [ -s "$WA/Contents/Resources/AppIcon.icns" ] && [ "$(plutil -extract CFBundleIconFile raw -o - "$WA/Contents/Info.plist")" = AppIcon.icns ] && registered 1 && icon_is bundle'
+lsr_clear
+g set dxmt fork >/dev/null 2>&1
+check "  already in place: not registered again" eval 'loader_is mine && registered 0'
 # A fresh engine: my loader goes in first, then my files into its SharedSupport, so none is ever
 # written into Mach9's notarized bundle. ss_sums: every file of a bundle's SharedSupport with its sha256
 ss_sums() { (cd "$1/Contents/SharedSupport" && find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort); }
@@ -3587,10 +3630,11 @@ GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-after-sharedsupport "
 wait_file "$P.at"
 kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
 check "  killed in the loader's switch: SharedSupport in my bundle, none of my files in it yet" \
-  eval '[ ! -e "$WA/Contents/SharedSupport" ] && [ "$(ss_sums "$WA.new")" = "$SAS" ]'
+  eval '[ ! -e "$WA/Contents/SharedSupport" ] && [ "$(ss_sums "$WA.new")" = "$SAS" ] && registered 0'
 g set dxmt fork >/dev/null 2>&1
 check "  the next start finishes it: my files in my loader's SharedSupport, Mach9's bundle next to it without one" \
   eval 'loader_is mine && dxgi_is fork && [ "$(st kosmickrisp_ready)" = yes ]'
+check "  and registers it, once" registered 1
 # From the engine's loader once more (Repair unpacked the engine again, say), with Metal's cache
 # under the engine's id again (another Mach9 app used it): the move is recorded, so nothing moves
 engine_loader_back
@@ -3708,7 +3752,7 @@ check "  once it can: the next Play moves it, and the game starts" eval 'loader_
 watch_done
 engine_loader_back
 rm -rf "$COMP/loader" "$MO" "$MN" "$MN.0.1" "$MR"
-unset GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256
+unset GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256 GW2_ON_MAC_LSREGISTER
 check "the engine's own loader back by hand for the checks after these" eval 'loader_is engine && [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]'
 fi
 

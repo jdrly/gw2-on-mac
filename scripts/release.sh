@@ -73,7 +73,8 @@
 # winerealloc.dylib, taken from the engine's archive (src/gw2om.sh's ENGINE_URL, checked against its
 # ENGINE_SHA256, ENGINE_LOADER_SHA256 and ENGINE_WINEREALLOC_SHA256, downloaded once into
 # $GW2_ON_MAC_CACHE/downloads/<sha256>/), in a bundle with src/loader/Info.plist, its
-# en.lproj/InfoPlist.strings and my provisioning profile, signed with src/entitlements/loader.plist. The profile stays on my Mac:
+# en.lproj/InfoPlist.strings, the app's own icon (Assets.car and AppIcon.icns, docs/adr/0044) and my
+# provisioning profile, signed with src/entitlements/loader.plist. The profile stays on my Mac:
 # LOADER_PROFILE, default work/signing/GW2_on_Mac_game_DevID.provisionprofile in my development
 # workspace (GW2_ON_MAC_WORKSPACE, default ../gw2-on-mac). It must grant the cross-architecture
 # entitlement for 3JT82CY6ZK.cz.jandrly.gw2onmac.game, list the certificate IDENTITY signs with,
@@ -319,11 +320,14 @@ profile_check() {
   [ -n "$ok" ] || { echo "$LOADER_PROFILE doesn't list the certificate of $IDENTITY: make a new one for $LOADER_ID with it" >&2; exit 1; }
 }
 loader_bundle() {
-  local url sha lsha rsha dir name tarball list member realloc tmp l="$APP/Contents/Resources/components/loader/wine.app" info x
+  local url sha lsha rsha dir name tarball list member realloc tmp l="$APP/Contents/Resources/components/loader/wine.app" info x f
   url="$(pin ENGINE_URL)" sha="$(pin ENGINE_SHA256)" lsha="$(pin ENGINE_LOADER_SHA256)" rsha="$(pin ENGINE_WINEREALLOC_SHA256)"
   [ -n "$url" ] && [ -n "$sha" ] && [ -n "$lsha" ] && [ -n "$rsha" ] ||
     { echo "No ENGINE_URL, ENGINE_SHA256, ENGINE_LOADER_SHA256 or ENGINE_WINEREALLOC_SHA256 line in src/gw2om.sh" >&2; exit 1; }
   profile_check
+  for f in Assets.car AppIcon.icns; do
+    [ -s "$APP/Contents/Resources/$f" ] || { echo "The app has no Contents/Resources/$f for my loader's icon: run ./build.sh again" >&2; exit 1; }
+  done
   name="${url##*/}"
   dir="$CACHE/downloads/$sha"
   tarball="$dir/$name"
@@ -419,6 +423,7 @@ loader_bundle() {
   cp src/loader/Info.plist "$l/Contents/Info.plist"
   mkdir -p "$l/Contents/Resources/en.lproj"
   cp src/loader/en.lproj/InfoPlist.strings "$l/Contents/Resources/en.lproj/InfoPlist.strings"
+  cp "$APP/Contents/Resources/Assets.car" "$APP/Contents/Resources/AppIcon.icns" "$l/Contents/Resources/"
   cp "$LOADER_PROFILE" "$l/Contents/embedded.provisionprofile"
   # (cp keeps what the download left on it: the quarantine and the developer portal's address)
   xattr -c "$l/Contents/embedded.provisionprofile"

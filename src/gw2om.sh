@@ -152,6 +152,8 @@
 #   GW2_ON_MAC_ENGINE_FEX_DLL_SHA256, GW2_ON_MAC_ENGINE_FEX_SO_SHA256,
 #   GW2_ON_MAC_ENGINE_KK_SHA256   a stand-in engine's own files (engine_matches, graphics,
 #                              unix_lib, mmdevapi_file, fex_file, kk_file)
+#   GW2_ON_MAC_LSREGISTER      a stand-in for macOS's lsregister (loader_register). Without it a
+#                              sandbox registers nothing
 #   GW2_ON_MAC_FEX_SWITCHES    rows for FEX_SWITCHES, whose table is empty until a switch of mine
 #                              has one (the rules check's fork and any rows)
 #   GW2_ON_MAC_DXMT_DEFAULTS   another DXMT_DEFAULTS, empty for the rules' pinned texts, which
@@ -1294,7 +1296,8 @@ cdb_value() {
 #                      and my Mac driver (heat_entries), then FEX's (fex_entries), then the addon's import
 #                      bodies and their switches (addon_imports), then, in a development build, the lines of
 #                      dev-switches.conf (dev_entries) and the Metal 4 bisect's step
-#                      (bisect_lines) with its Play's mark (bisect_mark)
+#                      (bisect_lines) with its Play's mark (bisect_mark). Right after the cache,
+#                      the icon my Mac driver gives the game in the Dock and Cmd+Tab (app_icon)
 # CefHost.exe, which the game starts for its launcher and the Trading Post, inherits the game's
 # variables: the rule takes the cache path and the switches away from it again (an empty value
 # unsets a variable), and the HUD while it is on. Every process gets emulate_modeset=false: Mach9
@@ -1344,6 +1347,7 @@ rules_text() {
   while IFS= read -r e; do
     if [ -n "$e" ]; then entries="$entries;env=$e" removed="$removed;env=${e%%=*}="; fi
   done < <(
+    app_icon
     printf '%s\n' "$metal" "$present" "$fences" "$rfence" "$sync" "$dxdef"
     cat <(heat_entries) <(fex_entries) <(addon_imports) <(dev_entries) \
       <(bisect_lines | sed -n 's/^in //p') <(bisect_mark) <(sampler_fex)
@@ -1352,6 +1356,20 @@ rules_text() {
   echo "$cef;env=DXMT_SHADER_CACHE_PATH=$removed"
   echo "exe=*;emulate_modeset=false"
   [ -z "$rundll" ] || echo "$rundll"
+}
+# app_icon: WINE_MAC_APP_ICON for the game's rule (docs/adr/0044): "bundle" while the loader in place
+# is mine and has an icon, so the Dock and Cmd+Tab keep the bundle's; else the path of this app's
+# AppIcon.icns (Mach9's loader, or one of mine from before it had an icon); nothing without either.
+# Without it the driver draws the game's Windows icon, which fills the whole square and looks too
+# large next to macOS's own. In the rule and not in the environment, so Steam keeps its own icon. A
+# winemac.so that doesn't know the variable ignores it.
+app_icon() {
+  local r="$LOADER_APP/Contents/Resources"
+  if { [ -f "$r/Assets.car" ] || [ -f "$r/AppIcon.icns" ]; } && [ "$(loader_id "$LOADER_APP")" = "$LOADER_ID" ]; then
+    echo WINE_MAC_APP_ICON=bundle
+  elif [ -f "$RES/AppIcon.icns" ]; then
+    echo "WINE_MAC_APP_ICON=$(cdb_value "$RES/AppIcon.icns")"
+  fi
 }
 # metal_present: my fork's present on Metal 4 for the game's rule, "in DXMT_MTL4_PRESENT=mtl3", or
 # "out DXMT_MTL4_PRESENT=mtl3 (<why>)". On Metal 4 a moving cursor makes macOS hand a present's
@@ -3238,6 +3256,10 @@ LOADER_TEAM=3JT82CY6ZK
 # into it ("moved", the last line)
 METAL_RECORD="$APPDIR/metal-cache-moved"
 METAL_PARTS="com.apple.metal com.apple.metalfe"
+# macOS's tool that records a bundle in LaunchServices (loader_register). A sandbox never gets the
+# real one, only the stand-in GW2_ON_MAC_LSREGISTER names, if any
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+[ -z "$ROOT" ] || LSREGISTER="${GW2_ON_MAC_LSREGISTER:-}"
 # loader_bundled: this app carries my loader
 loader_bundled() { [ -f "$LOADER_COMP/Contents/MacOS/wine" ]; }
 # loader_id <wine.app>: its bundle id
@@ -3272,12 +3294,20 @@ loader_unsettled() {
   case "$(loader_file "$LOADER_APP")" in app|mine) ! metal_moved ;; *) return 1 ;; esac
 }
 
+# loader_register: the loader in place recorded in LaunchServices again. The Game Mode banner asks it
+# for the icon by bundle id, and it would keep the record of the loader that was there before, with
+# no icon (docs/adr/0044). Never in a dry run; a failure changes only what macOS shows.
+loader_register() {
+  [ -z "$DRY" ] && [ -n "$LSREGISTER" ] || return 0
+  "$LSREGISTER" -f "$LOADER_APP" >/dev/null 2>&1 || true
+}
+
 # loader_switch: this app's loader into place (the caller has made sure that nothing of the engine
 # runs, and mended what a switch before left): copied next to it as wine.app.copy, renamed to
 # wine.app.new once whole, Contents/SharedSupport (a real directory; Wine's ntdll.so resolves
 # wineloader via realpath_dirname(ntdll.so)) moved from wine.app into wine.app.new, the loader in
 # place renamed aside (wine.app.engine for the engine's own, else wine.app.old, which goes), and
-# wine.app.new into its place. 1 if it can't be done now.
+# wine.app.new into its place, then registered (loader_register). 1 if it can't be done now.
 loader_switch() {
   local cur a
   if [ -n "$DRY" ]; then
@@ -3316,6 +3346,8 @@ loader_switch() {
   rename_dir "$LOADER_APP" "$LOADER_APP.$a" || { log "the loader in the engine couldn't be renamed aside"; return 1; }
   test_pause loader-between-renames
   rename_dir "$LOADER_APP.new" "$LOADER_APP" || { log "my loader couldn't be renamed into place"; return 1; }
+  # (before wine.app.old goes: with that left, loader_mend registers it)
+  loader_register
   safe_rm --quiet "$LOADER_APP.old"
   say "The loader: mine ($LOADER_ID, \"Guild Wars 2\") is in the engine$([ "$a" != engine ] || echo ", the engine's own kept next to it as wine.app.engine")"
 }
@@ -3328,10 +3360,12 @@ loader_switch() {
 #   switch finishes forward into wine.app
 # - without wine.app, move the bundle holding SharedSupport (preferring wine.app.new, then .old,
 #   then .engine) into place
-# - then remove wine.app.new and wine.app.old only once confirmed not to hold SharedSupport.
+# - then remove wine.app.new and wine.app.old only once confirmed not to hold SharedSupport
+# - then register my loader if the switch was finished forward, or cut short right after it
+#   (loader_register).
 # 1 if a rename fails or SharedSupport is missing.
 loader_mend() {
-  local a
+  local a reg=""
   [ -z "$DRY" ] && [ -d "${LOADER_APP%/*}" ] || return 0
   if ! there "$LOADER_APP.copy" && ! there "$LOADER_APP.new" && ! there "$LOADER_APP.old" &&
     [ "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)" != "$ENGINE_SHA256" ]; then
@@ -3363,12 +3397,14 @@ loader_mend() {
   if ! there "$LOADER_APP"; then
     if [ -d "$LOADER_APP.new" ] && real_dir "$LOADER_APP.new/Contents/SharedSupport"; then
       rename_dir "$LOADER_APP.new" "$LOADER_APP" || return 1
+      reg=1
     elif [ -d "$LOADER_APP.old" ] && real_dir "$LOADER_APP.old/Contents/SharedSupport"; then
       rename_dir "$LOADER_APP.old" "$LOADER_APP" || return 1
     elif [ -d "$LOADER_APP.engine" ] && real_dir "$LOADER_APP.engine/Contents/SharedSupport"; then
       rename_dir "$LOADER_APP.engine" "$LOADER_APP" || return 1
     elif [ -d "$LOADER_APP.new" ]; then
       rename_dir "$LOADER_APP.new" "$LOADER_APP" || return 1
+      reg=1
     elif [ -d "$LOADER_APP.old" ]; then
       rename_dir "$LOADER_APP.old" "$LOADER_APP" || return 1
     elif [ -d "$LOADER_APP.engine" ]; then
@@ -3391,8 +3427,10 @@ loader_mend() {
   if there "$LOADER_APP.old"; then
     ! there "$LOADER_APP.old/Contents/SharedSupport" || return 1
     safe_rm --quiet "$LOADER_APP.old" || return 1
+    reg=1
   fi
-  real_dir "$LOADER_APP/Contents/SharedSupport"
+  real_dir "$LOADER_APP/Contents/SharedSupport" || return 1
+  [ -z "$reg" ] || loader_register
 }
 
 # metal_follow: Metal's cache to my loader in place, unless METAL_RECORD says it has moved: the
