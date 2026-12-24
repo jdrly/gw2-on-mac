@@ -956,7 +956,7 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
   `build.sh` refuses a changed `ntdll.so` and an addon older than its source, and
   `stage-components.sh` a changed archive.
 - `sandbox (app)` and `sandbox (move)`: `test-sandbox.sh` on that build in two halves at once (its
-  `GROUP`), about 13 and 10 minutes. Without my workspace, the ArenaNet route and the real
+  `GROUP`), about 14 and 11 minutes. Without my workspace, the ArenaNet route and the real
   arcdps are skipped, and each skip shows as a notice on the run.
 - `renders`: `ui-render.sh`, with the PNGs as the run's `renders` artifact. A runner has no design
   exports, so there are no `compare-*.png`.
@@ -968,7 +968,7 @@ which has Sparkle's key and my Developer ID), building the components themselves
 route's and the real arcdps's checks, and playing.
 
 `scripts/test-sandbox.sh` tests the backend of a built app end to end in `work/app-sandbox/test`,
-with 746 checks on GitHub's runner, which skips the few that need my workspace or more CPUs. It
+with 786 checks on GitHub's runner, which skips the few that need my workspace or more CPUs. It
 uses a stand-in engine archive whose `bin/wine` only pretends, plays Steam's and
 ArenaNet's downloads itself, and uses a clone of the game's own ArenaNet-signed `Gw2-64.exe` as the
 installer to check. That's `SIGNED_PE`, by default the copy in my development workspace's bottle.

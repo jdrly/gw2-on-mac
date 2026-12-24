@@ -652,7 +652,7 @@ done
 { echo "Blish HUD v1.3.2"
   echo "10:10 | DEBUG | ManagedConnection | BlishHUD/1.3.2 updated API token to $GW2KEY."
   echo "10:11 | INFO | Gw2WebApiService | Associated API key Zz Arc Acct.1234 with characters: Zz Hero One, Zz Hero Two"
-  echo "10:12 | INFO | SomeModule | key=$GW2KEY for Zz Arc Acct.1234, from C:\\users\\$(id -un)\\x and $HOME/y"
+  echo "10:12 | INFO | SomeModule | key=$GW2KEY for Zz Arc Acct.1234, from C:\\users\\crossover\\x and $HOME/y"
 } >"$BHD/logs/blishhud.20261224-101010.log"
 touch -t 202612241010 "$BHD/logs/blishhud.20261224-101010.log"
 ln -s ../settings.json "$BHD/logs/blishhud.20261225-101010.log"
