@@ -66,9 +66,9 @@ bh_play
 check "Steam runs, the game not yet: no Blish HUD" eval '[ "$(sess stage)" = waiting_game ] && ! has "$STANDIN_LOG" "^wine .*Blish HUD"'
 bh_game_up
 check "the game starts: Blish HUD starts after it" eval 'wait_stage playing && bh_wait && grep -qxF "wine C:\\Blish HUD\\Blish HUD.exe" "$STANDIN_LOG"'
-check "  with its own environment alone: DXMT's logs and cache, the transparent layer, its rule, none of the game's switches" \
-  eval '[ "$(awk "/^wine / { p = \$0 ~ /Blish HUD.exe\$/ } p && /^  / { sub(/^  /, \"\"); print }" "$STANDIN_LOG" | grep -v ^WINEDEBUG= | tr "\n" "|")" = "DXMT_CACHE_DIR=$CACHE/fork|DXMT_LAYER_ALPHA=1|DXMT_LOG_PATH=$LOGS|USER=$BUSER|WINEMSYNC=1|WINEPREFIX=$BOTTLE|WINE_COMPATDB=$(cat scripts/compatdb-check/rules/blishhud.rules)|" ]'
-check "  the game's rules and environment know nothing of it" eval '! { g rules; g env; } | grep -q -e "Blish HUD" -e DXMT_LAYER_ALPHA'
+check "  with its own environment alone: DXMT's logs and cache, the transparent layer, no focus throttle, its rule, none of the game's switches" \
+  eval '[ "$(awk "/^wine / { p = \$0 ~ /Blish HUD.exe\$/ } p && /^  / { sub(/^  /, \"\"); print }" "$STANDIN_LOG" | grep -v ^WINEDEBUG= | tr "\n" "|")" = "DXMT_BG_FPS=0|DXMT_CACHE_DIR=$CACHE/fork|DXMT_LAYER_ALPHA=1|DXMT_LOG_PATH=$LOGS|USER=$BUSER|WINEMSYNC=1|WINEPREFIX=$BOTTLE|WINE_COMPATDB=$(cat scripts/compatdb-check/rules/blishhud.rules)|" ]'
+check "  the game's rules and environment know nothing of it" eval '! { g rules; g env; } | grep -q -e "Blish HUD" -e DXMT_LAYER_ALPHA -e DXMT_BG_FPS'
 out=$(g set blishhud off 2>&1) && rc=0 || rc=$?
 check "  set blishhud off meanwhile: refused" eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error Quit Guild Wars 2 and Steam first" && [ "$(sett blishhud)" = on ]'
 bh_game_down

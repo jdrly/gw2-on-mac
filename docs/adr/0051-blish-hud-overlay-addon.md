@@ -34,9 +34,14 @@ its files private.
   restart itself into the tray when the game quits, and a Wine program left in the tray would keep
   the bottle's session open.
 - **It gets an environment of its own, not the game's**: `WINEPREFIX`, `USER`, `WINEDEBUG`,
-  `WINEMSYNC`, `DXMT_LOG_PATH`, `DXMT_CACHE_DIR`, `DXMT_LAYER_ALPHA=1` and `WINE_COMPATDB` with one
-  rule, `dxgi=dxmt` and `DXMT_LAYER_ALPHA=1` for `Blish HUD.exe`. The game's FEX, Wine and DXMT
-  switches are measured for the game, and some are tied to its build.
+  `WINEMSYNC`, `DXMT_LOG_PATH`, `DXMT_CACHE_DIR`, `DXMT_LAYER_ALPHA=1`, `DXMT_BG_FPS=0` and
+  `WINE_COMPATDB` with one rule, `dxgi=dxmt` and the same two switches for `Blish HUD.exe`. The
+  game's FEX, Wine and DXMT switches are measured for the game, and some are tied to its build.
+- **DXMT's focus throttle is off for Blish HUD** (`DXMT_BG_FPS=0`, #611). DXMT holds a program to
+  30 fps while another process has the foreground window, and for the overlay that is the game, all
+  the time it is in use. My 0.3.0-dev.12 log had it at 15.6 fps with frames of 120 to 134 ms. Blish
+  HUD has a frame limiter of its own (60 fps by default). `DXMT_BG_FPS_MINIMIZED` stays at DXMT's
+  default of 10, and the game keeps its own background throttle.
 - **`WindowsFloatWhenInactive=all` for `Blish HUD.exe` in the registry** keeps the overlay above the
   game's window while the game is the active one. It is written with the other registry settings,
   whether Blish HUD is on or not, because it does nothing without that program.

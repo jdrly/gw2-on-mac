@@ -1781,9 +1781,10 @@ Blish HUD is the app's when its folder holds the app's `.gw2om-blishhud`, with t
 placed. `gw2om.sh set blishhud on|off` takes the same lock. `status` and `settings` print
 `blishhud_state` (`on`, `off`, `foreign` or `nogame`) and `blishhud_version`, and `nativefs_state`
 carries the reason *Native fullscreen* is greyed. Its environment has none of the game's switches:
-`blishhud_wine` sets DXMT's log and cache folders, `DXMT_LAYER_ALPHA=1` and a `WINE_COMPATDB` with
-one rule for `Blish HUD.exe`, and `apply_registry` writes its `WindowsFloatWhenInactive`. The
-`GW2_ON_MAC_BLISHHUD_*` and `GW2_ON_MAC_MONO_*` variables point the downloads elsewhere for tests.
+`blishhud_wine` sets DXMT's log and cache folders, `DXMT_LAYER_ALPHA=1`, `DXMT_BG_FPS=0` and a
+`WINE_COMPATDB` with one rule for `Blish HUD.exe`, and `apply_registry` writes its
+`WindowsFloatWhenInactive`. The `GW2_ON_MAC_BLISHHUD_*` and `GW2_ON_MAC_MONO_*` variables point the
+downloads elsewhere for tests.
 
 `GW2_ON_MAC_ADDONS_LAYOUT=exclusive` makes each switch refuse while the other addon is in.
 `gw2om.sh reshade import <path>...` does the import, and `gw2om.sh reshade use

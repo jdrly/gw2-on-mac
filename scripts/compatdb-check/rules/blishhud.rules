@@ -1,1 +1,1 @@
-exe=Blish HUD.exe;dxgi=dxmt;emulate_modeset=false;env=DXMT_LAYER_ALPHA=1
+exe=Blish HUD.exe;dxgi=dxmt;emulate_modeset=false;env=DXMT_LAYER_ALPHA=1;env=DXMT_BG_FPS=0

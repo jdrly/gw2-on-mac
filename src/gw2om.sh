@@ -5070,9 +5070,10 @@ sync_blishhud() {
 }
 
 # blishhud_rule: Blish HUD's compatdb rule, in place of the game's (WINE_COMPATDB, not
-# WINE_COMPATDB_FILE): DXMT with the overlay's transparent layer, no faked display modes (rules_text
-# says why), and none of the game's FEX and Wine switches
-blishhud_rule() { echo "exe=Blish HUD.exe;dxgi=dxmt;emulate_modeset=false;env=DXMT_LAYER_ALPHA=1"; }
+# WINE_COMPATDB_FILE): DXMT with the overlay's transparent layer and no focus throttle (the game is
+# the foreground process while the overlay is in use, docs/adr/0051), no faked display modes
+# (rules_text says why), and none of the game's FEX and Wine switches
+blishhud_rule() { echo "exe=Blish HUD.exe;dxgi=dxmt;emulate_modeset=false;env=DXMT_LAYER_ALPHA=1;env=DXMT_BG_FPS=0"; }
 
 # blishhud_wine <args...>: Wine for Blish HUD in the running session, detached, without the session's
 # lock (fd 9)
@@ -5080,7 +5081,7 @@ blishhud_wine() {
   local E debug=-all
   ! setting_is debug on || debug=err+all,fixme-all
   E=("USER=$(bottle_user)" "WINEPREFIX=$BOTTLE" "WINEDEBUG=$debug" WINEMSYNC=1 "DXMT_LOG_PATH=$LOGS"
-    "DXMT_CACHE_DIR=$FORK_CACHE_BASE" DXMT_LAYER_ALPHA=1 "WINE_COMPATDB=$(blishhud_rule)")
+    "DXMT_CACHE_DIR=$FORK_CACHE_BASE" DXMT_LAYER_ALPHA=1 DXMT_BG_FPS=0 "WINE_COMPATDB=$(blishhud_rule)")
   echo "=== $(date '+%F %T') $*" >>"$LOGS/wine.log"
   ( cd "$BOTTLE" && env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" "${E[@]}" \
       nohup "$ENG/bin/wine" "$@" </dev/null >>"$LOGS/wine.log" 2>&1 9>&- & )
