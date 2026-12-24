@@ -1,7 +1,8 @@
 # Two-tier macOS fallback below `MACOS_MIN`
 
-Decided 2026-12-07. Status: accepted. `arm64` only. Amends ADR 0021. Issue #490; workspace ADR
-0016 (`0.2.4` is the macOS 26 cutoff and `0.3.0` moves to Mach9 `0.6+` on macOS 27).
+Decided 2026-12-07. Status: accepted, its two tiers amended 2026-12-24 by ADR 0051: `MACOS_FALLBACKS`
+is `26.0:0.1.5`, one row for all of macOS 26. The table, its keys and `release.sh`'s check stay as
+below. `arm64` only. Amends ADR 0021. Issue #490; workspace ADR 0016 (`0.2.4` is the macOS 26 cutoff and `0.3.0` moves to Mach9 `0.6+` on macOS 27).
 
 ADR 0021 assumed a single fallback release below `MACOS_MIN`: the last 0.1.x (`LAST_01`, `0.1.4`),
 which also serves *Rollback to 0.1.4* (ADR 0020). With Mach9 `v0.5.0` and `v0.6.0` raising their

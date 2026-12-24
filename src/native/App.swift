@@ -117,8 +117,8 @@ final class Installer {
       Step(id: 2, title: "Game setup", detail: "Preparing the environment and settings"),
     ]
     let files = Step(id: route == .arenanet ? 3 : 4, title: "Move from GW2 on Mac 0.1",
-                     detail: route == .arenanet ? "Moving the game, settings, and ReShade"
-                       : "Moving Steam, Guild Wars 2, settings, and ReShade")
+                     detail: route == .arenanet ? "Moving the game, settings, and addons"
+                       : "Moving Steam, Guild Wars 2, settings, and addons")
     return route == .arenanet
       ? common + [files, Step(id: 4, title: "Finishing up", detail: finishingDetail)]
       : common + [Step(id: 3, title: "Steam", detail: "Preparing Steam before moving your library"), files,
@@ -397,7 +397,7 @@ final class Installer {
   enum EngineUpdateNext: Equatable { case start, wait, none }
   static func engineBusy(_ values: [String: String]) -> Bool {
     switch values["busy"] ?? "none" {
-    case "game", "steam", "installer", "session": return true
+    case "game", "steam", "installer", "blishhud", "session": return true
     default: return values["session"] == "live"
     }
   }
@@ -430,6 +430,8 @@ final class Installer {
       return "Steam is running. Quit Steam (Steam › Exit), and the engine update starts."
     case "installer":
       return "ArenaNet's installer is running. Let it finish or quit it, and the engine update starts."
+    case "blishhud":
+      return "Blish HUD is running. Quit it, and the engine update starts."
     default:
       return "The game engine is still shutting down\(detail). The engine update starts once it finishes."
     }

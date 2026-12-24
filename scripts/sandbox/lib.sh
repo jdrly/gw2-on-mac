@@ -501,7 +501,7 @@ cat >"$S/$LOADER" <<'EOF'
 { echo "wine $*"; env | grep -E '^(WINE|DXMT_|MTL_|USER=)' | LC_ALL=C sort | sed 's/^/  /'; } >>"$STANDIN_LOG"
 case "${1:-}" in
   wineboot)
-    mkdir -p "$WINEPREFIX/drive_c/windows/system32" "$WINEPREFIX/drive_c/users/Default" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"
+    mkdir -p "$WINEPREFIX/drive_c/windows/system32" "$WINEPREFIX/drive_c/users/Default" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/Documents"
     printf 'WINE REGISTRY Version 2\n;; All keys relative to \\\\Machine\n' >"$WINEPREFIX/system.reg"
     printf 'WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1-5-21\n\n[Software\\\\Wine] 1700000000\n#time=1\n' >"$WINEPREFIX/user.reg"
     cp "$WINEPREFIX/system.reg" "$WINEPREFIX/userdef.reg" ;;
@@ -509,6 +509,14 @@ case "${1:-}" in
     mkdir -p "$WINEPREFIX/drive_c/Program Files (x86)/Steam/steamapps" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/AppData/Local/Steam"
     echo "stand-in steam" >"$WINEPREFIX/drive_c/Program Files (x86)/Steam/steam.exe"
     echo "a new Steam's" >"$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/AppData/Local/Steam/htmlcache.txt" ;;
+  # Wine Mono's installer (fails with msiexec.fail)
+  msiexec) [ ! -e "$(dirname "$STANDIN_LOG")/msiexec.fail" ] && mkdir -p "$WINEPREFIX/drive_c/windows/mono/mono-2.0" ;;
+  # Blish HUD: its sleeper (pid in blish.pid), which taskkill ends unless blish.stubborn
+  *'\Blish HUD.exe')
+    ( "$(dirname "$0")/Blish HUD.exe" 120 </dev/null >/dev/null 2>&1 & echo $! >"$(dirname "$STANDIN_LOG")/blish.pid" ) ;;
+  taskkill)
+    d=$(dirname "$STANDIN_LOG")
+    [ -e "$d/blish.stubborn" ] || kill "$(cat "$d/blish.pid")" 2>/dev/null || true ;;
   *steam.exe)
     # -shutdown ends the stand-in Steam (a sleeper whose pid is in steam.pid), unless steam.stubborn;
     # with steam.autostart, a start of steam.exe starts that sleeper, as Wine starts Steam (once)
