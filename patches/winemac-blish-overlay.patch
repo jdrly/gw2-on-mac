@@ -1,0 +1,355 @@
+Click-through overlay windows with a see-through Metal view, for the Mac driver of the CrossOver
+26.3 engine GW2 on Mac 0.1.x uses (athei's wine-build cx-26.3.0-8, Wine 11.0, dlls/winemac.drv).
+Applied after winemac-gw2-launcher, winemac-physical-keys, winemac-swgl-relative-mouse,
+winemac-swgl-input-thread, winemac-swtor-mouse and winemac-native-fullscreen.
+
+I wrote it for Blish HUD (docs/adr/0053), whose window lies over the game in a process of its own.
+It is the same design as in jdrly/wine, the Wine of GW2 on Mac 0.2 and later
+(https://github.com/jdrly/gw2-on-mac/issues/592), written again for these sources.
+
+- A top-level window with both WS_EX_LAYERED and WS_EX_TRANSPARENT gets ignoresMouseEvents, and
+  showing or focusing it neither activates its process nor gives it a place in the Dock and Cmd+Tab.
+- With SetLayeredWindowAttributes' attributes and a Metal view as well, that view and the window
+  aren't opaque and have no background, and the window surface below them isn't shown. The Metal
+  layer gets this again on every update, since AppKit makes a new view's layer opaque again.
+- It all follows the window: it goes when a style goes, and the picture's part also when the Metal
+  view goes. WINEDEBUG=+macdrv prints a line for each change.
+- There is no switch. A window that never had both styles, the game's and the launcher's among
+  them, stays as it was, and a window with UpdateLayeredWindow's content is click-through only.
+
+This patch changes Wine's Mac driver, which is licensed under the GNU Lesser General Public
+License 2.1 or later (see the copyright headers of the files it changes); the patch and the
+winemac.so built with it are under the same license. Changed 2026-12. Applies to the sources that
+engine is built from (CodeWeavers' CrossOver 26.3 with athei's patches):
+  https://github.com/athei/wine/tree/d23b39774528237cafe49f9a073286f854b779c0
+  (athei/wine@cx-26-patched, named in the release notes of athei/wine-build cx-26.3.0-8)
+
+--- a/dlls/winemac.drv/cocoa_window.m
++++ b/dlls/winemac.drv/cocoa_window.m
+@@ -772,6 +772,9 @@ - (void) windowDidDrawContent;
+ @end
+ 
+ 
++/* GW2 on Mac (jdrly/gw2-on-mac#599): click-through overlay windows with a see-through Metal view */
++#include "overlay_window.h"
++
+ @implementation WineBaseView
+ 
+     - (void) setRetinaMode:(BOOL)mode
+@@ -889,7 +892,7 @@ - (void) updateLayer
+         if (image)
+         {
+             layer.position = surfaceRect.origin;
+-            layer.contents = (id)image;
++            layer.contents = window.overlayClear ? nil : (id)image; /* GW2 on Mac (jdrly/gw2-on-mac#599) */
+             CFRelease(image);
+             [window windowDidDrawContent];
+ 
+@@ -1046,6 +1049,7 @@ - (WineMetalView*) newMetalViewWithDevice:(id<MTLDevice>)device
+         _metalView = view;
+ 
+         [(WineWindow*)self.window windowDidDrawContent];
++        [(WineWindow*)self.window overlayMetalViewAdded]; /* GW2 on Mac (jdrly/gw2-on-mac#599) */
+ 
+         return _metalView;
+     }
+@@ -1341,7 +1345,7 @@ - (CALayer*) makeBackingLayer
+ 
+     - (BOOL) isOpaque
+     {
+-        return YES;
++        return !((WineWindow*)[self window]).overlay; /* GW2 on Mac (jdrly/gw2-on-mac#599) */
+     }
+ 
+ @end
+@@ -2112,7 +2116,10 @@ - (void) orderBelow:(WineWindow*)prev orAbove:(WineWindow*)next activate:(BOOL)a
+             WineWindow* parent;
+             WineWindow* child;
+ 
+-            [controller transformProcessToForeground:!self.preventsAppActivation];
++            if ([self overlayOrderIn]) /* GW2 on Mac (jdrly/gw2-on-mac#599) */
++                activate = NO;
++            else
++                [controller transformProcessToForeground:!self.preventsAppActivation];
+             if ([NSApp isHidden])
+                 [NSApp unhide:nil];
+             wasVisible = [self isVisible];
+@@ -2473,7 +2480,7 @@ - (void) setDisabled:(BOOL)newValue
+     - (BOOL) needsTransparency
+     {
+         WineContentView *view = self.contentView;
+-        return self.contentView.layer.mask || [view hasShapeImage] || self.usePerPixelAlpha ||
++        return self.contentView.layer.mask || [view hasShapeImage] || self.usePerPixelAlpha || self.overlayClear /* GW2 on Mac (jdrly/gw2-on-mac#599) */ ||
+                 (gl_surface_mode == GL_SURFACE_BEHIND && [view hasGLDescendant]);
+     }
+ 
+@@ -2520,7 +2527,7 @@ - (void) setShape:(CGPathRef)newShape
+ 
+     - (void) makeFocused:(BOOL)activate
+     {
+-        if (activate)
++        if (activate && !self.clickThrough) /* GW2 on Mac (jdrly/gw2-on-mac#599) */
+         {
+             WineApplicationController *controller = [WineApplicationController sharedController];
+             [controller transformProcessToForeground:YES];
+@@ -3225,6 +3232,7 @@ - (void) updateForGLSubviews
+     {
+         if (gl_surface_mode == GL_SURFACE_BEHIND)
+             [self checkTransparency];
++        [self overlayViewsChanged]; /* GW2 on Mac (jdrly/gw2-on-mac#599) */
+     }
+ 
+     - (void) setRetinaMode:(BOOL)mode
+@@ -4910,7 +4918,9 @@ void macdrv_view_release_metal_view(macdrv_metal_view v)
+ {
+     WineMetalView* view = (WineMetalView*)v;
+     OnMainThread(^{
++        WineWindow* window = (WineWindow*)[view window]; /* GW2 on Mac (jdrly/gw2-on-mac#599) */
+         [view removeFromSuperview];
++        [window overlayViewsChanged]; /* GW2 on Mac (jdrly/gw2-on-mac#599) */
+         [view release];
+     });
+ }
+--- /dev/null
++++ b/dlls/winemac.drv/overlay_window.h
+@@ -0,0 +1,213 @@
++/*
++ * Mac driver: click-through overlay windows with a see-through Metal view
++ *
++ * GW2 on Mac (jdrly/gw2-on-mac#599), the CrossOver 26.3 version of the change jdrly/wine carries for
++ * jdrly/gw2-on-mac#592. An overlay such as Blish HUD's is a top-level window with both WS_EX_LAYERED
++ * and WS_EX_TRANSPARENT that draws with Direct3D. On Windows the mouse goes through it to whatever
++ * is below, other programs included, and what it leaves clear shows the window below. window.c
++ * includes this for sync_window_overlay(), and cocoa_window.m once, after WineWindow's class
++ * extension, for the rest. A window that never had both styles never gets past the first test of
++ * any of it.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_MACDRV_OVERLAY_WINDOW_H
++#define __WINE_MACDRV_OVERLAY_WINDOW_H
++
++/* returns whether one of the two changed */
++extern bool macdrv_set_cocoa_window_overlay(macdrv_window w, bool click_through, bool overlay);
++
++#ifndef __OBJC__
++
++/***********************************************************************
++ *              sync_window_overlay
++ *
++ * Tell the Cocoa window whether the mouse goes through it, for which the
++ * server takes both styles too, and whether it also has the attributes of
++ * SetLayeredWindowAttributes.  The content UpdateLayeredWindow gives a
++ * window has to stay in view, so such a window is click-through only.
++ */
++static void sync_window_overlay(struct macdrv_win_data *data)
++{
++    DWORD ex_style = NtUserGetWindowLongW(data->hwnd, GWL_EXSTYLE);
++    bool click_through = (ex_style & WS_EX_LAYERED) && (ex_style & WS_EX_TRANSPARENT);
++    bool overlay = click_through && data->layered && !data->ulw_layered;
++
++    if (macdrv_set_cocoa_window_overlay(data->cocoa_window, click_through, overlay))
++        TRACE("win %p/%p click_through %d overlay %d\n", data->hwnd, data->cocoa_window, click_through, overlay);
++}
++
++#else  /* __OBJC__ */
++
++@interface WineWindow ()
++
++@property (nonatomic) BOOL clickThrough;  /* has both styles */
++@property (nonatomic) BOOL overlay;       /* ... and SetLayeredWindowAttributes' attributes */
++@property (nonatomic) BOOL overlayClear;  /* ... and a Metal view: only that view shows */
++
++    - (void) checkTransparency;
++
++@end
++
++
++@implementation WineMetalView (WineOverlay)
++
++    /* An overlay's layer gets this every time, whatever it says now: AppKit makes the layer of a
++       new view opaque again after I set it.  Only an overlay's layer has no background color, so
++       the layer of any other window is left alone. */
++    - (void) updateOverlay
++    {
++        CALayer* layer = [self layer];
++
++        if (((WineWindow*)[self window]).overlay)
++        {
++            layer.backgroundColor = NULL;
++            layer.opaque = NO;
++        }
++        else if (!layer.backgroundColor)
++        {
++            layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
++            layer.opaque = YES;
++        }
++    }
++
++    - (void) viewDidMoveToWindow
++    {
++        [super viewDidMoveToWindow];
++        [self updateOverlay];
++    }
++
++@end
++
++
++/* Bring every Metal view below a view in line with its window, and return whether one isn't hidden.
++   A hidden client view doesn't hide its Metal view here: a GDI flush hides it until the next
++   present, and the window must not turn black for that long. */
++static BOOL overlay_update_metal_views(NSView* view)
++{
++    BOOL found = NO;
++
++    for (NSView* subview in [view subviews])
++    {
++        if ([subview isKindOfClass:[WineMetalView class]])
++        {
++            [(WineMetalView*)subview updateOverlay];
++            if (![subview isHidden]) found = YES;
++        }
++        else if (overlay_update_metal_views(subview))
++            found = YES;
++    }
++    return found;
++}
++
++
++@implementation WineWindow (WineOverlay)
++
++    - (void) updateOverlay
++    {
++        BOOL hasMetalView = overlay_update_metal_views([self contentView]);
++        BOOL clear = self.overlay && hasMetalView;
++
++        if (self.overlayClear != clear)
++        {
++            self.overlayClear = clear;
++            [[self contentView] setNeedsDisplay:YES];
++            [self checkTransparency];
++        }
++    }
++
++    - (void) setClickThrough:(BOOL)clickThrough overlay:(BOOL)overlay
++    {
++        self.overlay = overlay;
++        if (self.clickThrough != clickThrough)
++        {
++            self.clickThrough = clickThrough;
++            /* Once this was called, AppKit no longer lets clicks through a window's clear pixels
++               by itself, so it is only called for a window that has or had both styles. */
++            [self setIgnoresMouseEvents:clickThrough];
++            /* an ordinary window now, which gives its process a Dock tile */
++            if (!clickThrough && [self isVisible])
++                [[WineApplicationController sharedController] transformProcessToForeground:NO];
++        }
++        [self updateOverlay];
++    }
++
++    /* A Metal view or a client view came, went, moved, or was hidden or shown. */
++    - (void) overlayViewsChanged
++    {
++        if (self.overlay && !self.closing)
++            [self updateOverlay];
++    }
++
++    /* A Metal view was added.  The second time is after AppKit has set up its layer. */
++    - (void) overlayMetalViewAdded
++    {
++        if (!self.overlay) return;
++
++        [self overlayViewsChanged];
++        dispatch_async(dispatch_get_main_queue(), ^{
++            [self overlayViewsChanged];
++        });
++    }
++
++    /* orderBelow:orAbove:activate: returns whether the window is click-through, which must neither
++       activate its process nor give it a Dock tile.  It still needs what the driver does for a
++       process with a Dock tile against App Nap. */
++    - (BOOL) overlayOrderIn
++    {
++        static BOOL awake;
++
++        if (!self.clickThrough) return NO;
++
++        if ([NSApp isHidden])
++            [NSApp unhideWithoutActivation];
++        if (!awake && !enable_app_nap)
++        {
++            awake = YES;
++            [[[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
++                                                            reason:@"Running Windows program"] retain]; // intentional leak
++        }
++        return YES;
++    }
++
++@end
++
++
++/***********************************************************************
++ *              macdrv_set_cocoa_window_overlay
++ *
++ * Only the thread of the window calls this, and only this changes the two
++ * properties, so it can read them here, and any other window costs no call
++ * to the main thread.  An overlay's views are brought in line every time.
++ */
++bool macdrv_set_cocoa_window_overlay(macdrv_window w, bool click_through, bool overlay)
++{
++@autoreleasepool
++{
++    WineWindow* window = (WineWindow*)w;
++    bool changed = window.clickThrough != click_through || window.overlay != overlay;
++
++    if (changed || overlay)
++        OnMainThread(^{
++            [window setClickThrough:click_through overlay:overlay];
++        });
++    return changed;
++}
++}
++
++#endif /* __OBJC__ */
++
++#endif /* __WINE_MACDRV_OVERLAY_WINDOW_H */
+--- a/dlls/winemac.drv/window.c
++++ b/dlls/winemac.drv/window.c
+@@ -39,6 +39,8 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(macdrv);
+ 
++#include "overlay_window.h"  /* GW2 on Mac (jdrly/gw2-on-mac#599) */
++
+ 
+ static pthread_mutex_t win_data_mutex;
+ static CFMutableDictionaryRef win_datas;
+@@ -293,6 +295,7 @@ static void set_cocoa_window_properties(struct macdrv_win_data *data)
+     macdrv_set_cocoa_window_state(data->cocoa_window, &state);
+     if (state.minimized_valid)
+         data->minimized = state.minimized;
++    sync_window_overlay(data); /* GW2 on Mac (jdrly/gw2-on-mac#599) */
+ }
+ 
+ 
+@@ -1386,6 +1389,7 @@ void macdrv_SetLayeredWindowAttributes(HWND hwnd, COLORREF key, BYTE alpha, DWOR
+         if (data->cocoa_window)
+         {
+             sync_window_opacity(data, alpha, FALSE, flags);
++            sync_window_overlay(data); /* GW2 on Mac (jdrly/gw2-on-mac#599) */
+             /* since layered attributes are now set, can now show the window */
+             if ((NtUserGetWindowLongW(hwnd, GWL_STYLE) & WS_VISIBLE) && !data->on_screen)
+                 show_window(data);

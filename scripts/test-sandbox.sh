@@ -12,8 +12,10 @@
 #   scripts/test-sandbox.sh [path/to/GW2 on Mac.app]
 #
 # Env: SANDBOX (default work/app-sandbox/test in this repository, removed first), KEEP=1 (leave it
-#      for a look), SIGNED_PE (an x86_64 PE signed by ArenaNet; default the game's Gw2-64.exe in
-#      $GW2_ON_MAC_WORKSPACE/work/bottles, the workspace defaulting to ../gw2-on-mac)
+#      for a look), GROUP (app: up to the ArenaNet route; move: a failed install, other Wine apps'
+#      game files and the move back; default all. GitHub runs the two at once), SIGNED_PE (an x86_64
+#      PE signed by ArenaNet; default the game's Gw2-64.exe in $GW2_ON_MAC_WORKSPACE/work/bottles,
+#      the workspace defaulting to ../gw2-on-mac)
 # Runs under macOS's /bin/bash 3.2.
 # Many variables are read only inside the strings that check() evals, which shellcheck can't see.
 # shellcheck disable=SC2034
@@ -26,6 +28,9 @@ G="$APP/Contents/Resources/gw2om.sh"
 [ -f "$G" ] || { echo "no $G; run ./build.sh" >&2; exit 1; }
 SANDBOX="${SANDBOX:-$ROOT/work/app-sandbox/test}"
 case "$SANDBOX" in "$ROOT"/work/app-sandbox/*) ;; *) echo "SANDBOX must be under work/app-sandbox/" >&2; exit 1 ;; esac
+GROUP="${GROUP:-all}"
+case "$GROUP" in all|app|move) ;; *) echo "GROUP is all, app or move" >&2; exit 1 ;; esac
+in_group() { [ "$GROUP" = all ] || [ "$GROUP" = "$1" ]; }
 SIGNED_PE="${SIGNED_PE:-$WS/work/bottles/gw2/drive_c/Program Files (x86)/Steam/steamapps/common/Guild Wars 2/Gw2-64.exe}"
 # the stand-in processes (sleepers) and watchers of an earlier run of this sandbox, and of this one
 # at its end
@@ -39,7 +44,7 @@ sessions_reset() {
   end_sandbox_processes
   pkill -f "^$APP/Contents/Resources/helpers/sessionlock hold" 2>/dev/null || true
   while pgrep -f "^/bin/bash $G watch-session" >/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-  rm -f "$AD/session" "$AD/session.req" "$SANDBOX/steam.pid" "$SANDBOX/game.pid"
+  rm -f "$AD/session" "$AD/session.req" "$SANDBOX/steam.pid" "$SANDBOX/game.pid" "$SANDBOX/blish.pid"
 }
 rm -rf "$SANDBOX"
 mkdir -p "$SANDBOX"
@@ -76,6 +81,8 @@ sett() { g settings | sed -n "s/^$1=//p"; }
 has() { grep -q -- "$2" "$1" 2>/dev/null; }
 # play starts Wine detached: wait (up to 5 s) for the stand-in's log of that start
 started() { local i=0; while ! grep -q '^wine ' "$STANDIN_LOG" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; }
+# the command play started (the stand-in's log of it)
+play_cmd() { : >"$STANDIN_LOG"; g play >/dev/null 2>&1; started; grep -m1 '^wine ' "$STANDIN_LOG"; }
 # regsec <key>: that section of user.reg; noreg <key> <name>: the name isn't set in it
 regsec() { sed -n "/^\[$1\]/,/^\$/p" "$BOTTLE/user.reg" 2>/dev/null; }
 noreg() { ! regsec "$1" | grep -q "^\"$2\"="; }
@@ -132,6 +139,19 @@ case "${1:-}" in
   *SteamSetup.exe)
     mkdir -p "$WINEPREFIX/drive_c/Program Files (x86)/Steam/steamapps"
     echo "stand-in steam" >"$WINEPREFIX/drive_c/Program Files (x86)/Steam/steam.exe" ;;
+  # Wine Mono's installer (fails with msiexec.fail; with msiexec.foreign a Blish HUD of the player's
+  # comes meanwhile)
+  msiexec)
+    [ ! -e "$(dirname "$STANDIN_LOG")/msiexec.foreign" ] || mkdir "$WINEPREFIX/drive_c/Blish HUD"
+    [ ! -e "$(dirname "$STANDIN_LOG")/msiexec.fail" ] && mkdir -p "$WINEPREFIX/drive_c/windows/mono/mono-2.0" ;;
+  # Blish HUD: its sleeper (pid in blish.pid), which taskkill ends unless blish.stubborn; the
+  # compatdb rules it got in blish.rules
+  *'\Blish HUD.exe')
+    d=$(dirname "$STANDIN_LOG"); printf '%s\n' "$WINE_COMPATDB" >"$d/blish.rules"
+    ( "$(dirname "$0")/Blish HUD.exe" 120 </dev/null >/dev/null 2>&1 & echo $! >"$d/blish.pid" ) ;;
+  taskkill)
+    d=$(dirname "$STANDIN_LOG")
+    [ -e "$d/blish.stubborn" ] || kill "$(cat "$d/blish.pid")" 2>/dev/null || true ;;
   *steam.exe)
     # -shutdown ends the stand-in Steam (a sleeper whose pid is in steam.pid), unless steam.stubborn;
     # with steam.autostart, a start of steam.exe starts that sleeper, as Wine starts Steam (once)
@@ -164,7 +184,93 @@ unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER GW2_ON_MAC_MACO
 # the session's watcher (play starts it), with its times shortened: a 2 s grace, 2 s for Steam to
 # quit, a look every 0.2 s (the 15 minutes for the game to appear only in the timeout check)
 export GW2_ON_MAC_WATCH_GRACE=2 GW2_ON_MAC_WATCH_QUITWAIT=2 GW2_ON_MAC_WATCH_POLL=0.2 GW2_ON_MAC_WATCH_TIMEOUT=60
+# The addons' downloads, and a program that only sleeps
+# Stand-in PEs (an x86_64 DLL whose export directory holds the given names; a fixture, not a
+# loadable DLL): arcdps exports its extension API (addextension2) and names itself; another addon
+# can carry those words elsewhere and is still not arcdps
+le32w() { printf "\\x$(printf %02x $(($1 & 255)))\\x$(printf %02x $((($1 >> 8) & 255)))\\x$(printf %02x $((($1 >> 16) & 255)))\\x$(printf %02x $((($1 >> 24) & 255)))"; }
+le16w() { printf "\\x$(printf %02x $(($1 & 255)))\\x$(printf %02x $((($1 >> 8) & 255)))"; }
+make_pe() {   # <out> <export names...>
+  local out=$1 strs n size
+  shift
+  strs="d3d11.dll"; for n in "$@"; do strs="$strs $n"; done
+  size=$((40 + $(printf '%s\n' $strs | wc -c)))
+  {
+    printf 'MZ'; head -c 58 /dev/zero; le32w 64
+    printf 'PE\0\0'; le16w 34404; le16w 1; head -c 12 /dev/zero; le16w 240; le16w 8226
+    le16w 523; head -c 106 /dev/zero; le32w 16; le32w 4096; le32w "$size"; head -c 120 /dev/zero
+    printf '.edata\0\0'; le32w 512; le32w 4096; le32w 512; le32w 512; head -c 16 /dev/zero
+    head -c 144 /dev/zero
+    head -c 12 /dev/zero; le32w 4136; le32w 1; head -c 20 /dev/zero
+    for n in $strs; do printf '%s\0' "$n"; done
+    head -c $((512 - size)) /dev/zero
+  } >"$out"
+}
+ARCSRV="$SANDBOX/deltaconnected"
+mkdir -p "$ARCSRV" "$SANDBOX/pe"
+make_pe "$SANDBOX/pe/arcdps.dll" CreateDXGIFactory D3D11CreateDevice addextension2 listextension removeextension2
+printf 'arcdps build 20261023 (stand-in)\n' >>"$SANDBOX/pe/arcdps.dll"
+make_pe "$SANDBOX/pe/nexus.dll" CreateDXGIFactory D3D11CreateDevice
+printf 'GetProcAddress addextension2 for arcdps\n' >>"$SANDBOX/pe/nexus.dll"
+cp "$SANDBOX/pe/arcdps.dll" "$ARCSRV/d3d11.dll"
+echo "$(md5 -q "$ARCSRV/d3d11.dll")  d3d11.dll" >"$ARCSRV/d3d11.dll.md5sum"
+export GW2_ON_MAC_ARCDPS_URL="file://$ARCSRV"
+# Stand-ins from a local URL: reshade.me's installer (a PE's bytes with a zip appended, as the real
+# one is), Microsoft's compiler, and the two effect packs as GitHub zips them (a top folder with
+# Shaders, Textures and other files); a ReShade the app didn't place is the same PE with other bytes
+RSV="$SANDBOX/reshade.me" PK="$SANDBOX/packs" RSF="$AD/ReShade"
+mkdir -p "$RSV/in" "$PK"
+make_pe "$SANDBOX/pe/ReShade64.dll" ReShadeRegisterAddon ReShadeUnregisterAddon ReShadeRegisterEvent
+printf 'ReShade 6.8.0 (stand-in)\n' >>"$SANDBOX/pe/ReShade64.dll"
+cp "$SANDBOX/pe/ReShade64.dll" "$SANDBOX/pe/reshade-addon.dll" && printf 'the Addon build\n' >>"$SANDBOX/pe/reshade-addon.dll"
+make_pe "$RSV/d3dcompiler_47.dll" D3DCompile D3DReflect && printf 'fxc2 (stand-in)\n' >>"$RSV/d3dcompiler_47.dll"
+make_pe "$SANDBOX/pe/cef-compiler.dll" D3DCompile D3DCompile2 D3DReflect && printf 'bin64/cef (stand-in)\n' >>"$SANDBOX/pe/cef-compiler.dll"
+cp "$SANDBOX/pe/ReShade64.dll" "$RSV/in/" && echo "32-bit" >"$RSV/in/ReShade32.dll"
+( cd "$RSV/in" && zip -q ../setup.zip ReShade64.dll ReShade32.dll && zip -q ../no64.zip ReShade32.dll )
+{ printf 'MZ stand-in .NET installer\n'; cat "$RSV/setup.zip"; } >"$RSV/ReShade_Setup_6.8.0.exe"
+{ printf 'MZ stand-in .NET installer\n'; cat "$RSV/no64.zip"; } >"$RSV/no64.exe"
+echo '<html><body>Sign in to the Wi-Fi</body></html>' >"$RSV/portal.exe"
+S1="$PK/reshade-shaders-fd00" S2="$PK/SweetFX-93dd"
+mkdir -p "$S1/Shaders" "$S1/Textures" "$S2/Shaders/SweetFX" "$S2/Textures/SweetFX"
+echo '// ReShade.fxh' >"$S1/Shaders/ReShade.fxh"; echo '// Deband' >"$S1/Shaders/Deband.fx"; echo 'notes' >"$S1/Shaders/notes.txt"
+echo 'readme' >"$S1/README.md"; echo 'PNG' >"$S1/Textures/FontAtlas.png"
+echo '// CAS' >"$S2/Shaders/SweetFX/CAS.fx"; echo '// SMAA' >"$S2/Shaders/SweetFX/SMAA.fxh"; echo 'PNG' >"$S2/Textures/SweetFX/AreaTex.png"; echo 'MIT' >"$S2/LICENSE"
+( cd "$PK" && zip -qr "$RSV/standard.zip" reshade-shaders-fd00 && zip -qr "$RSV/sweetfx.zip" SweetFX-93dd )
+# a pack whose file climbs out of its folder (the name patched in place: the same length), and one
+# with a link in it
+mkdir -p "$PK/bad/Shaders/aa/aa" && echo '// evil' >"$PK/bad/Shaders/aa/aa/evil.fx" && echo '// ok' >"$PK/bad/Shaders/ok.fx"
+( cd "$PK" && zip -qr "$RSV/dotdot.zip" bad ) && perl -0777 -pi -e 's{Shaders/aa/aa/evil}{Shaders/../../evil}g' "$RSV/dotdot.zip"
+mkdir -p "$PK/linked/Shaders" && ln -s /etc/hosts "$PK/linked/Shaders/hosts.fx" && echo '// ok' >"$PK/linked/Shaders/ok.fx"
+( cd "$PK" && zip -qry "$RSV/link.zip" linked )
+sz() { stat -f %z "$1"; }
+sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
+export GW2_ON_MAC_RESHADE_URL="file://$RSV/ReShade_Setup_6.8.0.exe"
+GW2_ON_MAC_RESHADE_SIZE=$(sz "$RSV/ReShade_Setup_6.8.0.exe") GW2_ON_MAC_RESHADE_SHA256=$(sum "$RSV/ReShade_Setup_6.8.0.exe")
+GW2_ON_MAC_RESHADE_DLL_SHA256=$(sum "$SANDBOX/pe/ReShade64.dll")
+export GW2_ON_MAC_RESHADE_SIZE GW2_ON_MAC_RESHADE_SHA256 GW2_ON_MAC_RESHADE_DLL_SHA256
+export GW2_ON_MAC_COMPILER_URL="file://$RSV/d3dcompiler_47.dll"
+GW2_ON_MAC_COMPILER_SIZE=$(sz "$RSV/d3dcompiler_47.dll") GW2_ON_MAC_COMPILER_SHA256=$(sum "$RSV/d3dcompiler_47.dll")
+export GW2_ON_MAC_COMPILER_SIZE GW2_ON_MAC_COMPILER_SHA256
+export GW2_ON_MAC_RESHADE_SHADERS_URL="file://$RSV/standard.zip" GW2_ON_MAC_SWEETFX_URL="file://$RSV/sweetfx.zip"
+GW2_DLLS='Software\\\\Wine\\\\AppDefaults\\\\Gw2-64.exe\\\\DllOverrides'
+# Blish HUD's zip and Wine Mono's installer (the stand-in wine plays the installer, Blish HUD's start
+# and taskkill)
+BHF="$SANDBOX/blishhud" BH="$BOTTLE/drive_c/Blish HUD" MONO="$BOTTLE/drive_c/windows/mono/mono-2.0"
+BH_MAC='Software\\\\Wine\\\\AppDefaults\\\\Blish HUD.exe\\\\Mac Driver'
+mkdir -p "$BHF/in/Content"
+echo "stand-in Blish HUD" >"$BHF/in/Blish HUD.exe" && echo "<configuration/>" >"$BHF/in/Blish HUD.exe.config" && echo XNB >"$BHF/in/Content/ui.xnb"
+( cd "$BHF/in" && zip -qr ../Blish.HUD.zip . )
+printf '\320\317\021\340\241\261\032\341 stand-in Wine Mono\n' >"$BHF/mono.msi"
+export GW2_ON_MAC_BLISHHUD_URL="file://$BHF/Blish.HUD.zip" GW2_ON_MAC_MONO_URL="file://$BHF/mono.msi"
+GW2_ON_MAC_BLISHHUD_SIZE=$(sz "$BHF/Blish.HUD.zip") GW2_ON_MAC_BLISHHUD_SHA256=$(sum "$BHF/Blish.HUD.zip")
+GW2_ON_MAC_MONO_SIZE=$(sz "$BHF/mono.msi") GW2_ON_MAC_MONO_SHA256=$(sum "$BHF/mono.msi")
+export GW2_ON_MAC_BLISHHUD_SIZE GW2_ON_MAC_BLISHHUD_SHA256 GW2_ON_MAC_MONO_SIZE GW2_ON_MAC_MONO_SHA256
+# (macOS kills copies of /bin/sleep: an ad-hoc signed program of my own keeps its signature)
+printf '#include <unistd.h>\n#include <stdlib.h>\nint main(int c, char **v) { sleep(c > 1 ? atoi(v[1]) : 60); return 0; }\n' >"$SANDBOX/sleeper.c"
+clang -O2 -o "$SANDBOX/sleeper" "$SANDBOX/sleeper.c"
 ok "stand-in engine ($GW2_ON_MAC_ENGINE_SIZE bytes) and SteamSetup.exe"
+
+if in_group app; then
 
 # --- Dry runs change nothing
 section "Dry runs"
@@ -400,7 +506,7 @@ check "set launchopts -maploadinfo" g set launchopts "-maploadinfo"
 check "launchopts with a ; refused" sh -c "! '$G' set launchopts '-x; rm -rf /' >/dev/null"
 check "unknown value refused (exit 2)" sh -c "'$G' set fpscap 45 >/dev/null; [ \$? = 2 ]"
 check "unknown key refused" sh -c "! '$G' set colour red >/dev/null"
-check "settings.conf has every key" [ "$(grep -c '=' "$AD/settings.conf")" = 22 ]
+check "settings.conf has every key" [ "$(grep -c '=' "$AD/settings.conf")" = 23 ]
 
 section "The larger interface (addon)"
 GD="$STEAM/steamapps/common/Guild Wars 2"
@@ -424,36 +530,6 @@ check "  turning it off leaves it alone too" has "$GD/version.dll" "another addo
 rm -f "$GD/version.dll"
 
 section "arcdps (Settings › Interface)"
-# Stand-in PEs (an x86_64 DLL whose export directory holds the given names; a fixture, not a
-# loadable DLL): arcdps exports its extension API (addextension2) and names itself; another addon
-# can carry those words elsewhere and is still not arcdps
-le32w() { printf "\\x$(printf %02x $(($1 & 255)))\\x$(printf %02x $((($1 >> 8) & 255)))\\x$(printf %02x $((($1 >> 16) & 255)))\\x$(printf %02x $((($1 >> 24) & 255)))"; }
-le16w() { printf "\\x$(printf %02x $(($1 & 255)))\\x$(printf %02x $((($1 >> 8) & 255)))"; }
-make_pe() {   # <out> <export names...>
-  local out=$1 strs n size
-  shift
-  strs="d3d11.dll"; for n in "$@"; do strs="$strs $n"; done
-  size=$((40 + $(printf '%s\n' $strs | wc -c)))
-  {
-    printf 'MZ'; head -c 58 /dev/zero; le32w 64
-    printf 'PE\0\0'; le16w 34404; le16w 1; head -c 12 /dev/zero; le16w 240; le16w 8226
-    le16w 523; head -c 106 /dev/zero; le32w 16; le32w 4096; le32w "$size"; head -c 120 /dev/zero
-    printf '.edata\0\0'; le32w 512; le32w 4096; le32w 512; le32w 512; head -c 16 /dev/zero
-    head -c 144 /dev/zero
-    head -c 12 /dev/zero; le32w 4136; le32w 1; head -c 20 /dev/zero
-    for n in $strs; do printf '%s\0' "$n"; done
-    head -c $((512 - size)) /dev/zero
-  } >"$out"
-}
-ARCSRV="$SANDBOX/deltaconnected"
-mkdir -p "$ARCSRV" "$SANDBOX/pe"
-make_pe "$SANDBOX/pe/arcdps.dll" CreateDXGIFactory D3D11CreateDevice addextension2 listextension removeextension2
-printf 'arcdps build 20261023 (stand-in)\n' >>"$SANDBOX/pe/arcdps.dll"
-make_pe "$SANDBOX/pe/nexus.dll" CreateDXGIFactory D3D11CreateDevice
-printf 'GetProcAddress addextension2 for arcdps\n' >>"$SANDBOX/pe/nexus.dll"
-cp "$SANDBOX/pe/arcdps.dll" "$ARCSRV/d3d11.dll"
-echo "$(md5 -q "$ARCSRV/d3d11.dll")  d3d11.dll" >"$ARCSRV/d3d11.dll.md5sum"
-export GW2_ON_MAC_ARCDPS_URL="file://$ARCSRV"
 arcst() { g status | sed -n "s/^arcdps_state=//p"; }
 check "arcdps off by default: status arcdps=off, arcdps_state=off" [ "$(st arcdps)/$(arcst)" = off/off ]
 check "  settings say so too, and settings.conf has no arcdps key" eval '[ "$(sett arcdps)/$(sett arcdps_state)" = off/off ] && ! grep -q "^arcdps=" "$AD/settings.conf"'
@@ -559,6 +635,33 @@ no_home() {
   ! grep -rqiF -e "$HOME/" -e "$H/" -e "$(winf "$HOME")\\" -e "$(winf "$H")\\" -e "\\Users\\$(id -un)\\" "$@" &&
     ! grep -rqiw -e "$(id -un)" "$@"
 }
+# (Blish HUD's folder in Documents, a link to the Mac's as Wine may make it: its settings with a GW2
+# API key, four logs, the newest with that key as it logs one, a character, an account and the user,
+# next to them a link and one with a line break in its name, two modules, and a portable Settings
+# folder. blish_leak: what must never be in the zip)
+GW2KEY=01234567-89AB-CDEF-0123-456789ABCDEF01234567-89AB-CDEF-0123-456789ABCDEF
+BHU="$BOTTLE/drive_c/users/crossover" BHD="$H/Documents/Guild Wars 2/addons/blishhud"
+mkdir -p "$BHD/logs" "$BHD/modules" && rm -rf "$BHU/Documents" && ln -s "$H/Documents" "$BHU/Documents"
+printf '{"ApiKeyRepository":"%s","note":"zz-settings-json"}\n' "$GW2KEY" >"$BHD/settings.json"
+cp "$BHD/settings.json" "$BHD/logs/settings.json"
+for n in 1 2 3 4; do
+  echo "blish log $n" >"$BHD/logs/blishhud.2026122$n-101010.log"
+  touch -t "2026122${n}1010" "$BHD/logs/blishhud.2026122$n-101010.log"
+done
+{ echo "Blish HUD v1.3.2"
+  echo "10:10 | DEBUG | ManagedConnection | BlishHUD/1.3.2 updated API token to $GW2KEY."
+  echo "10:11 | INFO | Gw2WebApiService | Associated API key Zz Arc Acct.1234 with characters: Zz Hero One, Zz Hero Two"
+  echo "10:12 | INFO | SomeModule | key=$GW2KEY for Zz Arc Acct.1234, from C:\\users\\$(id -un)\\x and $HOME/y"
+} >"$BHD/logs/blishhud.20261224-101010.log"
+touch -t 202612241010 "$BHD/logs/blishhud.20261224-101010.log"
+ln -s ../settings.json "$BHD/logs/blishhud.20261225-101010.log"
+cp "$BHD/settings.json" "$BHD/logs/blishhud.20261226"$'\n'"1 settings.log"
+echo BHM >"$BHD/modules/bh.community.pathing_1.0.0.bhm"; echo BHM >"$BHD/modules/$(id -un).bhm"
+echo "blish dxmt" >"$LOGS/Blish HUD_d3d11.log"
+blish_leak() { grep -rqiF -e "$GW2KEY" -e 456789ABCDEF -e zz-settings-json -e "Zz Hero" -e "Arc Acct.1234" "$1" || [ -n "$(find "$1" -name 'settings*.json')" ]; }
+collect
+check "collect-logs, Blish HUD never installed: nothing of its folder in Documents is taken" eval '[ -f "$zip" ] && [ ! -e "$Z/game-logs/blishhud" ] && ! blish_leak "$Z"'
+mkdir -p "$BH/Settings/logs" && echo "mine" >"$BH/Blish HUD.exe" && cp "$BHD/settings.json" "$BH/Settings/" && cp "$BHD/settings.json" "$BH/Settings/logs/blishhud.20261227-101010.log"
 # (arcdps.log with the game folder as Wine writes it, and the user name)
 printf 'info: build\ninfo: loaded Z:%s\\d3d11.dll for %s\n' "$(winf "$GD")" "$(id -un)" >"$GD/addons/arcdps/arcdps.log"
 collect
@@ -566,6 +669,17 @@ check "collect-logs makes a zip" [ -f "$zip" ]
 for f in logs/install.log logs/wine.log logs/Gw2-64_d3d11.log settings.conf install-manifest.json session-report.txt system-info.txt gpu-errors.txt game-logs/ArenaNet.log game-logs/steam/content_log.txt; do
   check "  has $f" [ -f "$Z/$f" ]
 done
+check "  Blish HUD's newest 3 logs, no link, and its own DXMT log" \
+  eval '[ "$(ls "$Z/game-logs/blishhud" | tr "\n" " ")" = "blishhud.20261222-101010.log blishhud.20261223-101010.log blishhud.20261224-101010.log modules.txt " ] && has "$Z/logs/Blish HUD_d3d11.log" "blish dxmt"'
+check "  no settings.json, no GW2 API key, no character or account of its logs anywhere in the zip" eval '! blish_leak "$Z" && ! grep -qi blish "$Z/left-out.txt" 2>/dev/null'
+check "  its newest log otherwise whole, redacted" \
+  eval '[ "$(cat "$Z/game-logs/blishhud/blishhud.20261224-101010.log")" = "$(printf "%s\n" "Blish HUD v1.3.2" "10:10 | DEBUG | ManagedConnection | BlishHUD/1.3.2 updated API REDACTED" "10:11 | INFO | Gw2WebApiService | Associated API REDACTED" "10:12 | INFO | SomeModule | key=ACCOUNT, from C:\\users\\USER\\x and ~/y")" ]'
+check "  its modules by name, the user's name out of them; system-info.txt says which Blish HUD" \
+  eval '[ "$(LC_ALL=C sort "$Z/game-logs/blishhud/modules.txt")" = "$(printf "USER.bhm\nbh.community.pathing_1.0.0.bhm")" ] && has "$Z/system-info.txt" "^Blish HUD: setting off, foreign (a Blish HUD GW2 on Mac didn.t place, version unknown); Wine Mono none$"'
+: >"$BH/.gw2om-blishhud"
+collect
+check "  a record without a version: system-info.txt says the version is unknown" has "$Z/system-info.txt" "^Blish HUD: setting off, in the bottle, version unknown; Wine Mono none$"
+rm -rf "$BH" "$H/Documents" "$BHU/Documents" "$LOGS/Blish HUD_d3d11.log"
 check "  the session report read DXMT's log" has "$Z/session-report.txt" "Frame rate: median 60.0"
 check "  the Steam account name is gone" sh -c "! grep -rq zz_acct_name '$Z'"
 check "  the persona name is gone" sh -c "! grep -rqi 'Zz Persona Q' '$Z'"
@@ -607,8 +721,6 @@ rm -f "$SANDBOX/compile_d3d11.log"
 
 section "Steam in the background after the first login"
 LU="$STEAM/config/loginusers.vdf"
-# the command play started (the stand-in's log of it)
-play_cmd() { : >"$STANDIN_LOG"; g play >/dev/null 2>&1; started; grep -m1 '^wine ' "$STANDIN_LOG"; }
 rm -f "$LU"
 check "no login yet (no loginusers.vdf): Steam with its window" sh -c "'$G' settings | grep -qx steam_login=no"
 c=$(play_cmd); check "  steam.exe -applaunch 1284210, no -silent" eval '[[ "$c" == *"steam.exe -applaunch 1284210 -maploadinfo" ]]'
@@ -623,9 +735,6 @@ g set steambg on >/dev/null
 
 section "Busy checks (a sleeper at the engine's paths)"
 watch_done   # the watchers of the Plays above have given up (no Steam came)
-# (macOS kills copies of /bin/sleep: an ad-hoc signed program of my own keeps its signature)
-printf '#include <unistd.h>\n#include <stdlib.h>\nint main(int c, char **v) { sleep(c > 1 ? atoi(v[1]) : 60); return 0; }\n' >"$SANDBOX/sleeper.c"
-clang -O2 -o "$SANDBOX/sleeper" "$SANDBOX/sleeper.c"
 cp "$SANDBOX/sleeper" "$ENG/bin/leftover"
 "$ENG/bin/leftover" 60 & lp=$!
 sleep 0.3
@@ -1184,44 +1293,6 @@ GW2_ON_MAC_ENGINE_CHECKS=1 "$G" play >"$SANDBOX/realwine.txt" 2>&1 || true
 check "the real engine's Wine never runs in a sandbox" has "$SANDBOX/realwine.txt" "Refusing to run the real Wine"
 
 section "ReShade (Settings › Interface)"
-# Stand-ins from a local URL: reshade.me's installer (a PE's bytes with a zip appended, as the real
-# one is), Microsoft's compiler, and the two effect packs as GitHub zips them (a top folder with
-# Shaders, Textures and other files); a ReShade the app didn't place is the same PE with other bytes
-RSV="$SANDBOX/reshade.me" PK="$SANDBOX/packs" RSF="$AD/ReShade"
-mkdir -p "$RSV/in" "$PK"
-make_pe "$SANDBOX/pe/ReShade64.dll" ReShadeRegisterAddon ReShadeUnregisterAddon ReShadeRegisterEvent
-printf 'ReShade 6.8.0 (stand-in)\n' >>"$SANDBOX/pe/ReShade64.dll"
-cp "$SANDBOX/pe/ReShade64.dll" "$SANDBOX/pe/reshade-addon.dll" && printf 'the Addon build\n' >>"$SANDBOX/pe/reshade-addon.dll"
-make_pe "$RSV/d3dcompiler_47.dll" D3DCompile D3DReflect && printf 'fxc2 (stand-in)\n' >>"$RSV/d3dcompiler_47.dll"
-make_pe "$SANDBOX/pe/cef-compiler.dll" D3DCompile D3DCompile2 D3DReflect && printf 'bin64/cef (stand-in)\n' >>"$SANDBOX/pe/cef-compiler.dll"
-cp "$SANDBOX/pe/ReShade64.dll" "$RSV/in/" && echo "32-bit" >"$RSV/in/ReShade32.dll"
-( cd "$RSV/in" && zip -q ../setup.zip ReShade64.dll ReShade32.dll && zip -q ../no64.zip ReShade32.dll )
-{ printf 'MZ stand-in .NET installer\n'; cat "$RSV/setup.zip"; } >"$RSV/ReShade_Setup_6.8.0.exe"
-{ printf 'MZ stand-in .NET installer\n'; cat "$RSV/no64.zip"; } >"$RSV/no64.exe"
-echo '<html><body>Sign in to the Wi-Fi</body></html>' >"$RSV/portal.exe"
-S1="$PK/reshade-shaders-fd00" S2="$PK/SweetFX-93dd"
-mkdir -p "$S1/Shaders" "$S1/Textures" "$S2/Shaders/SweetFX" "$S2/Textures/SweetFX"
-echo '// ReShade.fxh' >"$S1/Shaders/ReShade.fxh"; echo '// Deband' >"$S1/Shaders/Deband.fx"; echo 'notes' >"$S1/Shaders/notes.txt"
-echo 'readme' >"$S1/README.md"; echo 'PNG' >"$S1/Textures/FontAtlas.png"
-echo '// CAS' >"$S2/Shaders/SweetFX/CAS.fx"; echo '// SMAA' >"$S2/Shaders/SweetFX/SMAA.fxh"; echo 'PNG' >"$S2/Textures/SweetFX/AreaTex.png"; echo 'MIT' >"$S2/LICENSE"
-( cd "$PK" && zip -qr "$RSV/standard.zip" reshade-shaders-fd00 && zip -qr "$RSV/sweetfx.zip" SweetFX-93dd )
-# a pack whose file climbs out of its folder (the name patched in place: the same length), and one
-# with a link in it
-mkdir -p "$PK/bad/Shaders/aa/aa" && echo '// evil' >"$PK/bad/Shaders/aa/aa/evil.fx" && echo '// ok' >"$PK/bad/Shaders/ok.fx"
-( cd "$PK" && zip -qr "$RSV/dotdot.zip" bad ) && perl -0777 -pi -e 's{Shaders/aa/aa/evil}{Shaders/../../evil}g' "$RSV/dotdot.zip"
-mkdir -p "$PK/linked/Shaders" && ln -s /etc/hosts "$PK/linked/Shaders/hosts.fx" && echo '// ok' >"$PK/linked/Shaders/ok.fx"
-( cd "$PK" && zip -qry "$RSV/link.zip" linked )
-sz() { stat -f %z "$1"; }
-sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
-export GW2_ON_MAC_RESHADE_URL="file://$RSV/ReShade_Setup_6.8.0.exe"
-GW2_ON_MAC_RESHADE_SIZE=$(sz "$RSV/ReShade_Setup_6.8.0.exe") GW2_ON_MAC_RESHADE_SHA256=$(sum "$RSV/ReShade_Setup_6.8.0.exe")
-GW2_ON_MAC_RESHADE_DLL_SHA256=$(sum "$SANDBOX/pe/ReShade64.dll")
-export GW2_ON_MAC_RESHADE_SIZE GW2_ON_MAC_RESHADE_SHA256 GW2_ON_MAC_RESHADE_DLL_SHA256
-export GW2_ON_MAC_COMPILER_URL="file://$RSV/d3dcompiler_47.dll"
-GW2_ON_MAC_COMPILER_SIZE=$(sz "$RSV/d3dcompiler_47.dll") GW2_ON_MAC_COMPILER_SHA256=$(sum "$RSV/d3dcompiler_47.dll")
-export GW2_ON_MAC_COMPILER_SIZE GW2_ON_MAC_COMPILER_SHA256
-export GW2_ON_MAC_RESHADE_SHADERS_URL="file://$RSV/standard.zip" GW2_ON_MAC_SWEETFX_URL="file://$RSV/sweetfx.zip"
-GW2_DLLS='Software\\\\Wine\\\\AppDefaults\\\\Gw2-64.exe\\\\DllOverrides'
 WIN_RSF="Z:$(printf %s "$RSF" | tr / '\\')"
 RS_INI_WANT=$(printf '%s\n' '[GENERAL]' 'EffectSearchPaths=.\Shaders\**' 'TextureSearchPaths=.\Textures\**' \
   'PresetPath=.\Presets\ReShadePreset.ini' "IntermediateCachePath=Z:$(printf %s "$CACHE/reshade" | tr / '\\')" '' \
@@ -1790,6 +1861,108 @@ check "a preset imported before the first On: On adds both packs" eval '[ "$rc" 
 g set reshade off >/dev/null 2>&1
 rm -rf "$RSF"; mv "$SANDBOX/rsf.keep" "$RSF"
 
+section "Blish HUD in the bottle (set blishhud, docs/adr/0053)"
+sessions_reset
+BHDATA="$BOTTLE/drive_c/users/crossover/Documents/Guild Wars 2/addons/blishhud"
+mkdir -p "$BHDATA" && echo '{"keys":1}' >"$BHDATA/settings.json"
+bh_none() { [ ! -e "$BH" ] && [ -z "$(find "$BOTTLE/drive_c" -maxdepth 1 -name '.Blish*')" ] && [ ! -e "$CACHE/downloads/blishhud" ]; }
+game_files() { (cd "$GD" && find . -type f | LC_ALL=C sort); }
+game_files >"$SANDBOX/game-files.txt"
+check "off by default, 1.3.2 on offer, Native fullscreen free" \
+  [ "$(sett blishhud)/$(sett blishhud_state)/$(sett blishhud_version)/$(sett nativefs_state)" = off/off/1.3.2/ok ]
+: >"$STANDIN_LOG"
+out=$(GW2_ON_MAC_BLISHHUD_SHA256=0000 "$G" set blishhud on 2>&1) && rc=0 || rc=$?
+check "another file than the pinned zip: refused, Wine never starts, nothing left" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error The download of Blish HUD is not the file" && ! has "$STANDIN_LOG" "^wine " && bh_none && [ "$(sett blishhud)" = off ]'
+touch "$SANDBOX/msiexec.fail"
+out=$(g set blishhud on 2>&1) && rc=0 || rc=$?
+rm -f "$SANDBOX/msiexec.fail"
+check "Wine Mono's installer fails: refused, nothing left, the setting off" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error Wine Mono.s installer failed" && bh_none && [ "$(sett blishhud)" = off ]'
+touch "$SANDBOX/msiexec.foreign"
+out=$(g set blishhud on 2>&1) && rc=0 || rc=$?
+rm -f "$SANDBOX/msiexec.foreign"
+check "one the player puts there during the download: refused, nothing moved into it, the setting off" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error The bottle has a Blish HUD that" && [ -d "$BH" ] && [ -z "$(ls -A "$BH")" ] && [ "$(sett blishhud)/$(sett blishhud_state)" = off/foreign ]'
+rm -rf "$BH" "$MONO"
+g set nativefs on >/dev/null
+: >"$STANDIN_LOG"
+out=$(g set blishhud on 2>&1) && rc=0 || rc=$?
+check "set blishhud on: the zip's files in C:\\Blish HUD with the app's record, no download left" \
+  eval '[ "$rc" = 0 ] && diff -r -x .gw2om-blishhud "$BHF/in" "$BH" >/dev/null && [ "$(cat "$BH/.gw2om-blishhud")" = 1.3.2 ] && [ "$(st blishhud)/$(st blishhud_state)" = on/on ] && [ ! -e "$CACHE/downloads/blishhud" ]'
+check "  Wine Mono through the engine's msiexec, silently" \
+  eval '[ -d "$MONO" ] && grep -q "^wine msiexec /i Z:.*wine-mono-10.4.1-x86.msi /qn$" "$STANDIN_LOG"'
+check "  nothing in the game folder" eval 'game_files | cmp -s - "$SANDBOX/game-files.txt"'
+check "  Native fullscreen went off with it, in the registry too, and it says so" \
+  eval '[ "$(sett nativefs)" = off ] && reg "$GW2_MAC" NativeFullscreen n && has <(echo "$out") "^@done .*Native fullscreen is off now"'
+check "  its window floats above the game's: WindowsFloatWhenInactive=all for Blish HUD.exe" reg "$BH_MAC" WindowsFloatWhenInactive all
+out=$(g set nativefs on 2>&1) && rc=0 || rc=$?
+check "  set nativefs on: refused with the reason the window shows, nothing changed" \
+  eval '[ "$rc" != 0 ] && [ "off:${out#@error }" = "$(sett nativefs_state)" ] && has <(echo "$out") "Turn Blish HUD off first" && [ "$(sett nativefs)" = off ] && reg "$GW2_MAC" NativeFullscreen n'
+: >"$STANDIN_LOG"
+out=$(GW2_ON_MAC_BLISHHUD_URL="file://$BHF/none" GW2_ON_MAC_MONO_URL="file://$BHF/none" "$G" set blishhud on 2>&1) && rc=0 || rc=$?
+check "  on again: no download, no Wine" eval '[ "$rc" = 0 ] && ! has "$STANDIN_LOG" "^wine "'
+rm -rf "$BH" "$MONO"
+g repair >/dev/null 2>&1
+check "Repair puts both back" eval '[ -d "$MONO" ] && [ "$(st blishhud_state)" = on ]'
+
+section "Blish HUD in a session (the watcher)"
+# stand-in Steam and game as in the watch area, and a login Steam remembers, so Steam quits at the end
+BHSTEAM="$SANDBOX/steam.pid"
+cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe" && cp "$SANDBOX/sleeper" "$ENG/bin/Gw2-64.exe" && cp "$SANDBOX/sleeper" "$ENG/bin/Blish HUD.exe"
+cp "$STEAM/config/loginusers.vdf" "$SANDBOX/loginusers.blish" 2>/dev/null
+printf '"users"\n{\n\t"76561198000000042"\n\t{\n\t\t"AccountName"\t\t"zz_acct_name"\n\t\t"RememberPassword"\t\t"1"\n\t\t"MostRecent"\t\t"1"\n\t}\n}\n' >"$STEAM/config/loginusers.vdf"
+bh_up() { kill -0 "$(cat "$SANDBOX/blish.pid" 2>/dev/null)" 2>/dev/null; }
+bh_wait() { local i=0; until bh_up || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done; bh_up; }
+bh_gone() { local i=0; while bh_up && [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done; ! bh_up; }
+bh_game_up() { ( "$ENG/bin/Gw2-64.exe" 120 & echo $! >"$SANDBOX/game.pid" ); }
+bh_game_down() { kill "$(cat "$SANDBOX/game.pid")" 2>/dev/null; }
+bh_play() { : >"$STANDIN_LOG"; g play >/dev/null 2>&1; started; watcher_up; ( "$ENG/bin/steam.exe" 120 & echo $! >"$BHSTEAM" ); sleep 1; }
+# (order <pattern> <pattern>: the stand-in's log has the first before the second)
+order() { awk -v a="$1" -v b="$2" '$0 ~ a && !x { x = NR } $0 ~ b && !y { y = NR } END { exit !(x && y && x < y) }' "$STANDIN_LOG"; }
+bh_play
+check "Steam runs, the game not yet: no Blish HUD" eval '[ "$(sess stage)" = waiting_game ] && ! has "$STANDIN_LOG" "^wine .*Blish HUD"'
+bh_game_up
+check "the game starts: Blish HUD starts after it" eval 'wait_stage playing && bh_wait && grep -qxF "wine C:\\Blish HUD\\Blish HUD.exe" "$STANDIN_LOG"'
+check "  with its own environment alone: DXMT's logs and cache, the transparent layer, its rule, none of the game's switches" \
+  eval '[ "$(awk "/^wine / { p = \$0 ~ /Blish HUD.exe\$/ } p && /^  / { sub(/^  /, \"\"); print }" "$STANDIN_LOG" | grep -v ^WINEDEBUG= | tr "\n" "|")" = "DXMT_CACHE_DIR=$CACHE|DXMT_LAYER_ALPHA=1|DXMT_LOG_PATH=$LOGS|ROSETTA_X87_PATH=|WINEMSYNC=1|WINEPREFIX=$BOTTLE|" ] && grep -qxF "name=blish-hud;exe=Blish HUD.exe;dxgi=dxmt;dll_overrides=mscoree=b" "$SANDBOX/blish.rules"'
+check "  the game's environment has none of it" eval '! g env | grep -q DXMT_LAYER_ALPHA'
+out=$(g set blishhud off 2>&1) && rc=0 || rc=$?
+check "  set blishhud off meanwhile: refused" eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error Quit Guild Wars 2 and Steam first" && [ "$(sett blishhud)" = on ]'
+bh_game_down
+check "the game quits: Blish HUD is asked to close" eval 'wait_stage grace && bh_gone && has "$STANDIN_LOG" "^wine taskkill /IM Blish HUD.exe$"'
+bh_game_up
+check "  the game again within the grace: Blish HUD again" eval 'wait_stage playing && bh_wait'
+touch "$SANDBOX/blish.stubborn"
+bh_game_down
+check "  one that doesn't close is ended, and then Steam is asked to quit" \
+  eval 'bh_gone && watch_done && [ "$(sess result)" = quit ] && has "$LOGS/install.log" "session: Blish HUD didn.t close; ending it" && order "^wine taskkill" "steam.exe -shutdown"'
+rm -f "$SANDBOX/blish.stubborn"
+sessions_reset
+( "$ENG/bin/Blish HUD.exe" 60 & echo $! >"$SANDBOX/blish.pid" ); sleep 0.3
+out=$(g uninstall 2>&1) && rc=0 || rc=$?
+check "Blish HUD left alone in the bottle: status says so, and Uninstall waits for it" \
+  eval '[ "$(st busy)/$(st busy_detail)" = "blishhud/Blish HUD.exe" ] && [ "$rc" != 0 ] && has <(echo "$out") "^@error Blish HUD is running"'
+sessions_reset
+
+section "Blish HUD off, and one the app didn't place"
+mkdir "$BH/Settings"
+out=$(g set blishhud off 2>&1) && rc=0 || rc=$?
+check "the player's settings in its own folder (portable): off refused, all of it stays" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error Blish HUD keeps your settings" && [ "$(st blishhud)/$(st blishhud_state)" = on/on ] && [ -d "$BH/Settings" ]'
+rmdir "$BH/Settings"
+out=$(g set blishhud off 2>&1) && rc=0 || rc=$?
+check "set blishhud off: its folder goes, its settings in Documents stay, Native fullscreen is free again" \
+  eval '[ "$rc" = 0 ] && bh_none && has "$BHDATA/settings.json" keys && [ "$(sett blishhud)/$(sett blishhud_state)/$(sett nativefs_state)" = off/off/ok ]'
+mkdir -p "$BH" && echo "mine" >"$BH/Blish HUD.exe"
+out=$(g set blishhud on 2>&1) && rc=0 || rc=$?
+check "a Blish HUD the app didn't place: foreign, on refused" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error The bottle has a Blish HUD that" && [ "$(sett blishhud)/$(sett blishhud_state)" = off/foreign ]'
+out=$(g set blishhud off 2>&1) && rc=0 || rc=$?
+check "  off leaves it" eval '[ "$rc" = 0 ] && [ "$(cat "$BH/Blish HUD.exe")" = mine ]'
+rm -rf "$BH" "$MONO" "$ENG/bin/steam.exe" "$ENG/bin/Gw2-64.exe" "$ENG/bin/Blish HUD.exe" "$BOTTLE/drive_c/users/crossover/Documents/Guild Wars 2"
+rm -f "$STEAM/config/loginusers.vdf"; [ ! -f "$SANDBOX/loginusers.blish" ] || mv "$SANDBOX/loginusers.blish" "$STEAM/config/loginusers.vdf"
+
 section "Uninstall"
 GW2_ON_MAC_WATCH_GRACE=60 "$G" play >/dev/null 2>&1; started; watcher_up
 wp=$(sess watcher_pid)
@@ -1836,6 +2009,9 @@ else
   echo "  skip (no $SIGNED_PE)"
 fi
 
+fi   # (GROUP app)
+
+if in_group move; then
 section "A failed first install leaves nothing behind"
 GW2_ON_MAC_STEAMSETUP_URL="file://$SANDBOX/missing.exe" "$G" install steam >"$SANDBOX/failed.txt" 2>&1 && rc=0 || rc=$?
 check "install fails at Steam's download" eval '[ "$rc" != 0 ] && has "$SANDBOX/failed.txt" "@error The download of SteamSetup.exe"'
@@ -2144,6 +2320,41 @@ check "a game Steam hasn't finished updating: moved, then Steam opens and the wi
 check "  an empty Steam in the bottle gave way to 0.2's" eval 'has "$STEAM/steam.exe" "0.2" && [ ! -e "$AD/move-undo.saved" ] && next_moves "$MG"'
 sessions_reset
 
+# Blish HUD, on in 0.2 together with Native fullscreen, its settings and modules in 0.2's Documents
+MBH="Documents/Guild Wars 2/addons/blishhud"
+arm02 steam; rm -rf "$AD"; echo "blishhud=on" >>"$AM/settings.conf"
+mkdir -p "$AMB/drive_c/windows/mono/mono-2.0" "$AMU/$MBH/modules" && echo "Mach9's" >"$AMB/drive_c/windows/mono/mono-2.0/mach9.dll"
+cp -R "$BHF/in" "$AMB/drive_c/Blish HUD" && echo 1.3.2 >"$AMB/drive_c/Blish HUD/.gw2om-blishhud" && echo "0.2's" >"$AMB/drive_c/Blish HUD/02.txt"
+echo '{"keys":"0.2"}' >"$AMU/$MBH/settings.json"; echo BHM >"$AMU/$MBH/modules/a.bhm"
+mb
+check "Blish HUD on in 0.2: on here, downloaded anew with this engine's Wine Mono, neither taken from 0.2's bottle" \
+  eval 'moved_in && [ "$(sett blishhud)/$(sett blishhud_state)" = on/on ] && [ -d "$MONO" ] && [ ! -e "$MONO/mach9.dll" ] && diff -r -x .gw2om-blishhud "$BHF/in" "$BH" >/dev/null && has <(echo "$out") "^@done .*addons (.*Blish HUD)"'
+check "  its settings and modules came along" eval 'has "$MU/$MBH/settings.json" "0.2" && [ -f "$MU/$MBH/modules/a.bhm" ]'
+check "  Native fullscreen, on in 0.2 too, is off, in the registry as well" eval '[ "$(sett nativefs)" = off ] && reg "$GW2_MAC" NativeFullscreen n'
+check "  0.2's own copy of Blish HUD isn't kept aside: 0.3.0 would move from here" eval 'next_moves "$MG" && nothing_in "$AM"'
+sessions_reset
+
+# Blish HUD on here, unknown to 0.2, and Wine Mono's download fails after the move
+arm02 steam; own01 steam
+sed -i '' 's/^blishhud=.*/blishhud=on/' "$AD/settings.conf"; mkdir -p "$MU/$MBH" && echo '{"keys":"0.1"}' >"$MU/$MBH/settings.json"
+GW2_ON_MAC_MONO_URL="file://$BHF/none" mb
+check "Blish HUD on here, unknown to 0.2: its setting, settings and modules stay, next to 0.2's Documents" \
+  eval 'moved_in && [ "$(sett blishhud)/$(sett nativefs)" = on/off ] && has "$MU/$MBH/settings.json" "0.1" && [ -f "$MU/Documents/Guild Wars 2/Screens/gw001.jpg" ]'
+check "  a download that fails is a warning, nothing half-done left, and Repair sets it up" \
+  eval 'has <(echo "$out") "^@warn Blish HUD isn.t ready yet" && [ ! -e "$MONO" ] && [ ! -e "$BH" ] && [ ! -e "$CACHE/downloads/blishhud" ] && [ ! -e "$AD/.lock" ] && g repair >/dev/null 2>&1 && [ -d "$MONO" ] && [ "$(sett blishhud_state)" = on ]'
+sessions_reset
+
+# (a download that never ends: a stand-in curl on PATH, which answers the question for its size)
+printf '#!/bin/bash\ncase "$*" in *-fsIL*) ;; *Blish.HUD.zip*) exec sleep 120 ;; esac\nexec /usr/bin/curl "$@"\n' >"$SANDBOX/bin/curl" && chmod 755 "$SANDBOX/bin/curl"
+arm02 steam; rm -rf "$AD"; echo "blishhud=on" >>"$AM/settings.conf"
+"$G" install move-back >"$SANDBOX/mb.txt" 2>&1 & p=$!
+i=0; while ! has "$SANDBOX/mb.txt" "^@progress Blish HUD" && [ $i -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+kill $p; wait $p; rc=$?; rm -f "$SANDBOX/bin/curl"
+out=$(cat "$SANDBOX/mb.txt")
+check "Cancel while Blish HUD downloads after the move: the move is done, with a warning" \
+  eval 'moved_in && has <(echo "$out") "^@warn Blish HUD isn.t ready yet. It was cancelled" && [ "$(st game)/$(st stage)" = yes/finished ] && [ ! -e "$BH" ] && [ ! -e "$CACHE/downloads/blishhud" ] && [ ! -e "$AD/.lock" ] && [ ! -e "$AM/.lock" ]'
+sessions_reset
+
 section "The move back: what it refuses"
 arm02 steam; own01 steam
 check "Steam runs in 0.2: refused" eval 'cp "$SANDBOX/sleeper" "$AM/engine/bin/steam.exe" && { "$AM/engine/bin/steam.exe" 60 & p=$!; sleep 0.3; [ "$(st move_back_busy)" = steam ] && has <(st move_back_wait) "Steam is running in GW2 on Mac 0.2" && refused_mb "Steam is running in GW2 on Mac 0.2"; r=$?; kill $p; wait $p 2>/dev/null; rm -f "$AM/engine/bin/steam.exe"; [ $r = 0 ]; }'
@@ -2327,6 +2538,7 @@ mb_stop back-committed KILL
 check "killed right after the commit, then Uninstall: 0.2's leftovers go too" eval 'g uninstall | grep -q "^@done GW2 on Mac is removed" && nothing_in "$AM" && [ ! -e "$AMC" ] && [ ! -e "$BOTTLE" ] && [ ! -e "$AD/moved-from-0.2" ] && [ ! -e "$AM/.lock" ]'
 rm -rf "$AD" "$AM" "$AMC" "$AML"
 unset GW2_ON_MAC_MACOS
+fi   # (GROUP move)
 
 echo
 echo "$pass passed, $fail failed"

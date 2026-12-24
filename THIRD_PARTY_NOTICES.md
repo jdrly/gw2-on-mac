@@ -6,8 +6,9 @@ That covers the app in `src/native`, `gw2om.sh`, `collect-logs.sh`, `session-rep
 `version.dll` from [`addon/ui-scale`](addon/ui-scale).
 
 The patches to Wine in [`patches/`](patches) are changes to Wine, so they're under Wine's
-LGPL-2.1-or-later. Three are mine: `ntdll-heat.patch`, `wineserver-msync-unregister.patch` and
-`winemac-gw2-launcher.patch`. Four come from SWTOR on Mac: `ntdll-msync-alert-fd.patch`,
+LGPL-2.1-or-later. Five are mine: `ntdll-heat.patch`, `wineserver-msync-unregister.patch`,
+`winemac-gw2-launcher.patch`, `winemac-blish-overlay.patch` and
+`mmdevapi-session-notifications.patch`. The last two aren't in the bundled components yet. Four come from SWTOR on Mac: `ntdll-msync-alert-fd.patch`,
 `winemac-physical-keys.patch`, `winemac-swtor-mouse.patch` and `winemac-native-fullscreen.patch`
 (ported onto the others). Two are SWGL on Mac's,
 `winemac-swgl-relative-mouse.patch` and `winemac-swgl-input-thread.patch`, as SWTOR on Mac
@@ -15,7 +16,7 @@ carries them.
 
 The app bundles a few components and downloads the Wine engine at install time. ReShade and its
 effects, and Microsoft's shader compiler when the game has none, are downloaded only when you turn
-ReShade on (below). The app never bundles
+ReShade on (below), and Blish HUD and Wine Mono only when you turn Blish HUD on. The app never bundles
 Guild Wars 2, its installer, its launcher, its files or Steam, and never downloads them from
 anywhere but their publishers. Steam's installer comes from Valve's CDN. The game comes from Steam,
 or from ArenaNet's own installer, which you download from ArenaNet's site.
@@ -79,6 +80,19 @@ downloads them onto your Mac, from their publishers, only after you turn it on a
 GW2 on Mac doesn't change these files. ReShade's settings, presets and shaders live in
 `~/Library/Application Support/GW2 on Mac/ReShade`, and presets or shaders you add there keep
 their own licenses.
+
+## Blish HUD, downloaded only when you turn it on
+
+The app doesn't contain or redistribute these. The *Blish HUD* switch in Settings › Interface
+downloads them onto your Mac, from their publishers, only after you turn it on and confirm, and after
+a move from GW2 on Mac 0.2 that had it on:
+
+| Component | Source | License |
+|---|---|---|
+| **Blish HUD** 1.3.2 by Dade Lamkins and contributors, `Blish.HUD.zip`, checked by size and sha256. It updates itself after that | `https://github.com/blish-hud/Blish-HUD/releases/download/v1.3.2/Blish.HUD.zip`, built from [blish-hud/Blish-HUD](https://github.com/blish-hud/Blish-HUD) `v1.3.2` | MIT, copyright 2026 Dade Lamkins |
+| **Wine Mono** 10.4.1, the x86 installer, checked by size and sha256 | `https://dl.winehq.org/wine/wine-mono/10.4.1/wine-mono-10.4.1-x86.msi`, built from [wine-mono/wine-mono](https://github.com/wine-mono/wine-mono) `wine-mono-10.4.1` | several, listed in its `COPYING`: MIT for Mono, LGPL and others for the libraries it includes |
+
+GW2 on Mac doesn't change these files. Modules you add to Blish HUD keep their own licenses.
 
 ## Trademarks
 

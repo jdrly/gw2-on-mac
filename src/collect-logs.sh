@@ -20,14 +20,18 @@
 #                  dxgi.dll and the files under addons/arcdps), and Steam's bootstrap_log,
 #                  content_log, gameprocess_log and shader_log (Steam IDs taken out). Not arcdps's
 #                  other logs: its crash log dumps the game's threads and modules, which may hold
-#                  account or character names. Never Local.dat (the game's saved login), Steam's
-#                  config or its login, connection or account logs, nor anything else of the bottle.
+#                  account or character names. While Blish HUD is on or in the bottle, blishhud/: its
+#                  newest 3 logs (GW2 account names, Name.1234, and what they say of API keys and the
+#                  characters of an account taken out) and modules.txt, the names of its module files.
+#                  Never Blish HUD's settings.json (GW2 API keys), Local.dat (the game's saved login),
+#                  Steam's config or its login, connection or account logs, nor anything else of the
+#                  bottle.
 #   reshade/       from the ReShade folder (gw2om.sh's reshade_folder): ReShade.log (its end),
 #                  ReShade.ini, the current preset as preset.ini (the file PresetPath names, only one
 #                  inside the folder) and shaders.txt, the names of the files under Shaders
 #   system-info.txt  macOS, chip, memory, displays, versions, the state of the install and its
-#                  engine pieces, ReShade and arcdps (gw2om.sh's status), which crash reports are in
-#                  the zip, the GPU error count
+#                  engine pieces, ReShade, arcdps and Blish HUD (gw2om.sh's status), which crash
+#                  reports are in the zip, the GPU error count
 #   gpu-errors.txt  the GPU errors of the game and Wine in macOS's unified log of the last 2 hours
 #   crash-reports/  macOS's crash, hang and spin reports of the last 7 days for the game, Wine,
 #                  Steam's Windows processes and GW2 on Mac
@@ -35,7 +39,8 @@
 # Z:\Users\...) → ~, user and full name →
 # USER and NAME, Steam account and persona names (read from the bottle's Steam loginusers.vdf, only
 # the names) → ACCOUNT, e-mail addresses → EMAIL, password/user name/token settings → REDACTED,
-# Steam IDs → STEAMID, serial numbers and device identifiers left out, the Mac's names → NAME.
+# GW2 API keys → TOKEN, Steam IDs → STEAMID, serial numbers and device identifiers left out, the
+# Mac's names → NAME.
 # Then a leak check: a file that still has one of those names, a home folder path (/ or \), a Steam
 # ID or a token is left out of the zip (named in left-out.txt).
 #
@@ -181,7 +186,22 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       gsub(/[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]/, "MAC-ADDRESS", s)
       s = ipv4(s)
       s = ipv6(s)
+      # (Blish HUD logs an API key it switches to, and the characters a key belongs to)
+      gsub(/API (key|token).*/, "API REDACTED", s)
+      s = gw2_accounts(s)
       return s
+    }
+    # GW2 account names (arcdps and Blish HUD log them): a name of letters, digits, spaces or
+    # underscores, a dot and 4 digits, then no digit or dot ("Some Name.1234", not "build
+    # 20261023.230314" or "Version 1.2026.1023")
+    function gw2_accounts(s,    out) {
+      out = ""
+      while (match(s, /[A-Za-z][A-Za-z0-9_ ]*\.[0-9][0-9][0-9][0-9]/)) {
+        if (substr(s, RSTART + RLENGTH, 1) ~ /[0-9.]/) out = out substr(s, 1, RSTART + RLENGTH - 1)
+        else out = out substr(s, 1, RSTART - 1) "ACCOUNT"
+        s = substr(s, RSTART + RLENGTH)
+      }
+      return out s
     }
     BEGIN {
       secret_key = "(password|passwd|pwd|username|user_name|accountname|account|email|token|ticket|session|" \
@@ -194,6 +214,9 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       split("admin user users mac test game wine guest root home apple steam shared crossover", w, " ")
       for (i in w) common[w[i]] = 1
       n = split(ENVIRON["SOM_ACCOUNTS"], accounts, "\n")
+      # a GW2 API key: hex digits, 8-4-4-4-20-4-4-4-12
+      h4 = "[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]"; groups = "-" h4 "-" h4 "-" h4 "-" h4
+      apikey = h4 h4 groups h4 h4 h4 h4 groups h4 h4
       nl = 0; while ((getline l < litfile) > 0) lit[++nl] = l
       ns = 0; while ((getline l < shortfile) > 0) short[++ns] = l
     }
@@ -201,6 +224,7 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       line = tolower($0)
       if (line ~ /serial number|hardware uuid|provisioning udid/) next
       s = $0
+      gsub(apikey, "TOKEN", s)
       if (rhome != home) { s = rep(s, rhome, "~", 0); s = rep(s, wrhome, "~", 0) }
       s = rep(s, home, "~", 0); s = rep(s, whome, "~", 0)
       s = rep(s, "/Users/" user, "/Users/USER", 1)
@@ -395,6 +419,33 @@ if [ -n "$GAME_DIR" ] && [ -d "$GAME_DIR" ]; then
     } | SOM_ANYWHERE=1 redact game >"$out/game-logs/addon-files.txt"
   fi
 fi
+# Blish HUD's newest logs and the names of its modules, only while it is on or in the bottle: Wine
+# may link the bottle's Documents to the Mac's, and macOS asks the player before an app reads there.
+# blishhud_data: its folder in Documents, which is in the bottle or the Mac's own, with no link below
+# it. Its settings.json holds the player's GW2 API keys: nothing here names it or takes a whole folder,
+# and a log with a line break in its name, which would read as two paths, stays out.
+blishhud_data() {
+  local d b n
+  d=$(cd -P "$BOTTLE/drive_c/users/crossover/Documents" 2>/dev/null && pwd) && b=$(cd -P "$BOTTLE" && pwd) || return 1
+  case "$d" in "$b"/*) ;; *) [ "$d" = "$(cd -P "$H/Documents" 2>/dev/null && pwd)" ] || return 1 ;; esac
+  for n in "Guild Wars 2" addons blishhud; do
+    d="$d/$n"
+    [ -d "$d" ] && [ ! -L "$d" ] || return 1
+  done
+  echo "$d"
+}
+case "$(key blishhud)/$(key blishhud_state)" in
+  on/*|*/on|*/foreign)
+    if bd=$(blishhud_data); then
+      [ -L "$bd/logs" ] || find "$bd/logs" -maxdepth 1 -type f -name 'blishhud.[0-9]*.log' ! -name $'*\n*' -exec stat -f '%m %N' {} + 2>/dev/null |
+        sort -rn | head -3 | while read -r _ f; do add_log "$f" 5000000 game-logs/blishhud game; done
+      if [ -d "$bd/modules" ] && [ ! -L "$bd/modules" ]; then
+        mkdir -p "$out/game-logs/blishhud"
+        ( cd "$bd/modules" && find . -maxdepth 1 -type f ) 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort | head -n 500 |
+          SOM_ANYWHERE=1 redact game >"$out/game-logs/blishhud/modules.txt"
+      fi
+    fi ;;
+esac
 # ReShade's folder: its log and ini, the current preset and the names of the files under Shaders.
 # No links: only the folder's own files.
 # reshade_preset: PRESET, the file ReShade.ini's [GENERAL] PresetPath names, if it is one inside the
@@ -507,6 +558,13 @@ sha12() { shasum -a 256 "$1" 2>/dev/null | cut -c1-12; }
   else
     echo "  ReShade folder: none"
   fi
+  s=$(key blishhud_state)
+  case "$s" in
+    on) s=$(key blishhud_version); s="in the bottle, ${s:+placed as version }${s:-version unknown}" ;;
+    foreign) s="foreign (a Blish HUD GW2 on Mac didn't place, version unknown)" ;;
+    "") s="not known (gw2om.sh's status said nothing)" ;;
+  esac
+  echo "Blish HUD: setting $(key blishhud), $s; Wine Mono $([ -d "$BOTTLE/drive_c/windows/mono/mono-2.0" ] && echo "in the bottle" || echo none)"
   echo "DXMT's cache for the game: $(du -sk "$DXMT_CACHE" 2>/dev/null | awk '{ printf "%.1f MB", $1 / 1024 }' || echo none)"
   echo "Mac: $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string)" \
     "($(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null)+$(sysctl -n hw.perflevel1.physicalcpu 2>/dev/null) cores)," \
@@ -555,6 +613,7 @@ cat >"$work/leak-patterns" <<'EOF'
 --session=REDACTED[^[:space:],;)}"'\\]
 --session=REDACTED\\*["'][A-Za-z0-9]
 eyJ[A-Za-z0-9_-]{8}
+[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{20}
 EOF
 # found <grep options>: a match, or grep failed (the check fails closed); found_name: the same
 # on the file without this script's own markers, also inside words (a name "Name" is not found
