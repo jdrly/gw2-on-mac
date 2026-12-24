@@ -165,7 +165,7 @@ check "MonitorBelowHousing=n in the bottle, Native fullscreen off (docs/adr/0042
 check "EmulateModeset=N (0.1.x's behaviour, not Mach9's launcher's Y: #90)" reg "$ALL_X11" EmulateModeset N
 check "ShowCrashDialog=dword:0" eval 'regsec "Software\\\\\\\\Wine\\\\\\\\WineDbg" | grep -qx "\"ShowCrashDialog\"=dword:00000000"'
 check "  for Gw2-64.exe (AppDefaults) only NativeFullscreen=n, Native fullscreen off (docs/adr/0032), and no raw mouse-look values" \
-  eval 'reg "$GW2_MAC" NativeFullscreen n && [ "$(grep -c AppDefaults "$BOTTLE/user.reg")" = 1 ] && [ "$(grep -c "^\"NativeFullscreen\"=" "$BOTTLE/user.reg")" = 1 ] && ! grep -q RawMouse "$BOTTLE/user.reg"'
+  eval 'reg "$GW2_MAC" NativeFullscreen n && [ "$(grep -c "AppDefaults.*Gw2-64" "$BOTTLE/user.reg")" = 1 ] && [ "$(grep -c "^\"NativeFullscreen\"=" "$BOTTLE/user.reg")" = 1 ] && ! grep -q RawMouse "$BOTTLE/user.reg"'
 avx_env=""
 if mine && fexb && grep '^switches:' "$COMP/ntdll/VERSION" | grep -qw WINE_HEAT_NO_AVX &&
     grep '^switches:' "$COMP/fex/VERSION" | grep -qw FEX_HOSTFEATURES=disableavx; then

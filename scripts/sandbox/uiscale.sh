@@ -7,7 +7,7 @@ check "set uiscale on" g set uiscale on
 check "  version.dll in the game folder" same "$COMP/ui-scale/version.dll" "$GD/version.dll"
 check "  the ini: scale 1.75, sans cronos, cinema 0 (off on this line)" sh -c "grep -qx 'scale=1.75' '$GD/gw2-ui-scale.ini' && grep -qx 'sans=cronos' '$GD/gw2-ui-scale.ini' && grep -qx 'cinema=0' '$GD/gw2-ui-scale.ini'"
 check "  no registry override for it (the game's compatdb rules carry that on this line): Gw2-64.exe's one section is Native fullscreen's" \
-  eval '[ "$(grep -c AppDefaults "$BOTTLE/user.reg")" = 1 ] && reg "$GW2_MAC" NativeFullscreen n'
+  eval '[ "$(grep -c "AppDefaults.*Gw2-64" "$BOTTLE/user.reg")" = 1 ] && reg "$GW2_MAC" NativeFullscreen n'
 check "  uiscale_addon=on" [ "$(sett uiscale_addon)" = on ]
 check "set uiscale_size 2.0 and sans off: the ini follows" sh -c "'$G' set uiscale_size 2.0 >/dev/null && '$G' set uiscale_sans off >/dev/null && grep -qx 'scale=2.0' '$GD/gw2-ui-scale.ini' && grep -qx 'sans=keep' '$GD/gw2-ui-scale.ini'"
 echo "addon log" >"$GD/gw2-ui-scale.log"
