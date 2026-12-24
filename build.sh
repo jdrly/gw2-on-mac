@@ -115,99 +115,10 @@ SPARKLE_VERSION=2.10.0
 SPARKLE_URL=https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz
 SPARKLE_SHA256=c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c
 
-# acquire_lock <lockdir>: atomic mkdir lock with serialized stale-owner reclaim
-acquire_lock() {
-  local lock=$1 waited=0 pid dead_pid="" dead_seen=0 empty_seen=0 cur_pid
-  mkdir -p "$(dirname "$lock")" || return 1
-  while ! mkdir "$lock" 2>/dev/null; do
-    pid="$(cat "$lock/pid" 2>/dev/null || true)"
-    case "$pid" in ''|*[!0-9]*) pid="" ;; esac
-    if [ -n "$pid" ]; then
-      empty_seen=0
-      if ! kill -0 "$pid" 2>/dev/null; then
-        if [ "$pid" = "$dead_pid" ]; then dead_seen=$((dead_seen + 1)); else dead_pid="$pid" dead_seen=1; fi
-        if [ "$dead_seen" -ge 4 ] && mkdir "$lock.reclaim" 2>/dev/null; then
-          cur_pid="$(cat "$lock/pid" 2>/dev/null || true)"
-          case "$cur_pid" in ''|*[!0-9]*) cur_pid="" ;; esac
-          if [ "$cur_pid" = "$dead_pid" ] && ! kill -0 "$cur_pid" 2>/dev/null; then
-            if rm -rf "$lock" && mkdir "$lock" && printf '%s\n' "$$" >"$lock/pid"; then
-              rm -rf "$lock.reclaim"
-              return 0
-            fi
-            rm -rf "$lock.reclaim"
-            return 1
-          fi
-          rm -rf "$lock.reclaim"
-          dead_pid="" dead_seen=0
-          continue
-        fi
-      else
-        dead_pid="" dead_seen=0
-      fi
-    else
-      dead_pid="" dead_seen=0
-      empty_seen=$((empty_seen + 1))
-      if [ "$empty_seen" -ge 10 ] && mkdir "$lock.reclaim" 2>/dev/null; then
-        cur_pid="$(cat "$lock/pid" 2>/dev/null || true)"
-        case "$cur_pid" in ''|*[!0-9]*) cur_pid="" ;; esac
-        if [ -z "$cur_pid" ]; then
-          if rm -rf "$lock" && mkdir "$lock" && printf '%s\n' "$$" >"$lock/pid"; then
-            rm -rf "$lock.reclaim"
-            return 0
-          fi
-          rm -rf "$lock.reclaim"
-          return 1
-        fi
-        rm -rf "$lock.reclaim"
-        empty_seen=0
-        continue
-      fi
-    fi
-    waited=$((waited + 1))
-    if [ "$waited" -ge 600 ]; then
-      echo "Timed out waiting for cache lock $lock" >&2
-      return 1
-    fi
-    sleep 0.5
-  done
-  printf '%s\n' "$$" >"$lock/pid"
-}
-
-fetch() { # url sha256 -> prints path of the verified download (from the cache of a SWTOR on Mac
-  # checkout next to this one, ../swtor-on-mac, if it has it)
-  local url=$1 sha=$2 name dir file sibling
-  name="$(basename "$url")"
-  dir="$CACHE/downloads/$sha"
-  file="$dir/$name"
-  sibling="$ROOT/../swtor-on-mac/.cache/$sha/$name"
-  if [ ! -f "$file" ]; then
-    (
-      set -e
-      lock="$file.lock"
-      tmp=""
-      have_lock=""
-      cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; [ -z "$have_lock" ] || rm -rf "$lock"; }
-      trap cleanup EXIT
-      trap 'cleanup; exit 130' INT
-      trap 'cleanup; exit 143' TERM
-      acquire_lock "$lock" || exit 1
-      have_lock=1
-      if [ ! -f "$file" ]; then
-        tmp="$(mktemp -d "$dir/.tmp.XXXXXX")" || exit 1
-        if [ -f "$sibling" ] && echo "$sha  $sibling" | shasum -a 256 -c --quiet >/dev/null 2>&1; then
-          cp "$sibling" "$tmp/$name" || exit 1
-        else
-          echo "Downloading $url" >&2
-          curl -fL --retry 3 --progress-bar -o "$tmp/$name" "$url" || exit 1
-        fi
-        echo "$sha  $tmp/$name" | shasum -a 256 -c --quiet >&2 || exit 1
-        mv -f "$tmp/$name" "$file" || exit 1
-      fi
-    ) || return 1
-  fi
-  echo "$sha  $file" | shasum -a 256 -c --quiet >&2 || return 1
-  echo "$file"
-}
+# shellcheck source=scripts/shared-cache.sh
+. scripts/shared-cache.sh
+# shellcheck source=scripts/onmac-kit.sh
+. scripts/onmac-kit.sh
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
 CC_PREFIX=()
@@ -321,6 +232,9 @@ engine_pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" src/gw2om.sh; }
 ENGINE_NAME="$(engine_pin ENGINE_NAME)" ENGINE_URL="$(engine_pin ENGINE_URL)"
 [ -n "$ENGINE_NAME" ] && [ -n "$ENGINE_URL" ] || { echo "No ENGINE_NAME or ENGINE_URL in src/gw2om.sh" >&2; exit 1; }
 
+# The launcher kit (onmac-kit.lock), checked on every build, a --fast one too
+onmac_kit_prepare
+
 # Content-hash stamp over compiled/static app inputs, build.sh, and toolchain for --fast restage.
 compute_fast_stamp() {
   local swift_ver clang_ver
@@ -335,7 +249,8 @@ compute_fast_stamp() {
     {
       find src/native -maxdepth 1 -type f -name '*.swift'
       find src/helpers -maxdepth 1 -type f -name '*.c'
-      printf '%s\n' build.sh src/Info.plist src/icons/LICENSE.txt
+      # (onmac-kit.lock pins the hash of the kit's MANIFEST.sha256, which names its every file)
+      printf '%s\n' build.sh scripts/shared-cache.sh scripts/onmac-kit.sh onmac-kit.lock src/Info.plist src/icons/LICENSE.txt
       find src/art src/fonts src/AppIcon.icon -type f
     } | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256
   } | shasum -a 256 | cut -d' ' -f1
@@ -352,6 +267,7 @@ if [ "$FAST" = 1 ] && [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE" 2>/dev/null
   [ -x "$R/helpers/procpaths" ] && [ -x "$R/helpers/sessionlock" ] && [ -x "$R/helpers/callsites" ] &&
   [ -f "$R/Assets.car" ] && [ -f "$R/AppIcon.icns" ] &&
   [ -f "$R/Licenses/sparkle/LICENSE" ] && [ -d "$R/Licenses/fonts" ] && [ -f "$R/Licenses/lucide/LICENSE.txt" ] &&
+  [ -f "$R/Fonts/BarlowCondensed-Bold.ttf" ] && [ -f "$R/Licenses/fonts/BarlowCondensed-OFL.txt" ] && [ -f "$R/Licenses/onmac-kit/LICENSE" ] &&
   [ -d "$R/Fonts" ] && [ -d "$R/Art" ]; then
   FAST_HIT=1
 fi
@@ -408,7 +324,7 @@ if [ "$FAST_HIT" = 0 ]; then
   dev_flags=(); [ "$CHANNEL" = release ] || dev_flags=(-D GW2_DEV)
   swiftc -parse-as-library -O ${dev_flags[@]+"${dev_flags[@]}"} -target "arm64-apple-macos$APP_MACOS_MIN" -F "$SPARKLE" -framework Sparkle \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-    -o "$APP/Contents/MacOS/GW2onMac" src/native/*.swift
+    -o "$APP/Contents/MacOS/GW2onMac" "${ONMAC_KIT_SOURCES[@]}" src/native/*.swift
   mkdir -p "$APP/Contents/Frameworks"
   ditto "$SPARKLE/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
   rm -rf "$APP/Contents/Frameworks/Sparkle.framework/XPCServices" \
@@ -430,6 +346,7 @@ if [ "$FAST_HIT" = 0 ]; then
   cp "$SPARKLE/LICENSE" "$R/Licenses/sparkle/LICENSE"
   cp src/fonts/*-OFL.txt "$R/Licenses/fonts/"
   cp src/icons/LICENSE.txt "$R/Licenses/lucide/LICENSE.txt"
+  onmac_kit_stage "$R"
 
   # The Liquid Glass icon from Icon Composer's document (Assets.car, CFBundleIconName), plus the
   # .icns actool makes from it (CFBundleIconFile, the fallback). actool needs absolute paths.
@@ -568,6 +485,10 @@ sparkle/LICENSE.
 
 Fonts/: Cinzel (https://github.com/NDISCOVER/Cinzel), Marcellus (Astigmatic) and Alegreya Sans
 (Huerta Tipográfica), from Google Fonts, unmodified: SIL Open Font License 1.1, see fonts/.
+Barlow Condensed (The Barlow Project Authors), from the launcher kit below: the same licence.
+
+The launcher kit $ONMAC_KIT_VERSION, compiled into the app, from jdrly/onmac-io,
+https://github.com/jdrly/onmac-io/tree/$ONMAC_KIT_COMMIT: MIT licence, see onmac-kit/LICENSE.
 
 Icons: Lucide (lucide-static 0.460.0, https://lucide.dev), drawn from their path data: ISC
 licence, see lucide/LICENSE.txt.
@@ -590,10 +511,10 @@ printf 'version=%s\nbuild=%s\nchannel=%s\nauthor=%s\ngithub=%s\nrepo=%s\nfeed=%s
   "$CHANNEL" "$APP_AUTHOR" "$GITHUB_URL" "$REPO_URL" "$(plutil -extract SUFeedURL raw "$APP/Contents/Info.plist" 2>/dev/null || true)" >"$R/app.properties"
 # (ntdll, macdrv, mmdevapi, fex and kosmickrisp: my ntdll.so's, my winemac.so's, my mmdevapi.dll's,
 # my libarm64ecfex.dll's and my libvulkan_kosmickrisp.dylib's commit and sha256 as built, or none)
-printf 'app %s\ndxmt %s %s\nntdll %s\nmacdrv %s\nmmdevapi %s\nfex %s\nkosmickrisp %s\nengine %s wine %s fex %s dxmt %s mesa %s\nui-scale %s\nsparkle %s\nsdk %s\n' \
+printf 'app %s\ndxmt %s %s\nntdll %s\nmacdrv %s\nmmdevapi %s\nfex %s\nkosmickrisp %s\nengine %s wine %s fex %s dxmt %s mesa %s\nui-scale %s\nsparkle %s\nonmac-kit %s %s\nsdk %s\n' \
   "$APP_VERSION" "$DXMT_COMMIT" "$DXMT_VERSION" "${NTDLL_BUILD:-none}" "${MACDRV_BUILD:-none}" "${MMDEVAPI_BUILD:-none}" "${FEX_BUILD:-none}" "${KK_BUILD:-none}" \
   "$ENGINE_NAME" "$(engine_pin ENGINE_WINE)" "$(engine_pin ENGINE_FEX)" "$(engine_pin ENGINE_DXMT)" "$(engine_pin ENGINE_MESA)" \
-  "$(sha "$P/ui-scale/version.dll" | cut -c1-12)" "$SPARKLE_VERSION" "$sdk" >"$R/VERSIONS"
+  "$(sha "$P/ui-scale/version.dll" | cut -c1-12)" "$SPARKLE_VERSION" "$ONMAC_KIT_VERSION" "$ONMAC_KIT_COMMIT" "$sdk" >"$R/VERSIONS"
 
 xattr -cr "$APP"
 # Ad-hoc signatures (Developer ID: scripts/release.sh). Sparkle without its XPC services no longer

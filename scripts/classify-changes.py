@@ -16,7 +16,8 @@ renders: 0 when every changed file is one the pictures and the Swift model can't
   to one of those runs it too.
 addon: 1 for addon/, scripts/build-addon.sh, checks.yml, or the engine's or my FEX's pin; smoke, the
   short stress test, when prebuilt.lock changed alone (or with docs) and a fex_ line in it did.
-packaging: build.sh, release.sh, stage-components.sh and the workflows.
+packaging: build.sh, release.sh, stage-components.sh, the launcher kit's pin and scripts, and the
+  workflows.
 sandbox: the five groups, unless every changed line is in a place this file knows. A changed line of
   src/gw2om.sh counts for the function it is in (the comment right above a function is its own). The
   function's slices are those OWN gives it and those of every function that calls it, up to the
@@ -37,6 +38,9 @@ import sys
 
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 BACKEND = "src/gw2om.sh"
+
+# The launcher kit compiled into the app and the pictures: its pin and what fetches it
+KIT = "onmac-kit.lock scripts/onmac-kit.sh scripts/shared-cache.sh"
 
 # The groups' jobs with their minutes. (Conservative limits, from slow dev-build runners: runs
 # 44464935469 and 44448554814)
@@ -307,7 +311,7 @@ def classify(files, patch, texts):
         doc = match(f, "docs/* release-notes/* *.md") and f != "THIRD_PARTY_NOTICES.md"
         if match(f, "addon/* scripts/build-addon.sh .github/workflows/checks.yml"):
             out["addon"] = 1
-        if match(f, "build.sh scripts/release.sh scripts/stage-components.sh .github/workflows/*"):
+        if match(f, "build.sh scripts/release.sh scripts/stage-components.sh .github/workflows/* " + KIT):
             out["packaging"] = 1
         if match(f, "scripts/compatdb-check/* src/gw2om.sh .github/workflows/checks.yml"):
             out["compatdb"] = 1
@@ -332,7 +336,7 @@ def classify(files, patch, texts):
             pass
         elif f in ("src/native/Updates.swift", "src/Info.plist"):
             core = True  # (the app's id, which the install area checks: docs/adr/0018)
-        elif match(f, "src/native/* scripts/ui-render.* src/art/* src/Art/* src/fonts/* src/Fonts/*"):
+        elif match(f, "src/native/* scripts/ui-render.* src/art/* src/Art/* src/fonts/* src/Fonts/* " + KIT):
             pass
         elif f in ("scripts/session-report.sh", "src/collect-logs.sh"):
             report = True
@@ -556,6 +560,9 @@ def self_test():
     jobs("the addon", run(["addon/ui-scale/ui.c"]), 0, 0, 1, 0)
     jobs("checks.yml", run([".github/workflows/checks.yml"]), 1, 0, 1, 1)
     jobs("build.sh", run(["build.sh"]), 1, 1, 0, 1)
+    for f in words(KIT):
+        jobs(f, run([f]), 1, 1, 0, 1)
+        check(f + ": no sandbox", run([f])["sandbox_jobs"] == [])
     jobs("a sandbox area", run(["scripts/sandbox/rules.sh"]), 1, 0, 0, 0)
     pins = "@@ -3 +3 @@\n-%s=1\n+%s=2\n"
     jobs("the pins with a FEX line", run(["prebuilt.lock", "docs/x.md"], patches={"prebuilt.lock": pins % ("fex_url", "fex_url")}), 1, 0, "smoke", 0)

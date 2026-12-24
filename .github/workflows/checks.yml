@@ -400,6 +400,52 @@ jobs:
           printf '%s\n' "$out"
           grep -q '^Fast-restaging ' <<<"$out"
 
+      # onmac-kit.lock's launcher kit: its font and licences are in the app, --fast refuses a changed
+      # file in the shared cache and a changed archive, and builds again for another pin (a kit of
+      # another commit, which this step makes)
+      - name: build.sh refuses a changed launcher kit and builds again for another pin
+        env:
+          GW2_ON_MAC_VERSION: ${{ inputs.version }}
+        run: |
+          pin() { sed -n "s/^$1=//p" onmac-kit.lock; }
+          sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
+          cache="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
+          kit="$cache/deps/$(pin sha256)" archive="$cache/downloads/$(pin sha256)/$(basename "$(pin url)")"
+          apps=(dist/*.app); r="${apps[0]}/Contents/Resources"
+          cmp "$kit/Resources/Fonts/BarlowCondensed-Bold.ttf" "$r/Fonts/BarlowCondensed-Bold.ttf"
+          cmp "$kit/Resources/Fonts/BarlowCondensed-OFL.txt" "$r/Licenses/fonts/BarlowCondensed-OFL.txt"
+          cmp "$kit/LICENSE" "$r/Licenses/onmac-kit/LICENSE"
+          grep -qx "onmac-kit $(pin version) $(pin commit)" "$r/VERSIONS"
+          refused() { # <what> <the message>
+            if ./build.sh --fast >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took $1"; exit 1; fi
+            grep -F "$2" "$RUNNER_TEMP/build.txt"
+          }
+          cp -R "$kit" "$RUNNER_TEMP/onmac-kit"
+          echo '// x' >>"$kit/Sources/Theme.swift"
+          refused "a kit with a changed source" "is not the one onmac-kit.lock names"
+          rm -rf "$kit" && cp -R "$RUNNER_TEMP/onmac-kit" "$kit"
+          echo x >"$kit/Sources/Extra.swift"
+          refused "a kit with a file its manifest doesn't name" "is not the one onmac-kit.lock names"
+          rm -rf "$kit"
+          cp "$archive" "$RUNNER_TEMP/onmac-kit.tar.xz"
+          printf x >>"$archive"
+          refused "a changed kit archive" "does not match the sha256 in onmac-kit.lock"
+          [ ! -e "$kit" ]
+          mv -f "$RUNNER_TEMP/onmac-kit.tar.xz" "$archive"
+          commit=1111111111111111111111111111111111111111
+          d="$RUNNER_TEMP/onmac-kit-asset/onmac-kit-1.0.0"
+          mkdir -p "$(dirname "$d")" && cp -R "$RUNNER_TEMP/onmac-kit" "$d"
+          printf '%s\n' "$(pin version)" "$commit" >"$d/VERSION"
+          sed -i '' "s/^[0-9a-f]*  VERSION\$/$(sum "$d/VERSION")  VERSION/" "$d/MANIFEST.sha256"
+          tar -cJf "$d.tar.xz" -C "$(dirname "$d")" onmac-kit-1.0.0
+          sed -i '' -e "s|^url=.*|url=file://$d.tar.xz|" -e "s/^sha256=.*/sha256=$(sum "$d.tar.xz")/" onmac-kit.lock
+          refused "a kit whose manifest isn't the pinned one" "is not the one onmac-kit.lock names"
+          sed -i '' -e "s/^commit=.*/commit=$commit/" -e "s/^manifest_sha256=.*/manifest_sha256=$(sum "$d/MANIFEST.sha256")/" onmac-kit.lock
+          ./build.sh --fast >"$RUNNER_TEMP/build.txt" 2>&1 || { cat "$RUNNER_TEMP/build.txt"; exit 1; }
+          grep '^Assembling ' "$RUNNER_TEMP/build.txt"
+          grep -qx "onmac-kit $(pin version) $commit" "$r/VERSIONS"
+          git checkout -- onmac-kit.lock
+
       # The refusals change the files this job has finished with. A dev build has no archive, my
       # ntdll.so only with its wine_commit, my winemac.so only with its macdrv_commit, my FEX only
       # with its fex_commit and my KosmicKrisp only with its kosmickrisp_commit.

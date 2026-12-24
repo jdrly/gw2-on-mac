@@ -6,11 +6,12 @@ over workarounds, one push per PR after review) live in
 
 ## Shared host cache and fast local builds
 
-- Downloads, extracted dependencies (Sparkle), and `ccache` live in the shared host cache
+- Downloads, extracted dependencies (Sparkle, the launcher kit `onmac-kit.lock` pins), and `ccache`
+  live in the shared host cache
   `${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}` (`downloads/<sha256>/`,
   `deps/<hash>/`, `ccache/`) behind atomic `mkdir` locks, so fresh worktrees reuse downloads and
   compiled objects without re-fetching or clobbering sibling worktrees.
-- On macOS, iterate with `./build.sh --fast`: when compiled Swift/helper/Sparkle/resource inputs
+- On macOS, iterate with `./build.sh --fast`: when compiled Swift/helper/Sparkle/kit/resource inputs
   match `dist/.fast-stamp`, it skips `swiftc`, C helpers, Sparkle, Fonts, Art, and `actool`,
   swapping only updated scripts, callsites, components, and metadata before re-signing.
 - Use `scripts/restage-mac.sh [--install] [--identity <id>] [--force]` to fast-restage, Developer ID

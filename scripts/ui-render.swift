@@ -958,7 +958,7 @@ func renderAll(_ dir: URL, exports: URL?) async {
   let rowWidth = SettingsView.designSize.width - 214 - 48 + 24
   for dark in [false, true] {
     let row = SettingsGroup {
-      SettingRow("ReShade", "Post-processing shaders (ReShade 6.8.0 from reshade.me). Press Home (fn + Left Arrow on a MacBook) in game to open its menu.") {
+      GW2SettingRow("ReShade", "Post-processing shaders (ReShade 6.8.0 from reshade.me). Press Home (fn + Left Arrow on a MacBook) in game to open its menu.") {
         InkSwitch(isOn: .constant(true))
       } buttons: {
         SmallButton("Open ReShade folder", icon: "folder-open") {}

@@ -1090,8 +1090,8 @@ struct InstallingPanel: View {
       .padding(.bottom, 10)
       let steps = installer.steps
       ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
-        StepRow(step: step, state: state(index), last: index == steps.count - 1,
-                detail: detail(index, step), progress: index == installer.stepIndex ? installer.progress : nil)
+        GW2StepRow(step: step, state: state(index), last: index == steps.count - 1,
+                   detail: detail(index, step), progress: index == installer.stepIndex ? installer.progress : nil)
       }
       if installer.moving {
         MoveNote(installer: installer, startFresh: {
@@ -1110,7 +1110,7 @@ struct InstallingPanel: View {
       } else if installer.phase == .waitingForEngine {
         VStack(alignment: .leading, spacing: 6) {
           HStack(alignment: .top, spacing: 7) {
-            Spinner(size: 13).foregroundStyle(Brand.gold).padding(.top, 1)
+            GW2Spinner(size: 13).foregroundStyle(Brand.gold).padding(.top, 1)
             Text(installer.engineWaitMessage)
               .font(.body(12.5)).bodyBox(12.5, 1.3).foregroundStyle(Brand.fg2)
               .fixedSize(horizontal: false, vertical: true)
@@ -1215,7 +1215,7 @@ struct ResumeSteamButton: View {
   }
 }
 
-struct StepRow: View {
+struct GW2StepRow: View {
   let step: Installer.Step
   let state: InstallingPanel.StepState
   let last: Bool
