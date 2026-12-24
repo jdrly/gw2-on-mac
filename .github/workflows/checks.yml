@@ -155,10 +155,17 @@ jobs:
           if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a changed archive"; exit 1; fi
           grep 'does not match the sha256 in prebuilt.lock' "$RUNNER_TEMP/stage.txt"
 
+  # The suite in two halves at once: one job took 22 of its 30 minutes
   sandbox:
     needs: build
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [app, move]
+    env:
+      GROUP: ${{ matrix.group }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

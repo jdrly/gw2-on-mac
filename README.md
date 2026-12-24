@@ -20,7 +20,9 @@ Website: [gw2onmac.com](https://gw2onmac.com). Download: the
 > *Larger interface* changes the game's memory for a sharper interface at 4K. It is off by default
 > and asks before it goes in. The *arcdps* switch downloads deltaconnected's arcdps from
 > deltaconnected.com. It is also off by default and asks first, and I don't host or change arcdps.
-> The *ReShade* switch works the same way with crosire's ReShade from reshade.me.
+> The *ReShade* switch works the same way with crosire's ReShade from reshade.me, and the *Blish HUD*
+> switch with the Blish HUD overlay from GitHub, a program of its own that never goes into the game
+> folder.
 >
 > **I do all the support for GW2 on Mac.** I'm Pharaphobia on
 > [Discord](https://discord.gg/AnV3fZWz2b), or you can open a
@@ -163,6 +165,7 @@ scripting.
 | | Cinematic dialogue | `uiscale_cinema` | on | story cinematics size their dialogue apart from the interface. This draws it at the same size, with a small code patch |
 | | arcdps | `arcdps` | off | downloads or removes arcdps, see below |
 | | ReShade | `reshade` | off | downloads or removes ReShade, see below |
+| | Blish HUD | `blishhud` | off | downloads or removes Blish HUD, see below |
 | Game | Game Mode | `gamemode` | on | in full screen, macOS gives the game priority on the CPU and GPU and lowers Bluetooth latency |
 | | Native fullscreen (own Space) | `nativefs` | off | see below |
 | | Start Steam in the background | `steambg` | on | Steam starts without a window once it remembers your login |
@@ -193,7 +196,8 @@ Control shows it as its own Space. While another app is in front, the game isn't
 off if you record or stream the game from the same Mac. It comes from SWTOR on Mac, as the Mac
 driver's `NativeFullscreen` option, which the app writes for `Gw2-64.exe` only. Like the mouse
 settings, a change waits until the game and Steam have quit. With it on, the driver's `NATIVEFS`
-lines go to `wine.log`.
+lines go to `wine.log`. It is greyed while *Blish HUD* is on, which can't show over a Space of the
+game's own.
 
 ### Larger interface
 
@@ -334,6 +338,29 @@ I haven't seen arcdps update itself in this layout yet. If its update replaces t
 `d3d11.dll`, which is ReShade's, the next Play keeps the newer arcdps at the chain path and puts
 ReShade back from the app's cache.
 
+### Blish HUD
+
+Settings › Interface has a *Blish HUD* switch under ReShade, off by default.
+[Blish HUD](https://blishhud.com) is an overlay with maps, timers and modules from its own
+repository. It is a program of its own that draws over the game's window, and I don't host or change
+it ([ADR 0053](docs/adr/0053-0.1.5-blish-hud-overlay-addon.md)).
+
+- On downloads Blish HUD 1.3.2 from GitHub into `C:\Blish HUD` in the bottle, never into the game
+  folder, and Wine Mono 10.4.1 from winehq.org, which Blish HUD runs on. Both are checked against the
+  size and sha256 I pinned.
+- It starts once the game runs and closes when the game quits. If it doesn't close within 5 seconds,
+  the app ends it. Then Steam quits as usual.
+- It can't show over the game in a Space of its own, so turning it on turns *Native fullscreen* off,
+  and that switch stays greyed until Blish HUD is off again. Set the game to Windowed Fullscreen.
+- Off removes `C:\Blish HUD`. Your settings and modules stay in
+  `Documents/Guild Wars 2/addons/blishhud`. Wine Mono stays in the bottle.
+- A Blish HUD you put into `C:\Blish HUD` yourself is left alone: the app never starts, changes or
+  removes it, and the switch stays greyed.
+- Blish HUD updates itself. Repair brings it and Wine Mono back if they are missing.
+
+It needs two patches to the engine's Wine and a newer DXMT, which aren't in the components
+`prebuilt.lock` pins yet (see [Known limits](#known-limits)).
+
 ## Updates
 
 The app updates itself with Sparkle. *Check for Updates…* is in the app menu, and with *Check
@@ -346,6 +373,8 @@ it doesn't recognise, it leaves the file alone and *This Mac* says *needs Repair
 If you come from 0.2.4, the window offers *Move Guild Wars 2 here*. The game moves over on the same
 disk with your settings, addons and presets, so nothing downloads again. Until the move is checked,
 a failure or *Cancel* puts everything back in 0.2.4. After it, 0.2.4's engine and bottle are removed.
+If *Blish HUD* is on, its settings and modules come along, and the app then downloads Blish HUD and
+Wine Mono for this version's engine.
 Quit Steam and the game first. The app says so if anything else is in the way.
 
 0.1.x is made for macOS 26. On macOS 27 or later, 0.1.5 and newer say in the window that GW2 on Mac
@@ -367,14 +396,17 @@ with what I need for a bug report:
 - from the ReShade folder, if there is one: `ReShade.log` (its last 5 MB), `ReShade.ini`, the
   current preset as `preset.ini` (only one inside the folder) and the names of the files under
   `Shaders`
+- while Blish HUD is on or in the bottle: its newest 3 logs, its DXMT log `Blish HUD_d3d11.log` and
+  the names of its module files. Its `settings.json` has your GW2 API keys and never goes in
 - crash reports from the last 7 days, GPU errors from the last 2 hours, and `system-info.txt`
 
 `system-info.txt` and the session report also say whether ReShade and arcdps were in, ReShade's
 version and file name, and the sha256 of the `d3dcompiler_47.dll` next to `Gw2-64.exe`.
+`system-info.txt` also says which Blish HUD is in the bottle, and whether Wine Mono is.
 
 On the way into the zip it removes account, persona and Mac names, Steam IDs, e-mail addresses,
-home folders (also as Wine writes them, `Z:\Users\…`), tokens and the crash logs' machine, account
-and address fields. `Local.dat`, Steam's
+home folders (also as Wine writes them, `Z:\Users\…`), tokens, GW2 API keys and account names
+(`Name.1234`), and the crash logs' machine, account and address fields. `Local.dat`, Steam's
 config and Steam's login and connection logs never go in. If a file still holds one of those after
 redaction, the zip leaves it out and lists it in `left-out.txt`. arcdps's other logs stay out. Its
 crash log dumps the game's threads and modules, and I can't be sure it holds no account or character
@@ -394,15 +426,15 @@ nothing in `/Applications` besides itself.
 | Path | What | Uninstall |
 |---|---|---|
 | `~/Library/Application Support/GW2 on Mac/engine/` | the Wine engine with my pieces, about 1 GB | removed |
-| `…/GW2 on Mac/bottle/` | the game's Wine prefix with Steam, the game's files and the game's settings. About 75 GB, or no extra space for a clone of files on the same disk | removed, with the game |
+| `…/GW2 on Mac/bottle/` | the game's Wine prefix with Steam, the game's files and the game's settings, and Blish HUD and Wine Mono once *Blish HUD* was on. About 75 GB, or no extra space for a clone of files on the same disk | removed, with the game |
 | `…/GW2 on Mac/gamemode/GW2.app` | the Game Mode bundle | removed |
 | `…/GW2 on Mac/settings.conf`, `state`, `install-manifest.json`, `dxmt.conf`, `session`, `session.req`, `.session.lock`, `reshade-compiler` | settings, install state, what was installed, DXMT's options, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
 | `…/GW2 on Mac/ReShade/` | ReShade's settings, log, presets, shaders, textures and screenshots | kept |
-| `~/Library/Caches/GW2 on Mac/downloads/` | the engine archive, `SteamSetup.exe`, a copy of `Gw2Setup-64.exe`, and in `reshade/` the checked `ReShade64.dll` and fxc2's compiler | removed |
+| `~/Library/Caches/GW2 on Mac/downloads/` | the engine archive, `SteamSetup.exe`, a copy of `Gw2Setup-64.exe`, and in `reshade/` the checked `ReShade64.dll` and fxc2's compiler. In `blishhud/`, Blish HUD and Wine Mono while they download | removed |
 | `~/Library/Caches/GW2 on Mac/dxmt/Gw2-64.exe/` | DXMT's shader cache and pipeline archives. Another process, such as the launcher's `CefHost.exe`, gets its own folder next to it | removed. *Reset the shader cache* in Settings empties it too |
 | `~/Library/Caches/GW2 on Mac/reshade/` | ReShade's compiled effects | removed. *Reset the shader cache* empties it too |
 | `$(getconf DARWIN_USER_TEMP_DIR)winetemp-…/Gw2-64.exe` | the Game Mode link | removed |
-| `~/Library/Logs/GW2 on Mac/` | `install.log`, `wine.log`, DXMT's `Gw2-64_d3d11.log`, `session.env`, `gamemode.log`, the heat logs, and `.lock-claim` for the install lock | kept |
+| `~/Library/Logs/GW2 on Mac/` | `install.log`, `wine.log`, DXMT's `Gw2-64_d3d11.log` and `Blish HUD_d3d11.log`, `session.env`, `gamemode.log`, the heat logs, and `.lock-claim` for the install lock | kept |
 
 In the game folder, `version.dll` and `gw2-ui-scale.ini` exist only while *Larger interface* is on,
 arcdps's `d3d11.dll`, or `addons\arcdps\chain\d3d11.dll` next to ReShade, only while *arcdps* is
@@ -433,6 +465,11 @@ Storage, stays where it is.
   game files imported, and I now play on the published 0.1.1. A fresh Steam download and
   ArenaNet's installer haven't had a real install yet, so the Steam route's `StateFlags` check and
   the ArenaNet route's 1 GB rule are still unchecked against a real download.
+- Blish HUD is new in 0.1.5, and I haven't run it with this engine yet. With the components
+  `prebuilt.lock` pins today it ends when it attaches to the game, and its window would be opaque and
+  take the clicks. 0.1.5 ships only with components built with
+  `mmdevapi-session-notifications.patch`, `winemac-blish-overlay.patch` and a DXMT that has
+  `DXMT_LAYER_ALPHA`.
 - Raw mouse-look comes from SWTOR on Mac, where people have used it for a long time. In Guild
   Wars 2 this Mac driver build has had one in-game test so far, on 2026-11-08.
 - arcdps on DXMT has had one check, on 2026-11-08 with arcdps 1.2026.1023.2303. It loads and
@@ -548,6 +585,7 @@ The settings map to these:
 | `uiscale` | the addon files, and `version=native,builtin` for `Gw2-64.exe` |
 | `uiscale_size`, `uiscale_sans`, `uiscale_cinema` | the addon's ini: `scale`, `sans=cronos` or `keep`, `cinema=1` |
 | `reshade` | ReShade's files in the game folder, and `d3dcompiler_47=native,builtin` for `Gw2-64.exe` while a ReShade is there |
+| `blishhud` | `C:\Blish HUD` and Wine Mono in the bottle, and the watcher starts and ends `Blish HUD.exe` with the game |
 | `rawmouse`, `mousespeed` | `RawMouseWhenCursorHidden` and `RawMouseGameControllerScale` for `Gw2-64.exe` in `user.reg` |
 | `debug` | `DXMT_LOG_LEVEL=debug`, `WINE_HEAT_COUNT` and `WINEDEBUG=err+all,fixme-all` |
 
@@ -723,6 +761,14 @@ compiler next to the game. With both addons in, `addon_dll` gives ReShade `d3d11
 both files are in place. Next to ReShade, arcdps as `dxgi.dll` in the game folder didn't load in
 my sessions, because `system32\dxgi.dll` was already loaded when ReShade started.
 
+`gw2om.sh set blishhud on|off` takes the same lock. A file of the app's, `.gw2om-blishhud`, in
+`C:\Blish HUD` says the app placed it, because Blish HUD updates itself. `status` and `settings` print
+`blishhud_state` (`on`, `off`, `foreign` or `nogame`) and `blishhud_version`, and `settings` prints
+`nativefs_state`, `ok` or `off:` with the reason. The engine's compatdb turns Wine Mono off for every
+program, and the app's rule for `Blish HUD.exe` turns it on again (`mscoree=b`).
+`WindowsFloatWhenInactive=all` for that program keeps it above the game's window. The
+`GW2_ON_MAC_BLISHHUD_*` and `GW2_ON_MAC_MONO_*` variables point the downloads elsewhere for tests.
+
 `GW2_ON_MAC_ADDONS_LAYOUT=exclusive` makes each switch refuse while the other addon is in.
 `gw2om.sh reshade import <path>...` does the import, and `gw2om.sh reshade use
 <preset>` makes a preset the one ReShade starts with. The `GW2_ON_MAC_RESHADE_*`,
@@ -862,6 +908,10 @@ these patches:
 - SWTOR on Mac's native fullscreen for the Mac driver, `winemac-native-fullscreen.patch`, ported
   onto the patches above (its header says what differs)
 
+Two more patches in [`patches/`](patches) are for Blish HUD and not in those components yet:
+[`winemac-blish-overlay.patch`](patches/winemac-blish-overlay.patch), which goes onto the Mac driver's
+patches above, and [`mmdevapi-session-notifications.patch`](patches/mmdevapi-session-notifications.patch).
+
 They're configured as the engine is. The Wine pieces' build records, also in the app under
 `Resources/Licenses`, name their sources, patches and sha256. DXMT's record names its revision,
 and the commit above is its source. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
@@ -905,7 +955,8 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
   then the build's `VERSIONS` and component hashes in the run's summary. It also checks that
   `build.sh` refuses a changed `ntdll.so` and an addon older than its source, and
   `stage-components.sh` a changed archive.
-- `sandbox`: `test-sandbox.sh` on that build. Without my workspace, the ArenaNet route and the real
+- `sandbox (app)` and `sandbox (move)`: `test-sandbox.sh` on that build in two halves at once (its
+  `GROUP`), about 14 and 11 minutes. Without my workspace, the ArenaNet route and the real
   arcdps are skipped, and each skip shows as a notice on the run.
 - `renders`: `ui-render.sh`, with the PNGs as the run's `renders` artifact. A runner has no design
   exports, so there are no `compare-*.png`.
@@ -917,7 +968,7 @@ which has Sparkle's key and my Developer ID), building the components themselves
 route's and the real arcdps's checks, and playing.
 
 `scripts/test-sandbox.sh` tests the backend of a built app end to end in `work/app-sandbox/test`,
-with 746 checks on GitHub's runner, which skips the few that need my workspace or more CPUs. It
+with 786 checks on GitHub's runner, which skips the few that need my workspace or more CPUs. It
 uses a stand-in engine archive whose `bin/wine` only pretends, plays Steam's and
 ArenaNet's downloads itself, and uses a clone of the game's own ArenaNet-signed `Gw2-64.exe` as the
 installer to check. That's `SIGNED_PE`, by default the copy in my development workspace's bottle.
@@ -927,7 +978,7 @@ Without one, those checks are skipped. It covers:
   `status` names on macOS 27 (`GW2_ON_MAC_MACOS` sets the macOS it sees)
 - the move back from 0.2.4 (`install move-back`, [ADR 0049](docs/adr/0049-reverse-move-from-0.2.4-to-0.1.5.md)):
   both routes, a new and a reused bottle, every refusal, a failure and a kill at each step, and the
-  cleanup of 0.2's folder
+  cleanup of 0.2's folder, and Blish HUD coming along
 - dry runs, both routes, finish, every setting and its effect, and the addon
 - raw mouse-look's registry values, which go to `Gw2-64.exe` only and never set `PhysicalKeyboard`,
   and registry writes waiting while a session holds the lock
@@ -946,6 +997,10 @@ Without one, those checks are skipped. It covers:
   arcdps as `dxgi.dll`, a Nexus stand-in at each place, failed steps undone, a kill halfway
   through, and the exclusive layout (`GW2_ON_MAC_ADDONS_LAYOUT`).
 
+- Blish HUD on and off from stand-in downloads, with a stand-in for Wine Mono's installer: the pinned
+  hashes, a failed installer, one of the player's own before and during the download, a portable
+  `Settings` folder, *Native fullscreen* off with it and refused while it is on, Repair, and the
+  watcher starting it with its own environment and ending it before Steam quits
 - ReShade's import and `reshade use`: a preset, a zip with its `reshade-shaders` folder and a folder
   of loose effects, the report and its missing and depth effects, refusals of anything executable,
   of a bad source, of zips that climb out, hold links or pass the size and file limits
@@ -964,7 +1019,7 @@ Without one, those checks are skipped. It covers:
   pieces under 0.1.0's manifest count as set up.
 - play, the busy checks, repair, reset-shaders, reinstall-engine and the lock
 - Collect Logs' redaction, with `arcdps.log` but not arcdps's crash log, ReShade's files with
-  their `Z:\` paths, uninstall, and a failed install's rollback
+  their `Z:\` paths, Blish HUD's logs without its `settings.json` or a GW2 API key, uninstall, and a failed install's rollback
 - Steam's `-silent` with and without a remembered login, and the CPU counts
 - the session's watcher, with stand-in Steam and game processes and shorter times
   (`GW2_ON_MAC_WATCH_TIMEOUT`, `GW2_ON_MAC_WATCH_GRACE`, `GW2_ON_MAC_WATCH_QUITWAIT`,

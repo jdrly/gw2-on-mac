@@ -289,11 +289,32 @@ func settings(_ extra: [String: String] = [:]) -> GameSettings {
              "warm": "on", "coolworkers": "off", "fastlocks": "on", "ncpu": "8", "uiscale": "off", "uiscale_state": "off",
              "uiscale_size": "1.75", "uiscale_sans": "on", "uiscale_cinema": "on", "gamemode": "on", "launchopts": "",
              "route": "steam", "updates": "off", "debug": "off", "steambg": "on", "quitsteam": "on", "cpus": "12",
-             "steam_login": "no", "rawmouse": "on", "mousespeed": "1", "arcdps": "off", "arcdps_state": "off",
+             "steam_login": "no", "rawmouse": "on", "mousespeed": "1", "nativefs": "off", "nativefs_state": "ok",
+             "blishhud": "off", "blishhud_state": "off", "blishhud_version": "1.3.2", "arcdps": "off", "arcdps_state": "off",
              "arcdps_foreign": "", "reshade": "off", "reshade_state": "off", "reshade_version": "6.8.0",
              "reshade_dll": "", "reshade_blocker": "", "reshade_folder": "", "addons_layout": "together"].merging(extra) { $1 })
   return s
 }
+
+// Blish HUD as gw2om.sh settings prints it: on, with the Native fullscreen it holds off, and the
+// Interface pane's other states of it
+let blishhudOn = [
+  "blishhud": "on", "blishhud_state": "on",
+  "nativefs_state": "off:Blish HUD can't show over the game in a Space of its own. Turn Blish HUD off first.",
+]
+@MainActor
+let blishhudStates: [(String, [String: String], @MainActor (GameSettings) -> Void)] = [
+  ("on", blishhudOn, { s in
+    s.blishhud.result = "Blish HUD 1.3.2 is in the bottle. It starts with the game and closes after it. "
+      + "Native fullscreen is off now: an overlay can't show over the game in a Space of its own."
+  }),
+  ("downloading", ["blishhud": "on"], { s in
+    s.blishhud.working = true
+    s.blishhud.progress = .init(label: "Wine Mono", done: 21_000_000, total: 85_504_000)
+  }),
+  ("foreign", ["blishhud_state": "foreign"], { _ in }),
+  ("running", blishhudOn.merging(["running": "yes"]) { $1 }, { _ in }),
+]
 
 @MainActor
 func renderAll(_ dir: URL, exports: URL?) async {
@@ -530,12 +551,18 @@ func renderAll(_ dir: URL, exports: URL?) async {
       win.close()
     }
     let settingsSize = SettingsView.designSize
-    for pane in SettingsPane.allCases {
+    // (every pane, and the Interface pane with each state of Blish HUD)
+    var panes: [(String, SettingsPane, GameSettings)] = SettingsPane.allCases.map { ($0.rawValue, $0, settings()) }
+    for (name, values, adjust) in blishhudStates {
+      let s = settings(values)
+      adjust(s)
+      panes.append(("interface, Blish HUD \(name)", .interface, s))
+    }
+    for (label, pane, shown) in panes {
       UserDefaults.standard.set(pane.rawValue, forKey: SettingsView.selectedPaneKey)
-      let (minimum, preferred, probedMin) = await probeSizes(
-        SettingsView(settings: settings()), size: settingsSize)
+      let (minimum, preferred, probedMin) = await probeSizes(SettingsView(settings: shown), size: settingsSize)
       let (hosting, win) = makeAppWindow(title: "GW2 on Mac Settings", size: settingsSize,
-                                         rootView: SettingsView(settings: settings()))
+                                         rootView: SettingsView(settings: shown))
       for _ in 0..<3 {
         win.layoutIfNeeded()
         try? await Task.sleep(for: .milliseconds(30))
@@ -545,7 +572,7 @@ func renderAll(_ dir: URL, exports: URL?) async {
         && same(minimum, settingsSize) && same(preferred, settingsSize) && same(probedMin, settingsSize)
         && same(windowMin, settingsSize) && same(contentSize, settingsSize)
       win.close()
-      print("\(ok ? "ok" : "FAIL") settings window sizes, \(pane.rawValue): minimum \(text(minimum)), preferred \(text(preferred)), "
+      print("\(ok ? "ok" : "FAIL") settings window sizes, \(label): minimum \(text(minimum)), preferred \(text(preferred)), "
             + "probed min \(text(probedMin)), window minimum \(text(windowMin)), content \(text(contentSize))")
       failed = failed || !ok
     }
@@ -607,10 +634,30 @@ func renderAll(_ dir: URL, exports: URL?) async {
     let reshadeSheet = AddonWarning.reshade(isPresented: .constant(true), version: "6.8.0") {}
     write(await render(reshadeSheet, size: CGSize(width: 460, height: 278), dark: dark, chrome: false),
           dir.appendingPathComponent("sheet-reshade-warning-\(dark ? "dark" : "light").png"))
+    let blishhudSheet = AddonWarning.blishhud(isPresented: .constant(true), version: "1.3.2") {}
+    write(await render(blishhudSheet, size: CGSize(width: 460, height: 278), dark: dark, chrome: false),
+          dir.appendingPathComponent("sheet-blishhud-warning-\(dark ? "dark" : "light").png"))
     let presetSheet = AddonWarning.preset(isPresented: .constant(true), name: "Golden Hour.ini") {}
     write(await render(presetSheet, size: CGSize(width: 460, height: 172), dark: dark, chrome: false),
           dir.appendingPathComponent("sheet-reshade-preset-\(dark ? "dark" : "light").png"))
   }
+  // Blish HUD in the Interface pane, in a window tall enough for the notes under the addons, and the
+  // Native fullscreen it holds off in the Game pane
+  let tall = CGSize(width: 780, height: 620)
+  for (name, values, adjust) in blishhudStates {
+    for dark in [false, true] {
+      let s = settings(values)
+      adjust(s)
+      write(await render(SettingsView(settings: s), size: tall, dark: dark),
+            dir.appendingPathComponent("settings-interface-blishhud-\(name)-\(dark ? "dark" : "light").png"))
+    }
+  }
+  UserDefaults.standard.set(SettingsPane.game.rawValue, forKey: SettingsView.selectedPaneKey)
+  for dark in [false, true] {
+    write(await render(SettingsView(settings: settings(blishhudOn)), size: tall, dark: dark),
+          dir.appendingPathComponent("settings-game-blishhud-on-\(dark ? "dark" : "light").png"))
+  }
+  UserDefaults.standard.set(SettingsPane.interface.rawValue, forKey: SettingsView.selectedPaneKey)
   // A row's line of buttons with two of them, at the pane's width in the narrowest window (the
   // ReShade row's, alone)
   let rowWidth = SettingsView.designSize.width - 214 - 48 + 24

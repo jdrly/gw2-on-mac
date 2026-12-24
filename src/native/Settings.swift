@@ -26,9 +26,10 @@ final class GameSettings {
   // last one's answer
   var action: String?
   var actionResult: String?
-  // arcdps and ReShade (gw2om.sh set arcdps|reshade on|off): placing one means downloads, whose
-  // progress its row shows. Whether arcdps is on comes from the game folder (arcdps,
-  // arcdps_state); for ReShade, reshade is the player's wish and reshade_state the game folder.
+  // arcdps, ReShade and Blish HUD (gw2om.sh set arcdps|reshade|blishhud on|off): placing one means
+  // downloads, whose progress its row shows. Whether arcdps is on comes from the game folder (arcdps,
+  // arcdps_state); reshade and blishhud are the player's wish, reshade_state the game folder and
+  // blishhud_state the bottle.
   struct AddonJob {
     var working = false
     var progress: Installer.Progress?
@@ -41,8 +42,9 @@ final class GameSettings {
   }
   var arcdps = AddonJob()
   var reshade = AddonJob()
-  // (both take the session's lock: while one works, the other would be refused)
-  var addonWorking: Bool { arcdps.working || reshade.working }
+  var blishhud = AddonJob()
+  // (all take the session's lock: while one works, the others would be refused)
+  var addonWorking: Bool { arcdps.working || reshade.working || blishhud.working }
   // ReShade's presets and shaders (gw2om.sh reshade import): running; the report, which takes the
   // place of ReShade's last @done under the group; the one preset that came in, for "Use this
   // preset now?"
@@ -73,12 +75,13 @@ final class GameSettings {
   // that action: it goes once the addons' files have changed since (the other switch, a Play, the
   // player's own hands)
   private var addonState: String {
-    ["arcdps_state", "arcdps_dll", "arcdps_foreign", "reshade_state", "reshade_dll", "reshade_blocker"]
+    ["arcdps_state", "arcdps_dll", "arcdps_foreign", "reshade_state", "reshade_dll", "reshade_blocker",
+     "blishhud_state"]
       .map { values[$0] ?? "" }.joined(separator: "|")
   }
   private func forgetStaleResults() {
     let state = addonState
-    for job in [\GameSettings.arcdps, \GameSettings.reshade] where self[keyPath: job].result != nil {
+    for job in [\GameSettings.arcdps, \GameSettings.reshade, \GameSettings.blishhud] where self[keyPath: job].result != nil {
       if let shown = self[keyPath: job].resultState {
         if shown != state { self[keyPath: job].result = nil; self[keyPath: job].resultState = nil }
       } else {
@@ -123,6 +126,7 @@ final class GameSettings {
     reshadeReport = nil
     setAddon(\.reshade, key: "reshade", name: "ReShade", on)
   }
+  func setBlishhud(_ on: Bool) { setAddon(\.blishhud, key: "blishhud", name: "Blish HUD", on) }
 
   // Files and folders into the ReShade folder: the report as gw2om.sh gives it (it lists a few
   // missing effects, the output and the log all of them), and the question for a single preset
@@ -303,6 +307,7 @@ struct SettingsView: View {
   @State private var confirmInterface = false
   @State private var confirmArcdps = false
   @State private var confirmReshade = false
+  @State private var confirmBlishhud = false
   @State private var confirmAction: String?
   @Environment(\.colorScheme) private var scheme
 
@@ -358,6 +363,11 @@ struct SettingsView: View {
     .sheet(isPresented: $confirmReshade) {
       AddonWarning.reshade(isPresented: $confirmReshade, version: settings.values["reshade_version"]) {
         settings.setReshade(true)
+      }
+    }
+    .sheet(isPresented: $confirmBlishhud) {
+      AddonWarning.blishhud(isPresented: $confirmBlishhud, version: settings.values["blishhud_version"]) {
+        settings.setBlishhud(true)
       }
     }
     .sheet(isPresented: Binding(get: { settings.importedPreset != nil }, set: { if !$0 { settings.importedPreset = nil } })) {
@@ -508,6 +518,12 @@ struct SettingsView: View {
           SmallButton(settings.reshadeImporting ? "Adding…" : "Add preset or shaders…", icon: "file-down") { chooseReshadeFiles() }
             .disabled(settings.reshadeImporting || settings.reshade.working)
         }
+        SettingRow("Blish HUD", blishhudDescription, progress: addonFraction(settings.blishhud)) {
+          InkSwitch(isOn: Binding(get: { settings.values["blishhud"] == "on" }, set: { on in
+            if on { confirmBlishhud = true } else { settings.setBlishhud(false) }
+          }))
+          .disabled(!blishhudCanSwitch)
+        }
       }
       if let state = settings.values["uiscale_state"], state != "off", state != "on" {
         note("triangle-alert", interfaceStateNote(state), Brand.accent)
@@ -528,6 +544,11 @@ struct SettingsView: View {
       }
       if let report = settings.reshadeReport, !settings.reshade.working {
         note("info", report, Brand.fg3)
+      }
+      if let text = blishhudStateNote {
+        note("triangle-alert", text, Brand.accent)
+      } else if let result = settings.blishhud.result, !settings.blishhud.working {
+        note("info", result, Brand.fg3)
       }
       SettingsGroup {
         SettingRow("Interface Size \"Larger\"", "How large the game's Larger size draws, from the game's own pre-rendered fonts.") {
@@ -563,8 +584,9 @@ struct SettingsView: View {
         SettingRow("Game Mode", "While the game is in full screen, macOS gives it priority on the CPU and GPU and lowers the latency of Bluetooth controllers and headphones.") {
           InkSwitch(isOn: settings.toggle("gamemode"))
         }
-        SettingRow("Native fullscreen (own Space)", "When the game fills the screen, it gets a Space of its own, like a native Mac game: Cmd-Tab and swipes slide to it and back. While another app is in front the game isn't drawn, so leave this off if you record or stream it from this Mac.") {
+        SettingRow("Native fullscreen (own Space)", nativefsOff ?? "When the game fills the screen, it gets a Space of its own, like a native Mac game: Cmd-Tab and swipes slide to it and back. While another app is in front the game isn't drawn, so leave this off if you record or stream it from this Mac.") {
           InkSwitch(isOn: settings.toggle("nativefs"))
+            .disabled(nativefsOff != nil && settings.values["nativefs"] != "on")
         }
       }
       SettingsGroup {
@@ -743,6 +765,47 @@ struct SettingsView: View {
     }
   }
 
+  // Blish HUD: what it is, or the download while it runs (gw2om.sh's @progress labels: Blish HUD
+  // from GitHub, Wine Mono from winehq.org)
+  private var blishhudDescription: String {
+    if settings.blishhud.working {
+      if settings.values["blishhud"] != "on" { return "Removing Blish HUD…" }
+      guard let p = settings.blishhud.progress else { return "Downloading Blish HUD from GitHub…" }
+      let what = "Downloading \(p.label) from \(p.label == "Wine Mono" ? "winehq.org" : "GitHub")…"
+      return p.total > 0 ? "\(what) \(Installer.megabytes(p.done)) of \(Installer.megabytes(p.total)) MB" : what
+    }
+    let version = settings.values["blishhud_version"].flatMap { $0.isEmpty ? nil : " " + $0 } ?? ""
+    return "Overlay with maps, timers and modules. Downloads Blish HUD\(version) from GitHub. It starts and closes "
+      + "with the game, and turns Native fullscreen off."
+  }
+
+  // As gw2om.sh refuses: off goes whenever the player's wish is on (it leaves a Blish HUD of the
+  // player's own alone); on not over that one, and only with the game installed and closed
+  private var blishhudCanSwitch: Bool {
+    guard !settings.addonWorking, !settings.running else { return false }
+    let state = settings.values["blishhud_state"]
+    if settings.values["blishhud"] == "on" { return state != "nogame" }
+    return state == "off" || state == "on"
+  }
+
+  private var blishhudStateNote: String? {
+    if settings.blishhud.working { return nil }
+    switch settings.values["blishhud_state"] {
+    case "foreign":
+      return "Another Blish HUD is in the bottle (C:\\Blish HUD). GW2 on Mac leaves it as it is."
+    case "nogame":
+      return "The game is not installed yet: Blish HUD can go in once it is."
+    default:
+      return settings.running && settings.loaded ? "Quit the game and Steam to turn Blish HUD on or off." : nil
+    }
+  }
+
+  // Why Native fullscreen can't be on (gw2om.sh's nativefs_state), nil while it can
+  private var nativefsOff: String? {
+    guard let state = settings.values["nativefs_state"], state.hasPrefix("off:") else { return nil }
+    return String(state.dropFirst(4))
+  }
+
   // Add preset or shaders…: what a drop on the window takes (gw2om.sh refuses anything else, and
   // says why)
   private func chooseReshadeFiles() {
@@ -865,6 +928,17 @@ struct AddonWarning: View {
       "GW2 on Mac downloads ReShade\(version) from reshade.me and two effect packs from their authors on GitHub. ReShade goes into the game folder as d3d11.dll.",
       "Your presets and shaders live in a folder of their own, which stays when you turn ReShade off.",
       "Effects that read the depth buffer (ambient occlusion, depth of field) stay off in online games with this build of ReShade.",
+    ], isPresented: isPresented, confirm: confirm)
+  }
+
+  // (version: gw2om.sh's blishhud_version, the pinned one while it is off)
+  static func blishhud(isPresented: Binding<Bool>, version: String?, confirm: @escaping () -> Void) -> AddonWarning {
+    let version = version.flatMap { $0.isEmpty ? nil : " " + $0 } ?? ""
+    return AddonWarning(title: "Turn on Blish HUD?", bullets: [
+      "Blish HUD is a third-party overlay. Neither ArenaNet nor I support or endorse it. You use it at your own risk.",
+      "GW2 on Mac downloads Blish HUD\(version) from GitHub and Wine Mono, which it runs on, from winehq.org.",
+      "It turns Native fullscreen (own Space) off, since the overlay can't show there. Set the game to Windowed Fullscreen.",
+      "Turning it off removes Blish HUD and keeps its settings and modules.",
     ], isPresented: isPresented, confirm: confirm)
   }
 

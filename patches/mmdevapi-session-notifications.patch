@@ -1,0 +1,184 @@
+Session notifications register and unregister instead of failing, for mmdevapi.dll of the
+CrossOver 26.3 engine GW2 on Mac 0.1.x uses (athei's wine-build cx-26.3.0-8, Wine 11.0,
+dlls/mmdevapi).
+
+RegisterSessionNotification and UnregisterSessionNotification of IAudioSessionManager2 were stubs
+that answered E_NOTIMPL. Blish HUD (docs/adr/0053) follows the game's volume with NAudio 2.0.0,
+which throws on that, the second time from a finalizer, and Blish HUD ends as it attaches to the
+game. Now a manager keeps the notification and drops it again, and both calls answer S_OK. No
+OnSessionCreated event is sent. The same change as in jdrly/wine, the Wine of GW2 on Mac 0.2 and
+later (https://github.com/jdrly/gw2-on-mac/issues/387).
+
+This patch changes Wine's mmdevapi, which is licensed under the GNU Lesser General Public License
+2.1 or later (see the copyright headers of the files it changes); the patch and the mmdevapi.dll
+built with it are under the same license. Changed 2026-12. Applies to the sources that engine is
+built from (CodeWeavers' CrossOver 26.3 with athei's patches):
+  https://github.com/athei/wine/tree/d23b39774528237cafe49f9a073286f854b779c0
+  (athei/wine@cx-26-patched, named in the release notes of athei/wine-build cx-26.3.0-8)
+
+--- a/dlls/mmdevapi/audiosessionmanager.c
++++ b/dlls/mmdevapi/audiosessionmanager.c
+@@ -23,6 +23,8 @@
+ #include <wine/list.h>
+ 
+ #include "mmdevapi_private.h"
++/* gw2 (jdrly/gw2-on-mac#387) */
++#include "sessionnotify.h"
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
+ 
+@@ -180,6 +182,7 @@ struct session_mgr
+     IAudioSessionManager2 IAudioSessionManager2_iface;
+     IMMDevice *device;
+     LONG ref;
++    struct list notifications; /* gw2 (jdrly/gw2-on-mac#387): sessionnotify.h's */
+ };
+ 
+ static inline struct session_mgr *impl_from_IAudioSessionManager2(IAudioSessionManager2 *iface)
+@@ -224,7 +227,10 @@ static ULONG WINAPI ASM_Release(IAudioSessionManager2 *iface)
+     TRACE("(%p) new ref %lu\n", This, ref);
+ 
+     if (!ref)
++    {
++        session_notifications_release(&This->notifications); /* gw2 (jdrly/gw2-on-mac#387) */
+         free(This);
++    }
+ 
+     return ref;
+ }
+@@ -277,20 +283,22 @@ static HRESULT WINAPI ASM_GetSessionEnumerator(IAudioSessionManager2 *iface,
+     return create_session_enumerator(This->device, out);
+ }
+ 
++/* gw2 (jdrly/gw2-on-mac#387): the two calls keep the notification and drop it again
++ * (sessionnotify.h), where they answered E_NOTIMPL */
+ static HRESULT WINAPI ASM_RegisterSessionNotification(IAudioSessionManager2 *iface,
+                                                       IAudioSessionNotification *notification)
+ {
+     struct session_mgr *This = impl_from_IAudioSessionManager2(iface);
+-    FIXME("(%p)->(%p) - stub\n", This, notification);
+-    return E_NOTIMPL;
++    TRACE("(%p)->(%p)\n", This, notification);
++    return session_notification_add(&This->notifications, notification);
+ }
+ 
+ static HRESULT WINAPI ASM_UnregisterSessionNotification(IAudioSessionManager2 *iface,
+                                                         IAudioSessionNotification *notification)
+ {
+     struct session_mgr *This = impl_from_IAudioSessionManager2(iface);
+-    FIXME("(%p)->(%p) - stub\n", This, notification);
+-    return E_NOTIMPL;
++    TRACE("(%p)->(%p)\n", This, notification);
++    return session_notification_remove(&This->notifications, notification);
+ }
+ 
+ static HRESULT WINAPI ASM_RegisterDuckNotification(IAudioSessionManager2 *iface,
+@@ -335,6 +343,7 @@ HRESULT AudioSessionManager_Create(IMMDevice *device, IAudioSessionManager2 **pp
+     This->IAudioSessionManager2_iface.lpVtbl = &AudioSessionManager2_Vtbl;
+     This->device = device;
+     This->ref = 1;
++    list_init(&This->notifications); /* gw2 (jdrly/gw2-on-mac#387) */
+ 
+     *ppv = &This->IAudioSessionManager2_iface;
+ 
+--- /dev/null
++++ b/dlls/mmdevapi/sessionnotify.h
+@@ -0,0 +1,98 @@
++/*
++ * GW2 on Mac: the session notifications IAudioSessionManager2 keeps (jdrly/gw2-on-mac#387)
++ *
++ * RegisterSessionNotification and UnregisterSessionNotification were stubs that answered
++ * E_NOTIMPL. NAudio 2.0.0, which Blish HUD follows the game's volume with, throws on that, the
++ * second time from a finalizer, where nothing catches it and the process ends. Here a manager
++ * keeps a reference on each registered notification until it is unregistered or the manager's
++ * last reference goes. No OnSessionCreated event is sent: nothing tells a manager about a new
++ * session. Only audiosessionmanager.c includes this file. docs/gw2/adr/0025 in jdrly/wine has the
++ * rest.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with this library; if not, write to the Free Software
++ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
++ */
++
++#ifndef __WINE_MMDEVAPI_SESSIONNOTIFY_H
++#define __WINE_MMDEVAPI_SESSIONNOTIFY_H
++
++extern void sessions_lock(void);
++extern void sessions_unlock(void);
++
++struct session_notification
++{
++    struct list entry;
++    IAudioSessionNotification *notification;
++};
++
++/* keeps a reference on <notification> in <list>, under sessions_lock() */
++static inline HRESULT session_notification_add(struct list *list, IAudioSessionNotification *notification)
++{
++    struct session_notification *entry;
++
++    if (!notification)
++        return E_POINTER;
++    if (!(entry = malloc(sizeof(*entry))))
++        return E_OUTOFMEMORY;
++
++    IAudioSessionNotification_AddRef(notification);
++    entry->notification = notification;
++    sessions_lock();
++    list_add_tail(list, &entry->entry);
++    sessions_unlock();
++    return S_OK;
++}
++
++/* drops <notification> from <list> and its reference, or E_INVALIDARG when it isn't there. The
++ * release runs outside the lock, since it may call back into the manager. */
++static inline HRESULT session_notification_remove(struct list *list, IAudioSessionNotification *notification)
++{
++    struct session_notification *cur, *found = NULL;
++
++    if (!notification)
++        return E_POINTER;
++
++    sessions_lock();
++    LIST_FOR_EACH_ENTRY(cur, list, struct session_notification, entry)
++    {
++        if (cur->notification == notification)
++        {
++            list_remove(&cur->entry);
++            found = cur;
++            break;
++        }
++    }
++    sessions_unlock();
++
++    if (!found)
++        return E_INVALIDARG;
++    IAudioSessionNotification_Release(found->notification);
++    free(found);
++    return S_OK;
++}
++
++/* drops every notification in <list>, when the manager that owns it goes and nobody else can
++ * reach the list */
++static inline void session_notifications_release(struct list *list)
++{
++    struct session_notification *cur, *next;
++
++    LIST_FOR_EACH_ENTRY_SAFE(cur, next, list, struct session_notification, entry)
++    {
++        IAudioSessionNotification_Release(cur->notification);
++        free(cur);
++    }
++}
++
++#endif /* __WINE_MMDEVAPI_SESSIONNOTIFY_H */

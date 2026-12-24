@@ -40,7 +40,8 @@
 #                              Steam remembers a login; ArenaNet: Gw2-64.exe) with the settings as
 #                              its environment, and the session's watcher (watch-session)
 #   gw2om.sh watch-session     follows the session Play started (the file `session`): waits for
-#                              Gw2-64.exe, then for its exit, and quits the Steam that Play started
+#                              Gw2-64.exe, starts Blish HUD if it is on, waits for the game's exit,
+#                              ends Blish HUD, and quits the Steam that Play started
 #                              in the background (Quit Steam when the game quits); play starts it
 #                              detached, one per session
 #   gw2om.sh session-status [--since EPOCH]
@@ -72,6 +73,16 @@
 #                              reshade_dll, reshade_blocker, reshade_folder, addons_layout
 #                              (together|exclusive, ADDONS_LAYOUT). ReShade's menu opens
 #                              in the game with Home (fn + Left Arrow on a MacBook).
+#   gw2om.sh set blishhud on|off
+#                              Blish HUD 1.3.2 into C:\Blish HUD of the bottle (from GitHub, pinned
+#                              by sha256; never the game folder) with Wine Mono 10.4.1 (from
+#                              winehq.org, pinned) if the bottle has no Mono, or out of it (only what
+#                              the app placed; its settings and modules in Documents stay), while no
+#                              session runs. On turns Native fullscreen off, and holds it off. The
+#                              session's watcher starts Blish HUD with the game and ends it after the
+#                              game; status and settings print blishhud, blishhud_state
+#                              (on|off|foreign|nogame), blishhud_version; settings prints
+#                              nativefs_state (ok, or off:<reason> while Blish HUD is on)
 #   gw2om.sh reshade import <path>...
 #                              presets (.ini with a Techniques line), zips and folders into the
 #                              ReShade folder, whether ReShade is on or off and while the game runs
@@ -118,6 +129,9 @@
 #   GW2_ON_MAC_PACK_LIMIT, GW2_ON_MAC_PACK_MAX_FILES   the most bytes one effect pack (or one
 #                              zip, folder or preset of reshade import) may unpack to, and the
 #                              most files it may have
+#   GW2_ON_MAC_BLISHHUD_URL, GW2_ON_MAC_BLISHHUD_SIZE, GW2_ON_MAC_BLISHHUD_SHA256   another Blish
+#                              HUD zip
+#   GW2_ON_MAC_MONO_URL, GW2_ON_MAC_MONO_SIZE, GW2_ON_MAC_MONO_SHA256   another Wine Mono installer
 #   GW2_ON_MAC_ADDONS_LAYOUT   exclusive: arcdps and ReShade refuse each other (ADDONS_LAYOUT)
 #   GW2_ON_MAC_OLD_COMPONENTS  a file of "<path in the engine> <sha256>" lines: stand-ins for an
 #                              earlier version's engine pieces (graphics_state update)
@@ -359,15 +373,16 @@ proc_list() {
       p = tolower(prog) }
     exe == s || exe ~ /\/bin\/wineserver(\.stock)?$/ { print "session", pid, prog; next }
     p ~ /[\/\\]gw2-64\.exe$/ || exe ~ /\/Gw2-64\.exe$/ { print "game", pid, prog; next }
+    p ~ /[\/\\]blish hud\.exe$/ { print "blishhud", pid, prog; next }
     p ~ /[\/\\]gw2setup-64\.exe$/ { print "installer", pid, prog; next }
     p ~ /[\/\\](steam|steamwebhelper|steamservice|steamerrorreporter)\.exe$/ { print "steam", pid, prog; next }
     { print "engine", pid, prog }' || true
 }
-# busy_of <proc_list output>: game, steam, installer, session (only the bottle's Wine), leftovers
+# busy_of <proc_list output>: game, steam, installer, blishhud, session (only the bottle's Wine), leftovers
 # (engine processes without a wineserver), none
 busy_of() {
   local k
-  for k in game steam installer session; do
+  for k in game steam installer blishhud session; do
     if printf '%s\n' "$1" | grep -q "^$k "; then echo "$k"; return; fi
   done
   if printf '%s\n' "$1" | grep -q '^engine '; then echo leftovers; else echo none; fi
@@ -382,10 +397,11 @@ busy_message() {
     game) echo "Guild Wars 2 is running. Quit it first." ;;
     steam) echo "Steam is running in the game's bottle. Quit Steam first (Steam > Exit)." ;;
     installer) echo "ArenaNet's installer is running. Let it finish or quit it first." ;;
+    blishhud) echo "Blish HUD is running in the game's bottle. Quit it first (the menu of its icon)." ;;
     session) echo "The game's Wine is still running ($(proc_names "$2" session engine)). It ends by itself a few seconds after Steam and the game have quit; try again then." ;;
   esac
 }
-session_running() { case "$(busy_of "$(proc_list)")" in game|steam|installer|session) return 0 ;; esac; return 1; }
+session_running() { case "$(busy_of "$(proc_list)")" in game|steam|installer|blishhud|session) return 0 ;; esac; return 1; }
 
 # Ends leftover processes of the engine: only when no wineserver of it runs, so they can't belong
 # to a session
@@ -406,7 +422,7 @@ check_not_running() {
   end_leftovers
   l=$(proc_list)
   b=$(busy_of "$l")
-  case "$b" in game|steam|installer|session) die "$(busy_message "$b" "$l")" ;; esac
+  case "$b" in game|steam|installer|blishhud|session) die "$(busy_message "$b" "$l")" ;; esac
 }
 
 # --- Downloads
@@ -553,10 +569,12 @@ wine_allowed() {
 }
 
 # Every process of the bottle gets DXMT for Direct3D 11 (the engine's compatdb picks the tree),
-# Steam's windows and the game launcher's CefHost.exe included
+# Steam's windows and the game launcher's CefHost.exe included. The engine's own rules turn Wine Mono
+# off for every program (mscoree=); Blish HUD.exe, a .NET program, gets it back
 COMPATDB='v=5
 name=gw2-on-mac;exe=*;dxgi=dxmt
-name=gw2-launcher;exe=CefHost.exe;dxgi=dxmt'
+name=gw2-launcher;exe=CefHost.exe;dxgi=dxmt
+name=blish-hud;exe=Blish HUD.exe;dxgi=dxmt;dll_overrides=mscoree=b'
 
 # wine_do <args...>: Wine in the bottle for the install's own steps (output to the log)
 wine_do() {
@@ -642,6 +660,7 @@ REG_RUNDLL_DLLS='Software\\Wine\\AppDefaults\\rundll32.exe\\DllOverrides'
 # the Mac driver's options for Gw2-64.exe only (the game and its launcher; Steam's processes keep
 # Wine's behaviour)
 REG_GW2_MAC='Software\\Wine\\AppDefaults\\Gw2-64.exe\\Mac Driver'
+REG_BLISH_MAC='Software\\Wine\\AppDefaults\\Blish HUD.exe\\Mac Driver'
 
 # registry_lock: the session's lock (WATCH_LOCK, see watch-session) on fd 8, without waiting. A
 # Play takes it before it starts Wine and its watcher holds it for the whole session, so while the
@@ -690,6 +709,8 @@ apply_registry() {
   set_reg "$REG_GW2_DLLS" dxgi native,builtin
   set_reg "$REG_GW2_MAC" RawMouseWhenCursorHidden "$([ "$(setting rawmouse)" = on ] && echo y || echo n)"
   set_reg "$REG_GW2_MAC" RawMouseGameControllerScale "$(setting mousespeed)"
+  # (Blish HUD's overlay stays above the game's window, which is the active one: docs/adr/0053)
+  set_reg "$REG_BLISH_MAC" WindowsFloatWhenInactive all
   if [ "$(setting uiscale)" = on ] && [ "$(uiscale_state)" = on ]; then
     set_reg "$REG_GW2_DLLS" version native,builtin
   else
@@ -733,13 +754,16 @@ apply_registry() {
 #   nativefs=off     "Native fullscreen (own Space)" (SWTOR on Mac's): NativeFullscreen=y for
 #                    Gw2-64.exe, so the Mac driver moves the game's borderless window that covers a
 #                    screen into a fullscreen Space of its own; with it on, the driver's nativefs
-#                    debug channel for its NATIVEFS lines in wine.log (game_env)
+#                    debug channel for its NATIVEFS lines in wine.log (game_env). Off while
+#                    blishhud is on (nativefs_state)
+#   blishhud=off     whether the watcher starts Blish HUD with the game (docs/adr/0053);
+#                    set_blishhud writes it
 # coolworkers=off: HEAT_QOS=1=utility:<n> puts the first n job workers on the cooler cores. It
 # saves power, and moving all of them costs frames in busy places, so it is off since 0.1.5
 # (docs/adr/0014)
 # (and, with no setting of their own, DXMT_DEPENDENCY_COMPRESSION=1, the checkpoint chain, #133,
 # and round 7's HEAT_LAZYCLOCK, HEAT_MSYNC_UNREG and HEAT_MSYNC_PORTFIX: see game_env)
-SETTING_KEYS="retina fpscap metalfx hud warm coolworkers fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema gamemode launchopts rawmouse mousespeed updates debug steambg quitsteam reshade nativefs"
+SETTING_KEYS="retina fpscap metalfx hud warm coolworkers fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema gamemode launchopts rawmouse mousespeed updates debug steambg quitsteam reshade nativefs blishhud"
 FPS_CAPS="off 30 40 60 120"
 # Mouse-look speed (mousespeed): RawMouseGameControllerScale, a factor on the macOS pointer's
 # speed (SWTOR on Mac's MOUSE_SPEEDS)
@@ -750,7 +774,7 @@ UI_SCALES="1.5 1.75 1.8 2.0"
 setting_default() {
   case "$1" in
     retina|warm|fastlocks|uiscale_sans|uiscale_cinema|gamemode|rawmouse|updates|steambg|quitsteam) echo on ;;
-    metalfx|hud|uiscale|reshade|coolworkers|nativefs) echo off ;;
+    metalfx|hud|uiscale|reshade|coolworkers|nativefs|blishhud) echo off ;;
     mousespeed) echo 1 ;;
     debug) if [ "$CHANNEL" = dev ]; then echo on; else echo off; fi ;;
     fpscap) echo off ;;
@@ -761,7 +785,7 @@ setting_default() {
 }
 setting_valid() { # <key> <value>
   case "$1" in
-    retina|metalfx|hud|warm|fastlocks|uiscale|uiscale_sans|uiscale_cinema|gamemode|rawmouse|updates|debug|steambg|quitsteam|reshade|nativefs)
+    retina|metalfx|hud|warm|fastlocks|uiscale|uiscale_sans|uiscale_cinema|gamemode|rawmouse|updates|debug|steambg|quitsteam|reshade|nativefs|blishhud)
       [ "$2" = on ] || [ "$2" = off ] ;;
     mousespeed) in_list "$2" "$MOUSE_SPEEDS" ;;
     fpscap) in_list "$2" "$FPS_CAPS" ;;
@@ -2097,6 +2121,218 @@ sync_reshade() {
   registry_unlock
 }
 
+# --- Blish HUD (the overlay with modules, Settings › Interface; docs/adr/0053): downloaded on request,
+# never hosted or changed by the app. It is a .NET program of its own that draws over the game's
+# window, so it needs Wine Mono in the bottle and nothing in the game folder: a d3d11.dll next to its
+# exe stops its start. Its settings, modules and logs are in Documents/Guild Wars 2/addons/blishhud,
+# which nothing here removes. BLISHHUD_RECORD in its folder says that the app placed it (the version
+# it placed: Blish HUD updates itself after that, and keeps the file); a folder without it is the
+# player's own (foreign), never started, replaced or removed.
+BLISHHUD_VERSION=1.3.2
+BLISHHUD_URL=https://github.com/blish-hud/Blish-HUD/releases/download/v1.3.2/Blish.HUD.zip
+BLISHHUD_SIZE=16170871
+BLISHHUD_SHA256=adabee69ab2c9b761b2504fca387d16a00ceaa48913081903b08c31c941088e4
+# (the version the engine's Wine asks for: MONO_VERSION in its dlls/appwiz.cpl/addons.c)
+MONO_VERSION=10.4.1
+MONO_URL=https://dl.winehq.org/wine/wine-mono/10.4.1/wine-mono-10.4.1-x86.msi
+MONO_SIZE=85504000
+MONO_SHA256=071f4b2887e1c97a11d791ff3d65be9429eed6dec4c2708888bfd546ba358e23
+if [ -n "$ROOT" ]; then
+  BLISHHUD_URL="${GW2_ON_MAC_BLISHHUD_URL:-$BLISHHUD_URL}" BLISHHUD_SIZE="${GW2_ON_MAC_BLISHHUD_SIZE:-$BLISHHUD_SIZE}"
+  BLISHHUD_SHA256="${GW2_ON_MAC_BLISHHUD_SHA256:-$BLISHHUD_SHA256}"
+  MONO_URL="${GW2_ON_MAC_MONO_URL:-$MONO_URL}" MONO_SIZE="${GW2_ON_MAC_MONO_SIZE:-$MONO_SIZE}"
+  MONO_SHA256="${GW2_ON_MAC_MONO_SHA256:-$MONO_SHA256}"
+fi
+BLISHHUD="$BOTTLE/drive_c/Blish HUD"
+BLISHHUD_NEW="$BOTTLE/drive_c/.Blish HUD.gw2om-new"
+BLISHHUD_RECORD=.gw2om-blishhud
+BLISHHUD_EXE='C:\Blish HUD\Blish HUD.exe'
+BLISHHUD_DATA="Guild Wars 2/addons/blishhud"      # in the Windows user's Documents
+BLISHHUD_DOWNLOADS="$CACHE/downloads/blishhud"
+MONO="$BOTTLE/drive_c/windows/mono/mono-2.0"
+
+# blishhud_state: BH, on (the app's, with its exe), off, foreign, or nogame without a bottle
+blishhud_state() {
+  BH=off
+  if [ ! -f "$BOTTLE/system.reg" ]; then BH=nogame
+  elif blishhud_ours; then [ ! -f "$BLISHHUD/Blish HUD.exe" ] || BH=on
+  elif [ -e "$BLISHHUD" ] || [ -L "$BLISHHUD" ]; then BH=foreign
+  fi
+}
+blishhud_ours() { [ ! -L "$BLISHHUD" ] && [ -f "$BLISHHUD/$BLISHHUD_RECORD" ]; }
+blishhud_lines() {   # (status, settings)
+  blishhud_state
+  echo "blishhud_state=$BH"
+  # (the version the app placed, or would place)
+  echo "blishhud_version=$(if [ "$BH" = on ]; then head -1 "$BLISHHUD/$BLISHHUD_RECORD"; else echo "$BLISHHUD_VERSION"; fi)"
+}
+blishhud_refusal() {
+  echo "The bottle has a Blish HUD that GW2 on Mac didn't put there ($BLISHHUD). GW2 on Mac leaves it alone: move that folder away to turn Blish HUD on here."
+}
+# nativefs_state: ok, or off:<reason> (macOS shows no other program's window over a Space of the
+# game's own)
+nativefs_state() {
+  if [ "$(setting blishhud)" = on ]; then echo "off:Blish HUD can't show over the game in a Space of its own. Turn Blish HUD off first."; else echo ok; fi
+}
+
+# remove_blishhud: the app's Blish HUD folder, if it is there. One with a Settings folder holds the
+# player's settings and modules (Blish HUD's portable mode), so it stays.
+remove_blishhud() {
+  blishhud_ours || return 0
+  { [ ! -e "$BLISHHUD/Settings" ] && [ ! -L "$BLISHHUD/Settings" ]; } ||
+    die "Blish HUD keeps your settings and modules in its own folder ($BLISHHUD/Settings), so GW2 on Mac doesn't remove it. Move that Settings folder away first, then try again."
+  safe_rm "$BLISHHUD" || die "GW2 on Mac couldn't remove Blish HUD ($BLISHHUD). Details in $LOGS/install.log."
+}
+
+# install_blishhud: Wine Mono and Blish HUD, whichever is missing (BH set, the session's lock held),
+# each downloaded and checked before Wine or the bottle sees it. The folder is unpacked next to its
+# place, with the record, and renamed into it. Every step says its own failure: errexit is off where
+# the move back calls this.
+install_blishhud() {
+  local zip="$BLISHHUD_DOWNLOADS/Blish.HUD.zip" msi="$BLISHHUD_DOWNLOADS/wine-mono-$MONO_VERSION-x86.msi"
+  if [ -n "$DRY" ]; then
+    [ -d "$MONO" ] || echo "[dry-run] download $MONO_URL, check it, and install it: wine msiexec /i $msi /qn"
+    [ "$BH" = on ] || echo "[dry-run] download $BLISHHUD_URL, check it, and unpack it to $BLISHHUD"
+    return 0
+  fi
+  if [ "$BH" != on ]; then
+    step "Downloading Blish HUD $BLISHHUD_VERSION from github.com"
+    download "$BLISHHUD_URL" "$zip" "Blish HUD" "$BLISHHUD_SIZE"
+    check_download "$zip" "Blish HUD" 504b0304 "$BLISHHUD_SIZE" "$BLISHHUD_SHA256"
+  fi
+  if [ ! -d "$MONO" ]; then
+    step "Downloading Wine Mono $MONO_VERSION from winehq.org"
+    download "$MONO_URL" "$msi" "Wine Mono" "$MONO_SIZE"
+    check_download "$msi" "Wine Mono" d0cf11e0a1b11ae1 "$MONO_SIZE" "$MONO_SHA256"
+    step "Installing Wine Mono, which Blish HUD runs on"
+    wine_do msiexec /i "$(printf 'Z:%s' "$msi" | tr / '\\')" /qn ||
+      { stop_wine; die "Wine Mono's installer failed (details in $LOGS/install.log). Try again."; }
+    wait_wine
+    [ -d "$MONO" ] || die "Wine Mono's installer ended without installing it (details in $LOGS/install.log). Try again."
+  fi
+  if [ "$BH" != on ]; then
+    # (what is left of a run that was killed, or of the app's folder without its exe)
+    safe_rm --quiet "$BLISHHUD_NEW" || die "GW2 on Mac couldn't remove $BLISHHUD_NEW. Try again."
+    remove_blishhud
+    # (one of the player's own may have come while this downloaded)
+    { [ ! -e "$BLISHHUD" ] && [ ! -L "$BLISHHUD" ]; } || die "$(blishhud_refusal)"
+    mkdir -p "$BLISHHUD_NEW" && unzip -q "$zip" -d "$BLISHHUD_NEW" >>"$LOGFILE" 2>&1 &&
+      [ -f "$BLISHHUD_NEW/Blish HUD.exe" ] && echo "$BLISHHUD_VERSION" >"$BLISHHUD_NEW/$BLISHHUD_RECORD" &&
+      run mv "$BLISHHUD_NEW" "$BLISHHUD" ||
+      die "GW2 on Mac couldn't unpack Blish HUD into the bottle (details in $LOGS/install.log). Try again."
+    log "Blish HUD: $BLISHHUD_VERSION in $BLISHHUD"
+  fi
+  safe_rm --quiet "$BLISHHUD_DOWNLOADS" || true
+}
+
+# set blishhud on|off (cmd_set): only while no session runs or starts, as set reshade. On turns
+# Native fullscreen off, whose Space no overlay can cover, and nativefs_state holds it off.
+set_blishhud() {
+  local fs="" busy="Quit Guild Wars 2 and Steam first: Blish HUD goes in or out only while they are closed."
+  blishhud_state
+  [ "$BH" != nogame ] || die "Guild Wars 2 is not installed yet: Blish HUD goes into its bottle once it is."
+  registry_lock || die "$busy"
+  if session_running; then registry_unlock; die "$busy"; fi
+  if [ "$1" = off ]; then
+    remove_blishhud
+    write_settings blishhud off
+    registry_unlock
+    if [ "$BH" = foreign ]; then
+      echo "@done GW2 on Mac didn't put the Blish HUD in the bottle there ($BLISHHUD), so it stays as it is."
+    else
+      echo "@done Blish HUD is off and out of the bottle. Its settings and modules stay in Documents/$BLISHHUD_DATA."
+    fi
+    return 0
+  fi
+  [ "$BH" != foreign ] || die "$(blishhud_refusal)"
+  trap 'safe_rm --quiet "$BLISHHUD_DOWNLOADS" "$BLISHHUD_NEW" || true; unlock' EXIT
+  install_blishhud
+  if [ "$(setting nativefs)" = on ]; then
+    write_settings nativefs off
+    fs=" Native fullscreen is off now: an overlay can't show over the game in a Space of its own."
+  fi
+  write_settings blishhud on
+  registry_unlock
+  apply_registry
+  echo "@done Blish HUD $BLISHHUD_VERSION is in the bottle. It starts with the game and closes after it.$fs"
+}
+
+# sync_blishhud: with the setting on, what is missing of Blish HUD and Wine Mono downloaded and
+# installed again (Repair, and after a move back from 0.2)
+sync_blishhud() {
+  [ "$(setting blishhud)" = on ] || return 0
+  blishhud_state
+  case "$BH" in
+    nogame) return 0 ;;
+    foreign) warn "Blish HUD doesn't start with the game. $(blishhud_refusal)"; return 0 ;;
+  esac
+  [ "$BH" != on ] || [ ! -d "$MONO" ] || return 0
+  registry_lock || { log "Blish HUD waits for a Repair without a running session"; return 0; }
+  if session_running; then registry_unlock; return 0; fi
+  install_blishhud
+  registry_unlock
+}
+
+# back_blishhud (install move-back, after its commit, the locks held): what the bottle lacks of a Blish
+# HUD that is on, Wine Mono above all: 0.2's is for another Wine. The move is done, so nothing here
+# fails it: a download that doesn't come, or a Cancel, is a warning, and Repair tries again. In a
+# process of its own, so a Cancel ends it and the move still finishes.
+back_blishhud() {
+  local p
+  ( die() { warn "Blish HUD isn't ready yet. $* Click Repair to set it up again."; exit 1; }
+    trap 'trap "" TERM INT HUP; [ -z "${FETCH_PID:-}" ] || { kill "$FETCH_PID"; wait "$FETCH_PID"; } 2>/dev/null || true; safe_rm --quiet "$BLISHHUD_DOWNLOADS" "$BLISHHUD_NEW" || true' EXIT
+    trap 'die "It was cancelled."' TERM INT HUP
+    sync_blishhud ) &
+  p=$!
+  trap 'kill "$p" 2>/dev/null || true' TERM INT HUP
+  # (every signal ends a wait before the process has: the locks stay until it is gone)
+  while kill -0 "$p" 2>/dev/null; do wait "$p" 2>/dev/null || true; done
+  trap '' TERM INT HUP
+}
+
+# blishhud_wine <args...>: Wine for Blish HUD in the running session, detached, without the session's
+# lock (fd 9) and with none of the game's tuning
+blishhud_wine() {
+  local E debug=-all
+  [ "$(setting debug)" != on ] || debug=err+all,fixme-all
+  E=("WINEPREFIX=$BOTTLE" "WINEDEBUG=$debug" WINEMSYNC=1 "WINE_COMPATDB=$COMPATDB" "ROSETTA_X87_PATH="
+    "DXMT_LOG_PATH=$LOGS" "DXMT_CACHE_DIR=$CACHE" DXMT_LAYER_ALPHA=1)
+  echo "=== $(date '+%F %T') $*" >>"$LOGS/wine.log"
+  ( cd "$BOTTLE" && env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${E[@]}" \
+      nohup "$ENG/bin/wine" "$@" </dev/null >>"$LOGS/wine.log" 2>&1 9>&- & )
+}
+
+# start_blishhud, stop_blishhud: the watcher's steps, when the game has started and when it has quit
+# (WL: its last look at the processes). Neither ever stops the watcher. Ending it asks its window to
+# close, so Blish HUD saves its settings, then kills what is still there after 5 s.
+start_blishhud() {
+  [ "$(setting blishhud)" = on ] && ! has_kind blishhud "$WL" || return 0
+  blishhud_state
+  if [ "$BH" != on ] || [ ! -d "$MONO" ]; then
+    log "session: Blish HUD stays out: $([ "$BH" != on ] && echo "it isn't the app's in the bottle ($BH)" || echo "the bottle has no Wine Mono")"
+    return 0
+  fi
+  (wine_allowed) >/dev/null || return 0
+  log "session: starting Blish HUD"
+  blishhud_wine "$BLISHHUD_EXE"
+}
+stop_blishhud() {
+  local pids
+  [ "$(setting blishhud)" = on ] && has_kind blishhud "$WL" && (wine_allowed) >/dev/null || return 0
+  log "session: asking Blish HUD to close (taskkill)"
+  blishhud_wine taskkill /IM "Blish HUD.exe"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 0.5
+    WL=$(proc_list)
+    has_kind blishhud "$WL" || { log "session: Blish HUD closed"; return 0; }
+  done
+  pids=$(printf '%s\n' "$WL" | awk '$1 == "blishhud" { print $2 }')
+  log "session: Blish HUD didn't close; ending it (pids $(echo "$pids" | tr '\n' ' '))"
+  # shellcheck disable=SC2086
+  kill -9 $pids 2>/dev/null || true
+  WL=$(proc_list)
+}
+
 # --- ReShade's presets and shaders (reshade import; Settings › Interface: a drop on the Settings
 # window or Add preset or shaders…): presets, zips and folders into the ReShade folder, whether
 # ReShade is on, off or was never on, and while the game runs (it only adds files there, and never
@@ -3003,14 +3239,14 @@ back_look() {
   BACK=yes BACK_WHY=""
 }
 
-# back_busy: BACK_BUSY (none, or what runs on either side: game, steam, installer, session) and
+# back_busy: BACK_BUSY (none, or what runs on either side: game, steam, installer, blishhud, session) and
 # BACK_WAIT, the sentence for it. Leftovers (Wine processes without their wineserver) can't write the
 # game's files and don't count.
 back_busy() {
   local l
   l=$(proc_list)
   BACK_BUSY=$(busy_of "$l") BACK_WAIT=""
-  case "$BACK_BUSY" in game|steam|installer|session) BACK_WAIT=$(busy_message "$BACK_BUSY" "$l"); return 0 ;; esac
+  case "$BACK_BUSY" in game|steam|installer|blishhud|session) BACK_WAIT=$(busy_message "$BACK_BUSY" "$l"); return 0 ;; esac
   arm_busy
 }
 arm_busy() {
@@ -3021,6 +3257,7 @@ arm_busy() {
     game) BACK_WAIT="Guild Wars 2 is running in $ARM_LABEL. Quit it first." ;;
     steam) BACK_WAIT="Steam is running in $ARM_LABEL. Quit Steam there first (Steam > Exit)." ;;
     installer) BACK_WAIT="ArenaNet's installer is running in $ARM_LABEL. Let it finish or quit it first." ;;
+    blishhud) BACK_WAIT="Blish HUD is running in $ARM_LABEL. Quit it first (the menu of its icon)." ;;
     session) BACK_WAIT="$ARM_LABEL's Wine is still running ($(proc_names "$l" session engine)). It ends by itself a few seconds after Steam and the game have quit; try again then." ;;
     *) BACK_BUSY=none ;;
   esac
@@ -3334,18 +3571,21 @@ on_back_exit() {
 }
 
 # arm_setting <key>: 0.2's value of a setting both have, else its default there (the same as here,
-# but for uiscale_cinema); a value this version doesn't know becomes this version's default
+# but for uiscale_cinema); a value this version doesn't know becomes this version's default. 0.2.4 and
+# earlier have no Blish HUD: then this app's own blishhud stays
 arm_setting() {
   local v=""
   if grep -q "^$1=" "$ARM_APPDIR/settings.conf" 2>/dev/null; then
     v=$(sed -n "s/^$1=//p" "$ARM_APPDIR/settings.conf" | tail -1)
     if setting_valid "$1" "$v"; then echo "$v"; return; fi
   elif [ "$1" = uiscale_cinema ]; then echo off; return
+  elif [ "$1" = blishhud ]; then setting blishhud; return
   fi
   setting_default "$1"
 }
 # back_settings: settings.conf with 0.2's values. What only this version's engine has (coolworkers,
-# fastlocks' spins, Game Mode's bundle) keeps the value it has here.
+# fastlocks' spins, Game Mode's bundle) keeps the value it has here. With both on, Native fullscreen
+# goes off, as set_blishhud does it.
 back_settings() {
   local k v
   say "Your settings, from $ARM_LABEL"
@@ -3355,6 +3595,7 @@ back_settings() {
   done >"$SETTINGS.move.$$"
   { echo "# GW2 on Mac settings (change them in the app: GW2 on Mac > Settings…)"; cat "$SETTINGS.move.$$"; } | put "$SETTINGS" 644
   rm -f "$SETTINGS.move.$$"
+  if [ "$(setting blishhud)" = on ] && [ "$(setting nativefs)" = on ]; then write_settings nativefs off; fi
 }
 
 # back_steam: the bottle's registry knows Steam (Valve's installer, run once), and the place for
@@ -3384,6 +3625,12 @@ back_clones() {
       die "GW2 on Mac couldn't copy $from/$f (details in $LOGS/install.log)."
     echo "$f" >>"$MOVE_SNAP/cloned"
   done <"$MOVE_SNAP/profile"
+  # (0.2's Documents/Guild Wars 2 has taken this app's place: without a Blish HUD folder in it, this
+  # app's own settings and modules of Blish HUD come back from the snapshot)
+  f="$MOVE_SNAP/saved/bottle/drive_c/users/$(user_of "$BOTTLE")/Documents/$BLISHHUD_DATA" to="$to/Documents/$BLISHHUD_DATA"
+  if [ -d "$f" ] && [ ! -e "$to" ] && [ ! -L "$to" ] && no_link "$(there "${to%/*}")"; then
+    run mkdir -p "${to%/*}" && back_clone "$f" "$to" || die "GW2 on Mac couldn't copy $f (details in $LOGS/install.log)."
+  fi
   if [ -d "$ARM_APPDIR/ReShade" ]; then
     say "ReShade's folder from $ARM_LABEL, with your presets"
     safe_rm "$RS" && back_clone "$ARM_APPDIR/ReShade" "$RS" || die "GW2 on Mac couldn't copy $ARM_APPDIR/ReShade (details in $LOGS/install.log)."
@@ -3429,7 +3676,8 @@ back_commit() {
 # player_files <bottle>: the first file in it that may be the player's own and has no clone here: in
 # the Windows user's folders (Documents, Desktop, ...; not shortcuts, and the game's Documents
 # folder only when it wasn't cloned), or a folder next to Windows' and Steam's own in drive_c and the
-# two Program Files
+# two Program Files. The Blish HUD that 0.2 placed isn't the player's, unless it has a Settings folder
+# (their settings and modules)
 player_files() {
   local u c="$1/drive_c" d f n
   u="$c/users/$(user_of "$1")"
@@ -3446,6 +3694,7 @@ player_files() {
       case "$n" in
         windows|users|programdata|'program files'|'program files (x86)'|'common files'|'internet explorer'|'windows media player'|'windows nt'|windowspowershell|desktop.ini) continue ;;
       esac
+      if [ "$f" = "$c/Blish HUD" ] && [ -f "$f/$BLISHHUD_RECORD" ] && [ ! -L "$f" ] && [ ! -e "$f/Settings" ] && [ ! -L "$f/Settings" ]; then continue; fi
       if [ -f "$f" ]; then echo "$f"; elif [ -d "$f" ]; then find "$f" -type f 2>/dev/null | head -1; fi
     done
   done
@@ -3592,6 +3841,7 @@ install_back() {
   back_settle
   if ! back_cleanup; then warn "$ARM_LABEL's leftovers ($ARM_APPDIR) couldn't be removed yet. GW2 on Mac tries again when it opens."; fi
   log "install move-back complete ($BACK_SRC renamed to $BACK_DST)"
+  back_blishhud
   back_locks_end
   trap - EXIT TERM INT HUP
   arcdps_state
@@ -3599,6 +3849,8 @@ install_back() {
   [ "$ARC" != on ] || what=arcdps
   [ "$RSH" != on ] || what="${what:+$what, }ReShade with your presets"
   [ "$(uiscale_state)" != on ] || what="${what:+$what, }the larger interface"
+  blishhud_state
+  [ "$BH" != on ] || what="${what:+$what, }Blish HUD"
   [ -z "$BACK_LEFT" ] || kept=" Some of $ARM_LABEL's files may be yours (or couldn't be removed), so they are kept in $BACK_LEFT."
   if [ "$GAME" = yes ]; then
     echo "@done Guild Wars 2 moved from $ARM_LABEL, on this disk, with your settings${what:+ and addons ($what)}.$kept$([ "$BACK_ROUTE" != steam ] || echo " Steam may ask you to sign in once.") Press Play."
@@ -3742,6 +3994,8 @@ status() {
   echo "arcdps_dll=$ARC_DLL"
   echo "reshade=$(setting reshade)"
   reshade_lines
+  echo "blishhud=$(setting blishhud)"
+  blishhud_lines
   echo "session=$(session_live)"
   back_lines
 }
@@ -3753,12 +4007,14 @@ settings() {
   echo "route=$(state route)"
   for k in $SETTING_KEYS; do echo "$k=$(setting "$k")"; done
   echo "uiscale_state=$(uiscale_state)"
+  echo "nativefs_state=$(nativefs_state)"
   arcdps_state
   echo "arcdps=$([ "$ARC" = on ] && echo on || echo off)"
   echo "arcdps_state=$ARC"
   echo "arcdps_foreign=$ARC_FOREIGN"
   echo "arcdps_dll=$ARC_DLL"
   reshade_lines
+  blishhud_lines
   echo "cpus=$CPU_MAX"
   echo "steam_login=$(steam_remembers_login && echo yes || echo no)"
 }
@@ -3776,6 +4032,8 @@ cmd_set() {
   trap 'unlock' EXIT
   if [ "$key" = arcdps ]; then set_arcdps "$value"; return; fi
   if [ "$key" = reshade ]; then set_reshade "$value"; return; fi
+  if [ "$key" = blishhud ]; then set_blishhud "$value"; return; fi
+  if [ "$key=$value" = nativefs=on ] && [ "$(nativefs_state)" != ok ]; then die "$(nativefs_state | sed 's/^off://')"; fi
   write_settings "$key" "$value"
   case "$key" in
     fpscap) write_dxmt_conf ;;
@@ -3962,7 +4220,7 @@ install_steam() {
 # report's --compare)
 rotate_logs() {
   local f i
-  for f in wine.log Gw2-64_d3d11.log; do
+  for f in wine.log Gw2-64_d3d11.log "Blish HUD_d3d11.log"; do
     [ -s "$LOGS/$f" ] || continue
     for i in 3 2 1; do [ ! -f "$LOGS/$f.$i" ] || mv -f "$LOGS/$f.$i" "$LOGS/$f.$((i + 1))"; done
     mv -f "$LOGS/$f" "$LOGS/$f.1"
@@ -4235,14 +4493,18 @@ cmd_watch_session() {
     watch_stage playing game_started "$now" game_ended ""
     log "session: Guild Wars 2 started ($((now - start)) s after Play)"
     while :; do
+      start_blishhud
       while has_kind game "$WL"; do watch_poll || return 0; done
       ended=$(date +%s)
       watch_stage grace game_ended "$ended"
       log "session: Guild Wars 2 quit; waiting $WATCH_GRACE s in case it starts again (its patcher, a restart)"
       back=no
-      while [ $(( $(date +%s) - ended )) -lt "$WATCH_GRACE" ]; do
-        watch_poll || return 0
+      while :; do
+        # (at every look: Blish HUD starts itself anew into the tray when the game quits, if set so in it)
+        stop_blishhud
         if has_kind game "$WL"; then back=yes; break; fi
+        [ $(( $(date +%s) - ended )) -lt "$WATCH_GRACE" ] || break
+        watch_poll || return 0
       done
       [ "$back" = yes ] || break
       at_start=$JOINS   # (a Play that joined in the grace: this is its game)
@@ -4446,6 +4708,7 @@ cmd_repair() {
   sync_reshade download
   sync_arcdps
   apply_registry
+  sync_blishhud
   log "repair complete"
   echo "@done Repaired: the engine, the graphics, the bottle's settings and Game Mode are set up again."
 }
@@ -4900,7 +5163,7 @@ cmd_end_leftovers() {
   l=$(proc_list)
   b=$(busy_of "$l")
   case "$b" in
-    game|steam|installer|session) die "$(busy_message "$b" "$l")" ;;
+    game|steam|installer|blishhud|session) die "$(busy_message "$b" "$l")" ;;
     leftovers) end_leftovers; echo "@done Ended the leftover Wine processes." ;;
     *) echo "@done No leftover Wine processes." ;;
   esac

@@ -219,7 +219,7 @@ final class Installer {
   // the right column offers the move back in place of the install routes
   var offersMoveBack: Bool { moveBack != nil && !installAnotherWay }
   var diskLow: Bool { loaded && !gameInstalled && diskFree > 0 && diskFree < diskNeeded }
-  // What runs (gw2om.sh status "busy"): game, steam, installer (ArenaNet's), session (the
+  // What runs (gw2om.sh status "busy"): game, steam, installer (ArenaNet's), blishhud, session (the
   // bottle's Wine), leftovers, none
   var busy: String { status["busy"] ?? "none" }
   var gameRunning: Bool { busy == "game" }
