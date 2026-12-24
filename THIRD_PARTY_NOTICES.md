@@ -48,7 +48,8 @@ libc++'s, Stepanov and McJones' and the SGI STL's licences), rpmalloc (a permiss
 conditions), tiny-json (MIT), unordered_dense (MIT) and xxHash (BSD-2-Clause).
 
 The artwork is my design's own, made for GW2 on Mac. That's the ink strokes behind the header,
-the painting and the app icon's ensō. The app has no ArenaNet or NCSOFT logo, font or art in it.
+the painting, the launcher's background and logo made from them and Cinzel
+([`src/art/ART.md`](src/art/ART.md)), and the app icon's ensō. The app has no ArenaNet or NCSOFT logo, font or art in it.
 
 DXMT's, `ntdll.so`'s, `winemac.so`'s, `mmdevapi.dll`'s, FEX's, KosmicKrisp's and the addon's binaries aren't in this repository.
 `scripts/stage-components.sh` copies them from my development workspace's `work/` folder into the

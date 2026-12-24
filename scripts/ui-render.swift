@@ -23,9 +23,13 @@ struct UIRender {
       exit(2)
     }
     MainActor.assumeIsolated {
-      Brand.registerFonts()
+      guard Kit.registerFonts() else {
+        print("FAIL \(Kit.displayFont) is not in \(Kit.resources.path)/Fonts")
+        exit(1)
+      }
       Task { @MainActor in
         await renderAll(URL(fileURLWithPath: out), exports: args.count > 1 ? URL(fileURLWithPath: args[1]) : nil)
+        await renderLauncher(URL(fileURLWithPath: out))
         exit(0)
       }
     }
@@ -1051,6 +1055,188 @@ func renderAll(_ dir: URL, exports: URL?) async {
                      to: dir.appendingPathComponent("settings-game-blishhud-on-\(dark ? "dark" : "light").png"))
   }
   await queue.finish()
+}
+
+// MARK: - The launcher kit's shell
+
+// LauncherProfile.gw2 in the kit's shell, which no window of the app shows yet
+@MainActor
+func renderLauncher(_ dir: URL) async {
+  func fail(_ message: String) -> Never {
+    print("FAIL the launcher: \(message)")
+    exit(1)
+  }
+  let profile = LauncherProfile.gw2
+  let palette = profile.palette
+
+  // The artwork decodes, the logo unstretched at 2x in the kit's 364x112 with nothing around it
+  func art(_ name: String) -> NSBitmapImageRep {
+    guard let data = Kit.art(name)?.tiffRepresentation, let rep = NSBitmapImageRep(data: data) else { fail("\(name) doesn't decode") }
+    return rep
+  }
+  let background = art(profile.artwork.backgroundResource), logo = art(profile.artwork.logoResource)
+  let logoBox = profile.artwork.logoBox
+  guard background.pixelsWide == 2200, background.pixelsHigh == 1400 else {
+    fail("the background is \(background.pixelsWide)x\(background.pixelsHigh)")
+  }
+  guard CGSize(width: logo.pixelsWide, height: logo.pixelsHigh) == CGSize(width: logoBox.width * 2, height: logoBox.height * 2),
+        logoBox.width <= LauncherShellMetrics.stageWidth, logoBox.height <= 112 else {
+    fail("the logo is \(logo.pixelsWide)x\(logo.pixelsHigh) for a box of \(logoBox)")
+  }
+  guard logo.hasAlpha, logo.colorAt(x: 0, y: 0)?.alphaComponent == 0 else { fail("the logo has a ground of its own") }
+
+  // WCAG contrast on the drawer and its cards: 4.5 for text, 3 for the accent, which the kit gives
+  // headings and icons
+  func parts(_ color: Color) -> [Double] {
+    guard let c = NSColor(color).usingColorSpace(.sRGB) else { fail("\(color) has no sRGB value") }
+    return [c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent].map { Double($0) }
+  }
+  func over(_ top: Color, _ ground: [Double]) -> [Double] {
+    let t = parts(top)
+    return (0..<3).map { t[$0] * t[3] + ground[$0] * (1 - t[3]) }
+  }
+  func ratio(_ a: [Double], _ b: [Double]) -> Double {
+    func luminance(_ c: [Double]) -> Double {
+      let l = c.prefix(3).map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+      return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+    }
+    let (x, y) = (luminance(a), luminance(b))
+    return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+  }
+  let drawer = parts(palette.drawerTopRGB.color())
+  let pairs: [(String, Color, [Double], Double)] = [
+    ("text on a card", palette.textPrimary, over(palette.cardFill(increasedContrast: true), drawer), 4.5),
+    ("muted text on a card", palette.textMuted, over(palette.cardFill(increasedContrast: true), drawer), 4.5),
+    ("the accent on the drawer", palette.accent, drawer, 3),
+    ("the button's text", palette.buttonText, parts(palette.buttonTop), 4.5),
+  ]
+  for (what, color, ground, least) in pairs {
+    let got = ratio(parts(color), ground)
+    guard got >= least else { fail("\(what) has a contrast of \(got), not \(least)") }
+  }
+
+  // The licences come from Licenses/ and its folders
+  let legal = LauncherLegalModel.gw2()
+  if let missing = legal.notices.first(where: { $0.body.contains("is not available in this build") }) {
+    fail("no text for \(missing.title)")
+  }
+  for (id, text) in [("onmac-kit", "MIT License"), ("barlow-condensed", "The Barlow Project Authors")] {
+    guard legal.notices.contains(where: { $0.id == id && $0.body.contains(text) }) else { fail("\(id) isn't its licence") }
+  }
+
+  // The release notes through the kit's client, from a made-up GitHub: no drafts or prereleases,
+  // AVAILABLE only for what Sparkle offers, and the cached notes offline
+  let json = Data("""
+    [
+      {"tag_name": "v0.3.2", "draft": true, "prerelease": false, "published_at": "2027-01-20T10:00:00Z",
+       "html_url": "https://github.com/jdrly/gw2-on-mac/releases/tag/v0.3.2"},
+      {"tag_name": "v0.3.2-dev.1", "draft": false, "prerelease": true, "published_at": "2027-01-15T10:00:00Z",
+       "html_url": "https://github.com/jdrly/gw2-on-mac/releases/tag/v0.3.2-dev.1"},
+      {"tag_name": "v0.3.1", "draft": false, "prerelease": false, "published_at": "2027-01-10T10:00:00Z",
+       "html_url": "https://github.com/jdrly/gw2-on-mac/releases/tag/v0.3.1",
+       "body": "## Changes\\n- The launcher keeps its place after an update.\\n- Release notes open offline."},
+      {"tag_name": "v0.3.0", "draft": false, "prerelease": false, "published_at": "2027-01-05T10:00:00Z",
+       "html_url": "https://github.com/jdrly/gw2-on-mac/releases/tag/v0.3.0",
+       "body": "The new launcher.\\n\\n- Settings, help and licenses open next to the game."}
+    ]
+    """.utf8)
+  let cache = FileManager.default.temporaryDirectory.appendingPathComponent("gw2om-render-\(UUID().uuidString)")
+  let online = LauncherReleaseClient(directory: cache) { request in
+    (json, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+  }
+  let offline = LauncherReleaseClient(directory: cache) { _ in throw URLError(.notConnectedToInternet) }
+  let current = await online.load(profile: profile, offered: nil, installed: "0.3.0")
+  let withoutNetwork = await offline.load(profile: profile, offered: "0.3.1", installed: "0.3.0")
+  try? FileManager.default.removeItem(at: cache)
+  guard case .loaded(let entries, _)? = current, entries.map(\.tagName) == ["v0.3.1", "v0.3.0"],
+        entries.map(\.badge) == [nil, .installed] else { fail("the release notes without an offer: \(String(describing: current))") }
+  guard let notes = withoutNetwork, case .failed(_, let cached) = notes, cached.map(\.tagName) == ["v0.3.1", "v0.3.0"],
+        cached.map(\.badge) == [.available, .installed] else { fail("the release notes offline: \(String(describing: withoutNetwork))") }
+  let links: [(String, String?, String)] = [
+    ("0.3.0-dev.12", nil, "releases/tag/v0.3.0-dev.12"), ("0.3.0-dev.12", "0.3.1", "releases/tag/v0.3.1"),
+    ("0.3.0", nil, "releases/tag/v0.3.0"), ("0.2.9", nil, "releases"),
+  ]
+  for (installed, offered, want) in links {
+    let got = LauncherReleasesModel.gw2(installed: installed, offered: offered).link(for: notes).absoluteString
+    guard got == "https://github.com/jdrly/gw2-on-mac/" + want else { fail("\(installed) links to \(got)") }
+  }
+
+  // Escape closes a licence, then the drawer, and gives the focus back each time
+  func escape(_ navigation: LauncherNavigationState) -> LauncherFocusTarget? {
+    navigation.dismissForemostLayer(hasModal: false, dismissModal: {})
+  }
+  func legalAfterEscape() -> LauncherNavigationState {
+    let navigation = LauncherNavigationState()
+    navigation.openDrawer(.legal, from: .footerLegal)
+    navigation.openLicense("barlow-condensed")
+    guard escape(navigation) == .licenseRow("barlow-condensed"), navigation.activeDrawer == .legal,
+          navigation.selectedLicenseID == nil else { fail("Escape in a licence doesn't go back to its row") }
+    return navigation
+  }
+  func opened(_ kind: LauncherDrawerKind, from opener: LauncherFocusTarget) -> LauncherNavigationState {
+    let navigation = LauncherNavigationState()
+    navigation.openDrawer(kind, from: opener)
+    return navigation
+  }
+  let openers: [(LauncherNavigationState, LauncherFocusTarget)] = [
+    (legalAfterEscape(), .footerLegal), (opened(.social, from: .topSocial), .topSocial),
+    (opened(.patchNotes, from: .stagePatchNotes), .stagePatchNotes),
+  ]
+  for (navigation, opener) in openers {
+    guard escape(navigation) == opener, navigation.activeDrawer == nil else { fail("Escape doesn't close the drawer to \(opener)") }
+  }
+
+  let snapshot = LauncherSnapshot(
+    stage: LauncherStageState(
+      status: LauncherStageStatus(label: "Ready to play", tone: .good, badge: "Steam"),
+      header: .logo,
+      inlinePill: LauncherInlinePill(title: "Release notes", symbolName: "doc.text", kind: .patchNotes)
+    ),
+    actions: LauncherActionBar(primary: .button("Play", icon: LauncherActionIcon("play.fill")) {}),
+    settings: LauncherSettingsModel(tabs: []),
+    legal: legal,
+    releases: .gw2(installed: "0.3.0", offered: "0.3.1", state: notes),
+    onOpenURL: { _ in }
+  )
+  let screens: [(String, LauncherNavigationState)] = [
+    ("ready", LauncherNavigationState()),
+    ("community", LauncherNavigationState(activeDrawer: .social)),
+    ("legal", LauncherNavigationState(activeDrawer: .legal)),
+    ("legal-escape", legalAfterEscape()),
+    ("license-kit", LauncherNavigationState(activeDrawer: .legal, selectedLicenseID: "onmac-kit")),
+    ("license-font", LauncherNavigationState(activeDrawer: .legal, selectedLicenseID: "barlow-condensed")),
+    ("release-notes", LauncherNavigationState(activeDrawer: .patchNotes)),
+  ]
+  let queue = RenderQueue()
+  var variants: [(URL, URL)] = []
+  for size in [CGSize(width: 1100, height: 700), CGSize(width: 760, height: 540)] {
+    for (name, navigation) in screens {
+      func file(_ variant: String) -> URL {
+        dir.appendingPathComponent("launcher-\(name)-\(Int(size.width))x\(Int(size.height))\(variant).png")
+      }
+      func draw(_ variant: String, contrast: ColorSchemeContrast = .standard, opaque: Bool = false) async {
+        // (the public keys of the two are read-only)
+        await queue.draw(LauncherShellView(profile: profile, snapshot: snapshot, navigation: navigation)
+                           .environment(\._colorSchemeContrast, contrast)
+                           .environment(\._accessibilityReduceTransparency, opaque),
+                         size: size, dark: true, to: file(variant))
+      }
+      await draw("")
+      await draw("-contrast", contrast: .increased)
+      variants.append((file(""), file("-contrast")))
+      if navigation.activeDrawer != nil {
+        await draw("-opaque", opaque: true)
+        variants.append((file(""), file("-opaque")))
+      }
+    }
+  }
+  await queue.finish()
+  // (the same picture means the setting didn't reach the kit)
+  for (plain, variant) in variants {
+    guard let a = try? Data(contentsOf: plain), let b = try? Data(contentsOf: variant), a != b else {
+      fail("\(variant.lastPathComponent) looks like \(plain.lastPathComponent)")
+    }
+  }
 }
 
 // MARK: - The About panel

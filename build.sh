@@ -268,7 +268,7 @@ if [ "$FAST" = 1 ] && [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE" 2>/dev/null
   [ -f "$R/Assets.car" ] && [ -f "$R/AppIcon.icns" ] &&
   [ -f "$R/Licenses/sparkle/LICENSE" ] && [ -d "$R/Licenses/fonts" ] && [ -f "$R/Licenses/lucide/LICENSE.txt" ] &&
   [ -f "$R/Fonts/BarlowCondensed-Bold.ttf" ] && [ -f "$R/Licenses/fonts/BarlowCondensed-OFL.txt" ] && [ -f "$R/Licenses/onmac-kit/LICENSE" ] &&
-  [ -d "$R/Fonts" ] && [ -d "$R/Art" ]; then
+  [ -d "$R/Fonts" ] && [ -f "$R/Art/gw2-background.webp" ] && [ -f "$R/Art/gw2-logo.png" ]; then
   FAST_HIT=1
 fi
 
@@ -332,7 +332,12 @@ if [ "$FAST_HIT" = 0 ]; then
 
   mkdir -p "$R/Fonts" "$R/Art"
   install -m 644 src/fonts/*.ttf "$R/Fonts/"
-  install -m 644 src/art/* "$R/Art/"
+  install -m 644 src/art/*.png src/art/*.webp "$R/Art/"
+  # (at the sizes LauncherProfile.gw2 lays them out for)
+  for f in "gw2-background.webp 2200 1400" "gw2-logo.png 432 184"; do
+    size="$(sips -g pixelWidth -g pixelHeight "$R/Art/${f%% *}" | sed -n 's/^ *pixel[A-Za-z]*: //p' | tr '\n' ' ')"
+    [ "${f#* } " = "$size" ] || { echo "src/art/${f%% *} doesn't decode at ${f#* } (sips: $size)" >&2; exit 1; }
+  done
 
   # The process lister gw2om.sh tells its own Wine processes by (proc_pidpath), the session lock,
   # and the call-site scan

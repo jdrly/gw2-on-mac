@@ -5,11 +5,10 @@
 // pieces built from them: the ink-tick headings, status pips, panels, the big crimson button,
 // the toggle and the popup.
 //
-// Fonts and artwork are loaded from Brand.resources: the app's Resources, or GW2OM_RESOURCES
-// (the headless renders, scripts/ui-render.swift).
+// The artwork is loaded from Brand.resources: the app's Resources, or GW2OM_RESOURCES (the headless
+// renders, scripts/ui-render.swift). The launcher kit registers the fonts (Kit.registerFonts).
 
 import AppKit
-import CoreText
 import SwiftUI
 
 enum Brand {
@@ -54,26 +53,13 @@ enum Brand {
 
   // MARK: Resources
 
-  // Where Fonts/ and Art/ are: the app's Resources, or GW2OM_RESOURCES for the renders
+  // Where Art/ and the scripts are: the app's Resources, or GW2OM_RESOURCES for the renders
   static let resources: URL = {
     if let dir = ProcessInfo.processInfo.environment["GW2OM_RESOURCES"], !dir.isEmpty {
       return URL(fileURLWithPath: dir)
     }
     return Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")
   }()
-
-  // The bundled typefaces, for this process only (no install, nothing systemwide). Once, before
-  // the first window.
-  @MainActor static func registerFonts() {
-    guard !fontsRegistered else { return }
-    fontsRegistered = true
-    let dir = resources.appendingPathComponent("Fonts")
-    let urls = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-    for url in urls where url.pathExtension == "ttf" {
-      CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-    }
-  }
-  @MainActor private static var fontsRegistered = false
 
   // The artwork (Resources/Art), decoded once
   @MainActor static func art(_ name: String) -> NSImage? {

@@ -774,10 +774,12 @@ final class GW2LineReader: @unchecked Sendable {
 
 // MARK: - App menu actions
 
-// Where to get help: the Discord server SWTOR on Mac and gw2onmac.com use, and GitHub issues
+// Where to get help: the Discord server SWTOR on Mac and gw2onmac.com use, and GitHub issues; and the
+// project's page
 enum Support {
   static let discord = URL(string: "https://discord.gg/AnV3fZWz2b")!
   static let issues = URL(string: "https://github.com/jdrly/gw2-on-mac/issues")!
+  static let project = URL(string: "https://github.com/jdrly/gw2-on-mac")!
 }
 
 // The design's disclaimer (the window's footer, the badge's popover, About)
@@ -992,7 +994,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private var collectLogsObserver: NSObjectProtocol?
 
   override init() {
-    Brand.registerFonts()
+    Kit.registerFonts()
     installer = Installer()
     super.init()
   }
