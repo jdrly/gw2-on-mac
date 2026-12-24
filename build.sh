@@ -12,8 +12,9 @@
 #                                      prebuilt/ by scripts/stage-components.sh from the
 #                                      development workspace's builds: dxmt/ (the jdrly/dxmt fork), heat/ (ntdll.so and
 #                                      wineserver), winemac/ (winemac.so and its PE sides
-#                                      x86_64-windows/, i386-windows/winemac.drv, win32u.so), ui-scale/
-#                                      (the interface addon)
+#                                      x86_64-windows/, i386-windows/winemac.drv, win32u.so), mmdevapi/
+#                                      (x86_64-windows/, i386-windows/mmdevapi.dll, when prebuilt/
+#                                      has it), ui-scale/ (the interface addon)
 #   Contents/Resources/helpers/procpaths  every process's real executable (gw2om.sh's process
 #                                      check; src/helpers/procpaths.c)
 #   Contents/Resources/helpers/sessionlock  the game session's kernel lock (gw2om.sh's watcher;
@@ -108,6 +109,19 @@ for p in $WINEMAC_PATCHES; do
   grep -q "patches/$p sha256 $(sha "patches/$p")" "$P/winemac/VERSION" ||
     { echo "$P/winemac was not built from patches/$p as it is now; rebuild and restage" >&2; exit 1; }
 done
+# mmdevapi.dll, optional: components-2026-11-30 (prebuilt.lock) has none
+MMDEVAPI_PATCH=""
+if [ -d "$P/mmdevapi" ]; then
+  MMDEVAPI_PATCH=mmdevapi-session-notifications.patch
+  for f in x86_64-windows/mmdevapi.dll i386-windows/mmdevapi.dll VERSION LICENSE COPYING.LIB; do
+    [ -f "$P/mmdevapi/$f" ] || { echo "Missing $P/mmdevapi/$f; run scripts/stage-components.sh" >&2; exit 1; }
+  done
+  for l in x86_64-windows/mmdevapi.dll i386-windows/mmdevapi.dll; do
+    grep -q "$l.* sha256 $(sha "$P/mmdevapi/$l")" "$P/mmdevapi/VERSION" || { echo "$P/mmdevapi/$l does not match its VERSION" >&2; exit 1; }
+  done
+  grep -q "patches/$MMDEVAPI_PATCH sha256 $(sha "patches/$MMDEVAPI_PATCH")" "$P/mmdevapi/VERSION" ||
+    { echo "$P/mmdevapi was not built from patches/$MMDEVAPI_PATCH as it is now; rebuild and restage" >&2; exit 1; }
+fi
 grep -aq 'gw2-on-mac ui-scale' "$P/ui-scale/version.dll" || { echo "$P/ui-scale/version.dll is not the addon" >&2; exit 1; }
 # The addon isn't older than addon/ui-scale: each setting in its ini is a string in version.dll (the
 # key the DLL reads, between NULs) and a key=value line in the bundled ini
@@ -176,6 +190,7 @@ install -m 644 src/art/* "$R/Art/"
 C="$R/components"
 mkdir -p "$C"
 cp -R "$P/dxmt" "$P/heat" "$P/winemac" "$P/ui-scale" "$C/"
+[ -z "$MMDEVAPI_PATCH" ] || cp -R "$P/mmdevapi" "$C/"
 chmod 755 "$C/dxmt/x86_64-unix/winemetal.so" "$C/heat/ntdll.so" "$C/heat/wineserver" "$C/winemac/winemac.so" "$C/winemac/win32u.so"
 # The components as staged, before scripts/release.sh signs their Mach-O files: gw2om.sh counts an
 # engine file with one of these hashes as this version's too (graphics_state), so an engine set up
@@ -201,12 +216,18 @@ cp "$P/heat/COPYING.LIB" "$P/heat/LICENSE" "$L/wine/"
 cp "$P/heat/VERSION" "$L/wine/ntdll-VERSION.txt"
 cp "$P/heat/WINESERVER.txt" "$L/wine/wineserver-VERSION.txt"
 cp "$P/winemac/VERSION" "$L/wine/winemac-win32u-VERSION.txt"
-for p in ntdll-msync-alert-fd.patch ntdll-heat.patch wineserver-msync-unregister.patch $WINEMAC_PATCHES; do
+[ -z "$MMDEVAPI_PATCH" ] || cp "$P/mmdevapi/VERSION" "$L/wine/mmdevapi-VERSION.txt"
+for p in ntdll-msync-alert-fd.patch ntdll-heat.patch wineserver-msync-unregister.patch $WINEMAC_PATCHES $MMDEVAPI_PATCH; do
   cp "patches/$p" "$L/wine/"
 done
 cp "$SPARKLE/LICENSE" "$L/sparkle/LICENSE"
 cp src/fonts/*-OFL.txt "$L/fonts/"
 cp src/icons/LICENSE.txt "$L/lucide/LICENSE.txt"
+mmdevapi_note=""
+[ -z "$MMDEVAPI_PATCH" ] || mmdevapi_note="
+
+components/mmdevapi: Wine's mmdevapi.dll (x86_64 and i386) from the same sources with
+wine/$MMDEVAPI_PATCH: the same licence, source and configuration."
 cat >"$L/README.txt" <<EOF
 GW2 on Mac $APP_VERSION - licences
 
@@ -226,7 +247,7 @@ complete source is https://github.com/athei/wine/tree/$WINE_COMMIT, also as an a
 https://github.com/jdrly/wine-engine/releases/tag/$(sed -n 's/^ENGINE_NAME=//p' src/gw2om.sh)
 (CodeWeavers' CrossOver sources: https://www.codeweavers.com/crossover/source), plus those
 patches, which are also in $REPO_URL/tree/v$APP_VERSION/patches. They are configured as the
-engine (athei/wine-build's build-wine.sh) and built at the optimisation the records name.
+engine (athei/wine-build's build-wine.sh) and built at the optimisation the records name.$mmdevapi_note
 
 Sparkle $SPARKLE_VERSION (app updates), https://sparkle-project.org: MIT-style licence, see
 sparkle/LICENSE.
@@ -255,6 +276,8 @@ printf 'app %s\ndxmt %s %s\nengine %s\nheat %s wineserver %s\nwinemac %s win32u 
   "$(sha "$P/heat/ntdll.so" | cut -c1-12)" "$(sha "$P/heat/wineserver" | cut -c1-12)" \
   "$(sha "$P/winemac/winemac.so" | cut -c1-12)" "$(sha "$P/winemac/win32u.so" | cut -c1-12)" \
   "$(sha "$P/ui-scale/version.dll" | cut -c1-12)" "$SPARKLE_VERSION" "$sdk" >"$R/VERSIONS"
+[ -z "$MMDEVAPI_PATCH" ] || printf 'mmdevapi %s i386 %s\n' "$(sha "$P/mmdevapi/x86_64-windows/mmdevapi.dll" | cut -c1-12)" \
+  "$(sha "$P/mmdevapi/i386-windows/mmdevapi.dll" | cut -c1-12)" >>"$R/VERSIONS"
 
 # The Liquid Glass icon from Icon Composer's document (Assets.car, CFBundleIconName), plus the
 # .icns actool makes from it (CFBundleIconFile, the fallback). actool needs absolute paths.

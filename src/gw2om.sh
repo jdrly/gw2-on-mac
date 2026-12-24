@@ -117,6 +117,7 @@
 #   GW2_ON_MAC_ENGINE_CHECKS=0 don't check the unpacked engine's files against the real engine's
 #   GW2_ON_MAC_WINEMAC_PE64_STOCK, GW2_ON_MAC_WINEMAC_PE32_STOCK   the sha256 of a stand-in
 #                              engine's own winemac.drv (x86_64, i386)
+#   GW2_ON_MAC_MMDEVAPI_PE64_STOCK, GW2_ON_MAC_MMDEVAPI_PE32_STOCK   the same for its mmdevapi.dll
 #   GW2_ON_MAC_STEAMSETUP_URL  another SteamSetup.exe
 #   GW2_ON_MAC_SIGNER          the signer check-setup accepts (default ArenaNet)
 #   GW2_ON_MAC_ARCDPS_URL      another place for arcdps's d3d11.dll and d3d11.dll.md5sum (a
@@ -188,6 +189,8 @@ ENGINE_NTDLL_SHA256=f1ca0f092c9435299bb06f2e6e9c92b52b4b0ab5016a42c1a4ce01ccc18c
 ENGINE_WINEMAC_SHA256=e0ed7ac7405c21ae5644370aec778ff333c8ef6c27e45e6dd739ee83ad422001
 ENGINE_WINEMAC_PE64_SHA256=eff4337246760e5752fe4bd19d729c860e8be0763f73f8787bb6543fcee9b43d
 ENGINE_WINEMAC_PE32_SHA256=2de18f69739238fa5c6e1c4e9def2c153a7d96dd8502019d39778dc47a103054
+ENGINE_MMDEVAPI_PE64_SHA256=23c031fc5fafb5c20c26f42a52e5f89e02cd12e873415939b680cd251ac8473b
+ENGINE_MMDEVAPI_PE32_SHA256=d1f5fcc9a8f0bcb3e2d6979aeb8eab95ba57e60ed128852e39d43e7a1a0360be
 ENGINE_WIN32U_SHA256=3f58b3fdd196fc6e04211a5009fe3ab078b435e2915641d237c084f737e09837
 ENGINE_WINESERVER_SHA256=c65ca777e46e2f05dedf838743aeba6bd6b7f7e7cc650f6f979fa87be1f7003e
 # Valve's Steam installer, from Valve's CDN (Valve updates it in place: not pinned, its sha256
@@ -223,9 +226,12 @@ if [ -n "$ROOT" ]; then
   ENGINE_SHA256="${GW2_ON_MAC_ENGINE_SHA256:-$ENGINE_SHA256}"
   ENGINE_SIZE="${GW2_ON_MAC_ENGINE_SIZE:-$ENGINE_SIZE}"
   ENGINE_CHECKS="${GW2_ON_MAC_ENGINE_CHECKS:-1}"
-  # (a stand-in engine's own winemac.drv, which an earlier version left in place: graphics_state)
+  # (a stand-in engine's own winemac.drv and mmdevapi.dll, which an earlier version left in place:
+  # graphics_state)
   ENGINE_WINEMAC_PE64_SHA256="${GW2_ON_MAC_WINEMAC_PE64_STOCK:-$ENGINE_WINEMAC_PE64_SHA256}"
   ENGINE_WINEMAC_PE32_SHA256="${GW2_ON_MAC_WINEMAC_PE32_STOCK:-$ENGINE_WINEMAC_PE32_SHA256}"
+  ENGINE_MMDEVAPI_PE64_SHA256="${GW2_ON_MAC_MMDEVAPI_PE64_STOCK:-$ENGINE_MMDEVAPI_PE64_SHA256}"
+  ENGINE_MMDEVAPI_PE32_SHA256="${GW2_ON_MAC_MMDEVAPI_PE32_STOCK:-$ENGINE_MMDEVAPI_PE32_SHA256}"
   STEAM_SETUP_URL="${GW2_ON_MAC_STEAMSETUP_URL:-$STEAM_SETUP_URL}"
   SIGNER="${GW2_ON_MAC_SIGNER:-ArenaNet}"
   SYS_APPS="$ROOT/Applications"
@@ -911,7 +917,8 @@ install_file() {
 # one build always together); the heat ntdll.so (the msync fix, the heat probes) and wineserver
 # (msync unregister fix); Wine's Mac driver, winemac.so and its PE sides (the launcher fix, game
 # keys by keyboard position, inert, and raw mouse-look; the PE sides start raw mouse-look's input thread
-# and go with this winemac.so only) and win32u.so (its drawing at -O2)
+# and go with this winemac.so only) and win32u.so (its drawing at -O2); mmdevapi.dll (the session
+# notifications Blish HUD needs), when the app bundles it (components-2026-11-30 doesn't)
 install_components() {
   local u="$ENG/lib/wine/x86_64-unix" t="$ENG/lib/wine/dxgi/dxmt" f a
   say "Installing DXMT $DXMT_VERSION as the game's Direct3D 11 (the engine's dxmt tree)"
@@ -937,6 +944,11 @@ install_components() {
   install_file "$COMP/winemac/i386-windows/winemac.drv" "$ENG/lib/wine/i386-windows/winemac.drv" 644 "$ENGINE_WINEMAC_PE32_SHA256"
   install_file "$COMP/winemac/winemac.so" "$u/winemac.so" 755 "$ENGINE_WINEMAC_SHA256"
   install_file "$COMP/winemac/win32u.so" "$u/win32u.so" 755 "$ENGINE_WIN32U_SHA256"
+  if [ -d "$COMP/mmdevapi" ]; then
+    install_file "$COMP/mmdevapi/x86_64-windows/mmdevapi.dll" "$ENG/lib/wine/x86_64-windows/mmdevapi.dll" 644 "$ENGINE_MMDEVAPI_PE64_SHA256"
+    install_file "$COMP/mmdevapi/i386-windows/mmdevapi.dll" "$ENG/lib/wine/i386-windows/mmdevapi.dll" 644 "$ENGINE_MMDEVAPI_PE32_SHA256"
+    log "engine components: mmdevapi $(sha256 "$COMP/mmdevapi/x86_64-windows/mmdevapi.dll"), $(sha256 "$COMP/mmdevapi/i386-windows/mmdevapi.dll")"
+  fi
   record_components
   [ -n "$DRY" ] || rm -rf "$UPD"
   log "engine components: dxmt $DXMT_VERSION, ntdll $(sha256 "$COMP/heat/ntdll.so"), wineserver $(sha256 "$COMP/heat/wineserver"), winemac $(sha256 "$COMP/winemac/winemac.so") (PE $(sha256 "$COMP/winemac/x86_64-windows/winemac.drv"), $(sha256 "$COMP/winemac/i386-windows/winemac.drv")), win32u $(sha256 "$COMP/winemac/win32u.so")"
@@ -962,6 +974,11 @@ component_list() {
     winemac/x86_64-windows/winemac.drv lib/wine/x86_64-windows/winemac.drv 644 \
     winemac/i386-windows/winemac.drv lib/wine/i386-windows/winemac.drv 644 \
     winemac/winemac.so lib/wine/x86_64-unix/winemac.so 755 winemac/win32u.so lib/wine/x86_64-unix/win32u.so 755
+  # (last: update_components numbers its backups by this order, and an interrupted update of an app
+  # without mmdevapi/ may be finished by one with it)
+  [ ! -d "$COMP/mmdevapi" ] || printf '%s\t%s\t%s\n' \
+    mmdevapi/x86_64-windows/mmdevapi.dll lib/wine/x86_64-windows/mmdevapi.dll 644 \
+    mmdevapi/i386-windows/mmdevapi.dll lib/wine/i386-windows/mmdevapi.dll 644
 }
 
 # What 0.1.0 put into the engine: "<path in the engine> <sha256>" for each file it installed, its
@@ -1001,6 +1018,8 @@ stock_sha256() {
     lib/wine/x86_64-unix/win32u.so) echo "$ENGINE_WIN32U_SHA256" ;;
     lib/wine/x86_64-windows/winemac.drv) echo "$ENGINE_WINEMAC_PE64_SHA256" ;;
     lib/wine/i386-windows/winemac.drv) echo "$ENGINE_WINEMAC_PE32_SHA256" ;;
+    lib/wine/x86_64-windows/mmdevapi.dll) echo "$ENGINE_MMDEVAPI_PE64_SHA256" ;;
+    lib/wine/i386-windows/mmdevapi.dll) echo "$ENGINE_MMDEVAPI_PE32_SHA256" ;;
   esac
 }
 COMP_RECORD="$ENG/.gw2om-components"   # "<sha256> <path in the engine>" of what install_components put in
@@ -1009,7 +1028,7 @@ UPD="$ENG/.gw2om-update"               # an update under way (update_components)
 # comp_state <path in components/> <path in the engine>: same (this version's: the app's file, or
 # its build as staged, unsigned: components/INVENTORY, as a notarized app's are signed), old (what
 # an earlier version put there: OLD_COMPONENTS, the engine's record, or for the Mac driver's PE
-# sides the engine's own), other (missing, or anything else: never overwritten without Repair)
+# sides and mmdevapi.dll the engine's own), other (missing, or anything else: never overwritten without Repair)
 comp_state() {
   local h
   [ -f "$ENG/$2" ] || { echo other; return; }
@@ -1017,7 +1036,7 @@ comp_state() {
   h=$(sha256 "$ENG/$2")
   if grep -qx "$h  $1" "$COMP/INVENTORY" 2>/dev/null; then echo same; return; fi
   if printf '%s\n' "$OLD_COMPONENTS" | grep -qx "$2 $h" || grep -qx "$h $2" "$COMP_RECORD" 2>/dev/null; then echo old; return; fi
-  case "$2" in *winemac.drv) [ "$h" != "$(stock_sha256 "$2")" ] || { echo old; return; } ;; esac
+  case "$2" in *winemac.drv|*mmdevapi.dll) [ "$h" != "$(stock_sha256 "$2")" ] || { echo old; return; } ;; esac
   echo other
 }
 
