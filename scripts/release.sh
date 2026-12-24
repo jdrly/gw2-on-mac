@@ -712,7 +712,7 @@ add_companion() {
   echo "[release] adding $COMPANION to the feed, for macOS 26"
   rm -rf "$c"
   mkdir -p "$c"
-  gh release download "v$COMPANION" --repo "$REPO" --pattern "$dmg" --pattern '*.delta' --pattern appcast.xml --dir "$c"
+  gh release download "v$COMPANION" --repo "$REPO" --pattern "$dmg" --pattern "$DASHED-$COMPANION-from-*.delta" --pattern appcast.xml --dir "$c"
   xcrun stapler validate "$c/$dmg"
   spctl --assess --type open --context context:primary-signature --verbose=2 "$c/$dmg"
   # (the appcast isn't signed, so its versions are compared with the app's)
@@ -809,7 +809,13 @@ esac
 
 # The latest release's feed gets COMPANION's item. Its own item, DMG and deltas stay as published.
 if [ -n "$LIVE" ]; then
-  gh release download "v$VERSION" --repo "$REPO" --pattern '*.delta' --pattern appcast.xml --dir "$OUT"
+  gh release download "v$VERSION" --repo "$REPO" --pattern "$DASHED-$VERSION-from-*.delta" --pattern appcast.xml --dir "$OUT"
+  # (that appcast isn't signed either: its versions and macOS have to be the app's)
+  has="$(for k in version minimumSystemVersion; do echo "$(xmllint --xpath "string(/rss/channel/item[1]/*[local-name()='$k'])" "$OUT/appcast.xml")"; done)"
+  want="$(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist")
+$(sed -n 's/^MACOS_MIN=\([0-9][0-9.]*\)$/\1/p' "$APP/Contents/Resources/gw2om.sh")"
+  [ "$has" = "$want" ] || [ "$has" = "$want.0" ] ||
+    { echo "v$VERSION's feed says $has, and its app $want (the version and the macOS it needs)" >&2; exit 1; }
   add_companion
   check_feed
   echo "[release] replacing appcast.xml of the latest release v$VERSION"
@@ -832,9 +838,9 @@ mkdir -p "$UPDATES"
 rm -f "$UPDATES/${DMG##*/}"
 cp -c "$DMG" "$UPDATES/"
 kept=()
-# (with COMPANION, 0.1.x's DMGs there are the other line's: no delta from them)
+# (from 0.3.0 on, 0.1.x's DMGs there are the other line's: no delta from them, docs/adr/0052)
 while IFS= read -r v; do
-  case "${COMPANION:+other}$v" in other0.1.*) continue ;; esac
+  case "$VERSION:$v" in 0.2.*) ;; *:0.1.*) continue ;; esac
   kept+=("$v")
 done < <(ls "$UPDATES" | sed -n "s/^$DASHED-\\(.*\\)\\.dmg\$/\\1/p" | sort -V)
 for ((i = 0; i < ${#kept[@]} - 6; i++)); do rm -f "$UPDATES/$DASHED-${kept[i]}.dmg"; done

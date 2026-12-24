@@ -118,4 +118,10 @@ refuses "another file's signature" "GW2-on-Mac-0.1.5.dmg: sparkle:edSignature do
 refuses "a wrong length" "bytes, the appcast says 1" "s|length=\"[0-9]*\"|length=\"1\"|" "$d/one.xml"
 refuses "a primary's delta from 0.1.x" "item 1: has a delta from 0.2.5" 's|deltaFrom="0.2.4"|deltaFrom="0.2.5"|'
 refuses "a companion's delta from 0.2.x" "item 2: has a delta from 0.2.4" 's|deltaFrom="0.1.4.1"|deltaFrom="0.2.4"|'
+refuses "one item's delta from 0.1.x" "item 1: has a delta from 0.1.4.1" 's|deltaFrom="0.2.4"|deltaFrom="0.1.4.1"|' "$d/one.xml"
+# The other release's files, which lie next to this one's when release.sh checks a feed
+refuses "a primary that is the companion's DMG" "item 1: 0.1.5 has another sparkle:version" "s|>0.3.0</sparkle:shortV|>0.1.5</sparkle:shortV|
+s|^.*/GW2-on-Mac-0.3.0.dmg.*|$(enclosure 2 0.3.0)|"
+refuses "a primary with the companion's delta" "item 1: GW2-on-Mac-0.1.5-from-0.1.4.1.delta isn't a delta of 0.3.0" "s|^.*/GW2-on-Mac-0.3.0-from.*|$(enclosure 3 0.3.0 0.2.4)|"
+refuses "a companion with the primary's delta" "item 2: GW2-on-Mac-0.3.0-from-0.2.4.delta isn't a delta of 0.1.5" "s|^.*/GW2-on-Mac-0.1.5-from.*|$(enclosure 1 0.1.5 0.1.4.1)|"
 echo "test-appcast: all passed"

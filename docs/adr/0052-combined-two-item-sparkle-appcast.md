@@ -27,16 +27,17 @@ macOS 27, and 0.1.5 is the version for macOS 26, 0.2.4's players there included.
   versions. I take that item over and sign nothing again. The script downloads the DMG and the
   deltas too, checks the notarization, and compares the item's versions with the app in the DMG,
   since the appcast itself isn't signed.
-- **Deltas stay within a line.** Between 0.1.x and this line everybody downloads the DMG. With
-  `COMPANION`, 0.1.x's DMGs in `release/updates/` are no base for this line's deltas.
+- **Deltas stay within a line.** Between 0.1.x and this line everybody downloads the DMG. From
+  0.3.0 on, with or without `COMPANION`, 0.1.x's DMGs in `release/updates/` are no base for a delta.
 - **The release order is 0.3.0, 0.1.5, then the feed.** 0.3.0 becomes the latest release with one
   item. 0.1.5 is published with `--latest=false`, since its own feed would leave macOS 27 without
   0.3.0. Then `COMPANION=0.1.5 scripts/release.sh --feed 0.3.0` replaces the latest release's
   `appcast.xml`. It takes a published version only with `COMPANION` and only if it is the latest
-  release, and it leaves that release's own item, DMG and deltas as they are.
+  release, and it leaves that release's own item, DMG and deltas as they are. It
+  stops if the item's version or minimum macOS isn't the one of the app in the DMG.
 - **`scripts/check-appcast.swift` passes the feed before anything is uploaded.** For any feed: one or
   two items, each with its versions and one full update, every URL at its release's tag, every file's
-  length and EdDSA signature, and no maximum macOS on item 1. For two items also: item 2 is a 0.1.Z
+  length and EdDSA signature, no maximum macOS on item 1, and from 0.3.0 on no delta from 0.1.x. For two items also: item 2 is a 0.1.Z
   with 0.2.Z, above 0.2.4 and below item 1, item 1 is 0.3.0 or later, the ranges are 26.0.0 to
   26.99.99 and 27.0.0 or later and don't overlap, and no delta crosses the lines.
   `scripts/test-appcast.sh` runs both feeds and each refusal in Checks' `packaging-checks`.

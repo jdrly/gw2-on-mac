@@ -90,7 +90,19 @@ struct Item {
         check(full, at: prefix + "GW2-on-Mac-\(shortVersion).dmg")
         for delta in deltas {
             let file = attribute(delta, "url").flatMap(URL.init(string:))?.lastPathComponent ?? ""
+            // (<dir> has the other release's files too)
+            if !file.hasPrefix("GW2-on-Mac-\(shortVersion)-from-") { fail("\(name): \(file) isn't a delta of \(shortVersion)") }
             check(delta, at: prefix + file)
+        }
+    }
+
+    /// A delta only within a line: across the two, everybody downloads the DMG.
+    func checkDeltas(fromCompanionLine: Bool) {
+        for delta in deltas {
+            let from = attribute(delta, "sparkle:deltaFrom") ?? ""
+            if Version(from).map(isCompanionLine) != fromCompanionLine {
+                fail("\(name): has a delta from \(from), which is the other line's")
+            }
         }
     }
 
@@ -126,13 +138,16 @@ guard elements.count == 1 || elements.count == 2 else {
 }
 let primary = try Item(elements[0], name: "item 1")
 primary?.check(enclosuresAt: args[4])
-if let primary, primary.maximum != nil {
-    fail("item 1: has a sparkle:maximumSystemVersion, so a newer macOS would get no update")
+if let primary {
+    if primary.maximum != nil { fail("item 1: has a sparkle:maximumSystemVersion, so a newer macOS would get no update") }
+    if Version(primary.shortVersion) != primary.version { fail("item 1: \(primary.shortVersion) has another sparkle:version") }
+    if primary.version >= first03 { primary.checkDeltas(fromCompanionLine: false) }
 }
 if elements.count == 2 {
     let companion = try Item(elements[1], name: "item 2")
     if let companion {
         companion.check(enclosuresAt: "https://github.com/jdrly/gw2-on-mac/releases/download/v\(companion.shortVersion)/")
+        companion.checkDeltas(fromCompanionLine: true)
         // 0.1.Z has the bundle version 0.2.Z (main's docs/adr/0048)
         if !companion.shortVersion.hasPrefix("0.1.") ||
             Version("0.2." + companion.shortVersion.dropFirst(4)) != companion.version {
@@ -150,15 +165,6 @@ if elements.count == 2 {
     if let primary, let companion {
         if companion.version >= primary.version { fail("item 2's sparkle:version isn't below item 1's") }
         if companion.maximum.map({ $0 >= primary.minimum }) ?? true { fail("the two items' macOS ranges overlap") }
-        // A delta only within a line: across the two, everybody downloads the DMG
-        for (item, isCompanion) in [(primary, false), (companion, true)] {
-            for delta in item.deltas {
-                let from = attribute(delta, "sparkle:deltaFrom") ?? ""
-                if Version(from).map(isCompanionLine) != isCompanion {
-                    fail("\(item.name): has a delta from \(from), which is the other line's")
-                }
-            }
-        }
     }
 }
 exit(failures == 0 ? 0 : 1)
