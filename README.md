@@ -2362,6 +2362,24 @@ delta updates and checks it with `scripts/check-appcast.swift`.
   nothing. `generate_appcast` writes the app's `LSMinimumSystemVersion` there, the macOS the app
   opens on, and the script replaces it. `--feed-min <appcast.xml>` does only that step, on that
   file, and the Checks workflow runs it on fixture feeds.
+- `COMPANION=0.1.Z` adds that published 0.1.x release to the feed as a second item, for macOS 26
+  ([ADR 0052](docs/adr/0052-combined-two-item-sparkle-appcast.md)). Without it the feed has one
+  item. Every release while 0.1.x is alive needs it, or macOS 26 drops out of the feed. The script
+  stops before it writes to GitHub if the macOS ranges overlap, a version is out of order, a URL
+  names another tag or a signature is missing. `scripts/test-appcast.sh` tests that in Checks.
+
+The first time, the order is 0.3.0 with one item, then 0.1.5, then the feed with both:
+
+```sh
+GW2_ON_MAC_PUBLISH=1 scripts/release.sh                                # on arm64: the draft v0.3.0
+gh release edit v0.3.0 -R jdrly/gw2-on-mac --draft=false --latest
+GW2_ON_MAC_PUBLISH=1 scripts/release.sh                                # on main: the draft v0.1.5
+gh release edit v0.1.5 -R jdrly/gw2-on-mac --draft=false --latest=false
+GW2_ON_MAC_PUBLISH=1 COMPANION=0.1.5 scripts/release.sh --feed 0.3.0   # on arm64: live at once
+```
+
+A later 0.1.x takes the last two steps again, with its own version. A later 0.3.x is
+`GW2_ON_MAC_PUBLISH=1 COMPANION=0.1.5 scripts/release.sh`, and its draft has both items.
 
 - `--dev` makes `GW2-on-Mac-<version>.dmg` with `GW2 on Mac.app` in it and publishes
   it as a GitHub pre-release with no feed, so `releases/latest` stays on 0.1.x. A release
@@ -2478,7 +2496,7 @@ src/fonts/, src/art/, src/icons/, src/AppIcon.icon, src/make-icon.swift, src/Inf
 addon/ui-scale/            the interface addon's source (version.dll) and its native test
 patches/                   the patches to Wine in the bundled ntdll.so, wineserver and Mac driver
 scripts/                   stage-components, build-addon, test-sandbox, classify-changes, ui-render,
-                           session-report, release, app-files, check-appcast, gen-icons
+                           session-report, release, app-files, check-appcast, test-appcast, gen-icons
 scripts/sandbox/           the sandbox suite's checks, one file per area
 release-notes/             the notes of each release
 prebuilt/, dist/, release/, work/, .cache/   build and test output, ignored by git
