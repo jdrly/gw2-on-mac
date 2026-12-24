@@ -57,28 +57,29 @@ struct Item {
     let deltas: [XMLElement]
 
     /// nil, with the reasons printed, for an item Sparkle couldn't use as this feed means it.
-    init?(_ element: XMLElement, name: String) throws {
+    init?(_ element: XMLElement, name: String) {
         self.name = name
         let before = failures
-        func values(_ tag: String) throws -> [String] {
-            try element.nodes(forXPath: "*[local-name()='\(tag)' and namespace-uri()='http://www.andymatuschak.org/xml-namespaces/sparkle']")
-                .map { $0.stringValue ?? "" }
+        // (by qualified name: macOS's XPath finds none of them by local-name() and namespace-uri())
+        func children(_ parent: XMLElement, _ name: String) -> [XMLElement] {
+            (parent.children ?? []).compactMap { $0 as? XMLElement }.filter { $0.name == name }
         }
-        func one(_ tag: String) throws -> Version? {
-            let found = try values(tag)
+        func values(_ tag: String) -> [String] { children(element, "sparkle:\(tag)").map { $0.stringValue ?? "" } }
+        func one(_ tag: String) -> Version? {
+            let found = values(tag)
             guard found.count == 1, let version = Version(found[0]) else {
                 fail("\(name): needs one sparkle:\(tag) with a version, has \(found)")
                 return nil
             }
             return version
         }
-        let shortVersions = try values("shortVersionString")
+        let shortVersions = values("shortVersionString")
         if shortVersions.count != 1 { fail("\(name): needs one sparkle:shortVersionString, has \(shortVersions)") }
-        let version = try one("version"), minimum = try one("minimumSystemVersion")
-        maximum = try values("maximumSystemVersion").isEmpty ? nil : one("maximumSystemVersion")
-        let fulls = try element.nodes(forXPath: "enclosure").compactMap { $0 as? XMLElement }
+        let version = one("version"), minimum = one("minimumSystemVersion")
+        maximum = values("maximumSystemVersion").isEmpty ? nil : one("maximumSystemVersion")
+        let fulls = children(element, "enclosure")
         if fulls.count != 1 { fail("\(name): needs one full update, has \(fulls.count)") }
-        deltas = try element.nodes(forXPath: "*[local-name()='deltas']/enclosure").compactMap { $0 as? XMLElement }
+        deltas = children(element, "sparkle:deltas").flatMap { children($0, "enclosure") }
         guard failures == before, let version, let minimum else { return nil }
         shortVersion = shortVersions[0]
         self.version = version
@@ -136,7 +137,7 @@ guard elements.count == 1 || elements.count == 2 else {
     print("FAIL  the appcast needs one or two items, has \(elements.count)")
     exit(1)
 }
-let primary = try Item(elements[0], name: "item 1")
+let primary = Item(elements[0], name: "item 1")
 primary?.check(enclosuresAt: args[4])
 if let primary {
     if primary.maximum != nil { fail("item 1: has a sparkle:maximumSystemVersion, so a newer macOS would get no update") }
@@ -144,7 +145,7 @@ if let primary {
     if primary.version >= first03 { primary.checkDeltas(fromCompanionLine: false) }
 }
 if elements.count == 2 {
-    let companion = try Item(elements[1], name: "item 2")
+    let companion = Item(elements[1], name: "item 2")
     if let companion {
         companion.check(enclosuresAt: "https://github.com/jdrly/gw2-on-mac/releases/download/v\(companion.shortVersion)/")
         companion.checkDeltas(fromCompanionLine: true)
