@@ -3,6 +3,11 @@
 # app and the windows render. No secrets and read-only access. Signing with my Developer ID,
 # notarizing and releasing stay on my Mac (scripts/release.sh); dev builds are devbuild.yml.
 #
+# A pull request runs the jobs its files can reach (the changes job). Everything else runs all of
+# them: a push, a run I start by hand (gh workflow run checks.yml --ref arm64) and the nightly one
+# (docs/adr/0046). GitHub reads a schedule from the default branch alone, and checks out that branch
+# for it, so the cron below starts nothing while this file is only on arm64.
+#
 # A runner has no development workspace, so scripts/stage-components.sh fetches prebuilt/ as the
 # archive pinned in prebuilt.lock and checks its sha256 (README.md, Building).
 #
@@ -15,6 +20,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
   workflow_call:
     inputs:
       components:
@@ -37,11 +45,13 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run before it. Nothing else is cancelled: each has a group
+# of its own (run_id), since GitHub drops a waiting run when a third one joins its group.
 # (github.workflow is the caller's name when called, so a dev build's Checks don't cancel the pull
 # request's own)
 concurrency:
-  group: checks-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: checks-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -59,6 +69,9 @@ jobs:
       # (scripts/build-addon.sh is zsh, which shellcheck can't read)
       - name: shellcheck
         run: git ls-files -z '*.sh' | xargs -0 grep -l --null -m1 '^#!/bin/bash' | xargs -0 shellcheck -S warning
+
+      - name: gw2om.sh has no recursive rm outside safe_rm
+        run: scripts/check-safe-rm.sh
 
       - name: actionlint
         run: |
@@ -97,13 +110,20 @@ jobs:
   #   (src/native/* other than Updates.swift, scripts/ui-render.*, src/art/*, src/fonts/*) output
   #   []; src/Info.plist and src/native/Updates.swift output ["settings"] (ADR 0018 bundle-id check);
   #   session-report.sh and collect-logs.sh output ["settings","sessions","addons","rest"] (every
-  #   group that calls them); anything else, pushes, or an unreadable file list outputs all five.
+  #   group that calls them); prebuilt.lock with nothing but docs outputs [] (docs/adr/0046): build
+  #   fetches the pinned files, checks each sha256 and VERSION and builds the app from them. Anything
+  #   else, prebuilt.lock with any other file, pushes, or an unreadable file list outputs all five.
   #   A caller's inputs.groups overrides it.
   # addon: run only when the pull request touches addon/, scripts/build-addon.sh or this file, or
-  #   changes what its stress test runs on: prebuilt.lock (my FEX) or a line of src/gw2om.sh that
-  #   pins the engine (ENGINE_URL, ENGINE_SHA256). In a dev build the components job has run
-  #   build-addon.sh on the same commit.
-  # Anything else (a push, a list that can't be read) runs all jobs.
+  #   changes what its stress test runs on: my FEX (prebuilt.lock) or a line of src/gw2om.sh that
+  #   pins the engine (ENGINE_URL, ENGINE_SHA256). prebuilt.lock with nothing but docs runs it only
+  #   when a fex_ line changed, and then as smoke, the short stress test. In a dev build the
+  #   components job has run build-addon.sh on the same commit.
+  # packaging: controls packaging-checks; run only when the pull request touches build.sh,
+  #   scripts/release.sh, scripts/stage-components.sh or a workflow. A pull request's dry run leaves
+  #   it to Checks, which runs it on the same commit.
+  # Anything else (a push, the nightly run, a list that can't be read) runs all jobs.
+  # scripts/verify.sh has the same lists: change both.
   # A caller's renders false skips renders whatever changed (a pull request's dry run, ADR 0022).
   # The token has only contents: read. devbuild.yml calls this file with no more, and a called
   # job can't ask for more than its caller. The repository is public, so that reads the list.
@@ -114,6 +134,7 @@ jobs:
       app: ${{ steps.look.outputs.app }}
       renders: ${{ steps.look.outputs.renders }}
       addon: ${{ steps.look.outputs.addon }}
+      packaging: ${{ steps.look.outputs.packaging }}
       sandbox_groups: ${{ steps.look.outputs.sandbox_groups }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -128,18 +149,29 @@ jobs:
         id: look
         run: |
           ALL_GROUPS='["settings","sessions","addons","rest","move"]'
-          app=1 renders=1 addon=1 sandbox_groups="$ALL_GROUPS" read="no list"
+          app=1 renders=1 addon=1 packaging=1 sandbox_groups="$ALL_GROUPS" read="no list"
           if [[ $DEV_BUILD == true ]]; then
             addon=0 read="a dev build"
+            if [[ $GITHUB_EVENT_NAME == pull_request ]]; then packaging=0; fi
           elif [[ $GITHUB_EVENT_NAME == pull_request && -n $PR ]]; then
             # (a rename counts with both names)
             if files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | .filename, (.previous_filename // empty)') && [[ -n $files ]] &&
-              backend=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | select(.filename == "src/gw2om.sh") | (.patch // "PATCH MISSING")'); then
-              app=0 renders=0 addon=0 need_all_sandbox=0 need_report_sandbox=0 need_settings_sandbox=0
+              backend=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | select(.filename == "src/gw2om.sh") | (.patch // "PATCH MISSING")') &&
+              pins=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | select(.filename == "prebuilt.lock") | (.patch // "PATCH MISSING")'); then
+              app=0 renders=0 addon=0 packaging=0 need_all_sandbox=0 need_report_sandbox=0 need_settings_sandbox=0 lock=0 more_than_lock=0
               read="$(wc -l <<<"$files") file names"
               while IFS= read -r f; do
                 case "$f" in
-                  addon/*|scripts/build-addon.sh|.github/workflows/checks.yml|prebuilt.lock) addon=1 ;;
+                  addon/*|scripts/build-addon.sh|.github/workflows/checks.yml) addon=1 ;;
+                esac
+                case "$f" in
+                  build.sh|scripts/release.sh|scripts/stage-components.sh|.github/workflows/*) packaging=1 ;;
+                esac
+                case "$f" in
+                  prebuilt.lock) lock=1 ;;
+                  THIRD_PARTY_NOTICES.md) more_than_lock=1 ;;
+                  docs/*|release-notes/*|*.md) ;;
+                  *) more_than_lock=1 ;;
                 esac
                 case "$f" in
                   THIRD_PARTY_NOTICES.md|addon/ui-scale/gw2-ui-scale.ini) app=1 ;;
@@ -148,7 +180,7 @@ jobs:
                 esac
                 case "$f" in
                   src/gw2om.sh|src/collect-logs.sh|src/helpers/*|prebuilt.lock) ;;
-                  scripts/test-sandbox.sh|scripts/pgrun.c|scripts/session-report.sh|scripts/verify.sh) ;;
+                  scripts/test-sandbox.sh|scripts/pgrun.c|scripts/session-report.sh|scripts/verify.sh|scripts/check-safe-rm.sh) ;;
                   scripts/release.sh|scripts/restage-mac.sh|scripts/stage-components.sh|scripts/app-files.sh|scripts/check-appcast.swift) ;;
                   .github/workflows/*|.github/actionlint.yaml) ;;
                   scripts/compatdb-check/*|docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
@@ -156,13 +188,21 @@ jobs:
                 esac
                 case "$f" in
                   THIRD_PARTY_NOTICES.md|addon/ui-scale/gw2-ui-scale.ini) need_all_sandbox=1 ;;
-                  docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
+                  docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh|prebuilt.lock) ;;
                   src/native/Updates.swift|src/Info.plist) need_settings_sandbox=1 ;;
                   src/native/*|scripts/ui-render.*|src/art/*|src/Art/*|src/fonts/*|src/Fonts/*) ;;
                   scripts/session-report.sh|src/collect-logs.sh) need_report_sandbox=1 ;;
                   *) need_all_sandbox=1 ;;
                 esac
               done <<<"$files"
+              # The pins alone, or with docs: build checks them, and the short stress test my FEX.
+              # With any other file, everything they reach
+              if [ "$lock$more_than_lock" = 11 ]; then
+                need_all_sandbox=1 addon=1
+              elif [ "$lock" = 1 ]; then
+                if grep -qE '^PATCH MISSING$' <<<"$pins"; then addon=1
+                elif grep -qE '^[-+]fex_' <<<"$pins"; then addon=smoke; fi
+              fi
               if [ "$need_all_sandbox" = 1 ]; then
                 sandbox_groups="$ALL_GROUPS"
               elif [ "$need_report_sandbox" = 1 ]; then
@@ -176,13 +216,13 @@ jobs:
               if grep -qE '^[-+]ENGINE_(URL|SHA256)=|^PATCH MISSING$' <<<"$backend"; then addon=1; fi
               if grep -qE '^[-+](APP_NAME|ENGINE_NAME|LAST_01|MACOS_FALLBACKS)=|^PATCH MISSING$' <<<"$backend"; then renders=1; fi
             else
-              echo "::warning::Couldn't read pull request #$PR's files, so app, renders, sandbox and addon run"
+              echo "::warning::Couldn't read pull request #$PR's files, so every job runs"
             fi
           fi
           if [[ -n $INPUT_GROUPS ]]; then sandbox_groups="$INPUT_GROUPS" read="$read, groups input"; fi
           if [[ $RENDERS == false ]]; then renders=0 read="$read, renders false"; fi
-          echo "app=$app renders=$renders addon=$addon sandbox_groups=$sandbox_groups ($read)" | tee -a "$GITHUB_STEP_SUMMARY"
-          { echo "app=$app"; echo "renders=$renders"; echo "addon=$addon"; echo "sandbox_groups=$sandbox_groups"; } >>"$GITHUB_OUTPUT"
+          echo "app=$app renders=$renders addon=$addon packaging=$packaging sandbox_groups=$sandbox_groups ($read)" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "app=$app"; echo "renders=$renders"; echo "addon=$addon"; echo "packaging=$packaging"; echo "sandbox_groups=$sandbox_groups"; } >>"$GITHUB_OUTPUT"
 
   build:
     # build.sh needs the macOS 27 SDK. GitHub has no macos-27 label; its macOS 27 image with
@@ -205,6 +245,64 @@ jobs:
         run: |
           git ls-files -z '*.sh' | xargs -0 grep -l --null -m1 '^#!/bin/bash' | xargs -0 -n 1 /bin/bash -n
           git ls-files -z '*.sh' | xargs -0 grep -l --null -m1 '^#!/bin/zsh' | xargs -0 -n 1 /bin/zsh -n
+
+      - name: Fetch the components
+        if: inputs.components == ''
+        run: scripts/stage-components.sh --fetch
+
+      # Stand-ins in the layout of any component prebuilt.lock does not pin (dxmt/, ntdll/,
+      # macdrv/, mmdevapi/, fex/, kosmickrisp/), for the sandbox; never a release (scripts/release.sh
+      # refuses them). When prebuilt.lock pins all six, this is a no-op.
+      - name: Stand-ins for the components prebuilt.lock doesn't pin
+        if: inputs.components == ''
+        run: scripts/stage-components.sh --standin
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.components != ''
+        with:
+          name: ${{ inputs.components }}
+          path: ${{ runner.temp }}/components
+
+      - name: The dev build's components
+        if: inputs.components != ''
+        run: tar -xf "$RUNNER_TEMP/components/prebuilt.tar" && cat prebuilt/STAGED
+
+      - name: Build
+        env:
+          GW2_ON_MAC_VERSION: ${{ inputs.version }}
+        run: ./build.sh
+
+      # What to compare with a build of the same commit on my Mac
+      - name: VERSIONS and the component hashes
+        run: |
+          apps=(dist/*.app); r="${apps[0]}/Contents/Resources"
+          { echo '```'; cat "$r/VERSIONS"; echo; (cd "$r" && find components -type f | LC_ALL=C sort | xargs shasum -a 256); echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # dist/ has the app and its file list (dist/<name>.files), which a dev build's DMG must match
+      - name: Pack the app for the next jobs
+        run: tar -cf "$RUNNER_TEMP/app.tar" dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app
+          path: ${{ runner.temp }}/app.tar
+          retention-days: 7
+
+  # The packaging scripts' own tests: what build.sh, stage-components.sh and release.sh refuse, and
+  # build.sh --fast. No job waits for this one, so build is done a minute sooner. It builds the app
+  # itself, since the refusals change prebuilt/ and dist/, and --fast is a second build in the same
+  # checkout.
+  packaging-checks:
+    needs: changes
+    if: needs.changes.outputs.packaging != '0'
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # release.sh's step on the feed's item, on fixture feeds laid out as 0.1.4's published
       # appcast.xml (which ends without a newline), with no key, and with release notes that quote
@@ -281,9 +379,6 @@ jobs:
         if: inputs.components == ''
         run: scripts/stage-components.sh --fetch
 
-      # Stand-ins in the layout of any component prebuilt.lock does not pin (dxmt/, ntdll/,
-      # macdrv/, mmdevapi/, fex/, kosmickrisp/), for the sandbox; never a release (scripts/release.sh
-      # refuses them). When prebuilt.lock pins all six, this is a no-op.
       - name: Stand-ins for the components prebuilt.lock doesn't pin
         if: inputs.components == ''
         run: scripts/stage-components.sh --standin
@@ -345,28 +440,6 @@ jobs:
             run "$v"
             grep -F "Missing my loader's provisioning profile" "$d/out"
           done
-
-      # What to compare with a build of the same commit on my Mac
-      - name: VERSIONS and the component hashes
-        run: |
-          apps=(dist/*.app); r="${apps[0]}/Contents/Resources"
-          { echo '```'; cat "$r/VERSIONS"; echo; (cd "$r" && find components -type f | LC_ALL=C sort | xargs shasum -a 256); echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-
-      # dist/ has the app and its file list (dist/<name>.files), which a dev build's DMG must match
-      - name: Pack the app for the next jobs
-        run: |
-          cache="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
-          sparkle_sha="$(sed -n 's/^SPARKLE_SHA256=//p' build.sh)"
-          mkdir -p .cache/deps
-          rm -rf ".cache/deps/$sparkle_sha"
-          cp -Rp "$cache/deps/$sparkle_sha" ".cache/deps/$sparkle_sha"
-          tar -cf "$RUNNER_TEMP/app.tar" dist ".cache/deps/$sparkle_sha"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: app
-          path: ${{ runner.temp }}/app.tar
-          retention-days: 7
 
       - name: build.sh --fast warm restage
         env:
@@ -723,8 +796,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # (its own Sparkle, fonts, art and icon from the checkout, not build's app: nothing to wait for)
   renders:
-    needs: [build, changes]
+    needs: changes
     if: needs.changes.outputs.app != '0' && needs.changes.outputs.renders != '0'
     runs-on: xcode-27
     timeout-minutes: 20
@@ -735,17 +809,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: app
-          path: ${{ runner.temp }}
-
-      - name: Unpack the app
-        run: tar -xf "$RUNNER_TEMP/app.tar"
-
       - name: ui-render.sh
         env:
-          GW2_ON_MAC_CACHE: ${{ github.workspace }}/.cache
+          GW2_ON_MAC_VERSION: ${{ inputs.version }}
         run: scripts/ui-render.sh "$RUNNER_TEMP/renders"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -760,8 +826,8 @@ jobs:
   # (addon/ui-scale/test/test.c), with Homebrew's mingw-w64, the toolchain the shipped addon is
   # built with, and the stress test of its import bodies (addon/ui-scale/test/stress.c) on the
   # arm64 engine. It runs when the pull request touches addon/, scripts/build-addon.sh or this file,
-  # or the engine or FEX pin the stress test runs on (the changes job). A dev build's components job has run the same script on the same commit, but
-  # not the stress test.
+  # or the engine or FEX pin the stress test runs on (the changes job). A dev build's components job
+  # has run the same script on the same commit, but not the stress test.
   addon:
     needs: changes
     if: needs.changes.outputs.addon != '0'
@@ -789,9 +855,12 @@ jobs:
       # (gw2om.sh's FEX_FILES), in a new prefix with Wine's crash dialog off, so a crash ends the run
       # with winedbg's report instead of waiting for a click. 10 million rounds took 4 s on my rented
       # M1. The program calls a thread that hasn't finished after 480 s a hang and exits; the step's
-      # limit is for a Wine that hangs before that.
+      # limit is for a Wine that hangs before that. The modes are in addon/ui-scale/test/run-stress.sh,
+      # so a new one changes no workflow.
       - name: The import bodies' stress test on the arm64 engine
         timeout-minutes: 15
+        env:
+          STRESS: ${{ needs.changes.outputs.addon == 'smoke' && 'smoke' || 'full' }}
         run: |
           url=$(sed -n 's/^ENGINE_URL=//p' src/gw2om.sh | head -1)
           sha=$(sed -n 's/^ENGINE_SHA256=//p' src/gw2om.sh | head -1)
@@ -815,30 +884,8 @@ jobs:
           cp "$RUNNER_TEMP/addon/imports-stress.exe" "$w/"
           cd "$w"
           rc=0
-          "$e/bin/wine" imports-stress.exe 10000000 480 >stress.txt 2>&1 || rc=$?
-          { grep -v '^compatdb' stress.txt || true; } | tee -a "$GITHUB_STEP_SUMMARY"
-          brc=0
-          "$e/bin/wine" imports-stress.exe barge 540000 480 >barge-stress.txt 2>&1 || brc=$?
-          { grep -v '^compatdb' barge-stress.txt || true; } | tee -a "$GITHUB_STEP_SUMMARY"
-          qrc=0
-          "$e/bin/wine" imports-stress.exe qpc 1000000 480 >qpc-stress.txt 2>&1 || qrc=$?
-          { grep -v '^compatdb' qpc-stress.txt || true; } | tee -a "$GITHUB_STEP_SUMMARY"
-          prc=0
-          "$e/bin/wine" imports-stress.exe probe 5000 480 >probe-stress.txt 2>&1 || prc=$?
-          { grep -v '^compatdb' probe-stress.txt || true; } | tee -a "$GITHUB_STEP_SUMMARY"
-          # the queue's lock-free pool (#555), 10 s a mode, each in its own process
-          lrc=0
-          for m in joined overflow late; do
-            "$e/bin/wine" imports-stress.exe queue "$m" 10 >"queue-$m.txt" 2>&1 || lrc=$?
-            { grep -v '^compatdb' "queue-$m.txt" || true; } | tee -a "$GITHUB_STEP_SUMMARY"
-            grep -q "^queue $m stress: passed" "queue-$m.txt" || lrc="no pass in $m"
-          done
+          "$GITHUB_WORKSPACE/addon/ui-scale/test/run-stress.sh" "$e/bin/wine" imports-stress.exe "$STRESS" || rc=$?
           echo "--- gw2-ui-scale.log"
           cat gw2-ui-scale.log || true
           "$e/bin/wineserver" -k || true
-          echo "exit $rc (barge $brc, qpc $qrc, probe $prc, queue $lrc)"
-          [ "$rc" = 0 ] && grep -q '^imports stress: passed' stress.txt &&
-            [ "$brc" = 0 ] && grep -q '^barge cs stress: passed' barge-stress.txt &&
-            [ "$qrc" = 0 ] && grep -q '^fast qpc stress: passed' qpc-stress.txt &&
-            [ "$prc" = 0 ] && grep -q '^queue probe stress: passed' probe-stress.txt &&
-            [ "$lrc" = 0 ]
+          exit "$rc"

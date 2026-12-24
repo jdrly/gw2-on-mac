@@ -5131,14 +5131,6 @@ check "no_cp_of finds a logged cp of a folder with spaces and parentheses in its
 printf '+ mv /y %q\n' "$H/a b/(c)" >"$NOCP_LOG"
 check "  and a logged mv at the end of a line" eval '! no_cp_of "$H/a b/(c)"'
 unset NOCP_LOG
-# every recursive removal goes through safe_rm, which leaves a folder with a game in it
-rm_outside() {
-  awk '/^safe_rm\(\) \{/ { f = 1 } f && /^}/ { f = 0; next }
-    !f && !/^[[:space:]]*#/ && /(^|[^[:alnum:]_-])rm([[:space:]]+-[[:alpha:]]+)*[[:space:]]+-[[:alpha:]]*[rR]/ { print FNR ": " $0; n++ } END { exit n > 0 }' "$1"
-}
-check "gw2om.sh has no recursive rm outside safe_rm" rm_outside "$APP/Contents/Resources/gw2om.sh"
-{ cat "$APP/Contents/Resources/gw2om.sh"; printf '  rm -fr "$x"\n  rm -f -r "$x"\n  x && rm -R "$y"\n  rm\t-f\t-r "$x"\n'; } >"$SANDBOX/rmcheck.sh"
-check "  (the check finds each of rm -fr, rm -f -r, rm -R and a tab-separated one added)" eval '[ "$(rm_outside "$SANDBOX/rmcheck.sh" | wc -l | tr -d " ")" = 4 ]'
 # (the session's lock file stays, held or not: a lock file is never removed while anyone may hold it)
 nothing_made() { [ -z "$(ad_list)" ]; }
 # ini_clean <file>: no line names 0.1's folders (Application Support's or Caches' GW2 on Mac)
