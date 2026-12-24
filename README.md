@@ -2005,7 +2005,7 @@ same way and stages it as from the workspace. My `winemac.so` is the same with `
 `components-2026-12-23-v081e` (real signed arm64 DXMT `a7d25487` and `ui-scale` `version.dll`
 `db34d4783f51` with `imports-only`, `launcher-size`, `barge_cs`, `fast_qpc`, `queue_probe` and
 `queue_lockfree`, #555), my `ntdll.so`,
-`winemac.so` and `mmdevapi.dll` at jdrly/wine `e26dc87c355`, my FEX at jdrly/FEX `24838156f30`, and my KosmicKrisp
+`winemac.so` and `mmdevapi.dll` at jdrly/wine `dd05963f451`, my FEX at jdrly/FEX `24838156f30`, and my KosmicKrisp
 at jdrly/mesa `cde48b051b6`. `build.sh` checks `prebuilt/` like any other build.
 
 Before I sign a stable release, `scripts/release.sh` runs `scripts/stage-components.sh --verify-release`
