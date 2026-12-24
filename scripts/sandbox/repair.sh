@@ -1,0 +1,277 @@
+# shellcheck shell=bash disable=SC2034,SC2154
+# Repair and Troubleshooting. Slice repair, group sessions.
+
+section "Repair and Troubleshooting"
+sessions_reset
+T="$ENG/lib/wine/dxgi/dxmt"
+echo "something else" >"$T/aarch64-windows/d3d11.dll"
+check "another build of my DXMT in the engine (an earlier version's): graphics=switch" [ "$(st graphics dxmt_tree)" = switch/oldfork ]
+: >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
+check "  Play puts this version's in before Wine starts, and says so" eval 'dxgi_is fork && echo "$out" | grep -q "^DXMT: my DXMT fork" && has "$LOGS/session.env" "^DXMT_TREE=fork$"'
+watch_done
+rm "$T/.gw2om-dxmt"; echo "something else" >"$T/aarch64-windows/d3d11.dll"
+check "graphics=other: a DXMT tree that is neither the engine's own nor mine" [ "$(st graphics)" = other ]
+: >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
+check "  Play says Repair and leaves the engine as it is" eval 'echo "$out" | grep -q "^@warn .*Click Repair" && has "$T/aarch64-windows/d3d11.dll" "something else"'
+watch_done
+replace_during_start() {
+  local before owner steam start result
+  before=$(wineapp_sums "$ENG")
+  : >"$STANDIN_LOG"; touch "$PAUSE"; rm -f "$PAUSE.at"
+  GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT=engine-ready "$G" "$1" >"$SANDBOX/replace.txt" 2>&1 & owner=$!
+  check "$1 ready to replace the engine holds the session lock" eval 'wait_at && "$LK" held "$AD/.session.lock"'
+  cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe"
+  "$ENG/bin/steam.exe" 60 & steam=$!
+  sleep 0.3
+  for start in play show-steam; do
+    result=$(CALL_LIMIT=15 GW2_ON_MAC_WATCH_POLL=0 g "$start" 2>&1) && rc=0 || rc=$?
+    check "  $start during $1 refuses promptly without starting Wine" \
+      eval '[ "$rc" = 1 ] && has <(echo "$result") "^@error .*Try" && kill -0 "$steam" && [ ! -s "$STANDIN_LOG" ]'
+  done
+  kill "$steam" 2>/dev/null; wait "$steam" 2>/dev/null
+  rm -f "$PAUSE"; wait "$owner"; rc=$?
+  out=$(cat "$SANDBOX/replace.txt")
+  check "  $1 finishes, releases both locks and preserves wine.app" \
+    eval '[ "$rc" = 0 ] && [ ! -e "$AD/.lock" ] && ! "$LK" held "$AD/.session.lock" && [ -n "$before" ] && [ "$(wineapp_sums "$ENG")" = "$before" ]'
+}
+replace_during_start repair
+check "repair exits 0, unpacking the engine again" eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again"'
+check "graphics=yes after repair, the engine as it ships with my DXMT in its tree" eval '[ "$(st graphics)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork'
+check "  repair says which DXMT draws the game" eval 'echo "$out" | grep -q "^@done Repaired: .* The game draws with my DXMT fork ("'
+check "  the Retina setting saved during the session is in the registry" reg "$ALL_MAC" RetinaMode n
+g set retina on >/dev/null
+g set dxmt engine >/dev/null
+rm "$T/aarch64-unix/winemetal.so" && echo "something else" >"$T/aarch64-unix/winemetal.so"
+check "graphics=other with another winemetal.so in the engine's own tree" [ "$(st graphics)" = other ]
+out=$(g set dxmt fork 2>&1)
+check "  set dxmt says Repair" eval 'echo "$out" | grep -q "^@warn .*Click Repair" && has "$T/aarch64-unix/winemetal.so" "something else"'
+g set dxmt engine >/dev/null
+g repair >/dev/null 2>&1
+check "  repair puts the engine's own back" eval 'dxgi_is engine && [ "$(st graphics)" = yes ]'
+g set dxmt fork >/dev/null
+# An ntdll.so that is neither the engine's own nor mine, and no engine's own next to it
+echo "something else" >"$NT/ntdll.so" && rm -f "$NT/ntdll.so.engine"
+check "wine_ready=other: an ntdll.so that is neither the engine's own nor mine, and none next to it" [ "$(st wine_ready wine_file)" = other/other ]
+: >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
+check "  Play says Repair and leaves it as it is" eval 'echo "$out" | grep -q "^@warn The engine.s ntdll.so is neither its own nor mine. Click Repair." && has "$NT/ntdll.so" "something else"'
+watch_done
+if mine; then
+  out=$(g set wine engine 2>&1)
+  check "  set wine says Repair too, and changes nothing" eval 'echo "$out" | grep -q "^@warn .*ntdll.so .*Click Repair" && has "$NT/ntdll.so" "something else"'
+  g set wine mine >/dev/null
+fi
+out=$(g repair 2>&1) && rc=0 || rc=$?
+check "  repair unpacks the engine again and puts the ntdll.so Settings asks for in: $MYWINE" \
+  eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again" && ntdll_is $MYWINE && [ "$(st wine_ready)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ]'
+check "  and says which ntdll.so, winemac.so and FEX are in the engine" has <(echo "$out") "^@done Repaired: .*, with $([ "$MYWINE" = mine ] && echo "my ntdll.so (jdrly/wine ${MYWINE_COMMIT:0:11})" || echo "the engine's own ntdll.so (athei/wine $ENGINE_WINE)"), with $(drv && echo "my winemac.so (jdrly/wine ${MYDRV_COMMIT:0:11})" || echo "the engine's own winemac.so (athei/wine $ENGINE_WINE)"), and runs on the engine's own FEX (athei/FEX $ENGINE_FEX)\.$"
+check "  wine.app untouched" [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]
+# A winemac.so that is neither the engine's own nor mine, and no engine's own next to it
+echo "something else" >"$NT/winemac.so" && rm -f "$NT/winemac.so.engine"
+check "macdrv_ready=other: a winemac.so that is neither the engine's own nor mine, and none next to it" \
+  [ "$(st macdrv_ready macdrv_file)" = "other/other" ]
+out=$(g repair 2>&1) && rc=0 || rc=$?
+check "  repair unpacks the engine again and puts the winemac.so Settings asks for in: $MYDRV, and the ntdll.so: $MYWINE" \
+  eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again" && winemac_is $MYDRV && ntdll_is $MYWINE && [ "$(st macdrv_ready)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ]'
+check "  wine.app untouched" [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]
+# An mmdevapi.dll that is neither the engine's own nor mine, and no engine's own next to it
+echo "something else" >"$MMDEVF" && rm -f "$MMDEVF.engine"
+check "mmdevapi_ready=other: an mmdevapi.dll that is neither the engine's own nor mine, and none next to it" [ "$(st mmdevapi_ready mmdevapi_file)" = other/other ]
+: >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
+check "  Play says Repair and leaves it as it is" eval 'echo "$out" | grep -q "^@warn The engine.s mmdevapi.dll is neither its own nor mine. Click Repair." && has "$MMDEVF" "something else"'
+watch_done
+if mine || mmb; then
+  out=$(g set wine engine 2>&1)
+  check "  set wine says Repair for mmdevapi.dll too, and changes nothing" eval 'echo "$out" | grep -q "^@warn .*mmdevapi.dll .*Click Repair" && has "$MMDEVF" "something else"'
+  g set wine mine >/dev/null
+fi
+out=$(g repair 2>&1) && rc=0 || rc=$?
+check "  repair unpacks the engine again and puts the mmdevapi.dll Settings asks for in" \
+  eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again" && mmdevapi_is $(mmb && echo mine || echo engine) && [ "$(st mmdevapi_ready)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ]'
+check "the game and the settings stay" [ "$(st game)/$(sett launchopts)" = yes/-maploadinfo ]
+
+MF="$AD/install-manifest.json"
+watch_done
+# the install lock: one left by a process that is gone is taken over by exactly one contender (the
+# claim, a kernel lock), and a live owner's lock is never removed by anyone else
+( exit 0 ) & dp=$!; wait $dp
+mkdir "$AD/.lock" && echo "$dp" >"$AD/.lock/pid"
+touch "$PAUSE"; rm -f "$PAUSE.at"
+GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT=lock-stale-checked "$G" set launchopts -contenderA >"$SANDBOX/contA.txt" 2>&1 & ca=$!
+check "a lock left by a gone process: the first contender has the claim (paused after its check)" eval 'wait_at && "$APP/Contents/Resources/helpers/sessionlock" held "$LOGS/.lock-claim"'
+out=$(GW2_ON_MAC_LOCK_WAIT=1 "$G" repair 2>&1) && rc=0 || rc=$?
+check "  a second contender is refused meanwhile and leaves the lock alone" eval '[ "$rc" != 0 ] && echo "$out" | grep -q "Another $APP_NAME" && [ "$(cat "$AD/.lock/pid")" = "$dp" ]'
+out=$(GW2_ON_MAC_LOCK_WAIT=1 "$G" set launchopts -contenderB 2>&1) && rc=0 || rc=$?
+check "  so does a third (a settings change)" eval '[ "$rc" != 0 ] && [ "$(cat "$AD/.lock/pid")" = "$dp" ]'
+rm -f "$PAUSE"; wait $ca; rc=$?
+check "  the first one takes it over, does its work and removes its own lock" eval '[ "$rc" = 0 ] && [ "$(sett launchopts)" = -contenderA ] && [ ! -e "$AD/.lock" ] && has "$LOGS/install.log" "taking over the install lock"'
+"$SANDBOX/sleeper" 30 & lp=$!
+mkdir "$AD/.lock" && echo "$lp" >"$AD/.lock/pid"
+out=$(g set launchopts -x 2>&1) && rc=0 || rc=$?
+check "a live owner's lock: refused, and the lock stays the owner's" eval '[ "$rc" != 0 ] && [ "$(cat "$AD/.lock/pid")" = "$lp" ] && [ "$(sett launchopts)" = -contenderA ]'
+kill $lp 2>/dev/null; wait $lp 2>/dev/null; rm -rf "$AD/.lock"
+g set launchopts -maploadinfo >/dev/null
+# a fresh acquisition can't slip in between a contender's reading of the owner and its check:
+# owner A holds the lock; contender B reads A's pid under the claim and pauses; A finishes, but
+# unlocking needs the claim too, so A waits; a fresh contender C waits for the claim and is
+# refused; B then finds A still running and is refused; A unlocks
+P1="$SANDBOX/pauseA" P2="$SANDBOX/pauseB"
+touch "$P1" "$P2"; rm -f "$P1.at" "$P2.at"
+# (A's pid is the lock's: the app's gw2om.sh itself, not the wrapper)
+GW2_ON_MAC_TEST_PAUSE="$P1" GW2_ON_MAC_TEST_PAUSE_AT=locked "$GW2OM" set launchopts -ownerA >"$SANDBOX/ownA.txt" 2>&1 & oa=$!
+wait_file "$P1.at"
+GW2_ON_MAC_TEST_PAUSE="$P2" GW2_ON_MAC_TEST_PAUSE_AT=lock-owner-read "$G" set launchopts -contenderB >"$SANDBOX/contB.txt" 2>&1 & ob=$!
+check "owner A holds the lock; contender B has read A's pid under the claim (paused)" eval 'wait_file "$P2.at" && [ "$(cat "$AD/.lock/pid")" = "$oa" ] && "$APP/Contents/Resources/helpers/sessionlock" held "$LOGS/.lock-claim"'
+rm -f "$P1"; sleep 0.5
+check "  A, done, waits for the claim to unlock: the lock is still A's" eval 'kill -0 $oa 2>/dev/null && [ "$(cat "$AD/.lock/pid")" = "$oa" ]'
+out=$(GW2_ON_MAC_LOCK_WAIT=1 "$G" set launchopts -freshC 2>&1) && rc=0 || rc=$?
+check "  a fresh acquisition (C) waits for the claim and is refused: the lock still A's, nothing of C's" eval '[ "$rc" != 0 ] && echo "$out" | grep -q "Another $APP_NAME" && [ "$(cat "$AD/.lock/pid")" = "$oa" ] && [ "$(sett launchopts)" != -freshC ]'
+rm -f "$P2"; wait $ob; rb=$?; wait $oa; ra=$?
+check "  B, resumed, finds A still there and is refused; A unlocks and ends: its setting, no lock left" eval '[ "$rb" != 0 ] && has "$SANDBOX/contB.txt" "Another $APP_NAME" && [ "$ra" = 0 ] && [ "$(sett launchopts)" = -ownerA ] && [ ! -e "$AD/.lock" ]'
+g set launchopts -maploadinfo >/dev/null
+# an earlier version's manifest: the next Play brings it to this version, and the interface addon
+# too (#415: an update from 0.2.1 brings the import bodies, here with a stand-in addon that has them
+# alone at enabled=0, the components archive's back after)
+sed -i '' -e 's/"version": "[^"]*"/"version": "0.2.0-dev.0"/' "$MF"
+cp "$COMP/ui-scale/version.dll" "$SANDBOX/ui-dll.keep"
+printf 'x\0gw2-on-mac ui-scale imports-only\0GW2_UI_SCALE_IMPORTS\0' >"$COMP/ui-scale/version.dll"
+upd_addon() { [ "$(sett uiscale imports)" = off/on ] && same "$COMP/ui-scale/version.dll" "$GD/version.dll" && grep -qx enabled=0 "$GD/gw2-ui-scale.ini" && grep -qx imports=1 "$GD/gw2-ui-scale.ini"; }
+out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
+check "an earlier version's manifest: Play brings it to this version" [ "$(plutil -extract version raw -o - "$MF")" = "$(st version)" ]
+check "  the manifest names the engine's build" eval '[ "$(plutil -extract engine raw -o - "$MF")/$(plutil -extract engine_dxmt raw -o - "$MF")" = mach9-v0.8.1/1308b66e930 ]'
+check "  the interface addon in the game folder for its import bodies, with the larger interface off" upd_addon
+watch_done
+cp "$SANDBOX/ui-dll.keep" "$COMP/ui-scale/version.dll"
+rm -f "$GD/version.dll" "$GD/gw2-ui-scale.ini"
+echo "shader" >"$DXMT_CACHE/shaders_320.db"
+mkdir -p "$DXMT_CACHE_ENGINE" && echo "shader" >"$DXMT_CACHE_ENGINE/shaders_320.db"
+check "reset-shaders empties DXMT's caches, my fork's and the engine's DXMT's" sh -c "'$G' reset-shaders | grep -q '@done' && [ -d '$DXMT_CACHE' ] && [ ! -e '$DXMT_CACHE/shaders_320.db' ] && [ ! -e '$DXMT_CACHE_ENGINE' ]"
+check "  and leaves the per-user cache folder's dxmt/ alone" other_dxmt_kept
+# The engine's archive from a browser, put into the downloads folder by hand: quarantined, and tar
+# copies the attribute onto every file it unpacks; the app takes it off the whole engine
+QA="$CACHE/downloads/engine.tar.xz"
+xattr -w com.apple.quarantine "0083;6731f0a1;Safari;" "$QA"
+mkdir -p "$SANDBOX/tar-check" && tar -xJf "$QA" -C "$SANDBOX/tar-check"
+check "a quarantined archive: tar alone copies the attribute onto what it unpacks" sh -c "xattr -r '$SANDBOX/tar-check' | grep -q com.apple.quarantine"
+# An app copied out of a DMG downloaded in a browser (a dev build: ad hoc signed, not notarized):
+# its components are quarantined too, and the DXMT tree and version.dll are copied from them
+qc() { find "$COMP/dxmt" -type f; [ ! -d "$COMP/ntdll" ] || find "$COMP/ntdll" -type f; [ ! -d "$COMP/macdrv" ] || find "$COMP/macdrv" -type f; [ ! -d "$COMP/fex" ] || find "$COMP/fex" -type f; echo "$COMP/ui-scale/version.dll"; }
+qc | while IFS= read -r f; do xattr -w com.apple.quarantine "0083;6731f0a1;Safari;" "$f"; done
+cp -p "$COMP/ui-scale/version.dll" "$SANDBOX/cp-check"
+check "quarantined components: cp -p alone copies the attribute" sh -c "xattr '$SANDBOX/cp-check' | grep -q com.apple.quarantine"
+replace_during_start reinstall-engine
+check "reinstall-engine from it: the verified download, unpacked again" eval '[ "$rc" = 0 ] && echo "$out" | grep -q "^@done" && echo "$out" | grep -q "using the verified download"'
+check "  no file of the engine has the quarantine attribute (my DXMT tree, ntdll.so and winemac.so, copied from the components, included)" sh -c "! xattr -r '$ENG' | grep -q com.apple.quarantine"
+check "  graphics=yes after it, the engine as it ships with my DXMT in its tree, the ntdll.so and winemac.so Settings asks for and the engine's own FEX" \
+  eval '[ "$(st graphics)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork && ntdll_is $MYWINE && winemac_is $MYDRV && win32u_is engine && fex_is engine && kk_is $(kkb && echo mine || echo engine)'
+if fexb; then
+  check "  set fex mine from quarantined components: none of FEX's files in the engine has the attribute" \
+    eval 'g set fex mine >/dev/null && fex_is mine && ! xattr -r "$FW" | grep -q com.apple.quarantine && g set fex engine >/dev/null && fex_is engine'
+fi
+check "  wine.app untouched through all of it" [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]
+check "set uiscale on: the game folder's version.dll has no quarantine attribute" eval 'g set uiscale on >/dev/null && [ -f "$GD/version.dll" ] && ! xattr "$GD/version.dll" | grep -q com.apple.quarantine'
+g set uiscale off >/dev/null
+qc | while IFS= read -r f; do xattr -d com.apple.quarantine "$f"; done
+rm -f "$SANDBOX/cp-check"
+rm -rf "$SANDBOX/tar-check"
+# An engine of another release, as an earlier version of the app left it (docs/adr/0016): its
+# record of the archive is Mach9 0.3.1's. It counts as installed, and Play refuses, naming Repair.
+# Repair replaces it, but not while the old engine's Wine runs, and a failed download keeps it.
+OLD_SHA=90aff9a897ed0ff9aac44d0e06f0aecd3ee985afb38037f3f915451e51fa974e
+for legacy in 0.7.0 0.4.0 0.3.1; do
+  case "$legacy" in
+    0.7.0) echo b161147e6e01605fc6245657f7b8875d249e3a03c0676191186a72c6a51a5fe9 >"$ENG/.gw2om-source"; ltitle="Mach9 0.7.0 · Wine 12.0-rc1" ;;
+    0.4.0) echo 3b81aac9b93d5652872673b400769ec525f3bc2f1f7e2ec82c9f851d0a0db05d >"$ENG/.gw2om-source"; ltitle="Mach9 0.4.0 · Wine 11.21" ;;
+    0.3.1) echo "$OLD_SHA" >"$ENG/.gw2om-source"; ltitle="Mach9 0.3.1 · Wine 11.21" ;;
+  esac
+  check "Mach9 $legacy's engine in place: installed=yes, engine_installed=old" [ "$(st installed engine_installed)" = yes/old ]
+  : >"$STANDIN_LOG"; out=$(g play 2>&1) && rc=0 || rc=$?
+  check "  Play refuses, naming both engines and Repair, and starts no Wine" \
+    eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine here is $ltitle, and this version of $APP_NAME runs on Mach9 0.8.1 · Wine 12.0-rc2. Click Repair to put it in place." && ! grep -q "^wine " "$STANDIN_LOG"'
+done
+# Pre-0.8.0 layout (wine.app under lib/wine/aarch64-unix/, no top-level wine.app): status sees
+# installed=yes, engine_installed=old and never treats the missing top-level wine.app as unsettled
+mv "$ENG" "$SANDBOX/eng-081.keep"
+mkdir -p "$ENG/bin" "$ENG/lib/wine/aarch64-unix/wine.app/Contents/MacOS"
+printf '#!/bin/bash\n' >"$ENG/lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine"
+chmod 755 "$ENG/lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine"
+ln -s ../lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine "$ENG/bin/wine"
+echo b161147e6e01605fc6245657f7b8875d249e3a03c0676191186a72c6a51a5fe9 >"$ENG/.gw2om-source"
+out=$(CALL_LIMIT=15 g status 2>&1) && rc=0 || rc=$?
+check "pre-0.8.0 engine layout (Mach9 0.7.0, no top-level wine.app): installed=yes, engine_installed=old, no failed recovery" \
+  eval '[ "$rc" = 0 ] && [ "$(kv "$out" installed engine_installed)" = yes/old ] && ! echo "$out" | grep -q "recovery failed"'
+rm -rf "$ENG" && mv "$SANDBOX/eng-081.keep" "$ENG"
+echo 0000000000000000000000000000000000000000000000000000000000000000 >"$ENG/.gw2om-source"
+check "an unknown engine build: installed=yes, engine_installed=other (explicit Repair)" [ "$(st installed engine_installed)" = yes/other ]
+: >"$STANDIN_LOG"; out=$(g play 2>&1) && rc=0 || rc=$?
+check "  Play refuses an unknown engine, naming Repair" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine here is another build of the engine, and this version of $APP_NAME runs on Mach9 0.8.1 · Wine 12.0-rc2. Click Repair to put it in place." && ! grep -q "^wine " "$STANDIN_LOG"'
+rm -f "$ENG/.gw2om-source"
+check "missing .gw2om-source: installed=yes, engine_installed=other" [ "$(st installed engine_installed)" = yes/other ]
+echo "$OLD_SHA" >"$ENG/.gw2om-source"
+mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
+"$ENG/bin/wineserver" 60 & sp=$!
+sleep 0.3
+out=$(g repair 2>&1) && rc=0 || rc=$?
+check "  repair while the old engine's Wine runs: refused, the old engine kept" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error " && [ "$(cat "$ENG/.gw2om-source")" = "$OLD_SHA" ] && [ "$(st engine_installed)" = old ]'
+kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
+mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
+cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe"
+"$ENG/bin/steam.exe" 60 & sp=$!
+sleep 0.3
+check "  while stand-in Steam runs on the old engine: installed=yes, engine_installed=old, busy=steam" \
+  [ "$(st installed engine_installed busy)" = yes/old/steam ]
+out=$(g repair 2>&1) && rc=0 || rc=$?
+check "  repair while stand-in Steam runs: refused naming Steam, the old engine kept" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error Steam is running" && [ "$(cat "$ENG/.gw2om-source")" = "$OLD_SHA" ] && [ "$(st engine_installed)" = old ]'
+kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
+rm -f "$ENG/bin/steam.exe"
+out=$(GW2_ON_MAC_ENGINE_URL="file://$SANDBOX/missing.tar.xz" g repair 2>&1) && rc=0 || rc=$?
+check "  repair with a failed download: the old engine kept, and the error says so" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error The download of the Wine engine.* The engine here, Mach9 0.3.1 · Wine 11.21, stays in place. Click Repair to try again.$" && [ "$(cat "$ENG/.gw2om-source")" = "$OLD_SHA" ] && [ -x "$ENG/bin/wine" ] && [ ! -e "$ENG.new" ]'
+echo keep >"$AD/notes.new"
+sed -i '' "s/$GW2_ON_MAC_ENGINE_SHA256/$OLD_SHA/g" "$MF"
+old_intact() {
+  [ "$(cat "$ENG/.gw2om-source")" = "$OLD_SHA" ] && [ -x "$ENG/bin/wine" ] &&
+    [ "$(plutil -extract engine_sha256 raw -o - "$MF")" = "$OLD_SHA" ] && has "$AD/notes.new" keep && [ ! -e "$AD/.engine-swap" ]
+}
+out=$(GW2_ON_MAC_ENGINE_CHECKS=1 g repair 2>&1) && rc=0 || rc=$?
+check "  failed verification keeps the old engine, manifest and notes" eval '[ "$rc" != 0 ] && has <(echo "$out") "does not match the expected build" && old_intact'
+echo broken >"$CACHE/downloads/broken.tar.xz"
+out=$(GW2_ON_MAC_ENGINE_URL=file:///broken.tar.xz GW2_ON_MAC_ENGINE_SHA256=$(shasum -a 256 "$CACHE/downloads/broken.tar.xz" | cut -d' ' -f1) g repair 2>&1) && rc=0 || rc=$?
+check "  failed unpack keeps them too" eval '[ "$rc" != 0 ] && has <(echo "$out") "could not be unpacked" && old_intact'
+rm -f "$CACHE/downloads/broken.tar.xz"
+cut_repair() {
+  local pid
+  touch "$PAUSE"; rm -f "$PAUSE.at"
+  GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT="$1" "$GW2OM" repair >"$SANDBOX/swap.txt" 2>&1 & pid=$!
+  check "  Repair reaches $1 under the session lock" eval 'wait_at && "$LK" held "$AD/.session.lock"'
+  kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -f "$PAUSE" "$PAUSE.at"
+}
+cut_repair engine-aside
+check "  killed between renames, status restores the old engine" eval '[ ! -e "$ENG" ] && [ "$(st installed engine_installed)" = yes/old ] && old_intact'
+cut_repair engine-in-place
+new_intact() {
+  [ "$(cat "$ENG/.gw2om-source")" = "$GW2_ON_MAC_ENGINE_SHA256" ] && [ -x "$ENG/bin/wine" ] &&
+    [ "$(plutil -extract engine_sha256 raw -o - "$MF")" = "$GW2_ON_MAC_ENGINE_SHA256" ] && has "$AD/notes.new" keep && [ ! -e "$AD/.engine-swap" ]
+}
+check "  killed after the second rename, status commits the matching manifest" \
+  eval '[ -x "$ENG/bin/wine" ] && [ "$(plutil -extract engine_sha256 raw -o - "$MF")" = "$OLD_SHA" ] && [ "$(st installed engine_installed)" = yes/yes ] && new_intact'
+echo "$OLD_SHA" >"$ENG/.gw2om-source"
+sed -i '' "s/$GW2_ON_MAC_ENGINE_SHA256/$OLD_SHA/g" "$MF"
+mv "$AD/dxmt.conf" "$SANDBOX/saved.conf"; mkdir "$AD/dxmt.conf"
+out=$(g repair 2>&1) && rc=0 || rc=$?
+rmdir "$AD/dxmt.conf"; mv "$SANDBOX/saved.conf" "$AD/dxmt.conf"
+check "  a bottle settings failure after replacement keeps the new engine and matching manifest" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "dxmt.conf is a folder" && new_intact'
+rm -f "$AD/notes.new"
+echo "stale old engine rule" >"$AD/compatdb.rules"
+echo "$OLD_SHA" >"$ENG/.gw2om-source"
+out=$(g repair 2>&1) && rc=0 || rc=$?
+check "  repair once nothing runs: this app's engine replaces it, with my files and rules in it, saying so" \
+  eval '[ "$rc" = 0 ] && echo "$out" | grep -qxF "The engine here is Mach9 0.3.1 · Wine 11.21; Mach9 0.8.1 · Wine 12.0-rc2 replaces it" && [ "$(st installed engine_installed)" = yes/yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork && ntdll_is $MYWINE && winemac_is $MYDRV && [ "$(cat "$AD/compatdb.rules")" = "$(g rules)" ]'
+mkdir "$AD/.lock"
+check "a second operation is refused while one runs (lock)" sh -c "'$G' repair 2>&1 | grep -q 'Another $APP_NAME'"
+rmdir "$AD/.lock"
+GW2_ON_MAC_ENGINE_CHECKS=1 "$G" play >"$SANDBOX/realwine.txt" 2>&1 || true
+check "the real engine's Wine never runs in a sandbox" has "$SANDBOX/realwine.txt" "Refusing to run the real Wine"
