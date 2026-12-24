@@ -8,10 +8,11 @@
 # In the zip:
 #   logs/          the app's logs (the end of large ones): install.log, wine.log (and .1-4, the
 #                  game starts before the last), DXMT's Gw2-64_d3d11.log (and .1-4) and the other
-#                  processes' DXMT logs (Mullion's have the same names, and its GPU flight dumps are
-#                  <exe>.flight), the heat counters of the newest 3 games (heat-<pid>.log
-#                  and heat-requests-<pid>.log, Debug logging), session.env (what the last session
-#                  started with), the interface addon's logs, and while the game runs a new
+#                  processes' DXMT logs (Mullion's have the same names, its GPU flight dumps are
+#                  <exe>.flight and its profiles mullion-<pid>.diag), the heat counters of the
+#                  newest 3 games (heat-<pid>.log and heat-requests-<pid>.log, Debug logging),
+#                  session.env (what the last session started with), the interface addon's logs,
+#                  and while the game runs a new
 #                  vmmap-<date>-<time>.txt (gw2om.sh vmmap: FEX's code buffers and the footprint),
 #                  next to those of earlier presses
 #   settings.conf, state, install-manifest.json, dxmt.conf, mullion.conf, compatdb.rules, compatdb.local and

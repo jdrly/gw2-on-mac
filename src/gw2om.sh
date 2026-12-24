@@ -1265,7 +1265,8 @@ write_dxmt_conf() {
   write_mullion_conf
 }
 # mullion.conf: Mullion's options for the game (MULLION_CONFIG_FILE), only for a build and a setting
-# that use it
+# that use it. The frame cap alone: with d3d11.timestampQueries = False GetData fails for every
+# timestamp query and the game hangs (docs/adr/0050)
 write_mullion_conf() {
   local cap
   setting_is dxmt mullion || [ "$(dxmt_in_use)" = mullion ] || return 0
@@ -1275,9 +1276,6 @@ write_mullion_conf() {
   cap=$(setting fpscap)
   {
     echo "# Mullion options for Guild Wars 2, written by $APP_NAME from its settings (MULLION_CONFIG_FILE)."
-    echo "d3d11.sampleNaNToZero = False"
-    echo "d3d11.timestampQueries = False"
-    echo "dxgi.forceSDR = True"
     [ "$cap" = off ] || echo "d3d11.preferredMaxFrameRate = $cap"
   } | put "$MULLION_CONF" 644
 }
@@ -1297,8 +1295,7 @@ write_mullion_conf() {
 # The engine's DXMT reads none of them, so they stay out while it runs. Mullion gets no DXMT_
 # variable at all: it takes DXMT_X for a MULLION_X that is unset or empty, so each one that names a
 # file or a folder is set (docs/adr/0050). Its shader cache here is Steam's; the rules give the
-# game and CefHost.exe their own. MULLION_REMOTE_LAYER (Steam's web helper draws in another
-# process) and MULLION_RELEASE_POOL are read in winemetal.so with getenv. With Debug logging and my
+# game and CefHost.exe their own. With Debug logging and my
 # winemac.so in the engine, WINEDEBUG also takes my Mac driver's channel macsurface for Gw2-64.exe
 # (the launcher and the game; Wine's <process>:<channel> form): each window surface's flushes and
 # skipped frames every 600 flushes, in wine.log, which the session report reads. With Native
@@ -1321,10 +1318,9 @@ game_env() {
     "WINEMSYNC=1"
   )
   if [ "$dxmt" = mullion ]; then
-    # (info at least: its STATS lines are info lines)
     if setting_is debug on; then level=debug; fi
     E+=("MULLION_CONFIG_FILE=$MULLION_CONF" "MULLION_LOG_PATH=$LOGS" "MULLION_LOG_LEVEL=$level" "MULLION_DIAG_PATH=$LOGS"
-      "MULLION_SHADER_CACHE_PATH=$MULLION_CACHE_ROOT/steam" "MULLION_REMOTE_LAYER=1" "MULLION_RELEASE_POOL=1")
+      "MULLION_SHADER_CACHE_PATH=$MULLION_CACHE_ROOT/steam")
   else
     E+=("DXMT_CONFIG_FILE=$DXMT_CONF" "DXMT_LOG_PATH=$LOGS")
   fi
@@ -1393,7 +1389,7 @@ cdb_value() { local v; cdb_value_into v "$1"; printf '%s' "$v"; }
 #                      (bisect_lines) with its Play's mark (bisect_mark). Right after the cache,
 #                      the icon my Mac driver gives the game in the Dock and Cmd+Tab (app_icon),
 #                      then its name and bundle (app_identity). With Mullion in place its own
-#                      cache and MULLION_GAME instead of every DXMT_ entry (docs/adr/0050)
+#                      cache instead of every DXMT_ entry (docs/adr/0050)
 # CefHost.exe, which the game starts for its launcher and the Trading Post, inherits the game's
 # variables: the rule takes the cache path and the switches away from it again (an empty value
 # unsets a variable), and the HUD while it is on; Mullion's cache path becomes one of CefHost.exe's
@@ -1442,8 +1438,6 @@ rules_text() {
     for e in $DXMT_DEFAULTS; do
       case "$NL$dnames$NL" in *"$NL${e%%=*}$NL"*) dxdef="$dxdef$NL$e" ;; esac
     done
-  elif [ "$dxmt" = mullion ]; then
-    for e in $MULLION_GAME; do dxdef="$dxdef$NL$e"; done
   fi
   while IFS= read -r e; do
     if [ -n "$e" ]; then entries="$entries;env=$e" removed="$removed;env=${e%%=*}="; fi
@@ -1468,9 +1462,6 @@ rules_text() {
   echo "exe=*;emulate_modeset=false"
   [ -z "$rundll" ] || echo "$rundll"
 }
-# What Mullion gets in the game alone (docs/adr/0050): d3d11.dll stays loaded, GetData doesn't flush,
-# and the log has the SESSION, STATS and HITCH lines the session report reads
-MULLION_GAME="MULLION_PIN_MODULE=1 MULLION_GETDATA_SKIP_FLUSH=1 MULLION_STATS=1 MULLION_SESSION_HEADER=1 MULLION_HITCH_MS=50"
 # app_icon: WINE_MAC_APP_ICON for the game's rule (docs/adr/0044): "bundle" while the loader in place
 # is mine and has an icon, so the Dock and Cmd+Tab keep the bundle's; else the path of this app's
 # AppIcon.icns (Mach9's loader, or one of mine from before it had an icon); nothing without either.
@@ -2024,7 +2015,6 @@ dev_piece_label() {
     fex) echo "my FEX" ;;
     fexany) echo "FEX's own option" ;;
     dxmt) echo "my DXMT fork" ;;
-    mullion) echo "Mullion" ;;
     addon) echo "the interface addon" ;;
   esac
 }
@@ -2191,7 +2181,7 @@ preload_rules() {
   DXMT_SEEN="$NL$DXGI/dxmt=$tree"
   _DXMT_NAMES=""
   dxmt_in_use_into tree
-  case "$tree" in fork) _DXMT_NAMES=$(dxmt_names dxmt DXMT_) ;; mullion) _DXMT_NAMES=$(dxmt_names mullion MULLION_) ;; esac
+  if [ "$tree" = fork ]; then _DXMT_NAMES=$(dxmt_names); fi
   RULE_INPUTS=yes
 }
 preload_callsites() {
@@ -2199,12 +2189,12 @@ preload_callsites() {
     CALLSITE_RESULT=$(callsite_list)
   fi
 }
-dxmt_names() { # <component> <prefix of its variables>
+dxmt_names() {
   local d="$DXGI/dxmt/aarch64-windows"
-  [ -d "$d" ] || d="$COMP/$1/aarch64-windows"
-  "$RES/helpers/callsites" dxmt-names "$d" "$2" 2>/dev/null && return
+  [ -d "$d" ] || d="$COMP/dxmt/aarch64-windows"
+  "$RES/helpers/callsites" dxmt-names "$d" 2>/dev/null && return
   find "$d" -type f -name '*.dll' -exec cat {} + 2>/dev/null | LC_ALL=C tr -cs 'A-Z0-9_' '\n' |
-    LC_ALL=C grep -x "$2[A-Z0-9_]*" | LC_ALL=C sort -u || true
+    LC_ALL=C grep -x 'DXMT_[A-Z0-9_]*' | LC_ALL=C sort -u || true
 }
 # heat_prof_on: the game's rule can start my ntdll.so's sampler: WINE_HEAT_PROF=on or =1, or
 # WINE_HEAT_CONTROL, whose file can say prof=on during a session, in a line of dev-switches.conf (a
@@ -2365,7 +2355,6 @@ dev_lines() {
     piece=${l%% *} l=${l#* } name=${l%%=*} why=""
     # (FEX_HOSTFEATURES lines always belong to my FEX and join into one entry, whether in the table or user-added)
     [ "$name" != FEX_HOSTFEATURES ] || piece=fex
-    case "$name" in MULLION_*) piece=mullion ;; esac
     case "$piece" in
       wine|macdrv)
         if [ "$piece" = wine ]; then
@@ -2391,10 +2380,6 @@ dev_lines() {
         elif in_list "$name" "DXMT_ELIDE_UNUSED_DS DXMT_MTL4_BLIT_RESIDENT_SKIP DXMT_ELIDE_UNUSED_STENCIL"; then
           [ -n "$metal" ] || setting_into metal metal
           [ "$metal" = 4 ] || why="the Metal row is at Metal 3"
-        fi ;;
-      mullion)
-        if [ "$dxmt" != mullion ]; then why="$(dev_piece_label mullion) isn't in the engine"
-        elif ! in_list "$name" "$_DXMT_NAMES"; then why="$(dev_piece_label mullion) doesn't have it"
         fi ;;
       addon)
         if [ -z "$addon_checked" ]; then

@@ -612,7 +612,7 @@ static void remember(struct names *names, char *word)
     names->count++;
 }
 
-static int dxmt_names(char *dir, const char *prefix)
+static int dxmt_names(char *dir)
 {
     char *paths[] = {dir, NULL};
     FTS *tree = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR, NULL);
@@ -621,8 +621,7 @@ static int dxmt_names(char *dir, const char *prefix)
     struct names names = {0};
     unsigned char buf[65536], prev = 0;
     char *word = NULL;
-    size_t len = 0, capacity = 0, n, start = strlen(prefix);
-    if (!start) return 2;
+    size_t len = 0, capacity = 0, n;
     while ((entry = fts_read(tree))) {
         if (entry->fts_info != FTS_F || entry->fts_namelen < 4 ||
             strcmp(entry->fts_name + entry->fts_namelen - 4, ".dll")) continue;
@@ -632,15 +631,15 @@ static int dxmt_names(char *dir, const char *prefix)
             const unsigned char *p = buf, *end = buf + n;
             while (p < end) {
                 if (!len) {
-                    p = memchr(p, prefix[0], (size_t)(end - p));
+                    p = memchr(p, 'D', (size_t)(end - p));
                     if (!p) break;
                     if (name_char(p == buf ? prev : p[-1])) { p++; continue; }
                 }
                 unsigned char c = *p++;
                 if (!name_char(c)) {
-                    if (len >= start) { word[len] = 0; remember(&names, word); }
+                    if (len >= 5) { word[len] = 0; remember(&names, word); }
                     len = 0;
-                } else if (len < start && c != (unsigned char)prefix[len]) {
+                } else if (len < 5 && c != "DXMT_"[len]) {
                     len = 0;
                 } else {
                     if (len + 1 >= capacity) {
@@ -655,7 +654,7 @@ static int dxmt_names(char *dir, const char *prefix)
         fclose(f);
     }
     fts_close(tree);
-    if (len >= start) { word[len] = 0; remember(&names, word); }
+    if (len >= 5) { word[len] = 0; remember(&names, word); }
     free(word);
     for (size_t i = 0; i < names.count; i++) {
         puts(names.items[i]);
@@ -691,14 +690,12 @@ int main(int argc, char **argv)
         if (f) { export_names(f); fclose(f); }
         return 0;
     }
-    // (<prefix>: a name's start, DXMT_ without it; Mullion's names start with MULLION_. Its first
-    // letter may not come again in it, since the scan never goes back)
-    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "dxmt-names")) return dxmt_names(argv[2], argc == 4 ? argv[3] : "DXMT_");
+    if (argc == 3 && !strcmp(argv[1], "dxmt-names")) return dxmt_names(argv[2]);
 #ifdef __APPLE__
     if (argc == 3 && !strcmp(argv[1], "sha256")) return sha256(argv[2]);
 #endif
     if (argc == 4 && strcmp(argv[1], "make") == 0) return make(argv[2], argv[3]);
     if (argc == 5 && strcmp(argv[1], "resolve") == 0) return resolve(argv[2], argv[3], argv[4]);
-    fprintf(stderr, "usage: callsites make <exe> <list> | resolve <exe> <patterns> <out> | dxmt-names <dir> [<prefix>] | exports <dll> | sha256 <file>\n");
+    fprintf(stderr, "usage: callsites make <exe> <list> | resolve <exe> <patterns> <out> | dxmt-names <dir> | exports <dll> | sha256 <file>\n");
     return 2;
 }
