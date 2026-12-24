@@ -123,6 +123,7 @@
 #   GW2_ON_MAC_ALLOW_WINE=1    let the real engine's Wine run in a sandbox (never in the tests)
 #   GW2_ON_MAC_IMPORT_COPY=1   install import copies even on the same disk (the other-disk path)
 #   GW2_ON_MAC_FREE_KB=<n>     the free space the app's disk reports (KB)
+#   GW2_ON_MAC_MACOS=<version> the macOS version status sees
 #   GW2_ON_MAC_WATCH_TIMEOUT, GW2_ON_MAC_WATCH_GRACE, GW2_ON_MAC_WATCH_QUITWAIT,
 #   GW2_ON_MAC_WATCH_POLL      watch-session's times in seconds (900, 30, 20, 2)
 #
@@ -176,6 +177,12 @@ FETCH_SECOND_TRIES=2
 # -shutdown before wineserver -k; how often it looks
 WATCH_TIMEOUT=900 WATCH_GRACE=30 WATCH_QUITWAIT=20 WATCH_POLL=2
 
+# 0.1.x is for macOS 26. From NEXT_MACOS on, status names NEXT_VERSION as next_version and the window
+# sends the player there. Nothing is refused: 0.3.0's Rollback leads to 0.1.x on macOS 27 too
+# (docs/adr/0048).
+NEXT_MACOS=27
+NEXT_VERSION=0.3.0
+
 # --- Paths
 ROOT="${GW2_ON_MAC_ROOT:-}"
 DRY="${GW2_ON_MAC_DRY_RUN:-}"
@@ -197,6 +204,7 @@ if [ -n "$ROOT" ]; then
   SYS_APPS="$ROOT/Applications"
   IMPORT_COPY="${GW2_ON_MAC_IMPORT_COPY:-}"
   FREE_KB="${GW2_ON_MAC_FREE_KB:-}"
+  MACOS="${GW2_ON_MAC_MACOS:-}"
   WATCH_TIMEOUT="${GW2_ON_MAC_WATCH_TIMEOUT:-$WATCH_TIMEOUT}" WATCH_GRACE="${GW2_ON_MAC_WATCH_GRACE:-$WATCH_GRACE}"
   WATCH_QUITWAIT="${GW2_ON_MAC_WATCH_QUITWAIT:-$WATCH_QUITWAIT}" WATCH_POLL="${GW2_ON_MAC_WATCH_POLL:-$WATCH_POLL}"
 else
@@ -205,7 +213,7 @@ else
   ENGINE_CHECKS=1
   SIGNER=ArenaNet
   SYS_APPS=/Applications
-  IMPORT_COPY="" FREE_KB=""
+  IMPORT_COPY="" FREE_KB="" MACOS=""
 fi
 APPDIR="$H/Library/Application Support/GW2 on Mac"
 LOGS="$H/Library/Logs/GW2 on Mac"
@@ -618,10 +626,11 @@ registry_lock() {
 registry_unlock() { [ -z "$DRY" ] && [ -z "${SESSION_LOCKED:-}" ] || return 0; exec 8>&-; }
 
 # The bottle's registry settings from settings.conf (Retina mode; for Gw2-64.exe only, the
-# d3d11/dxgi addon order, the addon's version.dll override, raw mouse-look and its speed; the
-# d3d11/dxgi order for rundll32.exe while an addon is in the game folder): only
+# d3d11/dxgi addon order, the addon's version.dll override, raw mouse-look and its speed, native
+# fullscreen; the d3d11/dxgi order for rundll32.exe while an addon is in the game folder): only
 # while no session runs or starts (Wine reads user.reg when its wineserver starts and writes it
-# back), else at the next game start that finds none (play)
+# back), else at the next game start that finds none (play). apply_registry nativefs: that
+# setting's NativeFullscreen only, under the same conditions (set nativefs: nothing else changes)
 apply_registry() {
   [ -f "$BOTTLE/user.reg" ] || [ -n "$DRY" ] || return 0
   if ! registry_lock; then
@@ -633,6 +642,8 @@ apply_registry() {
     log "registry settings wait for the next start without a running session"
     return 0
   fi
+  set_reg "$REG_GW2_MAC" NativeFullscreen "$([ "$(setting nativefs)" = on ] && echo y || echo n)"
+  if [ "${1:-}" = nativefs ]; then registry_unlock; return 0; fi
   set_reg "$REG_MAC" RetinaMode "$([ "$(setting retina)" = on ] && echo y || echo n)"
   # Addons that install as d3d11.dll (or dxgi.dll) next to Gw2-64.exe, like arcdps and Nexus,
   # load first, then load the system32 d3d11.dll: Wine's built-in, which the compatdb points at
@@ -682,12 +693,16 @@ apply_registry() {
 #                    macOS pointer). The bundled Mac driver also carries SWTOR on Mac's game keys
 #                    by keyboard position (PhysicalKeyboard), which stays inert: no setting
 #                    writes it
+#   nativefs=off     "Native fullscreen (own Space)" (SWTOR on Mac's): NativeFullscreen=y for
+#                    Gw2-64.exe, so the Mac driver moves the game's borderless window that covers a
+#                    screen into a fullscreen Space of its own; with it on, the driver's nativefs
+#                    debug channel for its NATIVEFS lines in wine.log (game_env)
 # coolworkers=off: HEAT_QOS=1=utility:<n> puts the first n job workers on the cooler cores. It
 # saves power, and moving all of them costs frames in busy places, so it is off since 0.1.5
 # (docs/adr/0014)
 # (and, with no setting of their own, DXMT_DEPENDENCY_COMPRESSION=1, the checkpoint chain, #133,
 # and round 7's HEAT_LAZYCLOCK, HEAT_MSYNC_UNREG and HEAT_MSYNC_PORTFIX: see game_env)
-SETTING_KEYS="retina fpscap metalfx hud warm coolworkers fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema gamemode launchopts rawmouse mousespeed updates debug steambg quitsteam reshade"
+SETTING_KEYS="retina fpscap metalfx hud warm coolworkers fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema gamemode launchopts rawmouse mousespeed updates debug steambg quitsteam reshade nativefs"
 FPS_CAPS="off 30 40 60 120"
 # Mouse-look speed (mousespeed): RawMouseGameControllerScale, a factor on the macOS pointer's
 # speed (SWTOR on Mac's MOUSE_SPEEDS)
@@ -698,7 +713,7 @@ UI_SCALES="1.5 1.75 1.8 2.0"
 setting_default() {
   case "$1" in
     retina|warm|fastlocks|uiscale_sans|uiscale_cinema|gamemode|rawmouse|updates|steambg|quitsteam) echo on ;;
-    metalfx|hud|uiscale|reshade|coolworkers) echo off ;;
+    metalfx|hud|uiscale|reshade|coolworkers|nativefs) echo off ;;
     mousespeed) echo 1 ;;
     debug) if [ "$CHANNEL" = dev ]; then echo on; else echo off; fi ;;
     fpscap) echo off ;;
@@ -709,7 +724,7 @@ setting_default() {
 }
 setting_valid() { # <key> <value>
   case "$1" in
-    retina|metalfx|hud|warm|fastlocks|uiscale|uiscale_sans|uiscale_cinema|gamemode|rawmouse|updates|debug|steambg|quitsteam|reshade)
+    retina|metalfx|hud|warm|fastlocks|uiscale|uiscale_sans|uiscale_cinema|gamemode|rawmouse|updates|debug|steambg|quitsteam|reshade|nativefs)
       [ "$2" = on ] || [ "$2" = off ] ;;
     mousespeed) in_list "$2" "$MOUSE_SPEEDS" ;;
     fpscap) in_list "$2" "$FPS_CAPS" ;;
@@ -764,7 +779,7 @@ write_dxmt_conf() {
 
 # The game's environment at its start (play), from settings.conf; also what `env` prints
 game_env() {
-  local n qos
+  local n qos wd
   E=(
     "WINEPREFIX=$BOTTLE"
     "WINEDEBUG=-all"
@@ -802,6 +817,14 @@ game_env() {
   [ "$(setting fastlocks)" = on ] && E+=("WINE_HEAT_SPIN=lock=20:game,event=30:game")
   if [ "$(setting debug)" = on ]; then
     E+=("WINE_HEAT_COUNT=1" "WINE_HEAT_LOG=$LOGS" "DXMT_LOG_LEVEL=debug" "WINEDEBUG=err+all,fixme-all")
+  fi
+  # Native fullscreen: the Mac driver's nativefs channel on top of the session's WINEDEBUG (-all,
+  # or Debug Logging's), for its NATIVEFS lines in wine.log. Only Gw2-64.exe has NativeFullscreen
+  # on, and the driver writes them only there.
+  if [ "$(setting nativefs)" = on ]; then
+    wd=-all
+    [ "$(setting debug)" != on ] || wd=err+all,fixme-all
+    E+=("WINEDEBUG=$wd,warn+nativefs")
   fi
   return 0
 }
@@ -2713,7 +2736,7 @@ cmd_check_setup() {
 # --- Status
 
 status() {
-  local free b l installed=no
+  local free b l macos next="" installed=no
   echo "version=$VERSION"
   echo "engine=$ENGINE_NAME"
   echo "engine_title=$ENGINE_TITLE"
@@ -2722,7 +2745,10 @@ status() {
   echo "app_dir=$APPDIR"
   echo "rosetta=$(rosetta_ok && echo yes || echo no)"
   echo "arch=$(uname -m)"
-  echo "macos=$(sw_vers -productVersion 2>/dev/null || echo unknown)"
+  macos="${MACOS:-$(sw_vers -productVersion 2>/dev/null || echo unknown)}"
+  echo "macos=$macos"
+  if [ "${macos%%.*}" -ge "$NEXT_MACOS" ] 2>/dev/null; then next=$NEXT_VERSION; fi
+  echo "next_version=$next"
   [ -f "$MANIFEST" ] && engine_ok && [ -f "$BOTTLE/system.reg" ] && installed=yes
   echo "installed=$installed"
   echo "installed_version=$(json_get "$MANIFEST" version)"
@@ -2792,6 +2818,7 @@ cmd_set() {
     fpscap) write_dxmt_conf ;;
     uiscale|uiscale_size|uiscale_sans|uiscale_cinema) sync_uiscale; apply_registry ;;
     retina|rawmouse|mousespeed) apply_registry ;;
+    nativefs) apply_registry nativefs ;;
     gamemode) [ "$value" = off ] || gamemode_current || install_gamemode ;;
   esac
   if session_running; then

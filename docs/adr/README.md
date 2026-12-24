@@ -1,7 +1,7 @@
 # Decisions
 
 One file per design decision, numbered in one series for the whole repository. `main` (0.1.x)
-holds the ones that bind it. The 0.2 line's ADRs, 0003 to 0010, 0012 and 0013, live on the
+holds the ones that bind it. The arm64 line's ADRs, the other numbers up to 0047, live on the
 `arm64` branch. The numbers follow the order I wrote them down, not the dates I decided.
 
 | ADR | One line |
@@ -10,3 +10,4 @@ holds the ones that bind it. The 0.2 line's ADRs, 0003 to 0010, 0012 and 0013, l
 | [0002](0002-an-approved-release-ships-without-coming-back-to-me.md) | After a fix I approved merges, the dispatcher builds, signs, notarizes and publishes the release. |
 | [0011](0011-the-project-rules-that-bind-the-app.md) | The project-wide rules in a sentence each, pointing to the workspace ADRs. Binds both lines. |
 | [0014](0014-cooler-job-workers-are-off-by-default-on-0.1.x.md) | *Cooler job workers* defaults to off from 0.1.5, and an untouched 3 from an older install reads as off. |
+| [0048](0048-0.1.x-updates-0.2.4-on-macos-26-and-0.3.0-takes-macos-27.md) | 0.1.x is for macOS 26 and 0.3.0 for macOS 27: from 0.1.5 on, 0.1.Z has the bundle version 0.2.Z, and its feed item stops at macOS 26. |

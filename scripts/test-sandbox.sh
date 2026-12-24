@@ -160,7 +160,7 @@ export GW2_ON_MAC_WINEMAC_PE64_STOCK GW2_ON_MAC_WINEMAC_PE32_STOCK
 export GW2_ON_MAC_OLD_COMPONENTS="$SANDBOX/old-components" OLDC="$SANDBOX/old-components"
 : >"$OLDC"
 export GW2_ON_MAC_STEAMSETUP_URL="file://$SANDBOX/SteamSetup.exe"
-unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER
+unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER GW2_ON_MAC_MACOS
 # the session's watcher (play starts it), with its times shortened: a 2 s grace, 2 s for Steam to
 # quit, a look every 0.2 s (the 15 minutes for the game to appear only in the timeout check)
 export GW2_ON_MAC_WATCH_GRACE=2 GW2_ON_MAC_WATCH_QUITWAIT=2 GW2_ON_MAC_WATCH_POLL=0.2 GW2_ON_MAC_WATCH_TIMEOUT=60
@@ -181,6 +181,65 @@ out=$(env -u GW2_ON_MAC_ENGINE_URL -u GW2_ON_MAC_ENGINE_SHA256 -u GW2_ON_MAC_ENG
 check "dry-run without the stand-in: the real engine from jdrly/wine-engine" \
   has <(echo "$out") "^\[dry-run\] download https://github.com/jdrly/wine-engine/releases/download/cx-26.3.0-8/wine-cx-26.3.0-8-macos-x86_64.tar.xz (234978748 bytes"
 check "  and still nothing created" eval '[ ! -e "$AD" ] && [ ! -e "$CACHE" ]'
+
+# --- What Sparkle compares, the feed's ceiling, and macOS 27 (docs/adr/0048)
+section "Bundle versions, the update feed and macOS 27"
+. scripts/bundle-version.sh
+bv() { local v; for v in "$@"; do bundle_version "$v" 2>/dev/null || echo refused; done | tr '\n' ' '; }
+check "up to 0.1.4.1 the bundle version is the version" [ "$(bv 0.1.0 0.1.4 0.1.4.1)" = "0.1.0 0.1.4 0.1.4.1 " ]
+check "from 0.1.5 on it is 0.2.Z" [ "$(bv 0.1.5 0.1.5.1 0.1.6 0.1.12)" = "0.2.5 0.2.5.1 0.2.6 0.2.12 " ]
+check "a development build is below its version and above the one before" [ "$(bv 0.1.4-dev.2 0.1.5-dev.1 0.1.6-dev.3)" = "0.1.3.1002 0.2.4.1001 0.2.5.1003 " ]
+check "other version strings are refused" [ "$(bv 0.1 0.1.x 0.1.5-rc.1 0.1.5-dev. 0.1.5.1-dev.1 0.1.5.1.2 '')" = "refused refused refused refused refused refused refused " ]
+feedable() { check_bundle_version "$@" 2>/dev/null; }
+check "the feed takes 0.1.5 and later 0.1.x with their bundle version" eval 'feedable 0.1.5 0.2.5 && feedable 0.1.5.1 0.2.5.1 && feedable 0.1.99 0.2.99'
+check "  not 0.1.5 as 0.1.5, 0.2.4 or 0.3.0, nor 0.1.4.1, 0.2.4, 0.2.5 or 0.3.0" \
+  eval '! feedable 0.1.5 0.1.5 && ! feedable 0.1.5 0.2.4 && ! feedable 0.1.5 0.3.0 && ! feedable 0.1.4.1 0.1.4.1 && ! feedable 0.2.4 0.2.4 && ! feedable 0.2.5 0.2.5 && ! feedable 0.3.0 0.3.0'
+plist() { plutil -extract "$1" raw "$APP/Contents/Info.plist"; }
+check "the built app has both ($(plist CFBundleShortVersionString), $(plist CFBundleVersion)), app.properties too" \
+  eval '[ "$(plist CFBundleVersion)" = "$(bundle_version "$(plist CFBundleShortVersionString)")" ] && has "$APP/Contents/Resources/app.properties" "^version=$(plist CFBundleShortVersionString)$" && has "$APP/Contents/Resources/app.properties" "^build=$(plist CFBundleVersion)$"'
+# release.sh on an app with the wrong bundle version, and past that check with the right one (it then
+# stops at Sparkle's missing tools)
+REL="$SANDBOX/release-check"
+mkdir -p "$REL/scripts" "$REL/dist/GW2 on Mac.app/Contents"
+cp scripts/release.sh scripts/bundle-version.sh "$REL/scripts/" && cp build.sh "$REL/"
+release_app() { # <CFBundleShortVersionString> <CFBundleVersion>
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>%s</string><key>CFBundleVersion</key><string>%s</string></dict></plist>\n' "$1" "$2" >"$REL/dist/GW2 on Mac.app/Contents/Info.plist"
+  "$REL/scripts/release.sh" --no-release 2>&1
+}
+check "release.sh refuses 0.1.5 with the bundle version 0.1.5" has <(release_app 0.1.5 0.1.5) "^GW2 on Mac 0.1.5 needs CFBundleVersion 0.2.5, and the app has 0.1.5"
+check "  and 0.1.4.1, below 0.2.4" has <(release_app 0.1.4.1 0.1.4.1) "^GW2 on Mac 0.1.4.1 (CFBundleVersion 0.1.4.1) can't go into this feed"
+check "  and goes on with 0.2.5" has <(release_app 0.1.5 0.2.5) "^Missing .*/bin; run ./build.sh"
+# release.sh's step on the feed's item, laid out as generate_appcast writes it (no final newline),
+# with release notes that quote the elements
+feed_item() { # <the lines after the item's shortVersionString>
+  printf '%s\n' '<?xml version="1.0" standalone="yes"?>' \
+    '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">' \
+    '    <channel>' '        <title>GW2 on Mac</title>' '        <item>' '            <title>0.1.5</title>' \
+    '            <sparkle:version>0.2.5</sparkle:version>' \
+    '            <sparkle:shortVersionString>0.1.5</sparkle:shortVersionString>' "$@" \
+    '            <description sparkle:format="markdown"><![CDATA[## GW2 on Mac 0.1.5' \
+    '<sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>' ']]></description>' \
+    '        </item>' '    </channel>'
+  printf '</rss>'
+}
+FEED_MIN='            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>'
+FEED_MAX='            <sparkle:maximumSystemVersion>26.99.99</sparkle:maximumSystemVersion>'
+feed_item "$FEED_MIN" >"$SANDBOX/feed.xml"
+{ feed_item "$FEED_MIN" "$FEED_MAX"; echo; } >"$SANDBOX/feed-want.xml"
+check "release.sh writes maximumSystemVersion 26.99.99 into the feed's item, and nothing else changes" \
+  eval 'scripts/release.sh --feed-max "$SANDBOX/feed.xml" >/dev/null && cmp -s "$SANDBOX/feed.xml" "$SANDBOX/feed-want.xml"'
+check "  a second time it leaves the feed as it is" \
+  eval 'scripts/release.sh --feed-max "$SANDBOX/feed.xml" >/dev/null && cmp -s "$SANDBOX/feed.xml" "$SANDBOX/feed-want.xml"'
+check "  another ceiling than the feed's stops it" eval '! MACOS_MAX=26.9 scripts/release.sh --feed-max "$SANDBOX/feed.xml" >/dev/null 2>&1'
+feed_item >"$SANDBOX/feed.xml"
+check "  so does an item without a minimumSystemVersion" \
+  has <(scripts/release.sh --feed-max "$SANDBOX/feed.xml" 2>&1) "item doesn't say sparkle:maximumSystemVersion 26.99.99"
+# (next_version, which the window's notice goes by)
+next() { local v; for v in "$@"; do GW2_ON_MAC_MACOS=$v g status | sed -n 's/^next_version=//p' | sed 's/^$/none/'; done | tr '\n' ' '; }
+check "status names no next version on macOS 26, nor on an unknown one" [ "$(next 26.0 26.6.2 26.10 unknown)" = "none none none none " ]
+check "  and 0.3.0 on macOS 27 and later" [ "$(next 27 27.0 27.2.1 28.0)" = "0.3.0 0.3.0 0.3.0 0.3.0 " ]
+out=$(GW2_ON_MAC_MACOS=27.0 GW2_ON_MAC_DRY_RUN=1 g install steam 2>&1); rc=$?
+check "  where an install still goes ahead (dry run)" eval '[ "$rc" = 0 ] && has <(echo "$out") "@phase 4"'
 
 # --- Steam route
 section "Install through Steam"
@@ -218,7 +277,8 @@ check "RetinaMode=y in the bottle" reg 'Software\\\\Wine\\\\Mac Driver' RetinaMo
 check "Gw2-64.exe's Mac driver: RawMouseWhenCursorHidden=y (raw mouse-look on)" reg "$GW2_MAC" RawMouseWhenCursorHidden y
 check "  RawMouseGameControllerScale=1 (mouse-look speed 1x)" reg "$GW2_MAC" RawMouseGameControllerScale 1
 check "  no PhysicalKeyboard (the driver's game keys by keyboard position stay inert)" noreg "$GW2_MAC" PhysicalKeyboard
-check "  none of them for every program (Wine's Mac Driver key)" eval 'noreg "$ALL_MAC" RawMouseWhenCursorHidden && noreg "$ALL_MAC" RawMouseGameControllerScale && noreg "$ALL_MAC" PhysicalKeyboard'
+check "  NativeFullscreen=n (native fullscreen off by default)" reg "$GW2_MAC" NativeFullscreen n
+check "  none of them for every program (Wine's Mac Driver key)" eval 'noreg "$ALL_MAC" RawMouseWhenCursorHidden && noreg "$ALL_MAC" RawMouseGameControllerScale && noreg "$ALL_MAC" PhysicalKeyboard && noreg "$ALL_MAC" NativeFullscreen'
 check "Game Mode bundle with LSSupportsGameMode" has "$AD/gamemode/GW2.app/Contents/Info.plist" LSSupportsGameMode
 check "Game Mode bundle's ntdll.so link resolves" [ -f "$AD/gamemode/GW2.app/Contents/MacOS/ntdll.so" ]
 check "Steam started with the install page" has "$STANDIN_LOG" 'wine C:\\Program Files (x86)\\Steam\\steam.exe steam://install/1284210'
@@ -229,6 +289,7 @@ check "  with WINEDLLPATH (Game Mode)" has "$STANDIN_LOG" "WINEDLLPATH=$ENG/lib/
 check "  with x87sidecar off" has "$STANDIN_LOG" "ROSETTA_X87_PATH="
 check "the Game Mode link in the sandbox's temp folder" sh -c "ls '$SANDBOX/usertmp/'winetemp-*/Gw2-64.exe >/dev/null 2>&1"
 check "logs/session.env written" has "$LOGS/session.env" "SETTING_warm=on"
+check "  with SETTING_nativefs=off" has "$LOGS/session.env" "^SETTING_nativefs=off$"
 check "the manifest" has "$AD/install-manifest.json" '"route": "steam"'
 check "install.log" has "$LOGS/install.log" "install steam"
 
@@ -303,6 +364,23 @@ check "  the registry keeps 2.5" reg "$GW2_MAC" RawMouseGameControllerScale 2.5
 check "the mouse settings are not in the game's environment" sh -c "! '$G' env | grep -qiE 'physical|rawmouse|mousespeed'"
 g set rawmouse on >/dev/null; g set mousespeed 1 >/dev/null
 check "  back to on, 1, and still no PhysicalKeyboard" eval 'reg "$GW2_MAC" RawMouseWhenCursorHidden y && reg "$GW2_MAC" RawMouseGameControllerScale 1 && noreg "$GW2_MAC" PhysicalKeyboard'
+# Native fullscreen: NativeFullscreen for Gw2-64.exe, and with it on the Mac driver's nativefs
+# channel on top of the session's WINEDEBUG (the last one in the environment counts)
+wdebug() { g env | sed -n 's/^WINEDEBUG=//p' | tail -1; }
+check "settings: nativefs=off by default, no nativefs channel ($(wdebug))" eval '[ "$(sett nativefs)" = off ] && [ "$(wdebug)" = err+all,fixme-all ]'
+sort "$BOTTLE/user.reg" >"$SANDBOX/nativefs-off.reg"
+g set nativefs on >/dev/null
+check "set nativefs on: NativeFullscreen=y for Gw2-64.exe" reg "$GW2_MAC" NativeFullscreen y
+check "  nothing else in the registry changes" eval '[ "$(sort "$BOTTLE/user.reg" | diff "$SANDBOX/nativefs-off.reg" - | grep "^[<>]" | tr "\n" " ")" = "< \"NativeFullscreen\"=\"n\" > \"NativeFullscreen\"=\"y\" " ]'
+check "  WINEDEBUG: Debug Logging's channels and warn+nativefs ($(wdebug))" [ "$(wdebug)" = err+all,fixme-all,warn+nativefs ]
+g set debug off >/dev/null
+check "  without Debug Logging: -all,warn+nativefs ($(wdebug))" [ "$(wdebug)" = -all,warn+nativefs ]
+g set debug on >/dev/null
+rc=0; g set nativefs maybe >/dev/null || rc=$?
+check "nativefs maybe refused (exit 2), on and y kept" eval '[ "$rc" = 2 ] && [ "$(sett nativefs)" = on ] && reg "$GW2_MAC" NativeFullscreen y'
+g set nativefs off >/dev/null
+check "set nativefs off: NativeFullscreen=n, the registry as before, no nativefs channel" \
+  eval 'reg "$GW2_MAC" NativeFullscreen n && sort "$BOTTLE/user.reg" | cmp -s "$SANDBOX/nativefs-off.reg" - && [ "$(wdebug)" = err+all,fixme-all ]'
 # A Play holds the session's lock from before it starts Wine (and its watcher for the session): a
 # setting saved meanwhile leaves user.reg alone, and a Play can't start while a registry write
 # holds the lock (the same flock, one holder at a time)
@@ -310,16 +388,19 @@ check "  back to on, 1, and still no PhysicalKeyboard" eval 'reg "$GW2_MAC" RawM
 i=0; until "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock" || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
 check "set rawmouse off while a Play holds the session's lock: saved" sh -c "'$G' set rawmouse off | grep -q '@done' && [ \"\$('$G' settings | sed -n 's/^rawmouse=//p')\" = off ]"
 check "  but the registry is left alone" reg "$GW2_MAC" RawMouseWhenCursorHidden y
+check "set nativefs on then: saved, NativeFullscreen stays n" eval '"$G" set nativefs on | grep -q "@done" && [ "$(sett nativefs)" = on ] && reg "$GW2_MAC" NativeFullscreen n'
 check "  and the lock is still the Play's" "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock"
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
-check "  once it's free, a setting writes the registry and lets the lock go" sh -c "'$G' set mousespeed 1 >/dev/null && ! '$APP/Contents/Resources/helpers/sessionlock' held '$AD/.session.lock'"
-check "  RawMouseWhenCursorHidden=n" reg "$GW2_MAC" RawMouseWhenCursorHidden n
-g set rawmouse on >/dev/null
+check "  once it's free, set nativefs on writes NativeFullscreen=y only (raw mouse-look's saved off still waits)" \
+  eval '"$G" set nativefs on >/dev/null && reg "$GW2_MAC" NativeFullscreen y && reg "$GW2_MAC" RawMouseWhenCursorHidden y && ! "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock"'
+check "  then any other setting writes the registry and lets the lock go" sh -c "'$G' set mousespeed 1 >/dev/null && ! '$APP/Contents/Resources/helpers/sessionlock' held '$AD/.session.lock'"
+check "  RawMouseWhenCursorHidden=n, NativeFullscreen=y" eval 'reg "$GW2_MAC" RawMouseWhenCursorHidden n && reg "$GW2_MAC" NativeFullscreen y'
+g set rawmouse on >/dev/null; g set nativefs off >/dev/null
 check "set launchopts -maploadinfo" g set launchopts "-maploadinfo"
 check "launchopts with a ; refused" sh -c "! '$G' set launchopts '-x; rm -rf /' >/dev/null"
 check "unknown value refused (exit 2)" sh -c "'$G' set fpscap 45 >/dev/null; [ \$? = 2 ]"
 check "unknown key refused" sh -c "! '$G' set colour red >/dev/null"
-check "settings.conf has every key" [ "$(grep -c '=' "$AD/settings.conf")" = 21 ]
+check "settings.conf has every key" [ "$(grep -c '=' "$AD/settings.conf")" = 22 ]
 
 section "The larger interface (addon)"
 GD="$STEAM/steamapps/common/Guild Wars 2"

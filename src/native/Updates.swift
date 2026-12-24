@@ -41,6 +41,8 @@ final class Updates: NSObject, SPUUpdaterDelegate {
   // a sheet is open on the main window (it would keep the app from quitting), and closing it
   var sheetOpen: () -> Bool = { false }
   var closeSheets: () -> Void = {}
+  // on macOS 27 or later, the GW2 on Mac made for it (Installer.nextVersion)
+  var nextVersion: () -> String? = { nil }
 
   // Starts Sparkle; without it (not the app bundle, Sparkle failed), no updates.
   func start() {
@@ -56,7 +58,7 @@ final class Updates: NSObject, SPUUpdaterDelegate {
       NSLog("GW2 on Mac: this build has no update feed. Updates are off.")
       return
     }
-    let driver = UserDriver(host: app)
+    let driver = UserDriver(host: app, nextVersion: { [weak self] in self?.nextVersion() })
     let updater = SPUUpdater(hostBundle: app, applicationBundle: app, userDriver: driver, delegate: self)
     do {
       try updater.start()
@@ -125,9 +127,11 @@ final class Updates: NSObject, SPUUpdaterDelegate {
 final class UserDriver: NSObject, SPUUserDriver {
   let window: UpdateWindow
   private let host: Bundle
+  private let nextVersion: () -> String?
 
-  init(host: Bundle) {
+  init(host: Bundle, nextVersion: @escaping () -> String?) {
     self.host = host
+    self.nextVersion = nextVersion
     let version = host.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
     window = UpdateWindow(currentVersion: version, icon: NSApp.applicationIconImage)
     super.init()
@@ -191,21 +195,29 @@ final class UserDriver: NSObject, SPUUserDriver {
     let reason = (info[SPUNoUpdateFoundReasonKey] as? NSNumber).flatMap { SPUNoUpdateFoundReason(rawValue: $0.int32Value) }
     let latest = info[SPULatestAppcastItemFoundKey] as? SUAppcastItem
     let shown = UserDriver.notFound(version: version, reason: reason, latest: latest?.displayVersionString,
-                                    minimum: latest?.minimumSystemVersion, macOS: ProcessInfo.processInfo.operatingSystemVersion)
+                                    minimum: latest?.minimumSystemVersion, macOS: ProcessInfo.processInfo.operatingSystemVersion,
+                                    next: nextVersion())
     window.showUpToDate(shown.message, title: shown.title, acknowledge: acknowledgement)
   }
 
   // The window's title and line when Sparkle finds no update. When the newest version needs a newer
   // macOS than this Mac has (Sparkle's reason "system is too old", with the feed's item), it says
-  // which version and which macOS, and where to update macOS. Every other reason keeps "is the
-  // latest version" and the usual title (nil). The renders' model check calls it.
+  // which version and which macOS, and where to update macOS. On macOS 27 or later (next, the
+  // version made for it) the feed has nothing for this Mac, whatever the reason: it says where to
+  // get that version. Every other case keeps "is the latest version" and the usual title (nil). The
+  // renders' model check calls it.
   static func notFound(version: String, reason: SPUNoUpdateFoundReason?, latest: String?, minimum: String?,
-                       macOS: OperatingSystemVersion) -> (title: String?, message: String) {
-    guard reason == .systemIsTooOld, let latest, let minimum, !minimum.isEmpty else {
-      return (nil, "GW2 on Mac \(version) is the latest version.")
-    }
+                       macOS: OperatingSystemVersion, next: String? = nil) -> (title: String?, message: String) {
     var system = "\(macOS.majorVersion).\(macOS.minorVersion)"
     if macOS.patchVersion > 0 { system += ".\(macOS.patchVersion)" }
+    guard reason == .systemIsTooOld, let latest, let minimum, !minimum.isEmpty else {
+      if let next {
+        return ("This macOS needs GW2 on Mac \(next)",
+                "GW2 on Mac \(version) is made for macOS 26, and this Mac has macOS \(system). The update feed has no "
+                  + "version for this Mac right now. Get \(next) or later from github.com/jdrly/gw2-on-mac/releases.")
+      }
+      return (nil, "GW2 on Mac \(version) is the latest version.")
+    }
     return ("The update needs a newer macOS",
             "GW2 on Mac \(latest) needs macOS \(minimum) or later, and this Mac has macOS \(system). "
               + "Version \(version) keeps working here. "

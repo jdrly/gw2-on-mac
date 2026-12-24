@@ -137,6 +137,13 @@ func installer(_ state: String) -> Installer {
   case "ready-update":
     // just updated from 0.1.0: the engine has 0.1.0's pieces, the next Play puts the new ones in
     st["graphics"] = "update"; st["installed_version"] = "0.1.0"
+  case "macos-27", "macos-27-existing":
+    // 0.1.x on macOS 27: the notice for 0.3.0 in place of What it does
+    if state == "macos-27-existing" {
+      let e = installer("existing")
+      st = e.status; i.route = e.route; i.scanned = true; i.gameFolders = e.gameFolders; i.chosenGame = e.chosenGame
+    }
+    st["macos"] = "27.2"; st["next_version"] = "0.3.0"
   case "fresh":
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "gamemode": "no", "game": "no",
                      "stage": "none", "steam": "no", "route": "", "installed_version": ""]) { $1 }
@@ -267,6 +274,9 @@ func renderAll(_ dir: URL, exports: URL?) async {
     ("main-ready-light", "ready", false, "3-ready-to-play.png"),
     ("main-ready-dark", "ready", true, "5-ready-to-play-dark.png"),
     ("main-ready-update-light", "ready-update", false, nil),
+    ("main-macos-27-light", "macos-27", false, nil),
+    ("main-macos-27-dark", "macos-27", true, nil),
+    ("main-macos-27-existing-light", "macos-27-existing", false, nil),
     ("main-choose-dark", "choose", true, nil),
     ("main-installing-dark", "installing", true, nil),
     ("main-fresh-light", "fresh", false, nil),
@@ -356,6 +366,124 @@ func renderAll(_ dir: URL, exports: URL?) async {
         print("FAIL Steam updating the game, \(extra): ready \(i.ready), not \(want)")
         exit(1)
       }
+    }
+  }
+  // Check MainView across all states (and live transitions/resizes) and SettingsView across all
+  // panes using the app's own makeAppWindow helper (#429, #310). Both window hosting (empty
+  // sizingOptions and safeAreaRegions, exact design contentMinSize and content bounds) and
+  // view ideal/minimum sizing (with safeAreaRegions = []) must match the design size.
+  do {
+    func text(_ s: CGSize) -> String { String(format: "%.1f×%.1f", s.width, s.height) }
+    func same(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) <= 0.5 && abs(a.height - b.height) <= 0.5 }
+    @MainActor func probeSizes<V: View>(_ view: V, size: CGSize) async -> (CGSize, CGSize, CGSize) {
+      let hosting = NSHostingController(rootView: view)
+      hosting.sizingOptions = [.minSize, .preferredContentSize]
+      hosting.safeAreaRegions = []
+      let minimum = hosting.sizeThatFits(in: .zero)
+      let win = NSWindow(contentViewController: hosting)
+      win.isReleasedWhenClosed = false
+      win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+      win.titlebarAppearsTransparent = true
+      win.titleVisibility = .hidden
+      win.setContentSize(size)
+      for _ in 0..<3 {
+        win.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(30))
+      }
+      let preferred = hosting.preferredContentSize, probedMin = win.contentMinSize
+      win.close()
+      return (minimum, preferred, probedMin)
+    }
+    var failed = false
+    for state in Set(mains.map { $0.1 }).sorted() {
+      let (minimum, preferred, probedMin) = await probeSizes(
+        MainView(installer: installer(state), settings: settings()), size: size)
+      let (hosting, win) = makeAppWindow(title: "GW2 on Mac", size: size,
+                                         rootView: MainView(installer: installer(state), settings: settings()))
+      for _ in 0..<3 {
+        win.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(30))
+      }
+      let windowMin = win.contentMinSize, contentSize = hosting.frame.size
+      let ok = hosting.sizingOptions.isEmpty && hosting.safeAreaRegions.isEmpty
+        && same(minimum, size) && same(preferred, size) && same(probedMin, size)
+        && same(windowMin, size) && same(contentSize, size)
+      win.close()
+      print("\(ok ? "ok" : "FAIL") main window sizes, \(state): minimum \(text(minimum)), preferred \(text(preferred)), "
+            + "probed min \(text(probedMin)), window minimum \(text(windowMin)), content \(text(contentSize))")
+      failed = failed || !ok
+    }
+    // Cycle states, status refreshes (changing disk_free), and window resizes in one makeAppWindow.
+    // contentMinSize must stay pinned to designSize while content bounds follow resizes cleanly.
+    do {
+      let live = installer("choose")
+      let (hosting, win) = makeAppWindow(title: "GW2 on Mac", size: size,
+                                         rootView: MainView(installer: live, settings: settings()))
+      let transitions: [(String, CGSize, @MainActor () -> Void)] = [
+        ("existing", size, {
+          let src = installer("existing")
+          live.status = src.status; live.route = src.route; live.gameFolders = src.gameFolders
+          live.chosenGame = src.chosenGame; live.phase = src.phase; live.session = nil
+        }),
+        ("failed", CGSize(width: 1120, height: 760), {
+          let src = installer("failed")
+          live.status = src.status; live.phase = src.phase; live.session = nil
+        }),
+        ("ready", size, {
+          let src = installer("ready")
+          live.status = src.status; live.phase = src.phase; live.session = nil
+        }),
+        ("ready-refresh", size, {
+          live.status["disk_free"] = "411999123456"
+        }),
+        ("session-playing", CGSize(width: 1040, height: 700), {
+          let src = installer("session-playing")
+          live.status = src.status; live.phase = src.phase; live.session = src.session
+        }),
+        ("ready-again", size, {
+          let src = installer("ready")
+          live.status = src.status; live.phase = src.phase; live.session = nil
+        }),
+      ]
+      for (label, targetSize, mutate) in transitions {
+        mutate()
+        win.setContentSize(targetSize)
+        for _ in 0..<5 {
+          win.layoutIfNeeded()
+          try? await Task.sleep(for: .milliseconds(30))
+        }
+        let windowMin = win.contentMinSize, contentSize = hosting.frame.size
+        let ok = hosting.sizingOptions.isEmpty && hosting.safeAreaRegions.isEmpty
+          && same(windowMin, size) && same(contentSize, targetSize)
+        print("\(ok ? "ok" : "FAIL") main window live transition, \(label): content \(text(contentSize)), "
+              + "window minimum \(text(windowMin))")
+        failed = failed || !ok
+      }
+      win.close()
+    }
+    let settingsSize = SettingsView.designSize
+    for pane in SettingsPane.allCases {
+      UserDefaults.standard.set(pane.rawValue, forKey: SettingsView.selectedPaneKey)
+      let (minimum, preferred, probedMin) = await probeSizes(
+        SettingsView(settings: settings()), size: settingsSize)
+      let (hosting, win) = makeAppWindow(title: "GW2 on Mac Settings", size: settingsSize,
+                                         rootView: SettingsView(settings: settings()))
+      for _ in 0..<3 {
+        win.layoutIfNeeded()
+        try? await Task.sleep(for: .milliseconds(30))
+      }
+      let windowMin = win.contentMinSize, contentSize = hosting.frame.size
+      let ok = hosting.sizingOptions.isEmpty && hosting.safeAreaRegions.isEmpty
+        && same(minimum, settingsSize) && same(preferred, settingsSize) && same(probedMin, settingsSize)
+        && same(windowMin, settingsSize) && same(contentSize, settingsSize)
+      win.close()
+      print("\(ok ? "ok" : "FAIL") settings window sizes, \(pane.rawValue): minimum \(text(minimum)), preferred \(text(preferred)), "
+            + "probed min \(text(probedMin)), window minimum \(text(windowMin)), content \(text(contentSize))")
+      failed = failed || !ok
+    }
+    if failed {
+      print("FAIL window sizes drifted from the design size (above)")
+      exit(1)
     }
   }
   for (name, state, dark, design) in mains {
@@ -498,7 +626,7 @@ func renderAll(_ dir: URL, exports: URL?) async {
   }
   // The update window when Sparkle finds no update, on macOS 26.3: the usual line, and the one for
   // a newer version that needs macOS 26.4 (a model check: without the reason "system is too old",
-  // the feed's item or its minimum, the usual line stays)
+  // the feed's item or its minimum, the usual line stays), and on macOS 27 the one for 0.3.0
   let macOS = OperatingSystemVersion(majorVersion: 26, minorVersion: 3, patchVersion: 0)
   let usual = UserDriver.notFound(version: "0.1.5", reason: .onLatestVersion, latest: "0.1.5", minimum: "26.0", macOS: macOS)
   let tooOld = UserDriver.notFound(version: "0.1.5", reason: .systemIsTooOld, latest: "0.2.0", minimum: "26.4", macOS: macOS)
@@ -510,6 +638,21 @@ func renderAll(_ dir: URL, exports: URL?) async {
   ]
   let patch = UserDriver.notFound(version: "0.1.5", reason: .systemIsTooOld, latest: "0.2.0", minimum: "26.4",
                                   macOS: OperatingSystemVersion(majorVersion: 26, minorVersion: 3, patchVersion: 1))
+  // on macOS 27: whatever the reason, unless the feed has a version for a still newer macOS
+  let macOS27 = OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)
+  let next = UserDriver.notFound(version: "0.1.5", reason: .systemIsTooNew, latest: "0.1.6", minimum: "26.0",
+                                 macOS: macOS27, next: "0.3.0")
+  let nextLatest = UserDriver.notFound(version: "0.1.5", reason: .onLatestVersion, latest: "0.1.5", minimum: "26.0",
+                                       macOS: macOS27, next: "0.3.0")
+  let nextTooOld = UserDriver.notFound(version: "0.1.5", reason: .systemIsTooOld, latest: "0.3.1", minimum: "27.4",
+                                       macOS: macOS27, next: "0.3.0")
+  guard next.title == "This macOS needs GW2 on Mac 0.3.0",
+        next.message == "GW2 on Mac 0.1.5 is made for macOS 26, and this Mac has macOS 27.2. The update feed has no "
+          + "version for this Mac right now. Get 0.3.0 or later from github.com/jdrly/gw2-on-mac/releases.",
+        nextLatest == next, nextTooOld.message.hasPrefix("GW2 on Mac 0.3.1 needs macOS 27.4 or later") else {
+    print("FAIL the update window's line on macOS 27: \(next), \(nextLatest), \(nextTooOld)")
+    exit(1)
+  }
   guard usual.title == nil, usual.message == "GW2 on Mac 0.1.5 is the latest version.",
         fallbacks.allSatisfy({ $0 == usual }),
         tooOld.title == "The update needs a newer macOS",
@@ -523,7 +666,8 @@ func renderAll(_ dir: URL, exports: URL?) async {
   let icon = NSImage(contentsOf: Brand.resources.appendingPathComponent("AppIcon.icns"))
     ?? NSImage(named: NSImage.applicationIconName)!
   let updates: [(String, (title: String?, message: String), Bool)] = [
-    ("update-latest-light", usual, false), ("update-too-old-light", tooOld, false), ("update-too-old-dark", tooOld, true)]
+    ("update-latest-light", usual, false), ("update-too-old-light", tooOld, false), ("update-too-old-dark", tooOld, true),
+    ("update-macos-27-light", next, false)]
   for (name, shown, dark) in updates {
     let model = UpdateModel(currentVersion: "0.1.5", icon: icon)
     model.phase = .upToDate(shown.message)

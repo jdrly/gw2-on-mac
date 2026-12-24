@@ -174,6 +174,8 @@ final class Installer {
   var ready: Bool { installed && gameInstalled && status["stage"] == "finished" }
   var installedRoute: Route? { Route(rawValue: status["route"] ?? "") }
   var appVersion: String { credits["version"] ?? "?" }
+  // on macOS 27 or later: the GW2 on Mac made for it (gw2om.sh's NEXT_VERSION), else nil
+  var nextVersion: String? { status["next_version"].flatMap { $0.isEmpty ? nil : $0 } }
   var installedVersion: String { status["installed_version"] ?? appVersion }
   var installedOtherVersion: Bool { installed && installedVersion != appVersion }
   var diskFree: Int64 { Int64(status["disk_free"] ?? "") ?? 0 }
@@ -546,6 +548,7 @@ final class LineReader: @unchecked Sendable {
 enum Support {
   static let discord = URL(string: "https://discord.gg/AnV3fZWz2b")!
   static let issues = URL(string: "https://github.com/jdrly/gw2-on-mac/issues")!
+  static let releases = URL(string: "https://github.com/jdrly/gw2-on-mac/releases")!
 }
 
 // The design's disclaimer (the window's footer, the badge's popover, About)
@@ -680,9 +683,8 @@ final class LogCollector {
 struct AppCommands: Commands {
   let installer: Installer
   let updates: Updates
-  let settings: GameSettings
   let logs: LogCollector
-  @Environment(\.openWindow) private var openWindow
+  let openSettings: () -> Void
 
   var body: some Commands {
     CommandGroup(replacing: .appInfo) {
@@ -691,10 +693,7 @@ struct AppCommands: Commands {
         .disabled(!updates.available)
     }
     CommandGroup(replacing: .appSettings) {
-      Button("Settings…") {
-        settings.reload()
-        openWindow(id: "settings")
-      }
+      Button("Settings…") { openSettings() }
       .keyboardShortcut(",")
       .disabled(!installer.installed)
       Button(logs.busy ? "Collecting Logs…" : "Collect Logs…") { logs.collect() }
@@ -710,15 +709,134 @@ struct AppCommands: Commands {
 
 // MARK: - App
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
-  var installer: Installer?
+// Hosts a SwiftUI root view in a hidden-titlebar NSWindow whose minimum size AppKit owns directly
+// (#429, #310). Wrapping the NSHostingView in a plain NSView container with empty sizingOptions
+// and safeAreaRegions keeps SwiftUI out of the NSWindow constraint-resize and safe-area
+// corner-inset display-cycle loop on macOS 26 without clearing window.contentMinSize.
+@MainActor
+func makeAppWindow<V: View>(title: String, size: CGSize, rootView: V) -> (NSHostingView<V>, NSWindow) {
+  let window = NSWindow(
+    contentRect: NSRect(origin: .zero, size: size),
+    styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+    backing: .buffered,
+    defer: false
+  )
+  window.title = title
+  window.titlebarAppearsTransparent = true
+  window.titleVisibility = .hidden
+  window.isReleasedWhenClosed = false
+  window.isRestorable = false
+  window.tabbingMode = .disallowed
+
+  let container = NSView(frame: NSRect(origin: .zero, size: size))
+  let hosting = NSHostingView(rootView: rootView)
+  hosting.sizingOptions = []
+  hosting.safeAreaRegions = []
+  hosting.frame = container.bounds
+  hosting.autoresizingMask = [.width, .height]
+  container.addSubview(hosting)
+  window.contentView = container
+  window.contentMinSize = size
+  window.setContentSize(size)
+  return (hosting, window)
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+  let installer: Installer
+  let updates = Updates()
+  let settings = GameSettings()
+  let logs = LogCollector()
+  private var mainWindow: NSWindow?
+  private var settingsWindow: NSWindow?
+  private var collectLogsObserver: NSObjectProtocol?
+
+  override init() {
+    Brand.registerFonts()
+    installer = Installer()
+    super.init()
+  }
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    settings.updates = updates
+    updates.isBusy = { [installer] in installer.isBusy }
+    updates.sheetOpen = { [installer] in installer.sheetOpen }
+    updates.closeSheets = { [installer] in installer.closeSheets += 1 }
+    updates.nextVersion = { [installer] in installer.nextVersion }
+    installer.onIdle = { [updates] in updates.installerIdle() }
+    // Settings › Troubleshooting's Collect…
+    collectLogsObserver = NotificationCenter.default.addObserver(
+      forName: .collectLogs, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.logs.collect() }
+    }
+    let (_, window) = makeAppWindow(
+      title: "GW2 on Mac",
+      size: MainView.designSize,
+      rootView: MainView(installer: installer, settings: settings, openSettings: { [weak self] in
+        self?.showSettings()
+      }, getNextVersion: { [weak self] in
+        self?.getNextVersion()
+      })
+    )
+    window.center()
+    mainWindow = window
+    window.makeKeyAndOrderFront(nil)
+    updates.start()
+    installer.refresh()
+    settings.reload()
+    NSApp.activate()
+  }
+
+  func applicationDidBecomeActive(_ notification: Notification) {
+    installer.refresh()
+  }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if !flag { mainWindow?.makeKeyAndOrderFront(nil) }
+    return true
+  }
+
+  func showSettings() {
+    if settingsWindow == nil {
+      let (_, window) = makeAppWindow(
+        title: "GW2 on Mac Settings",
+        size: SettingsView.designSize,
+        rootView: SettingsView(settings: settings)
+      )
+      // (not in the Window menu: Settings… is the one way in, disabled until GW2 on Mac is set up)
+      window.isExcludedFromWindowsMenu = true
+      window.delegate = self
+      window.center()
+      settingsWindow = window
+    } else {
+      settings.reload()
+    }
+    settingsWindow?.makeKeyAndOrderFront(nil)
+  }
+
+  // The macOS 27 notice's button. (A build without a feed has no Sparkle.)
+  func getNextVersion() {
+    if updates.available {
+      updates.checkForUpdates()
+    } else {
+      NSWorkspace.shared.open(Support.releases)
+    }
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    if notification.object as? NSWindow === settingsWindow {
+      settingsWindow?.delegate = nil
+      settingsWindow = nil
+    }
+  }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
   // Not while installing or uninstalling: the script finishes or rolls back first. (Waiting for
   // Steam or ArenaNet's installer to download the game doesn't hold it: the next start picks up.)
-  @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard let installer, installer.isBusy else { return .terminateNow }
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard installer.isBusy else { return .terminateNow }
     let alert = NSAlert()
     alert.messageText = "GW2 on Mac is still working"
     alert.informativeText = "Wait until it has finished, or press Cancel in the window first."
@@ -733,51 +851,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 #endif
 struct GW2onMacApp: App {
   @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-  private let installer: Installer
-  private let updates = Updates()
-  private let settings = GameSettings()
-  private let logs = LogCollector()
-
-  init() {
-    Brand.registerFonts()
-    installer = Installer()
-  }
 
   var body: some Scene {
-    Window("GW2 on Mac", id: "main") {
-      MainView(installer: installer, settings: settings)
-        .onAppear {
-          delegate.installer = installer
-          settings.updates = updates
-          updates.isBusy = { [installer] in installer.isBusy }
-          updates.sheetOpen = { [installer] in installer.sheetOpen }
-          updates.closeSheets = { [installer] in installer.closeSheets += 1 }
-          installer.onIdle = { [updates] in updates.installerIdle() }
-          updates.start()
-          installer.refresh()
-          settings.reload()
-          NSApp.activate()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-          installer.refresh()
-        }
-        // Settings › Troubleshooting's Collect…
-        .onReceive(NotificationCenter.default.publisher(for: .collectLogs)) { _ in logs.collect() }
-    }
-    .windowStyle(.hiddenTitleBar)
-    .windowResizability(.contentMinSize)
-    .defaultSize(width: MainView.designSize.width, height: MainView.designSize.height)
-    .restorationBehavior(.disabled)
-    .commands { AppCommands(installer: installer, updates: updates, settings: settings, logs: logs) }
-
-    // A window, not a Settings scene: its menu item can then be disabled until GW2 on Mac is set up
-    Window("GW2 on Mac Settings", id: "settings") {
-      SettingsView(settings: settings)
-    }
-    .windowStyle(.hiddenTitleBar)
-    .windowResizability(.contentMinSize)
-    .defaultSize(width: SettingsView.designSize.width, height: SettingsView.designSize.height)
-    .defaultLaunchBehavior(.suppressed)
-    .restorationBehavior(.disabled)
+    // Main and Settings windows are AppKit NSWindows created in AppDelegate via makeAppWindow
+    // so NSHostingView keeps empty sizingOptions and safeAreaRegions (#429, #310).
+    Settings { EmptyView() }
+      .commands {
+        AppCommands(installer: delegate.installer, updates: delegate.updates,
+                    logs: delegate.logs, openSettings: { delegate.showSettings() })
+      }
   }
 }

@@ -164,6 +164,7 @@ scripting.
 | | arcdps | `arcdps` | off | downloads or removes arcdps, see below |
 | | ReShade | `reshade` | off | downloads or removes ReShade, see below |
 | Game | Game Mode | `gamemode` | on | in full screen, macOS gives the game priority on the CPU and GPU and lowers Bluetooth latency |
+| | Native fullscreen (own Space) | `nativefs` | off | see below |
 | | Start Steam in the background | `steambg` | on | Steam starts without a window once it remembers your login |
 | | Quit Steam when the game quits | `quitsteam` | on | shown while the previous setting is on |
 | | Launch options | `launchopts` | none | arguments for `Gw2-64.exe`, using letters, digits and `-_.:=,/+` |
@@ -182,6 +183,17 @@ pointer stays frozen and the game gets the mouse's own movement as it arrives, a
 second for a typical mouse. At 1× the camera turns as fast as it would with the pointer, including
 your pointer speed in System Settings. A trackpad keeps the pointer's movement, because macOS
 doesn't report its raw counts. Turn the setting off to get Wine's usual mouse-look back.
+
+### Native fullscreen
+
+GW2 on Mac draws the game's full screen as a borderless window that covers the display. With
+*Native fullscreen (own Space)* on, the Mac driver moves that window into a fullscreen Space of its
+own, as a native Mac game's full screen. Cmd-Tab and swipes slide to it and back, and Mission
+Control shows it as its own Space. While another app is in front, the game isn't drawn, so leave it
+off if you record or stream the game from the same Mac. It comes from SWTOR on Mac, as the Mac
+driver's `NativeFullscreen` option, which the app writes for `Gw2-64.exe` only. Like the mouse
+settings, a change waits until the game and Steam have quit. With it on, the driver's `NATIVEFS`
+lines go to `wine.log`.
 
 ### Larger interface
 
@@ -330,6 +342,10 @@ automatically* on it looks on its own. Releases come from this repository's GitH
 Some updates bring new pieces for the engine, such as 0.1.1's Mac driver for raw mouse-look. Those
 go in at your next Play, before Wine starts. You don't need Repair. If the app finds an engine file
 it doesn't recognise, it leaves the file alone and *This Mac* says *needs Repair*.
+
+0.1.x is made for macOS 26. On macOS 27 or later, 0.1.5 and newer say in the window that GW2 on Mac
+0.3.0 is the supported version there, with a button that checks for it. The installed version keeps
+working until you update.
 
 ## Logs and help
 
@@ -838,6 +854,8 @@ these patches:
 - SWTOR on Mac's keyboard and mouse patches for the Mac driver, unchanged:
   `winemac-physical-keys.patch`, `winemac-swgl-relative-mouse.patch`,
   `winemac-swgl-input-thread.patch` and `winemac-swtor-mouse.patch`
+- SWTOR on Mac's native fullscreen for the Mac driver, `winemac-native-fullscreen.patch`, ported
+  onto the patches above (its header says what differs)
 
 They're configured as the engine is. The Wine pieces' build records, also in the app under
 `Resources/Licenses`, name their sources, patches and sha256. DXMT's record names its revision,
@@ -856,8 +874,9 @@ string in the bundled `version.dll`.
 downloads Sparkle at a pinned version and sha256, and compiles the Icon Composer icon
 `src/AppIcon.icon` with actool into `Assets.car` and a fallback `AppIcon.icns`.
 
-- `GW2_ON_MAC_VERSION` sets the version, 0.1.4 by default. `X.Y.Z-dev.N` makes a development build,
-  as in SWTOR on Mac.
+- `GW2_ON_MAC_VERSION` sets the version, 0.1.5 by default. `X.Y.Z-dev.N` makes a development build,
+  as in SWTOR on Mac. `CFBundleVersion`, the number Sparkle compares, comes from it through
+  [`scripts/bundle-version.sh`](scripts/bundle-version.sh): from 0.1.5 on, 0.1.Z has 0.2.Z.
 - `GW2_ON_MAC_FEED_URL` and `GW2_ON_MAC_ED_PUBLIC_KEY` turn updates on. Without them Sparkle stays
   off, which is normal for local builds.
 
@@ -899,6 +918,8 @@ ArenaNet's downloads itself, and uses a clone of the game's own ArenaNet-signed 
 installer to check. That's `SIGNED_PE`, by default the copy in my development workspace's bottle.
 Without one, those checks are skipped. It covers:
 
+- the bundle versions, what `release.sh` refuses and writes into a feed's item, and the 0.3.0 that
+  `status` names on macOS 27 (`GW2_ON_MAC_MACOS` sets the macOS it sees)
 - dry runs, both routes, finish, every setting and its effect, and the addon
 - raw mouse-look's registry values, which go to `Gw2-64.exe` only and never set `PhysicalKeyboard`,
   and registry writes waiting while a session holds the lock
@@ -979,12 +1000,16 @@ delta updates and checks it with `scripts/check-appcast.swift`.
   default mode creates a draft release, and publishing the draft makes the update live. Installed
   apps read `https://github.com/jdrly/gw2-on-mac/releases/latest/download/appcast.xml`.
 - The feed needs an app built with `GW2_ON_MAC_FEED_URL` and `GW2_ON_MAC_ED_PUBLIC_KEY`.
+- 0.1.x is for macOS 26 ([ADR 0048](docs/adr/0048-0.1.x-updates-0.2.4-on-macos-26-and-0.3.0-takes-macos-27.md)).
+  The feed's item says `sparkle:maximumSystemVersion` 26.99.99 (`MACOS_MAX` changes it), and the
+  script refuses a feed for an app whose `CFBundleVersion` isn't above 0.2.4 and below 0.3.0.
+- `release.sh` writes only 0.1.x's item. Once 0.3.0 is out, the live `appcast.xml` needs its item
+  too, so don't publish a 0.1.x draft as the latest release with this feed alone.
 - `--sign-only` and `--no-notarize` run locally without touching GitHub.
 - I haven't tested `wineserver` under the hardened runtime yet.
 
 Release notes live in [`release-notes/`](release-notes), one file per version, in SWTOR on Mac's
-format. Releases are `X.Y.Z`, development builds `X.Y.Z-dev.N`, with SWTOR on Mac's bundle-version
-scheme. Git ignores the `release/` output.
+format. Releases are `X.Y.Z`, development builds `X.Y.Z-dev.N`. Git ignores the `release/` output.
 
 ## Layout
 
@@ -1000,7 +1025,7 @@ src/fonts/, src/art/, src/icons/, src/AppIcon.icon, src/make-icon.swift, src/Inf
 addon/ui-scale/            the interface addon's source (version.dll) and its native test
 patches/                   the patches to Wine in the bundled ntdll.so, wineserver and Mac driver
 scripts/                   stage-components, build-addon, test-sandbox, ui-render, session-report,
-                           release, check-appcast, gen-icons
+                           release, bundle-version, check-appcast, gen-icons
 release-notes/             the notes of each release
 prebuilt/, dist/, release/, work/, .cache/   build and test output, ignored by git
 ```
