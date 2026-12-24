@@ -2,7 +2,8 @@
 # Runs the local verification gates touched by the current branch (or an explicit scope), cleanly
 # on Linux or macOS. scripts/classify-changes.py picks them, as it does for Checks, so narrow edits
 # skip untouched sandbox and render gates. Its packaging-checks job has no gate here: those checks are
-# steps of the workflow, and a changed build.sh, release.sh, stage-components.sh or workflow runs it.
+# steps of the workflow, and a changed build.sh, release.sh, stage-components.sh, launcher kit pin
+# (onmac-kit.lock) or its scripts, or workflow runs it.
 #
 #   scripts/verify.sh [--scope auto|<area>...|full] [--base <ref>] [--dry-run]
 #

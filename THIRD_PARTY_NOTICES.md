@@ -37,6 +37,8 @@ or from ArenaNet's own installer, which you download from ArenaNet's site.
 | **Cinzel** (variable, `wght` 400 to 900), copyright 2020 The Cinzel Project Authors, <https://github.com/NDISCOVER/Cinzel>, from [google/fonts `ofl/cinzel`](https://github.com/google/fonts/tree/main/ofl/cinzel) (`Cinzel[wght].ttf`, sha256 `f4d83d34…2a4e0f34`), unmodified | `Contents/Resources/Fonts/Cinzel-Variable.ttf` | SIL Open Font License 1.1 | `Resources/Licenses/fonts/Cinzel-OFL.txt` |
 | **Marcellus**, copyright 2012 Brian J. Bonislawsky DBA Astigmatic (AOETI), from [google/fonts `ofl/marcellus`](https://github.com/google/fonts/tree/main/ofl/marcellus) (`Marcellus-Regular.ttf`, sha256 `1cf0cd10…4abb2f81`), unmodified | `Contents/Resources/Fonts/Marcellus-Regular.ttf` | SIL Open Font License 1.1 | `Resources/Licenses/fonts/Marcellus-OFL.txt` |
 | **Alegreya Sans** (Regular, Medium, Bold), copyright 2013 The Alegreya Sans Project Authors, <https://github.com/huertatipografica/Alegreya-Sans>, from [google/fonts `ofl/alegreyasans`](https://github.com/google/fonts/tree/main/ofl/alegreyasans) (sha256 `8fab6341…1b14ea10`, `4b89fe78…44815b43`, `a3055a18…92c9fb8e`), unmodified | `Contents/Resources/Fonts/AlegreyaSans-*.ttf` | SIL Open Font License 1.1 | `Resources/Licenses/fonts/AlegreyaSans-OFL.txt` |
+| **Barlow Condensed** (Bold), copyright 2017 The Barlow Project Authors, <https://github.com/jpt/barlow>, from the launcher kit below (sha256 `e476562e…0eeb5b65`), unmodified | `Contents/Resources/Fonts/BarlowCondensed-Bold.ttf` | SIL Open Font License 1.1 | `Resources/Licenses/fonts/BarlowCondensed-OFL.txt` |
+| **The launcher kit** 1.0.0, my own SwiftUI sources from [jdrly/onmac-io `kit-v1.0.0`](https://github.com/jdrly/onmac-io/releases/tag/kit-v1.0.0), copyright 2026 Jan Drlý | in the app's binary | MIT | `Resources/Licenses/onmac-kit/LICENSE` |
 | **Lucide** icons (lucide-static 0.460.0), <https://lucide.dev>, drawn from their SVG path data (`src/icons`, `src/native/LucideData.swift`) | in the app's binary | ISC (portions from Feather, MIT) | `Resources/Licenses/lucide/LICENSE.txt` |
 
 FEX's files include or link statically, each under its own licence, whose text is in
@@ -60,7 +62,8 @@ the commit its `VERSION` names. `winemac.so` is the same, from the asset
 `VERSION` names. KosmicKrisp is my Mesa fork's CI build, the release asset
 `kosmickrisp-arm64-<commit>.tar.xz` of jdrly/mesa's `arm64-builds`, and its source is the commit
 its `VERSION` names. The addon's source is [`addon/ui-scale`](addon/ui-scale), and
-`scripts/build-addon.sh` builds it. `build.sh` downloads Sparkle at a pinned version and sha256.
+`scripts/build-addon.sh` builds it. `build.sh` downloads Sparkle at a pinned version
+and sha256, and the launcher kit at the one `onmac-kit.lock` pins.
 
 ## Downloaded at install time
 

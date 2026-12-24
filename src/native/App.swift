@@ -595,7 +595,7 @@ final class Installer {
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = pipe
-    let reader = LineReader { [weak self] line in
+    let reader = GW2LineReader { [weak self] line in
       Task { @MainActor in self?.handle(line) }
     }
     pipe.fileHandleForReading.readabilityHandler = { handle in
@@ -744,7 +744,7 @@ final class Installer {
 }
 
 // Splits a byte stream into lines (the pipe hands over arbitrary chunks).
-final class LineReader: @unchecked Sendable {
+final class GW2LineReader: @unchecked Sendable {
   private var buffer = Data()
   private let lock = NSLock()
   private let emit: (String) -> Void

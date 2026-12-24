@@ -179,7 +179,7 @@ final class GameSettings {
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = FileHandle.nullDevice
-    let reader = LineReader { [weak self] line in
+    let reader = GW2LineReader { [weak self] line in
       Task { @MainActor in
         guard let self else { return }
         if line.hasPrefix("@progress ") {
@@ -501,65 +501,65 @@ struct SettingsView: View {
     switch pane {
     case .graphics:
       SettingsGroup {
-        SettingRow("Retina", "Renders at full Retina resolution for a sharper image, at a lower frame rate.") {
+        GW2SettingRow("Retina", "Renders at full Retina resolution for a sharper image, at a lower frame rate.") {
           InkSwitch(isOn: settings.toggle("retina"))
         }
-        SettingRow("Frame cap", "Caps the frame rate to a steady limit. Ignored at or above your display's refresh rate when both Vsync settings are on.") {
+        GW2SettingRow("Frame cap", "Caps the frame rate to a steady limit. Ignored at or above your display's refresh rate when both Vsync settings are on.") {
           InkPopup(selection: settings.choice("fpscap", "off"), options: GameSettings.frameCaps)
         }
         // (my DXMT fork's display sync: DXMT_DISPLAY_SYNC=0 in the game's rule when off)
-        SettingRow("Vsync", "Syncs each frame to your display's refresh rate. Only applies while Vertical Sync is on in game.", off: off("vsync")) {
+        GW2SettingRow("Vsync", "Syncs each frame to your display's refresh rate. Only applies while Vertical Sync is on in game.", off: off("vsync")) {
           InkSwitch(isOn: settings.toggle("vsync"))
         }
       }
       SettingsGroup {
-        SettingRow("Metal", "Metal 4 is newer. Switch to Metal 3 for better compatibility.", off: off("metal")) {
+        GW2SettingRow("Metal", "Metal 4 is newer. Switch to Metal 3 for better compatibility.", off: off("metal")) {
           InkPopup(selection: settings.choice("metal", "4"), options: GameSettings.metals)
         }
-        SettingRow("MetalFX for Subsample", "Upscales the 3D world with MetalFX while keeping the UI sharp. Works with Render Sampling set to Subsample. Experimental.", off: off("metalfx")) {
+        GW2SettingRow("MetalFX for Subsample", "Upscales the 3D world with MetalFX while keeping the UI sharp. Works with Render Sampling set to Subsample. Experimental.", off: off("metalfx")) {
           InkSwitch(isOn: settings.toggle("metalfx"))
         }
-        SettingRow("Metal HUD", "Shows Apple's frame rate and performance overlay over the game.") {
+        GW2SettingRow("Metal HUD", "Shows Apple's frame rate and performance overlay over the game.") {
           InkSwitch(isOn: settings.toggle("hud"))
         }
       }
 
     case .performance:
       SettingsGroup {
-        SettingRow("Shader warming", "Pre-compiles shaders from recent sessions for fewer stutters on busy maps. Experimental.", off: off("warm")) {
+        GW2SettingRow("Shader warming", "Pre-compiles shaders from recent sessions for fewer stutters on busy maps. Experimental.", off: off("warm")) {
           InkSwitch(isOn: settings.toggle("warm"))
         }
-        SettingRow("CPUs the game sees", "Sets how many CPUs the game detects, which controls how many worker threads it starts.") {
+        GW2SettingRow("CPUs the game sees", "Sets how many CPUs the game detects, which controls how many worker threads it starts.") {
           InkPopup(selection: settings.choice("ncpu", "8"), options: settings.cpuCounts)
         }
       }
       // (the switches of my Wine build)
       SettingsGroup {
-        SettingRow("Job wakes", "Wakes one worker thread per task instead of all of them to lower CPU use.", off: off("jobwakes")) {
+        GW2SettingRow("Job wakes", "Wakes one worker thread per task instead of all of them to lower CPU use.", off: off("jobwakes")) {
           InkSwitch(isOn: settings.toggle("jobwakes"))
         }
-        SettingRow("Event pool", "Reuses internal game events to reduce CPU overhead.", off: off("eventpool")) {
+        GW2SettingRow("Event pool", "Reuses internal game events to reduce CPU overhead.", off: off("eventpool")) {
           InkSwitch(isOn: settings.toggle("eventpool"))
         }
-        SettingRow("Faster locks", "Reduces wait times when game threads share data.", off: off("fastlocks")) {
+        GW2SettingRow("Faster locks", "Reduces wait times when game threads share data.", off: off("fastlocks")) {
           InkSwitch(isOn: settings.toggle("fastlocks"))
         }
       }
 
     case .interface:
       SettingsGroup {
-        SettingRow("Larger interface", interfaceDescription) {
+        GW2SettingRow("Larger interface", interfaceDescription) {
           InkSwitch(isOn: Binding(get: { settings.values["uiscale"] == "on" }, set: { on in
             if on { confirmInterface = true } else { settings.set("uiscale", "off") }
           }))
         }
-        SettingRow("arcdps", arcdpsDescription, progress: addonFraction(settings.arcdps)) {
+        GW2SettingRow("arcdps", arcdpsDescription, progress: addonFraction(settings.arcdps)) {
           InkSwitch(isOn: Binding(get: { settings.values["arcdps"] == "on" }, set: { on in
             if on { confirmArcdps = true } else { settings.setArcdps(false) }
           }))
           .disabled(!arcdpsCanSwitch)
         }
-        SettingRow("ReShade", reshadeDescription, progress: addonFraction(settings.reshade)) {
+        GW2SettingRow("ReShade", reshadeDescription, progress: addonFraction(settings.reshade)) {
           InkSwitch(isOn: Binding(get: { settings.values["reshade"] == "on" }, set: { on in
             if on { confirmReshade = true } else { settings.setReshade(false) }
           }))
@@ -571,7 +571,7 @@ struct SettingsView: View {
           SmallButton(settings.reshadeImporting ? "Adding…" : "Add preset or shaders…", icon: "file-down") { chooseReshadeFiles() }
             .disabled(settings.reshadeImporting || settings.reshade.working)
         }
-        SettingRow("Blish HUD", blishhudDescription, progress: addonFraction(settings.blishhud)) {
+        GW2SettingRow("Blish HUD", blishhudDescription, progress: addonFraction(settings.blishhud)) {
           InkSwitch(isOn: Binding(get: { settings.values["blishhud"] == "on" }, set: { on in
             if on { confirmBlishhud = true } else { settings.setBlishhud(false) }
           }))
@@ -604,13 +604,13 @@ struct SettingsView: View {
         note("info", result, Brand.fg3)
       }
       SettingsGroup {
-        SettingRow("Interface Size \"Larger\"", "Scale used when the game's Interface Size is set to Larger.") {
+        GW2SettingRow("Interface Size \"Larger\"", "Scale used when the game's Interface Size is set to Larger.") {
           InkPopup(selection: settings.choice("uiscale_size", "1.75"), options: GameSettings.interfaceScales)
         }
-        SettingRow("Small text in Cronos", "Draws chat, tracker, and label text sharper using the Cronos font.") {
+        GW2SettingRow("Small text in Cronos", "Draws chat, tracker, and label text sharper using the Cronos font.") {
           InkSwitch(isOn: settings.toggle("uiscale_sans"))
         }
-        SettingRow("Cinematic dialogue", "Scales story cinematic dialogue to match the larger interface.") {
+        GW2SettingRow("Cinematic dialogue", "Scales story cinematic dialogue to match the larger interface.") {
           InkSwitch(isOn: settings.toggle("uiscale_cinema"))
         }
       }
@@ -619,43 +619,43 @@ struct SettingsView: View {
       // launcher already shows at its Windows size, and with an addon from before launcher=:
       // docs/adr/0035)
       SettingsGroup {
-        SettingRow("Launcher size", "Scales the game launcher larger and sharper with Retina on.", off: off("launcher")) {
+        GW2SettingRow("Launcher size", "Scales the game launcher larger and sharper with Retina on.", off: off("launcher")) {
           InkPopup(selection: settings.choice("launcher", "off"), options: GameSettings.launcherSizes)
         }
       }
 
     case .game:
       SettingsGroup {
-        SettingRow("Installed through", settings.values["route"] == "arenanet"
-                   ? "Launches Guild Wars 2 through ArenaNet's launcher."
-                   : "Launches Guild Wars 2 through Steam.") {
+        GW2SettingRow("Installed through", settings.values["route"] == "arenanet"
+                      ? "Launches Guild Wars 2 through ArenaNet's launcher."
+                      : "Launches Guild Wars 2 through Steam.") {
           Text(settings.values["route"] == "arenanet" ? "ArenaNet" : "Steam").font(.body(13, .semibold)).bodyBox(13).foregroundStyle(Brand.fg2)
         }
-        SettingRow("Start Steam in the background", settings.values["route"] == "arenanet"
-                   ? "Only used for Steam installs."
-                   : "Starts Steam without showing its window once you've signed in.") {
+        GW2SettingRow("Start Steam in the background", settings.values["route"] == "arenanet"
+                      ? "Only used for Steam installs."
+                      : "Starts Steam without showing its window once you've signed in.") {
           InkSwitch(isOn: settings.toggle("steambg"))
             .disabled(settings.values["route"] == "arenanet")
         }
         if settings.values["route"] != "arenanet", settings.values["steambg"] == "on" {
-          SettingRow("Quit Steam when the game quits", "Closes Steam automatically after you quit the game, unless Steam's window was open.") {
+          GW2SettingRow("Quit Steam when the game quits", "Closes Steam automatically after you quit the game, unless Steam's window was open.") {
             InkSwitch(isOn: settings.toggle("quitsteam"))
           }
         }
       }
       SettingsGroup {
-        SettingRow("Launch options", "Extra Guild Wars 2 launch flags, such as -maploadinfo.") {
+        GW2SettingRow("Launch options", "Extra Guild Wars 2 launch flags, such as -maploadinfo.") {
           LaunchOptionsField(settings: settings)
         }
-        SettingRow("Quit \(appName) after launching", "It doesn't need to stay open while you play.") {
+        GW2SettingRow("Quit \(appName) after launching", "It doesn't need to stay open while you play.") {
           InkSwitch(isOn: $quitAfterLaunch)
         }
       }
       // Native fullscreen (gw2om.sh nativefs), off by default: players opt in (docs/adr/0032)
       SettingsGroup {
-        SettingRow("Native fullscreen (own Space)", settings.running
-                   ? "Quit the game and Steam to change this."
-                   : "Gives fullscreen its own macOS Space for Cmd-Tab and trackpad swipes. Leave off if you record or stream.", off: off("nativefs")) {
+        GW2SettingRow("Native fullscreen (own Space)", settings.running
+                      ? "Quit the game and Steam to change this."
+                      : "Gives fullscreen its own macOS Space for Cmd-Tab and trackpad swipes. Leave off if you record or stream.", off: off("nativefs")) {
           InkSwitch(isOn: settings.toggle("nativefs"))
             .disabled(settings.running)
         }
@@ -663,10 +663,10 @@ struct SettingsView: View {
 
     case .mouse:
       SettingsGroup {
-        SettingRow("Raw mouse-look", "Reads direct mouse movement for camera turning without macOS pointer acceleration.", off: off("rawmouse")) {
+        GW2SettingRow("Raw mouse-look", "Reads direct mouse movement for camera turning without macOS pointer acceleration.", off: off("rawmouse")) {
           InkSwitch(isOn: settings.toggle("rawmouse"))
         }
-        SettingRow("Mouse-look speed", "Adjusts camera turn speed for raw mouse-look. Stacks with the game's camera sensitivity.", off: off("mousespeed")) {
+        GW2SettingRow("Mouse-look speed", "Adjusts camera turn speed for raw mouse-look. Stacks with the game's camera sensitivity.", off: off("mousespeed")) {
           InkPopup(selection: settings.choice("mousespeed", "1"), options: GameSettings.mouseSpeeds)
         }
         .disabled(settings.values["rawmouse"] != "on")
@@ -674,9 +674,9 @@ struct SettingsView: View {
 
     case .updates:
       SettingsGroup {
-        SettingRow("Check for updates automatically", settings.updates?.available == true
-                   ? "Checks daily for updates. Nothing installs without your confirmation."
-                   : "Automatic updates aren't enabled in this build.") {
+        GW2SettingRow("Check for updates automatically", settings.updates?.available == true
+                      ? "Checks daily for updates. Nothing installs without your confirmation."
+                      : "Automatic updates aren't enabled in this build.") {
           InkSwitch(isOn: settings.toggle("updates"))
             .disabled(settings.updates?.available != true)
         }
@@ -690,16 +690,16 @@ struct SettingsView: View {
         SettingsGroup {
           // (Rollback: while the game a move renamed in is in this app's bottle)
           if settings.installed && settings.values["move_game"] == "here" && !rollbackVersion.isEmpty {
-            SettingRow("Rollback to \(rollbackVersion)", "Moves Guild Wars 2 back to GW2 on Mac 0.1 with no download, so you can install GW2 on Mac \(rollbackVersion) over this app.") {
+            GW2SettingRow("Rollback to \(rollbackVersion)", "Moves Guild Wars 2 back to GW2 on Mac 0.1 with no download, so you can install GW2 on Mac \(rollbackVersion) over this app.") {
               SmallButton(settings.action == "rollback" ? "Rolling back…" : "Rollback…", icon: "undo-2") {
                 confirmAction = "rollback"
               }
               .disabled(settings.action != nil || settings.running)
             }
           }
-          SettingRow("Start fresh", settings.installed
-                     ? "Moves the game back to GW2 on Mac 0.1 and resets this app so you can install a fresh copy."
-                     : "Skips moving from GW2 on Mac 0.1 so you can install a fresh copy instead. Your 0.1 install stays untouched.") {
+          GW2SettingRow("Start fresh", settings.installed
+                        ? "Moves the game back to GW2 on Mac 0.1 and resets this app so you can install a fresh copy."
+                        : "Skips moving from GW2 on Mac 0.1 so you can install a fresh copy instead. Your 0.1 install stays untouched.") {
             SmallButton(settings.action == "start-fresh" ? "Starting fresh…" : "Start fresh…", icon: "rotate-ccw") {
               freshMoved = settings.installed
               confirmAction = "start-fresh"
@@ -710,23 +710,23 @@ struct SettingsView: View {
       }
       Group {
         SettingsGroup {
-          SettingRow("Debug logging", "Records detailed logs for bug reports. May reduce performance, so only turn on when asked.") {
+          GW2SettingRow("Debug logging", "Records detailed logs for bug reports. May reduce performance, so only turn on when asked.") {
             InkSwitch(isOn: settings.toggle("debug"))
           }
         }
         SettingsGroup {
-          SettingRow("Collect Logs", "Saves a zip of recent logs for bug reports, with no account names or passwords.") {
+          GW2SettingRow("Collect Logs", "Saves a zip of recent logs for bug reports, with no account names or passwords.") {
             SmallButton("Collect…", icon: "file-text") {
               NotificationCenter.default.post(name: .collectLogs, object: nil)
             }
           }
-          SettingRow("Reset the shader cache", "Clears cached shaders. Try this if graphics look broken after an update.") {
+          GW2SettingRow("Reset the shader cache", "Clears cached shaders. Try this if graphics look broken after an update.") {
             SmallButton(settings.action == "reset-shaders" ? "Resetting…" : "Reset…", icon: "eraser") {
               confirmAction = "reset-shaders"
             }
             .disabled(settings.action != nil || settings.running)
           }
-          SettingRow("Reinstall the engine", "Reinstalls the game engine. Guild Wars 2 and your settings stay untouched.") {
+          GW2SettingRow("Reinstall the engine", "Reinstalls the game engine. Guild Wars 2 and your settings stay untouched.") {
             SmallButton(settings.action == "reinstall-engine" ? "Reinstalling…" : "Reinstall…", icon: "rotate-ccw") {
               confirmAction = "reinstall-engine"
             }
@@ -735,7 +735,7 @@ struct SettingsView: View {
         }
         if let result = settings.actionResult { note("info", result, Brand.fg3) }
         SettingsGroup {
-          SettingRow("Get help", "Ask Pharaphobia on Discord or open a GitHub issue with your log zip. Don't contact ArenaNet support.") {
+          GW2SettingRow("Get help", "Ask Pharaphobia on Discord or open a GitHub issue with your log zip. Don't contact ArenaNet support.") {
             HStack(spacing: 8) {
               Link(destination: Support.discord) { Text("Discord ↗").font(.body(13, .bold)).foregroundStyle(Brand.accent) }
               Link(destination: Support.issues) { Text("GitHub ↗").font(.body(13, .bold)).foregroundStyle(Brand.accent) }
@@ -1188,7 +1188,7 @@ struct SettingsGroup<Content: View>: View {
 
 // One setting: its title and description on the left, the control on the right, and under the
 // description, for a few rows, a line of SmallButtons
-struct SettingRow<Control: View, Buttons: View>: View {
+struct GW2SettingRow<Control: View, Buttons: View>: View {
   let title: String
   let detail: String
   // a bar under the detail while something runs (0 to 1), as the install's steps draw theirs
@@ -1254,7 +1254,7 @@ struct SettingRow<Control: View, Buttons: View>: View {
   }
 }
 
-extension SettingRow where Buttons == EmptyView {
+extension GW2SettingRow where Buttons == EmptyView {
   init(_ title: String, _ detail: String, progress: Double? = nil, off: String? = nil,
        @ViewBuilder control: () -> Control) {
     self.init(title, detail, progress: progress, off: off, control: control) { EmptyView() }

@@ -202,7 +202,7 @@ struct PanelTip: View {
   var body: some View {
     HStack(alignment: .top, spacing: 8) {
       if spinning {
-        Spinner(size: 14).foregroundStyle(Brand.gold)
+        GW2Spinner(size: 14).foregroundStyle(Brand.gold)
       } else {
         LucideIcon(name: icon, size: 14).foregroundStyle(Brand.gold)
       }
@@ -214,7 +214,7 @@ struct PanelTip: View {
 }
 
 // Lucide's loader-circle, turning
-struct Spinner: View {
+struct GW2Spinner: View {
   var size: CGFloat = 13
   @State private var turning = false
   var body: some View {
@@ -356,7 +356,7 @@ struct StageRow: View {
       case .current:
         Circle().fill(Brand.accentSoft)
         Circle().strokeBorder(Brand.accent, lineWidth: 1.5)
-        Spinner(size: 13).foregroundStyle(Brand.accent)
+        GW2Spinner(size: 13).foregroundStyle(Brand.accent)
       case .todo:
         Circle().strokeBorder(Brand.borderStrong, lineWidth: 1.5)
         Circle().fill(Brand.borderStrong).frame(width: 6, height: 6)

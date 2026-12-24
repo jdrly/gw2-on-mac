@@ -2059,7 +2059,10 @@ arm64 engine in the modes `addon/ui-scale/test/run-stress.sh` lists.
 **What build.sh does.** It checks `prebuilt/` again, compiles `src/native/*.swift` for arm64 and the
 `procpaths` and `sessionlock` helpers, and bundles my DXMT fork, my `ntdll.so` and `winemac.so` if
 staged, the addon, fonts, art and licences. It
-downloads Sparkle at a pinned version and sha256, and compiles the Icon Composer icon
+downloads Sparkle at a pinned version and sha256, compiles in the launcher kit's sources from
+[jdrly/onmac-io](https://github.com/jdrly/onmac-io) (`scripts/onmac-kit.sh` fetches the release
+[`onmac-kit.lock`](onmac-kit.lock) pins and checks its every file on each build; no window uses it
+yet), and compiles the Icon Composer icon
 `src/AppIcon.icon` with actool into `Assets.car` and a fallback `AppIcon.icns`.
 
 - `GW2_ON_MAC_VERSION` sets the version, 0.3.0 by default. `X.Y.Z-dev.N` makes a development build,
@@ -2108,8 +2111,9 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
   `winemac.so` from pinned downloads in their assets' layout (signed dylibs
   built on the runner, as `file://` URLs), refuses each under another sha256, and refuses a Mac
   driver archive that carries or declares a `win32u.so`. It also tests `build.sh --fast` and what
-  `release.sh` refuses. It builds the app itself, and a pull request runs it only when it changes one
-  of those three scripts or a workflow.
+  `release.sh` refuses, and that `build.sh` refuses a changed launcher kit and builds again for
+  another pin. It builds the app itself, and a pull request runs it only when it changes one
+  of those three scripts, `onmac-kit.lock` or the kit's scripts, or a workflow.
 - `sandbox (settings)`, `sandbox (sessions)`, `sandbox (addons)`, `sandbox (rest)` and
   `sandbox (move)`: `test-sandbox.sh` on that build, its five groups (below) as five jobs
   side by side. Without my workspace, the ArenaNet route and the real arcdps are skipped, and each
@@ -2496,8 +2500,10 @@ src/helpers/sessionlock.c  the kernel lock (flock) for the game session and the 
 src/fonts/, src/art/, src/icons/, src/AppIcon.icon, src/make-icon.swift, src/Info.plist
 addon/ui-scale/            the interface addon's source (version.dll) and its native test
 patches/                   the patches to Wine in the bundled ntdll.so, wineserver and Mac driver
-scripts/                   stage-components, build-addon, test-sandbox, classify-changes, ui-render,
-                           session-report, release, app-files, check-appcast, test-appcast, gen-icons
+onmac-kit.lock             the pinned launcher kit (see Building)
+scripts/                   stage-components, onmac-kit, shared-cache, build-addon, test-sandbox,
+                           classify-changes, ui-render, session-report, release, app-files,
+                           check-appcast, test-appcast, gen-icons
 scripts/sandbox/           the sandbox suite's checks, one file per area
 release-notes/             the notes of each release
 prebuilt/, dist/, release/, work/, .cache/   build and test output, ignored by git

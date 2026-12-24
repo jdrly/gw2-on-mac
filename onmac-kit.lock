@@ -1,0 +1,9 @@
+# The launcher kit compiled into the app and scripts/ui-render.sh's pictures: a release asset of
+# jdrly/onmac-io. scripts/onmac-kit.sh reads this and refuses anything that differs from it.
+# Change all five together: version and commit are the archive's VERSION, manifest_sha256 is the hash
+# of its MANIFEST.sha256, which has the hash of every other file.
+version=kit-v1.0.0
+commit=7a7f1b9764410006d1bea5eef00840bba10ca693
+url=https://github.com/jdrly/onmac-io/releases/download/kit-v1.0.0/onmac-kit-1.0.0.tar.xz
+sha256=800f58d9565160eea0538fcc5544c7485c6fa44df7e00ae2b1fce6a39027c73b
+manifest_sha256=e15ba12fee220960e56b3f0422fe6c321813d18243e19516048dc339a53bc90b
