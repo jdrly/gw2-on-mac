@@ -40,6 +40,12 @@
 #                       from, the engine's tarball and the file as built) and LICENSE.rst, and
 #                       SHA256SUMS, the record this script writes. gw2om.sh puts it into the engine,
 #                       the engine's own kept next to it. Optional, as ntdll/ is.
+#   prebuilt/mullion/   Mullion (jdrly/mullion, LGPL-2.1-or-later, a fork of DXMT), a candidate that
+#                       replaces my DXMT fork only after `set dxmt mullion` (docs/adr/0050): the
+#                       same DLLs and winemetal.so as dxmt/, with VERSION ("commit:" and "engine:"),
+#                       LICENSE and NOTICES (DXMT, DXVK, LLVM and mingw-w64), and SHA256SUMS. Only
+#                       when asked for, by MULLION_BUILD or prebuilt.lock's mullion_url: never found
+#                       by itself, and without it nothing here changes.
 #   prebuilt/ui-scale/  the interface-scale addon, version.dll and gw2-ui-scale.ini (the app's
 #                       own code, addon/ui-scale; scripts/build-addon.sh builds the same thing)
 #
@@ -55,7 +61,9 @@
 # FEX_BUILD=work/fex-arm64/install (jdrly/FEX's asset fex-arm64-<commit>.tar.xz, unpacked; without
 # it no fex/), KK_BUILD=work/kosmickrisp-arm64/install (jdrly/mesa's asset
 # kosmickrisp-arm64-<commit>.tar.xz, unpacked; without it no kosmickrisp/) and
-# UISCALE_BUILD=work/ui-scale/build (relative to the workspace, or absolute). It
+# UISCALE_BUILD=work/ui-scale/build (relative to the workspace, or absolute). MULLION_BUILD (the
+# same) has no default: jdrly/mullion's asset mullion-gw2-<commit>.tar.xz, unpacked, checked as the
+# DXMT build is, with MULLION_COMMIT the commit asked for. It
 # refuses a DXMT build for another engine than src/gw2om.sh's ENGINE_DEV_SHA256, a Wine build, a
 # FEX build or a KosmicKrisp build of mine for another engine than src/gw2om.sh's ENGINE_SHA256
 # (its VERSION's engine: line; without one, Mach9 0.3.1), a Wine
@@ -74,7 +82,8 @@
 # an arm64 dxmt/ are kept (0.1.x's archives have an x86_64 dxmt/, which isn't), and the archives of
 # my ntdll.so, my Mac driver, my mmdevapi.dll, my FEX and my KosmicKrisp, pinned by ntdll_url and
 # ntdll_sha256, macdrv_url and macdrv_sha256, mmdevapi_url and mmdevapi_sha256, fex_url and
-# fex_sha256, kosmickrisp_url and kosmickrisp_sha256 when prebuilt.lock has them, checked as above.
+# fex_sha256, kosmickrisp_url and kosmickrisp_sha256 when prebuilt.lock has them, checked as above
+# (and Mullion's by mullion_url and mullion_sha256, which no lock on arm64 has).
 # --pack <tag> makes that one archive from prebuilt/ as staged, without ntdll/, macdrv/, mmdevapi/,
 # fex/ and kosmickrisp/, into release/<tag>/, and writes prebuilt.lock for it, keeping its ntdll_,
 # macdrv_, mmdevapi_, fex_ and kosmickrisp_ lines;
@@ -98,9 +107,11 @@ LOCK="$ROOT/prebuilt.lock"
 WS="${GW2_ON_MAC_WORKSPACE:-$ROOT/../gw2-on-mac}"
 CACHE="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
 # The fork's files for this engine, in the engine's layout (lib/wine/dxgi/dxmt)
-DXMT_FILES="aarch64-windows/d3d11.dll aarch64-windows/dxgi.dll aarch64-windows/d3d10core.dll aarch64-windows/winemetal.dll
+DXMT_LIBS="aarch64-windows/d3d11.dll aarch64-windows/dxgi.dll aarch64-windows/d3d10core.dll aarch64-windows/winemetal.dll
 i386-windows/d3d11.dll i386-windows/dxgi.dll i386-windows/d3d10core.dll i386-windows/winemetal.dll
-aarch64-unix/winemetal.so VERSION LICENSE COPYING.LIB"
+aarch64-unix/winemetal.so"
+DXMT_FILES="$DXMT_LIBS VERSION LICENSE COPYING.LIB"
+MULLION_FILES="$DXMT_LIBS VERSION LICENSE NOTICES"
 # My Wine builds, each an archive of jdrly/wine with its files at the root: ntdll (ntdll.so),
 # macdrv (my Mac driver, winemac.so) and mmdevapi
 # (mmdevapi.dll, ARM64X PE)
@@ -236,6 +247,24 @@ copy_kk() {
 }
 # kk_line <dir>: its line in STAGED
 kk_line() { echo "kosmickrisp $(sed -n 's/^commit: //p' "$1/VERSION") libvulkan_kosmickrisp.dylib $(sha "$1/libvulkan_kosmickrisp.dylib")"; }
+# check_mullion <dir>: the Mullion build in <dir> is whole, for this engine, of MULLION_COMMIT if that
+# is set, and its winemetal.so has a valid signature
+check_mullion() {
+  local f
+  for f in $MULLION_FILES; do need "$1/$f"; done
+  check_engine "$1/VERSION" dev
+  grep -Eq '^commit: [0-9a-f]{40}$' "$1/VERSION" || die "$1/VERSION names no commit"
+  [ -z "${MULLION_COMMIT:-}" ] || grep -qx "commit: $MULLION_COMMIT" "$1/VERSION" || die "$1/VERSION is not commit $MULLION_COMMIT"
+  codesign --verify "$1/aarch64-unix/winemetal.so" || die "$1/aarch64-unix/winemetal.so has no valid signature"
+}
+# copy_mullion <from> <to>: its files and their record
+copy_mullion() {
+  local f
+  for f in $MULLION_FILES; do mkdir -p "$2/$(dirname "$f")" && cp "$1/$f" "$2/$f"; done
+  record "$2"
+}
+# mullion_line <dir>: its line in STAGED
+mullion_line() { echo "mullion $(sed -n 's/^commit: //p' "$1/VERSION") d3d11 $(sha "$1/aarch64-windows/d3d11.dll") winemetal.so $(sha "$1/aarch64-unix/winemetal.so")"; }
 # acquire_lock <lockdir>: atomic mkdir lock with serialized stale-owner reclaim
 acquire_lock() {
   local lock=$1 waited=0 pid dead_pid="" dead_seen=0 empty_seen=0 cur_pid
@@ -329,11 +358,11 @@ if [ "${1:-}" = --pack ]; then
   ! grep -q '^stand-in' "$P/dxmt/VERSION" 2>/dev/null || die "$P/dxmt is the stand-in; stage the real one first"
   file="gw2-on-mac-$tag.tar.xz"
   mkdir -p "$ROOT/release/$tag"
-  # (my Wine builds, my FEX and my KosmicKrisp are downloads of their own: the ntdll_, macdrv_,
-  # mmdevapi_, fex_ and kosmickrisp_ lines stay)
-  wine_lines="$(grep -E '^(ntdll|macdrv|mmdevapi|fex|kosmickrisp)_' "$LOCK" 2>/dev/null || true)"
+  # (my Wine builds, my FEX, my KosmicKrisp and Mullion are downloads of their own: the ntdll_,
+  # macdrv_, mmdevapi_, fex_, kosmickrisp_ and mullion_ lines stay)
+  wine_lines="$(grep -E '^(ntdll|macdrv|mmdevapi|fex|kosmickrisp|mullion)_' "$LOCK" 2>/dev/null || true)"
   COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --uid 0 --gid 0 --uname root --gname wheel \
-    --exclude ./ntdll --exclude ./macdrv --exclude ./mmdevapi --exclude ./fex --exclude ./kosmickrisp -cJf "$ROOT/release/$tag/$file" -C "$P" .
+    --exclude ./ntdll --exclude ./macdrv --exclude ./mmdevapi --exclude ./fex --exclude ./kosmickrisp --exclude ./mullion -cJf "$ROOT/release/$tag/$file" -C "$P" .
   { sed -n '/^#/p' "$LOCK" 2>/dev/null || true
     echo "tag=$tag"
     echo "file=$file"
@@ -415,7 +444,7 @@ if [ "${1:-}" = --fetch ] || [ "${1:-}" = --verify-release ] || [ ! -d "$WS" ]; 
   [ -f "$LOCK" ] || die "no workspace at $WS and no prebuilt.lock"
   tag="$(lock_get tag)" file="$(lock_get file)" want="$(lock_get sha256)"
   [ -n "$tag" ] && [ -n "$file" ] && [ -n "$want" ] || die "prebuilt.lock needs tag=, file= and sha256="
-  for k in $WINE_KINDS fex kosmickrisp; do
+  for k in $WINE_KINDS fex kosmickrisp mullion; do
     url="$(lock_get "${k}_url")" sum="$(lock_get "${k}_sha256")"
     { [ -z "$url" ] && [ -z "$sum" ]; } || { [ -n "$url" ] && [ -n "$sum" ]; } ||
       die "prebuilt.lock needs ${k}_url= and ${k}_sha256= together"
@@ -465,6 +494,21 @@ if [ "${1:-}" = --fetch ] || [ "${1:-}" = --verify-release ] || [ ! -d "$WS" ]; 
     copy_kk "$P.kk" "$P.new/kosmickrisp"
     echo "$(kk_line "$P.kk"), fetched ${url##*/} ($sum)" >>"$P.new/STAGED"
     rm -rf "$P.kk"
+  fi
+  url="$(lock_get mullion_url)" sum="$(lock_get mullion_sha256)"
+  if [ -n "$url" ]; then
+    # (the commit the asset's name says, which its VERSION has to name too)
+    named="$(echo "${url##*/}" | sed -n 's/^mullion-gw2-\([0-9a-f]\{40\}\)\.tar\.xz$/\1/p')"
+    [ -n "$named" ] || die "mullion_url names no mullion-gw2-<full sha>.tar.xz: $url"
+    [ -z "${MULLION_COMMIT:-}" ] || [ "$MULLION_COMMIT" = "$named" ] || die "mullion_url is commit $named, not MULLION_COMMIT $MULLION_COMMIT"
+    MULLION_COMMIT=$named
+    mullion_archive="$(fetch_pinned "$url" "$sum")"
+    rm -rf "$P.mullion" && mkdir -p "$P.mullion"
+    tar -xJf "$mullion_archive" -C "$P.mullion"
+    check_mullion "$P.mullion"
+    copy_mullion "$P.mullion" "$P.new/mullion"
+    echo "$(mullion_line "$P.mullion"), fetched ${url##*/} ($sum)" >>"$P.new/STAGED"
+    rm -rf "$P.mullion"
   fi
   if [ "${1:-}" = --verify-release ]; then
     for k in $WINE_KINDS fex kosmickrisp; do
@@ -529,6 +573,12 @@ fi
 if [ -e "$KK_BUILD" ]; then check_kk "$KK_BUILD"
 elif [ -n "${KK_COMMIT:-}" ]; then die "no KosmicKrisp build at $KK_BUILD for commit $KK_COMMIT"
 fi
+# Mullion, only when MULLION_BUILD names a build of it
+if [ -n "${MULLION_BUILD:-}" ]; then
+  MULLION_BUILD="$(in_ws "$MULLION_BUILD")"
+  check_mullion "$MULLION_BUILD"
+elif [ -n "${MULLION_COMMIT:-}" ]; then die "MULLION_COMMIT needs MULLION_BUILD, the unpacked build"
+fi
 
 rm -rf "$P.new" && mkdir -p "$P.new/dxmt"
 for f in $DXMT_FILES; do mkdir -p "$P.new/dxmt/$(dirname "$f")" && cp "$DXMT_BUILD/$f" "$P.new/dxmt/$f"; done
@@ -540,6 +590,7 @@ for k in $WINE_KINDS; do
 done
 [ ! -e "$FEX_BUILD" ] || copy_fex "$FEX_BUILD" "$P.new/fex"
 [ ! -e "$KK_BUILD" ] || copy_kk "$KK_BUILD" "$P.new/kosmickrisp"
+[ -z "${MULLION_BUILD:-}" ] || copy_mullion "$MULLION_BUILD" "$P.new/mullion"
 mkdir -p "$P.new/ui-scale" && cp "$UISCALE_BUILD"/{version.dll,gw2-ui-scale.ini} "$P.new/ui-scale/"
 # The record names the sources relative to the workspace (no home folder in it)
 rel() { echo "${1#"$WS"/}"; }
@@ -560,6 +611,7 @@ rel() { echo "${1#"$WS"/}"; }
   if [ -e "$KK_BUILD" ]; then echo "$(kk_line "$KK_BUILD") from $(rel "$KK_BUILD")"
   else echo "kosmickrisp none (no $(rel "$KK_BUILD")): the app leaves the engine's own KosmicKrisp in place"
   fi
+  [ -z "${MULLION_BUILD:-}" ] || echo "$(mullion_line "$MULLION_BUILD") from $(rel "$MULLION_BUILD")"
   echo "ui-scale $(sha "$UISCALE_BUILD/version.dll") from $(rel "$UISCALE_BUILD")"; } >"$P.new/STAGED"
 rm -rf "$P" && mv "$P.new" "$P"
 cat "$P/STAGED"

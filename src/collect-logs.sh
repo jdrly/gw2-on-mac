@@ -8,12 +8,13 @@
 # In the zip:
 #   logs/          the app's logs (the end of large ones): install.log, wine.log (and .1-4, the
 #                  game starts before the last), DXMT's Gw2-64_d3d11.log (and .1-4) and the other
-#                  processes' DXMT logs, the heat counters of the newest 3 games (heat-<pid>.log
+#                  processes' DXMT logs (Mullion's have the same names, and its GPU flight dumps are
+#                  <exe>.flight), the heat counters of the newest 3 games (heat-<pid>.log
 #                  and heat-requests-<pid>.log, Debug logging), session.env (what the last session
 #                  started with), the interface addon's logs, and while the game runs a new
 #                  vmmap-<date>-<time>.txt (gw2om.sh vmmap: FEX's code buffers and the footprint),
 #                  next to those of earlier presses
-#   settings.conf, state, install-manifest.json, dxmt.conf, compatdb.rules, compatdb.local and
+#   settings.conf, state, install-manifest.json, dxmt.conf, mullion.conf, compatdb.rules, compatdb.local and
 #                  a development build's dev-switches.conf, the app's VERSIONS
 #   session-report.txt  the last game session in short (session-report.sh)
 #   game-logs/     the game's and Steam's own logs, with game_rules: ArenaNet.log (crash entries;
@@ -73,6 +74,8 @@ GW2_APPDATA="$BOTTLE/drive_c/users/$BOTTLE_USER/AppData/Roaming/Guild Wars 2"
 # DXMT_SHADER_CACHE_PATH to one of them): my DXMT fork's, the engine's DXMT's
 DXMT_CACHE="$H/Library/Caches/$APP_FOLDER/dxmt/Gw2-64.exe"
 DXMT_CACHE_FORK="$H/Library/Caches/$APP_FOLDER/fork/dxmt/Gw2-64.exe"
+# Mullion's, while it draws the game (docs/adr/0050)
+MULLION_CACHE="$H/Library/Caches/$APP_FOLDER/mullion/Gw2-64.exe"
 
 name="${APP_FOLDER// /-}-logs-$(date +%Y-%m-%d-%H%M)"
 dest="${1:-$H/Desktop}"
@@ -499,7 +502,7 @@ ls -t "$LOGS"/heat-[0-9]*.log 2>/dev/null | head -3 | while IFS= read -r f; do
   add_log "$f" 5000000
   add_log "$LOGS/heat-requests-${f##*/heat-}" 5000000
 done
-for f in settings.conf state install-manifest.json dxmt.conf compatdb.rules compatdb.local; do add "$APPDIR/$f"; done
+for f in settings.conf state install-manifest.json dxmt.conf mullion.conf compatdb.rules compatdb.local; do add "$APPDIR/$f"; done
 # (a release reads no dev-switches.conf, even one a development build left)
 [ "$CHANNEL" != dev ] || add "$APPDIR/dev-switches.conf"
 add "$RES/VERSIONS"
@@ -628,12 +631,15 @@ pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$RES/gw2om.sh"; }
   echo "State: $(tr '\n' ' ' <"$APPDIR/state" 2>/dev/null | sed 's|game_dir=[^ ]*|game_dir=(set)|')"
   E="$APPDIR/engine"
   echo "Engine in place: $([ -x "$E/bin/wine" ] && echo "yes, sha256 of the archive $(cut -c1-12 "$E/.gw2om-source" 2>/dev/null)" || echo none)"
-  # (the active tree, and the other one waiting next to it: gw2om.sh's dxmt_tree)
-  for t in dxmt dxmt.engine dxmt.fork; do
+  # (the active tree, and the others waiting next to it: gw2om.sh's dxmt_tree)
+  for t in dxmt dxmt.engine dxmt.fork dxmt.mullion; do
     [ -d "$E/lib/wine/dxgi/$t" ] || continue
     echo "  DXMT tree $t: $(cat "$E/lib/wine/dxgi/$t/.gw2om-dxmt" 2>/dev/null || echo "no mark (the engine's?)")," \
       "d3d11.dll $(sha12 "$E/lib/wine/dxgi/$t/aarch64-windows/d3d11.dll") (the engine's own $(pin ENGINE_D3D11_SHA256 | cut -c1-12))," \
       "winemetal.so $(sha12 "$E/lib/wine/dxgi/$t/aarch64-unix/winemetal.so") (the engine's own $(pin ENGINE_WINEMETAL_SHA256 | cut -c1-12))"
+    case "$(head -1 "$E/lib/wine/dxgi/$t/.gw2om-dxmt" 2>/dev/null)" in
+      "Mullion "*) sed 's/^/    /' "$E/lib/wine/dxgi/$t/VERSION" 2>/dev/null ;;
+    esac
   done
   # (FEX's three files, and the engine's own next to them while mine is in: gw2om.sh's FEX_FILES)
   for f in aarch64-windows/xtajit64.dll aarch64-windows/libarm64ecfex.dll aarch64-unix/libarm64ecfex.so; do
@@ -687,6 +693,7 @@ pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$RES/gw2om.sh"; }
   fi
   echo "DXMT's caches for the game: my fork's $(du -sk "$DXMT_CACHE_FORK" 2>/dev/null | awk '{ printf "%.1f MB", $1 / 1024 }' || echo none)," \
     "the engine's DXMT's $(du -sk "$DXMT_CACHE" 2>/dev/null | awk '{ printf "%.1f MB", $1 / 1024 }' || echo none)"
+  [ ! -d "$MULLION_CACHE" ] || echo "Mullion's cache for the game: $(du -sk "$MULLION_CACHE" 2>/dev/null | awk '{ printf "%.1f MB", $1 / 1024 }')"
   echo "Mac: $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string)" \
     "($(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null)+$(sysctl -n hw.perflevel1.physicalcpu 2>/dev/null) cores)," \
     "$(($(sysctl -n hw.memsize) / 1073741824)) GB, macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"

@@ -4,9 +4,9 @@ One decision per file. The files go by number, not by date. 0001 to 0011 record 
 wrote them down on 2026-11-17, after 0012 and 0013 had landed, and kept their numbers below
 those two. Their dates don't follow their numbers. A new decision takes the next free number.
 
-0001, 0002 and 0014 are about 0.1.x and live on `main`. 0003 to 0010, 0012, 0013 and 0015 to 0047
-are about the 0.2 line on this branch, `arm64`. 0011 is on both. The two branches share one set of
-numbers, so a number taken on one is not used on the other.
+0001, 0002 and 0014 are about 0.1.x and live on `main`, where 0048 and 0049 are taken too. 0003 to
+0010, 0012, 0013, 0015 to 0047 and 0050 are about the 0.2 line on this branch, `arm64`. 0011 is on
+both. The two branches share one set of numbers, so a number taken on one is not used on the other.
 
 | File | Decided | One line |
 |---|---|---|
@@ -57,3 +57,4 @@ numbers, so a number taken on one is not used on the other.
 | [0045](0045-the-game-has-a-bundle-of-its-own-for-macos.md) | 2026-12-23 | The app makes `Guild Wars 2.app` in its own folder, a bundle with a new id, the game's name and the app's icon and nothing that runs, and registers it only once its icon is in it: macOS keeps the blank icon of an id it once met without one. The game's rule names it to my Mac driver (`WINE_MAC_APP_NAME`, `WINE_MAC_APP_BUNDLE`, `WINE_MAC_APP_BUNDLE_ID`), so the Dock says "Guild Wars 2" and not `wine`. |
 | [0046](0046-checks-run-what-a-change-reaches-and-the-rest-at-night.md) | 2026-12-24 | A pull request that only pins components runs `lint`, `compatdb` and `build`, and a short FEX smoke test when that pin moved. The packaging scripts' refusals are a job of their own, `renders` doesn't wait for `build` and draws eight windows at once, a dry run starts only for `devbuild.yml` and `release.sh`, and a new push cancels only a pull request's run. Every job runs at night once `checks.yml` is on `main`. |
 | [0047](0047-a-narrow-change-runs-its-own-slices-of-the-sandbox.md) | 2026-12-24 | The sandbox suite is one file per area. A pull request whose every changed line is in a place `scripts/classify-changes.py` knows runs `core-smoke` and one or two areas as `sandbox-slice (...)`, and anything else runs the five whole groups. A slice never counts as a group's pass for a dev build. `gw2om.sh` starts far fewer processes. |
+| [0050](0050-mullion-d3d11-opt-in-candidate.md) | 2026-12-24, on the side branch of #580 | `gw2om.sh set dxmt mullion`, from Terminal only, puts jdrly/mullion in the place of my DXMT fork, with a config, logs and shader caches of its own. The default stays `fork`, byte for byte as before, no row of `DEV_SWITCHES` turns Mullion on, and a build carries it only when asked to. |

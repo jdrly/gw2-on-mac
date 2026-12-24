@@ -523,9 +523,11 @@ struct ThisMac: View {
   }
 
   // The DXMT Settings asks for: my fork, "DXMT 0.80 · 2483559" (the release and commit of my
-  // build), or the engine's own, "DXMT · d903db8" (athei/dxmt's commit)
+  // build), the engine's own, "DXMT · d903db8" (athei/dxmt's commit), or Mullion, in a build that
+  // carries it: the first line of its VERSION
   static func dxmt(_ s: [String: String]) -> String {
     if s["dxmt"] == "engine" { return "DXMT · \((s["engine_dxmt"] ?? "").prefix(7))" }
+    if s["dxmt"] == "mullion" { return "Mullion · \(s["mullion_version"] ?? "")" }
     let release = s["dxmt_release"] ?? "", commit = (s["dxmt_commit"] ?? "").prefix(7)
     return release.isEmpty ? "DXMT · \(commit)" : "DXMT \(release) · \(commit)"
   }
@@ -534,7 +536,7 @@ struct ThisMac: View {
   // Metal row, gw2om.sh status metal), "DXMT 0.80 · 2483559 · Metal 3". Only here: in its
   // other states the check says the tree waits for the next Play, needs Repair or isn't set up.
   static func dxmtMetal(_ s: [String: String]) -> String {
-    guard s["dxmt"] != "engine", let metal = s["metal"] else { return dxmt(s) }
+    guard !["engine", "mullion"].contains(s["dxmt"] ?? ""), let metal = s["metal"] else { return dxmt(s) }
     return "\(dxmt(s)) · Metal \(metal)"
   }
 }

@@ -316,6 +316,19 @@ if [ -d "$P/kosmickrisp" ]; then
   [ -n "$KK_COMMIT" ] || { echo "$P/kosmickrisp/VERSION names no commit (a line commit: <full sha>)" >&2; exit 1; }
   KK_BUILD="$KK_COMMIT $(sha "$P/kosmickrisp/libvulkan_kosmickrisp.dylib")"
 fi
+# Mullion, only in a build it was staged for (prebuilt/mullion, docs/adr/0050): MULLION_BUILD is
+# "<commit> <its version>", or nothing, and then nothing in the app differs
+MULLION_BUILD=""
+if [ -d "$P/mullion" ]; then
+  for f in aarch64-windows/{d3d11,dxgi,d3d10core,winemetal}.dll i386-windows/{d3d11,dxgi,d3d10core,winemetal}.dll \
+    aarch64-unix/winemetal.so VERSION LICENSE NOTICES SHA256SUMS; do
+    [ -f "$P/mullion/$f" ] || { echo "Missing $P/mullion/$f; run scripts/stage-components.sh" >&2; exit 1; }
+  done
+  check_record "$P/mullion"
+  MULLION_COMMIT="$(sed -n 's/^commit: \([0-9a-f]\{40\}\)$/\1/p' "$P/mullion/VERSION")"
+  [ -n "$MULLION_COMMIT" ] || { echo "$P/mullion/VERSION names no commit (a line commit: <full sha>)" >&2; exit 1; }
+  MULLION_BUILD="$MULLION_COMMIT $(head -1 "$P/mullion/VERSION")"
+fi
 # The engine gw2om.sh downloads, for the licences and VERSIONS
 engine_pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" src/gw2om.sh; }
 ENGINE_NAME="$(engine_pin ENGINE_NAME)" ENGINE_URL="$(engine_pin ENGINE_URL)"
@@ -489,11 +502,17 @@ if [ -n "$KK_BUILD" ]; then
   for f in $KK_FILES; do cp "$P/kosmickrisp/$f" "$C/kosmickrisp/$f" && chmod 644 "$C/kosmickrisp/$f"; done
   chmod 755 "$C/kosmickrisp/libvulkan_kosmickrisp.dylib"
 fi
+if [ -n "$MULLION_BUILD" ]; then
+  cp -R "$P/mullion" "$C/"
+  rm "$C/mullion/SHA256SUMS"
+  chmod 644 "$C"/mullion/*-windows/*.dll "$C"/mullion/VERSION "$C"/mullion/LICENSE "$C"/mullion/NOTICES
+  chmod 755 "$C/mullion/aarch64-unix/winemetal.so"
+fi
 
 # Licences: the app's own (zlib), the overview of what is bundled and what is downloaded
 # (THIRD_PARTY_NOTICES.md), and each component's
 L="$R/Licenses"
-rm -rf "$L/dxmt" "$L/wine" "$L/macdrv" "$L/mmdevapi" "$L/fex" "$L/kosmickrisp"
+rm -rf "$L/dxmt" "$L/wine" "$L/macdrv" "$L/mmdevapi" "$L/fex" "$L/kosmickrisp" "$L/mullion"
 mkdir -p "$L/dxmt"
 cp LICENSE "$L/GW2-on-Mac-LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$L/THIRD_PARTY_NOTICES.md"
@@ -542,6 +561,17 @@ built from my Mesa fork jdrly/mesa (a fork of athei/mesa) for the engine below,
 https://github.com/jdrly/mesa/tree/${KK_BUILD%% *}: MIT and the other licences Mesa's
 kosmickrisp/LICENSE.rst lists. Its complete source is that commit of the fork."
 fi
+MULLION_NOTE=""
+if [ -n "$MULLION_BUILD" ]; then
+  mkdir -p "$L/mullion"
+  cp "$P/mullion/LICENSE" "$P/mullion/NOTICES" "$P/mullion/VERSION" "$L/mullion/"
+  MULLION_NOTE="
+
+components/mullion: Mullion (${MULLION_BUILD#* }), a fork of DXMT, built for the engine below,
+https://github.com/jdrly/mullion/tree/${MULLION_BUILD%% *}: LGPL-2.1-or-later (mullion/LICENSE),
+with DXMT, LLVM and the rest it includes under the licences in mullion/NOTICES. Its complete source
+is that commit. It draws the game only after \`gw2om.sh set dxmt mullion\`."
+fi
 cat >"$L/README.txt" <<EOF
 $APP_NAME $APP_VERSION - licences
 
@@ -561,7 +591,7 @@ $MMDEVAPI_NOTE
 
 $FEX_NOTE
 
-$KK_NOTE
+$KK_NOTE$MULLION_NOTE
 
 Sparkle $SPARKLE_VERSION (app updates), https://sparkle-project.org: MIT-style licence, see
 sparkle/LICENSE.
@@ -594,6 +624,7 @@ printf 'app %s\ndxmt %s %s\nntdll %s\nmacdrv %s\nmmdevapi %s\nfex %s\nkosmickris
   "$APP_VERSION" "$DXMT_COMMIT" "$DXMT_VERSION" "${NTDLL_BUILD:-none}" "${MACDRV_BUILD:-none}" "${MMDEVAPI_BUILD:-none}" "${FEX_BUILD:-none}" "${KK_BUILD:-none}" \
   "$ENGINE_NAME" "$(engine_pin ENGINE_WINE)" "$(engine_pin ENGINE_FEX)" "$(engine_pin ENGINE_DXMT)" "$(engine_pin ENGINE_MESA)" \
   "$(sha "$P/ui-scale/version.dll" | cut -c1-12)" "$SPARKLE_VERSION" "$sdk" >"$R/VERSIONS"
+[ -z "$MULLION_BUILD" ] || echo "mullion $MULLION_BUILD" >>"$R/VERSIONS"
 
 xattr -cr "$APP"
 # Ad-hoc signatures (Developer ID: scripts/release.sh). Sparkle without its XPC services no longer

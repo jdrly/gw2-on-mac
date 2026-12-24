@@ -89,6 +89,11 @@
 #            through a Metal 3 command buffer (DXMT_MTL4_PRESENT=mtl3, which the game's rule has at
 #            Metal 4), done once the pass's commit completed, mtl4 Metal 4's own. A fork from before
 #            jdrly/dxmt#227 writes none, and the report names none.
+# Mullion (gw2om.sh set dxmt mullion, docs/adr/0050) writes the same lines under the same file name,
+# from "SESSION GW2 fork Mullion <version> D3D11 FL<level>: DXMT_STATS=..." on, with these
+# differences: PRESENT's presented= is avg/p95/max, GPU has gpuspan=<avg>/<max> ms, what it didn't
+# measure is "-", "unavailable" or "unknown" (never a 0 in the report), and there are no WARM and
+# METAL4 lines.
 # Also in Collect Logs (session-report.txt). Runs under macOS's /bin/bash 3.2 and awk.
 set -euo pipefail
 # The app's logs folder (as gw2om.sh's APP_FOLDER)
@@ -124,8 +129,9 @@ summary() {
       # a new session: forget the one before
       n = 0; delete fps; summs = 0; maxms = 0; hitches = 0; worst = 0; delete dx; variants = 0; builtp = 0
       failed = 0; waits = 0; waitms = 0; waitmax = 0; warm = ""; warmp = 0; present = ""; m4commits = 0; m4errors = 0; m4present = ""; cb = 0; rp = 0
-      enc = 0; missed = 0; dropped = 0; slowc = 0
-      v = $0; sub(/.*GW2 fork /, "", v); sub(/:.*/, "", v); version = v
+      enc = 0; missed = 0; dropped = 0; slowc = 0; starved = 0; delete got; span = 0; spanf = 0
+      v = $0; sub(/.*GW2 fork /, "", v); sub(/:.*/, "", v); gsub(/  +/, " ", v); version = v
+      mullion = (v ~ /^Mullion( |$)/)
       c = $0; cpus = (match(c, /cpus=[0-9]+/) ? substr(c, RSTART + 5, RLENGTH - 5) : "?")
       r = $0; refresh = (match(r, /refresh=[0-9.]+/) ? substr(r, RSTART + 8, RLENGTH - 8) : "?")
       m = $0; metal4 = (match(m, / DXMT_METAL4=[^ ]+/) ? substr(m, RSTART + 13, RLENGTH - 13) : "")
@@ -138,6 +144,9 @@ summary() {
       s = substr(line, RSTART + length(key) + 1, RLENGTH - length(key) - 1)
       return s
     }
+    # what Mullion measured of a PRESENT count: "-" is none, and all of them "-" stays "-"
+    function count(key,    v) { v = val($0, key); if (v == "" || v == "-") return 0; got[key] = 1; return v + 0 }
+    function counted(key, sum) { return (mullion && !(key in got)) ? "-" : sum }
     /info: +STATS fps=/ {
       f = val($0, "fps") + 0; fps[++n] = f
       ms = val($0, "ms"); split(ms, a, "/"); summs += a[1]; if (a[2] + 0 > maxms) maxms = a[2] + 0
@@ -161,10 +170,15 @@ summary() {
     # (the line with the most pipelines built: warming reports as it goes)
     /info: +WARM functions=/ { p = val($0, "pipelines") + 0; if (warm == "" || p >= warmp) { warmp = p; warm = $0; sub(/.*WARM /, "", warm) } next }
     /info: +PRESENT presented=/ {
-      present = val($0, "presented"); missed += val($0, "missed") + 0; dropped += val($0, "dropped") + 0; next
+      p = val($0, "presented"); if (!mullion || p != "-" || present == "") present = p
+      missed += count("missed"); dropped += count("dropped"); starved += count("starved"); next
     }
     /info: +METAL4 commits=/ { m4commits += val($0, "commits") + 0; m4errors += val($0, "errors") + 0; p = val($0, "present"); sub(/\r$/, "", p); if (p != "") m4present = p; next }
-    /info: +GPU .*frames=/ { frames += val($0, "frames"); next }
+    /info: +GPU .*frames=/ {
+      f = val($0, "frames") + 0; frames += f
+      if (mullion && (p = val($0, "gpuspan")) ~ /^[0-9]/) { span += p * f; spanf += f }
+      next
+    }
     END {
       if (!sessions) { print "sessions=0"; exit }
       print "sessions=" sessions; print "version=" version; print "cpus=" cpus; print "refresh=" refresh
@@ -183,9 +197,10 @@ summary() {
       sub(/, $/, "", top); print "hitch_dxmt=" top
       print "variants=" variants; print "pipelines_built=" builtp; print "compile_failed=" failed
       printf "compile_waits=%d\ncompile_wait_ms=%.0f\ncompile_wait_max=%.1f\n", waits, waitms, waitmax
-      print "warm=" warm; print "present=" present; print "missed=" missed; print "dropped=" dropped
-      print "metal4=" metal4; print "metal4_present=" m4present; print "metal4_commits=" m4commits; print "metal4_errors=" m4errors
+      print "warm=" warm; print "present=" present; print "missed=" counted("missed", missed); print "dropped=" counted("dropped", dropped)
+      print "metal4=" metal4; print "metal4_present=" m4present; print "metal4_commits=" m4commits; print "metal4_errors=" (mullion ? "-" : m4errors)
       print "gpu_frames=" frames
+      if (mullion) { print "driver=Mullion"; print "starved=" counted("starved", starved); if (spanf) printf "gpu_ms=%.2f\n", span / spanf }
     }' "$1"
 }
 
@@ -214,15 +229,15 @@ lib_report() {
 # thread's row of the session's heat log, a second, and that thread's server requests in
 # --from..--to from heat-requests-<pid>.log, when there is one. From a log of #99's format also the
 # game thread's table, the workers' line and the two other threads' requests (<frames>: DXMT's
-# frames in the session, 0 without them)
-wine_report() {
+# frames in the session, 0 without them, and <driver>, who counted them)
+wine_report() { # <frames> [<driver>]
   local heat req
   lib_report wine "my Wine build" 'WINE_HEAT_' || true
   heat=$(ls -t "$LOGS"/heat-[0-9]*.log 2>/dev/null | head -1 || true)
   [ -n "$heat" ] && [ "$heat" -nt "$LOGS/session.env" ] || return 0
   req="$LOGS/heat-requests-$(basename "$heat" | sed 's/^heat-//')"
   [ -f "$req" ] || req=""
-  LC_ALL=C awk -v name="$(basename "$heat")" -v from="$FROM" -v to="$TO" -v range="$RANGE" -v frames="${1:-0}" '
+  LC_ALL=C awk -v name="$(basename "$heat")" -v from="$FROM" -v to="$TO" -v range="$RANGE" -v frames="${1:-0}" -v driver="${2:-DXMT}" '
     FILENAME == ARGV[1] && FNR == 1 { for (i = 1; i < NF; i++) if ($i == "seconds") secs = $(i + 1) + 0; next }
     FILENAME == ARGV[1] && $1 == "thread" {
       rows[++nrows] = $0
@@ -391,7 +406,7 @@ wine_report() {
       useblk = (range != "")
       if (useblk && reqname == "") { printf "The game thread, thread %s (%s): no server requests log, so no table for --from and --to\n", game, who(game); return }
       sec = (useblk ? covered[game] : secs)
-      if (frames > 0 && !useblk) { fr = frames; how = "counted by DXMT" } else { fr = rn[game, "select"] + 0; how = "by the game\047s socket poll" }
+      if (frames > 0 && !useblk) { fr = frames; how = "counted by " driver } else { fr = rn[game, "select"] + 0; how = "by the game\047s socket poll" }
       src = "from the heat log totals, which include loading"
       if (useblk) src = sprintf("from the counters lines of its blocks wholly inside %.1f to %.1f s", from, to)
       how = (fr > 0 ? sprintf("%d frames %s", fr, how) : "no frame count")
@@ -692,8 +707,9 @@ reshade_line() {
 }
 
 report() {  # <log>
-  local s="" current="" ran="" s_dev m metal="" way=""
+  local s="" current="" ran="" s_dev m metal="" way="" driver
   [ -z "$1" ] || s=$(summary "$1")
+  driver=$(get "$s" driver)
   # (the Metal it drew with, from the fork's startup line; nothing from a fork that doesn't name it;
   # on Metal 4 the present that ran, from the METAL4 lines)
   m=$(get "$s" metal4)
@@ -718,6 +734,7 @@ report() {  # <log>
     crash_report
     case "$(sed -n 's/^DXMT_TREE=//p' "$LOGS/session.env")" in
       fork) ran="my DXMT fork, $(sed -n 's/^DXMT_FORK=//p' "$LOGS/session.env")" ;;
+      mullion) ran="Mullion, $(sed -n 's/^MULLION=//p' "$LOGS/session.env")" driver=${driver:-Mullion} ;;
       engine) ran="the engine's own DXMT, athei/dxmt $(sed -n 's/^ENGINE_DXMT=//p' "$LOGS/session.env")" ;;
       ?*) ran="a DXMT that is neither the engine's own nor mine" ;;
     esac
@@ -742,7 +759,7 @@ report() {  # <log>
     [ -z "$s_dev" ] || echo "Metal 4 bisect (jdrly/dxmt#384): $s_dev"
   fi
   if [ -n "$current" ]; then
-    wine_report "$(get "$s" gpu_frames)"
+    wine_report "$(get "$s" gpu_frames)" "$driver"
     if [ -f "$LOGS/session.env" ]; then
       fex_report
       fex_tso_report
@@ -757,24 +774,31 @@ report() {  # <log>
   if [ "$(get "$s" sessions)" = 0 ]; then
     case "$ran" in
       "the engine's"*) echo "No session of my DXMT fork in this log: the engine's DXMT writes no STATS lines." ;;
+      Mullion*) echo "No session of Mullion in this log." ;;
       *) echo "No session of my DXMT fork in this log." ;;
     esac
     return
   fi
-  echo "DXMT $(get "$s" version),${metal:+ $metal${way:+ ($way)},} $(get "$s" cpus) CPUs seen, display at $(get "$s" refresh) Hz"
+  # (Mullion's version starts with its name)
+  if [ "$driver" = Mullion ]; then m=$(get "$s" version); else m="DXMT $(get "$s" version)"; fi
+  echo "$m,${metal:+ $metal${way:+ ($way)},} $(get "$s" cpus) CPUs seen, display at $(get "$s" refresh) Hz"
   echo
   if [ "$(get "$s" samples)" -gt 0 ]; then
     echo "Frame rate: median $(get "$s" fps_median), low (10th percentile) $(get "$s" fps_low), min $(get "$s" fps_min) fps ($(get "$s" samples) intervals)"
     echo "Frame time: average $(get "$s" ms_avg) ms, the longest $(get "$s" ms_max) ms"
     echo "Per frame: $(get "$s" cb) command buffers, $(get "$s" rp) render passes; encode thread $(get "$s" encode) ms"
   else
-    echo "No STATS lines (DXMT_STATS=0?)"
+    echo "No STATS lines ($([ "$driver" = Mullion ] && echo MULLION || echo DXMT)_STATS=0?)"
   fi
   echo "Hitches (frames over 50 ms): $(get "$s" hitches), the worst $(get "$s" hitch_worst) ms"
-  [ -z "$(get "$s" hitch_dxmt)" ] || echo "  DXMT's time in them: $(get "$s" hitch_dxmt)"
+  [ -z "$(get "$s" hitch_dxmt)" ] || echo "  ${driver:-DXMT}'s time in them: $(get "$s" hitch_dxmt)"
   echo "Compiles: $(get "$s" variants) shader variants, $(get "$s" pipelines_built) pipelines built, $(get "$s" compile_failed) failed;" \
-    "DXMT's encode thread waited $(get "$s" compile_waits) times, about $(get "$s" compile_wait_ms) ms in all, the longest $(get "$s" compile_wait_max) ms"
+    "${driver:-DXMT}'s encode thread waited $(get "$s" compile_waits) times, about $(get "$s" compile_wait_ms) ms in all, the longest $(get "$s" compile_wait_max) ms"
   [ -z "$(get "$s" warm)" ] || echo "Shader warming: $(get "$s" warm | cut -c1-160)"
+  if [ "$driver" = Mullion ]; then
+    mullion_present "$s"
+    return
+  fi
   [ -z "$(get "$s" present)" ] || echo "Presentation: presented-to-display $(get "$s" present) ms (min/avg/max), $(get "$s" missed) missed, $(get "$s" dropped) dropped"
   # (Metal 3 has no Metal 4 commits to count)
   if [ -z "$metal" ] || [ "$metal" = "Metal 4" ]; then
@@ -782,6 +806,21 @@ report() {  # <log>
   else
     echo "$metal"
   fi
+}
+
+# mullion_present <summary>: Mullion's PRESENT and GPU lines, what it didn't measure said so
+mullion_present() {
+  local k v out=""
+  v=$(get "$1" gpu_ms)
+  [ -z "$v" ] || echo "GPU: $v ms a frame on average"
+  v=$(get "$1" present)
+  [ -n "$v" ] || return 0
+  if [ "$v" = - ]; then out="presented-to-display not measured"; else out="presented-to-display $v ms (avg/p95/max)"; fi
+  for k in missed starved dropped; do
+    v=$(get "$1" "$k")
+    if [ "$v" = - ]; then out="$out, $k not measured"; else out="$out, $v $k"; fi
+  done
+  echo "Presentation: $out"
 }
 
 compare() {  # <A> <B>

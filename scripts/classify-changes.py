@@ -47,7 +47,7 @@ SLICES = {
     "limit": 25, "install": 45, "settings": 145, "uiscale": 65, "arcdps": 35, "rules": 120, "play": 25,
     "logs": 55, "steam": 105, "watch": 230, "stages": 60, "repair": 110, "loader": 80, "reshade": 115,
     "addons": 145, "presets": 50, "bisect": 160, "uninstall": 50, "import": 70, "move": 180,
-    "dev-switches": 250,
+    "dev-switches": 250, "mullion": 60,
 }
 CORE = "core-smoke"
 CORE_COVERS = ("install", "play")

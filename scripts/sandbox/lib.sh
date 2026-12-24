@@ -498,7 +498,7 @@ EOF
 cat >"$S/$LOADER" <<'EOF'
 #!/bin/bash
 # stand-in wine: pretends, and logs each start with the environment the game would get
-{ echo "wine $*"; env | grep -E '^(WINE|DXMT_|MTL_|USER=)' | LC_ALL=C sort | sed 's/^/  /'; } >>"$STANDIN_LOG"
+{ echo "wine $*"; env | grep -E '^(WINE|DXMT_|MULLION_|MTL_|USER=)' | LC_ALL=C sort | sed 's/^/  /'; } >>"$STANDIN_LOG"
 case "${1:-}" in
   wineboot)
     mkdir -p "$WINEPREFIX/drive_c/windows/system32" "$WINEPREFIX/drive_c/users/Default" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}"

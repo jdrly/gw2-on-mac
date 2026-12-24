@@ -6,7 +6,9 @@
 # (components/ntdll) and mmdevapi.dll (components/mmdevapi) are my Wine build's, and its winemac.so,
 # my Mac driver's (components/macdrv), the engine's own kept
 # next to each (`set dxmt engine`, `set wine engine` and `set macdrv engine` switch back, for
-# comparisons from Terminal; the Settings window has no row for them). A fourth,
+# comparisons from Terminal; the Settings window has no row for them). A build that carries Mullion
+# (components/mullion) can put it in the DXMT tree's place, only with `set dxmt mullion`
+# (docs/adr/0050). A fourth,
 # my FEX (components/fex), goes in too when the app carries it, the engine's own kept next to it
 # (`set fex engine` switches back; docs/adr/0025). A fifth, my KosmicKrisp (components/kosmickrisp,
 # the engine's Vulkan driver built from my Mesa fork, #339), goes in whenever the app carries it, with no setting: the
@@ -125,9 +127,9 @@
 #                              is the unpacked engine in DIR this app's, by its files' sha256 and
 #                              its signatures (engine_matches; it starts nothing): fresh, or with
 #                              installed as Repair checks one with my files in it
-#   gw2om.sh reset-shaders     deletes DXMT's caches (shaders, pipelines, recipes; my fork's and
-#                              the engine's DXMT's) in the app's own cache folder; never DXMT's in
-#                              the per-user cache folder
+#   gw2om.sh reset-shaders     deletes DXMT's caches (shaders, pipelines, recipes; my fork's, the
+#                              engine's DXMT's and Mullion's) in the app's own cache folder; never
+#                              DXMT's in the per-user cache folder
 #   gw2om.sh reinstall-engine  unpacks the engine again
 #   gw2om.sh end-leftovers     ends leftover Wine processes of the engine (no session running)
 #   gw2om.sh fetch-engine      downloads and verifies the engine into the cache
@@ -338,6 +340,7 @@ STATE="$APPDIR/state"                 # route, stage (none|waiting_game|finished
                                       # Play of a move)
 MANIFEST="$APPDIR/install-manifest.json"
 DXMT_CONF="$APPDIR/dxmt.conf"
+MULLION_CONF="$APPDIR/mullion.conf"
 # What the game is to macOS: a bundle with a name, a bundle id and an icon, and nothing that runs
 # (identity_stage, docs/adr/0045). The Dock shows a bundle by its folder's name, so the folder has it
 IDENTITY_NAME="Guild Wars 2"
@@ -371,6 +374,9 @@ DXMT_CACHE_ROOT="$CACHE/dxmt"
 DXMT_CACHE="$DXMT_CACHE_ROOT/Gw2-64.exe"
 FORK_CACHE_BASE="$CACHE/fork"
 DXMT_CACHE_FORK="$FORK_CACHE_BASE/dxmt/Gw2-64.exe"
+# Mullion's, one folder a program: its shader databases have DXMT's names (docs/adr/0050)
+MULLION_CACHE_ROOT="$CACHE/mullion"
+MULLION_CACHE="$MULLION_CACHE_ROOT/Gw2-64.exe"
 STEAM_DIR="$BOTTLE/drive_c/Program Files (x86)/Steam"
 STEAM_EXE='C:\Program Files (x86)\Steam\steam.exe'
 # GW2 on Mac 0.1.x's install, which this app moves into its own folder at its first start (install
@@ -410,7 +416,7 @@ MACOS_FALLBACKS="26.5:0.2.4 26.0:$LAST_01"
 # What uninstall removes in APPDIR (the folder itself goes too once empty; gamemode is what a build
 # of this line before the Mach9 engine made). Not .session.lock: a lock file stays, held or not.
 # IDENTITY_APP goes too, apart from these, since it is unregistered first (identity_remove).
-APP_FILES="engine bottle gamemode settings.conf state install-manifest.json dxmt.conf compatdb.rules compatdb.local dev-switches.conf engine.new bottle.new session session.req reshade-compiler 0.1-addons callsites bisect.conf"
+APP_FILES="engine bottle gamemode settings.conf state install-manifest.json dxmt.conf compatdb.rules compatdb.local dev-switches.conf engine.new bottle.new session session.req reshade-compiler 0.1-addons callsites bisect.conf mullion.conf"
 LOGFILE=/dev/null
 
 # --- Output and logging
@@ -924,7 +930,8 @@ apply_registry() {
 # --- Settings
 #
 # The keys are 0.1.x's, so settings.conf reads the same on both lines, and dxmt (fork: my DXMT
-# fork; engine: the engine's own, to compare), wine (mine: my ntdll.so; engine: the engine's own),
+# fork; engine: the engine's own, to compare; mullion: Mullion, in a build that carries it, only
+# from Terminal: docs/adr/0050), wine (mine: my ntdll.so; engine: the engine's own),
 # macdrv (mine: my winemac.so; engine: the engine's own),
 # fex (mine: my FEX, the default; engine: the engine's own), and jobwakes and eventpool (rows of
 # HEAT_SWITCHES, as fastlocks is), and launcher (Launcher size: off, 1.5, 1.75 or 2, the interface
@@ -1095,7 +1102,7 @@ setting_valid() { # <key> <value>
     # Gw2-64.exe's arguments: words of letters, digits and -_.:=,/+ only (nothing a shell or Wine
     # would take for something else)
     launchopts) case "$2" in *[!A-Za-z0-9\ _.:=,/+-]*) false ;; *) [ ${#2} -le 200 ] ;; esac ;;
-    dxmt) [ "$2" = fork ] || [ "$2" = engine ] ;;
+    dxmt) [ "$2" = fork ] || [ "$2" = engine ] || { [ "$2" = mullion ] && mullion_bundled; } ;;
     wine|macdrv|fex) [ "$2" = mine ] || [ "$2" = engine ] ;;
     metal) [ "$2" = 3 ] || [ "$2" = 4 ] ;;
     *) false ;;
@@ -1128,7 +1135,10 @@ setting_state_into() { # <variable> <key>
   esac
   if [ "$_setting_state" != ok ]; then printf -v "$1" %s "$_setting_state"; return; fi
   case "$2" in
-    metal|metalfx|warm|vsync) setting_is dxmt fork || _setting_state="off:Needs my DXMT fork, and the engine's own DXMT is chosen." ;;
+    metal|metalfx|warm|vsync)
+      if setting_is dxmt mullion; then _setting_state="off:Needs my DXMT fork, and Mullion is chosen."
+      elif ! setting_is dxmt fork; then _setting_state="off:Needs my DXMT fork, and the engine's own DXMT is chosen."
+      fi ;;
     wine) lib_bundled wine || mmdevapi_bundled || _setting_state="off:This build of the app has no Wine build of mine." ;;
     macdrv) lib_bundled macdrv || _setting_state="off:This build of the app has no Mac driver of mine." ;;
     fex) fex_bundled || _setting_state="off:This build carries no FEX of mine." ;;
@@ -1252,6 +1262,24 @@ write_dxmt_conf() {
       echo "d3d11.preferredMaxFrameRate = $cap"
     fi
   } | put "$DXMT_CONF" 644
+  write_mullion_conf
+}
+# mullion.conf: Mullion's options for the game (MULLION_CONFIG_FILE), only for a build and a setting
+# that use it
+write_mullion_conf() {
+  local cap
+  setting_is dxmt mullion || [ "$(dxmt_in_use)" = mullion ] || return 0
+  if [ -d "$MULLION_CONF" ] || [ -L "$MULLION_CONF" ]; then
+    die "$MULLION_CONF is a folder or a link, where $APP_NAME writes Mullion's options as a file. Move it away, then try again."
+  fi
+  cap=$(setting fpscap)
+  {
+    echo "# Mullion options for Guild Wars 2, written by $APP_NAME from its settings (MULLION_CONFIG_FILE)."
+    echo "d3d11.sampleNaNToZero = False"
+    echo "d3d11.timestampQueries = False"
+    echo "dxgi.forceSDR = True"
+    [ "$cap" = off ] || echo "d3d11.preferredMaxFrameRate = $cap"
+  } | put "$MULLION_CONF" 644
 }
 
 # The environment of the session's first process (play), from settings.conf; also what `env`
@@ -1266,7 +1294,11 @@ write_dxmt_conf() {
 #   DXMT_SUBSAMPLE_METALFX=1        metalfx=on: MetalFX for the Subsample pass (#56)
 #   DXMT_STATS=1                    debug=on: the 2 s STATS lines (on by default in the fork; said
 #                                   here so the session's record shows it)
-# The engine's DXMT reads none of them, so they stay out while it runs. With Debug logging and my
+# The engine's DXMT reads none of them, so they stay out while it runs. Mullion gets no DXMT_
+# variable at all: it takes DXMT_X for a MULLION_X that is unset or empty, so each one that names a
+# file or a folder is set (docs/adr/0050). Its shader cache here is Steam's; the rules give the
+# game and CefHost.exe their own. MULLION_REMOTE_LAYER (Steam's web helper draws in another
+# process) and MULLION_RELEASE_POOL are read in winemetal.so with getenv. With Debug logging and my
 # winemac.so in the engine, WINEDEBUG also takes my Mac driver's channel macsurface for Gw2-64.exe
 # (the launcher and the game; Wine's <process>:<channel> form): each window surface's flushes and
 # skipped frames every 600 flushes, in wine.log, which the session report reads. With Native
@@ -1274,34 +1306,40 @@ write_dxmt_conf() {
 # too (its warn class): the driver's NATIVEFS: lines in wine.log, also for the session report. The
 # engine's own winemac.so has no such channel and writes none.
 game_env() {
-  local n debug=-all fork=""
+  local n debug=-all dxmt level=info
   if [ "$(setting debug)" = on ]; then
     debug=err+all,fixme-all
     [ "$(lib_in_use macdrv)" != mine ] || debug="$debug,Gw2-64.exe:+macsurface"
   fi
   [ "$(setting nativefs)" != on ] || debug="$debug,Gw2-64.exe:warn+nativefs"
-  [ "$(dxmt_in_use)" != fork ] || fork=yes
+  dxmt_in_use_into dxmt
   E=(
     "USER=$(bottle_user)"
     "WINEPREFIX=$BOTTLE"
     "WINEDEBUG=$debug"
     "WINEDLLOVERRIDES=winemenubuilder.exe=d"
     "WINEMSYNC=1"
-    "DXMT_CONFIG_FILE=$DXMT_CONF"
-    "DXMT_LOG_PATH=$LOGS"
-    "WINE_COMPATDB_FILE=$RULES"
   )
+  if [ "$dxmt" = mullion ]; then
+    # (info at least: its STATS lines are info lines)
+    if setting_is debug on; then level=debug; fi
+    E+=("MULLION_CONFIG_FILE=$MULLION_CONF" "MULLION_LOG_PATH=$LOGS" "MULLION_LOG_LEVEL=$level" "MULLION_DIAG_PATH=$LOGS"
+      "MULLION_SHADER_CACHE_PATH=$MULLION_CACHE_ROOT/steam" "MULLION_REMOTE_LAYER=1" "MULLION_RELEASE_POOL=1")
+  else
+    E+=("DXMT_CONFIG_FILE=$DXMT_CONF" "DXMT_LOG_PATH=$LOGS")
+  fi
+  E+=("WINE_COMPATDB_FILE=$RULES")
   wine_cpu_env
-  if [ -n "$fork" ]; then
+  if [ "$dxmt" = fork ]; then
     E+=("DXMT_CACHE_DIR=$FORK_CACHE_BASE" "DXMT_DEPENDENCY_COMPRESSION=1")
     [ "$(setting warm)" != on ] || E+=("DXMT_WARM=all")
     [ "$(setting metalfx)" != on ] || E+=("DXMT_SUBSAMPLE_METALFX=1")
   fi
   n=$(setting ncpu)
   [ "$n" = all ] || E+=("WINENCPU=$n")
-  if [ "$(setting debug)" = on ]; then
+  if [ "$dxmt" != mullion ] && [ "$(setting debug)" = on ]; then
     E+=("DXMT_LOG_LEVEL=debug")
-    [ -z "$fork" ] || E+=("DXMT_STATS=1")
+    [ "$dxmt" != fork ] || E+=("DXMT_STATS=1")
   fi
   return 0
 }
@@ -1354,10 +1392,12 @@ cdb_value() { local v; cdb_value_into v "$1"; printf '%s' "$v"; }
 #                      dev-switches.conf (dev_entries) and the Metal 4 bisect's step
 #                      (bisect_lines) with its Play's mark (bisect_mark). Right after the cache,
 #                      the icon my Mac driver gives the game in the Dock and Cmd+Tab (app_icon),
-#                      then its name and bundle (app_identity)
+#                      then its name and bundle (app_identity). With Mullion in place its own
+#                      cache and MULLION_GAME instead of every DXMT_ entry (docs/adr/0050)
 # CefHost.exe, which the game starts for its launcher and the Trading Post, inherits the game's
 # variables: the rule takes the cache path and the switches away from it again (an empty value
-# unsets a variable), and the HUD while it is on. Every process gets emulate_modeset=false: Mach9
+# unsets a variable), and the HUD while it is on; Mullion's cache path becomes one of CefHost.exe's
+# own, since Mullion would look for DXMT's variable after an empty one. Every process gets emulate_modeset=false: Mach9
 # 0.8.1's built-in rules turn it on for all of them, and a rule wins over the registry's
 # EmulateModeset=N (apply_registry, docs/adr/0008). It is exe=* because the session's display modes
 # are the ones its desktop, explorer.exe, lists, so a rule for the game alone would leave it modes
@@ -1402,6 +1442,8 @@ rules_text() {
     for e in $DXMT_DEFAULTS; do
       case "$NL$dnames$NL" in *"$NL${e%%=*}$NL"*) dxdef="$dxdef$NL$e" ;; esac
     done
+  elif [ "$dxmt" = mullion ]; then
+    for e in $MULLION_GAME; do dxdef="$dxdef$NL$e"; done
   fi
   while IFS= read -r e; do
     if [ -n "$e" ]; then entries="$entries;env=$e" removed="$removed;env=${e%%=*}="; fi
@@ -1412,13 +1454,23 @@ rules_text() {
     cat <(heat_entries) <(fex_entries) <(addon_imports) <(dev_entries) \
       <(bisect_lines | sed -n 's/^in //p') <(bisect_mark) <(sampler_fex)
   )
-  if [ "$dxmt" = engine ]; then v=$DXMT_CACHE; else v=$DXMT_CACHE_FORK; fi
-  cdb_value_into v "$v"
-  echo "$game;env=DXMT_SHADER_CACHE_PATH=$v$entries"
-  echo "$cef;env=DXMT_SHADER_CACHE_PATH=$removed"
+  if [ "$dxmt" = mullion ]; then
+    cdb_value_into v "$MULLION_CACHE"
+    echo "$game;env=MULLION_SHADER_CACHE_PATH=$v$entries"
+    cdb_value_into v "$MULLION_CACHE_ROOT/CefHost.exe"
+    echo "$cef;env=MULLION_SHADER_CACHE_PATH=$v$removed"
+  else
+    if [ "$dxmt" = engine ]; then v=$DXMT_CACHE; else v=$DXMT_CACHE_FORK; fi
+    cdb_value_into v "$v"
+    echo "$game;env=DXMT_SHADER_CACHE_PATH=$v$entries"
+    echo "$cef;env=DXMT_SHADER_CACHE_PATH=$removed"
+  fi
   echo "exe=*;emulate_modeset=false"
   [ -z "$rundll" ] || echo "$rundll"
 }
+# What Mullion gets in the game alone (docs/adr/0050): d3d11.dll stays loaded, GetData doesn't flush,
+# and the log has the SESSION, STATS and HITCH lines the session report reads
+MULLION_GAME="MULLION_PIN_MODULE=1 MULLION_GETDATA_SKIP_FLUSH=1 MULLION_STATS=1 MULLION_SESSION_HEADER=1 MULLION_HITCH_MS=50"
 # app_icon: WINE_MAC_APP_ICON for the game's rule (docs/adr/0044): "bundle" while the loader in place
 # is mine and has an icon, so the Dock and Cmd+Tab keep the bundle's; else the path of this app's
 # AppIcon.icns (Mach9's loader, or one of mine from before it had an icon); nothing without either.
@@ -1972,6 +2024,7 @@ dev_piece_label() {
     fex) echo "my FEX" ;;
     fexany) echo "FEX's own option" ;;
     dxmt) echo "my DXMT fork" ;;
+    mullion) echo "Mullion" ;;
     addon) echo "the interface addon" ;;
   esac
 }
@@ -2138,7 +2191,7 @@ preload_rules() {
   DXMT_SEEN="$NL$DXGI/dxmt=$tree"
   _DXMT_NAMES=""
   dxmt_in_use_into tree
-  if [ "$tree" = fork ]; then _DXMT_NAMES=$(dxmt_names); fi
+  case "$tree" in fork) _DXMT_NAMES=$(dxmt_names dxmt DXMT_) ;; mullion) _DXMT_NAMES=$(dxmt_names mullion MULLION_) ;; esac
   RULE_INPUTS=yes
 }
 preload_callsites() {
@@ -2146,12 +2199,12 @@ preload_callsites() {
     CALLSITE_RESULT=$(callsite_list)
   fi
 }
-dxmt_names() {
+dxmt_names() { # <component> <prefix of its variables>
   local d="$DXGI/dxmt/aarch64-windows"
-  [ -d "$d" ] || d="$COMP/dxmt/aarch64-windows"
-  "$RES/helpers/callsites" dxmt-names "$d" 2>/dev/null && return
+  [ -d "$d" ] || d="$COMP/$1/aarch64-windows"
+  "$RES/helpers/callsites" dxmt-names "$d" "$2" 2>/dev/null && return
   find "$d" -type f -name '*.dll' -exec cat {} + 2>/dev/null | LC_ALL=C tr -cs 'A-Z0-9_' '\n' |
-    LC_ALL=C grep -x 'DXMT_[A-Z0-9_]*' | LC_ALL=C sort -u || true
+    LC_ALL=C grep -x "$2[A-Z0-9_]*" | LC_ALL=C sort -u || true
 }
 # heat_prof_on: the game's rule can start my ntdll.so's sampler: WINE_HEAT_PROF=on or =1, or
 # WINE_HEAT_CONTROL, whose file can say prof=on during a session, in a line of dev-switches.conf (a
@@ -2312,6 +2365,7 @@ dev_lines() {
     piece=${l%% *} l=${l#* } name=${l%%=*} why=""
     # (FEX_HOSTFEATURES lines always belong to my FEX and join into one entry, whether in the table or user-added)
     [ "$name" != FEX_HOSTFEATURES ] || piece=fex
+    case "$name" in MULLION_*) piece=mullion ;; esac
     case "$piece" in
       wine|macdrv)
         if [ "$piece" = wine ]; then
@@ -2338,6 +2392,10 @@ dev_lines() {
           [ -n "$metal" ] || setting_into metal metal
           [ "$metal" = 4 ] || why="the Metal row is at Metal 3"
         fi ;;
+      mullion)
+        if [ "$dxmt" != mullion ]; then why="$(dev_piece_label mullion) isn't in the engine"
+        elif ! in_list "$name" "$_DXMT_NAMES"; then why="$(dev_piece_label mullion) doesn't have it"
+        fi ;;
       addon)
         if [ -z "$addon_checked" ]; then
           addon_checked=1
@@ -2352,7 +2410,8 @@ dev_lines() {
       none)
         if [ "$name" = FEX_ENTRYHEADERLOOKUP ] && [ -n "$sampler" ]; then
           why="the sampler can run (WINE_HEAT_PROF or WINE_HEAT_CONTROL), so the game's rule has FEX_ENTRYHEADERLOOKUP=0 after it"
-        fi ;;
+        fi
+        case "$dxmt/$name" in mullion/DXMT_*) why="Mullion is in the engine and would read it as MULLION_${name#DXMT_}" ;; esac ;;
     esac
     if [ -z "$why" ]; then echo "in $l"; else echo "out $l ($why)"; fi
   done
@@ -2667,22 +2726,23 @@ record_engine() {
 # engine_refusal: why none of my files may go into the engine now, or nothing. Either the engine
 # there is not this app's (an earlier version of the app left one of another release: Repair
 # replaces it), or one of my files' records names another engine than the pin (ENGINE_DEV_SHA256
-# for dxmt, ENGINE_PIN_SHA256 for the others).
+# for dxmt and mullion, ENGINE_PIN_SHA256 for the others; mullion's only while it is chosen).
 engine_refusal() {
   local d n got want got_label want_label
   if ! engine_ok; then
     echo "The engine here is $(engine_label "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)"), and my files are built for $ENGINE_TITLE, so they stay out of it. Click Repair to put $ENGINE_TITLE in place."
     return
   fi
-  for d in dxmt ntdll macdrv mmdevapi fex kosmickrisp; do
+  for d in dxmt mullion ntdll macdrv mmdevapi fex kosmickrisp; do
     [ -f "$COMP/$d/VERSION" ] || continue
+    [ "$d" != mullion ] || setting_is dxmt mullion || continue
     got=$(record_engine "$COMP/$d/VERSION")
-    if [ "$d" = dxmt ]; then want=$ENGINE_DEV_SHA256; else want=$ENGINE_PIN_SHA256; fi
+    case $d in dxmt|mullion) want=$ENGINE_DEV_SHA256 ;; *) want=$ENGINE_PIN_SHA256 ;; esac
     [ "$got" != "$want" ] || continue
-    case $d in dxmt) n="My DXMT fork" ;; ntdll) n="My ntdll.so" ;; macdrv) n="My Mac driver" ;; mmdevapi) n="My mmdevapi.dll" ;; fex) n="My FEX" ;; *) n="My KosmicKrisp" ;; esac
+    case $d in dxmt) n="My DXMT fork" ;; mullion) n="Mullion" ;; ntdll) n="My ntdll.so" ;; macdrv) n="My Mac driver" ;; mmdevapi) n="My mmdevapi.dll" ;; fex) n="My FEX" ;; *) n="My KosmicKrisp" ;; esac
     got_label=$(engine_label "$got")
     want_label="$ENGINE_TITLE"
-    if [ "$d" = dxmt ] && [ "$got" = "$ENGINE_PIN_SHA256" ]; then
+    if [ "$want" = "$ENGINE_DEV_SHA256" ] && [ "$got" = "$ENGINE_PIN_SHA256" ]; then
       got_label="$ENGINE_TITLE (runtime archive)"
       want_label="$ENGINE_TITLE (dev archive)"
     fi
@@ -2783,7 +2843,10 @@ loader_signed_installed() {
 #                 aarch64-unix/winemetal.so as a link to lib/wine/aarch64-unix/winemetal.so, the
 #                 one .so behind its ARM64X and i386 DLLs: mine replaces the link with its own
 #                 file, so the two DXMTs never share one, and the engine's stays as it ships
-# Steam's processes get the same DXMT as the game, as on 0.1.x. The setting dxmt (fork|engine)
+#   dxmt.mullion  the same with Mullion's files (components/mullion, in a build that carries it;
+#                 docs/adr/0050). Its mark starts with "Mullion ". A build without it takes any
+#                 marked tree that isn't its fork for an old one and puts its fork back
+# Steam's processes get the same DXMT as the game, as on 0.1.x. The setting dxmt (fork|engine|mullion)
 # picks the tree; the swap happens only while no session runs or starts (apply_engine_files): at install,
 # repair, set dxmt and Play.
 DXGI="$ENG/lib/wine/dxgi"
@@ -2799,10 +2862,15 @@ DXMT_PART='[0-9a-f]{7,40}' DXMT_REST=$DXMT_VERSION
 while [[ "$DXMT_REST" =~ $DXMT_PART ]]; do
   DXMT_COMMIT=${BASH_REMATCH[0]} DXMT_REST=${DXMT_REST#*"${BASH_REMATCH[0]}"}
 done
-# dxmt_files: the component's files, relative to components/dxmt
-dxmt_files() { (cd "$COMP/dxmt" 2>/dev/null && find . -type f | sed 's|^\./||' | LC_ALL=C sort); }
+# Mullion's build, empty in an app without it
+MULLION_VERSION=""
+[ ! -f "$COMP/mullion/VERSION" ] || first_line_into MULLION_VERSION "$COMP/mullion/VERSION"
+mullion_bundled() { [ -n "$MULLION_VERSION" ]; }
+# dxmt_files <component>: its files, relative to components/<component>
+dxmt_files() { (cd "$COMP/$1" 2>/dev/null && find . -type f | sed 's|^\./||' | LC_ALL=C sort); }
 # dxmt_tree <dir>: engine (the engine's own DXMT: its d3d11.dll and winemetal.so), fork (mine, this
-# app's build), oldfork (mine, another build: an earlier version of the app), other, none. An
+# app's build), oldfork (mine, another build: an earlier version of the app), mullion and oldmullion
+# (the same for Mullion), other, none. An
 # answer dxmt_look has remembered in this run comes from DXMT_SEEN, without reading the files again.
 dxmt_tree_into() { # <variable> <dir>
   local _dxmt_tree=${DXMT_SEEN#*"$NL$2="}
@@ -2810,7 +2878,7 @@ dxmt_tree_into() { # <variable> <dir>
   printf -v "$1" %s "$_dxmt_tree"
 }
 dxmt_tree() {
-  local t=$1 f s=${DXMT_SEEN#*"$NL$1="}
+  local t=$1 f m s=${DXMT_SEEN#*"$NL$1="}
   if [ "$s" != "$DXMT_SEEN" ]; then echo "${s%%"$NL"*}"; return; fi
   [ -d "$t" ] || { echo none; return; }
   if [ ! -e "$t/$DXMT_MARK" ] && [ "$(sha256 "$t/aarch64-windows/d3d11.dll" 2>/dev/null)" = "$ENGINE_D3D11_SHA256" ] &&
@@ -2818,6 +2886,14 @@ dxmt_tree() {
     echo engine; return
   fi
   [ -f "$t/$DXMT_MARK" ] || { echo other; return; }
+  first_line_into m "$t/$DXMT_MARK"
+  case "$m" in
+    "Mullion "*)
+      mullion_bundled || { echo oldmullion; return; }
+      for f in $(dxmt_files mullion); do cmp -s "$COMP/mullion/$f" "$t/$f" || { echo oldmullion; return; }; done
+      echo mullion
+      return ;;
+  esac
   for f in $(cd "$COMP/dxmt" 2>/dev/null && find . -type f); do cmp -s "$COMP/dxmt/$f" "$t/$f" || { echo oldfork; return; }; done
   echo fork
 }
@@ -2830,19 +2906,28 @@ dxmt_look() {
   case "$DXMT_SEEN" in *"$NL$1="*) return ;; esac
   DXMT_SEEN="$DXMT_SEEN$NL$1=$(dxmt_tree "$1")"
 }
-# dxmt_in_use: the DXMT the next process loads (fork or engine; without an engine, the setting's)
+# dxmt_in_use: the DXMT the next process loads (fork, engine or mullion; without an engine, the
+# setting's)
 dxmt_in_use_into() { # <variable>
   local _dxmt_in_use
   dxmt_tree_into _dxmt_in_use "$DXGI/dxmt"
-  case "$_dxmt_in_use" in engine) ;; none) setting_into _dxmt_in_use dxmt ;; *) _dxmt_in_use=fork ;; esac
+  case "$_dxmt_in_use" in engine) ;; none) setting_into _dxmt_in_use dxmt ;; mullion|oldmullion) _dxmt_in_use=mullion ;; *) _dxmt_in_use=fork ;; esac
   printf -v "$1" %s "$_dxmt_in_use"
 }
 dxmt_in_use() { local v; dxmt_in_use_into v; printf '%s\n' "$v"; }
 # dxmt_cache: the game's shader cache for that DXMT
-dxmt_cache() { if [ "$(dxmt_in_use)" = engine ]; then echo "$DXMT_CACHE"; else echo "$DXMT_CACHE_FORK"; fi; }
-# dxmt_label <fork|engine>: what the window and the log call it
+dxmt_cache() {
+  local v
+  dxmt_in_use_into v
+  case "$v" in engine) echo "$DXMT_CACHE" ;; mullion) echo "$MULLION_CACHE" ;; *) echo "$DXMT_CACHE_FORK" ;; esac
+}
+# dxmt_label <fork|engine|mullion>: what the window and the log call it
 dxmt_label() {
-  if [ "$1" = engine ]; then echo "the engine's own DXMT (athei/dxmt $ENGINE_DXMT)"; else echo "my DXMT fork ($DXMT_VERSION)"; fi
+  case "$1" in
+    engine) echo "the engine's own DXMT (athei/dxmt $ENGINE_DXMT)" ;;
+    mullion) echo "Mullion (${MULLION_VERSION:-another build})" ;;
+    *) echo "my DXMT fork ($DXMT_VERSION)" ;;
+  esac
 }
 
 # Graphics in the engine: yes (the DXMT tree Settings asks for is the active one), switch (it is
@@ -2862,12 +2947,12 @@ graphics_state() {
 }
 
 # dxmt_switch: the tree Settings asks for into place (the caller has made sure that no session runs
-# or starts). My fork's tree is made first, from the engine's own; then the active tree goes aside
-# (the engine's as dxmt.engine, mine as dxmt.fork, an earlier build of mine away) and the wanted
+# or starts). My fork's or Mullion's tree is made first, from the engine's own; then the active tree
+# goes aside (as dxmt.engine, dxmt.fork or dxmt.mullion, an earlier build of the last two away) and the wanted
 # one comes in, two renames. Interrupted between them, there is no active tree, and the next
 # switch puts it in.
 dxmt_switch() {
-  local want cur src f
+  local want cur src f comp new mark
   want=$(setting dxmt)
   dxmt_look "$DXGI/dxmt"
   cur=$(dxmt_tree "$DXGI/dxmt")
@@ -2880,31 +2965,32 @@ dxmt_switch() {
     return 0
   fi
   DXMT_SEEN="" RULE_INPUTS=""
-  if [ "$want" = fork ] && [ "$(dxmt_tree "$DXGI/dxmt.fork")" != fork ]; then
-    safe_rm "$DXGI/dxmt.fork.new" "$DXGI/dxmt.fork"
-    run cp -Rp "$src" "$DXGI/dxmt.fork.new"
-    for f in $(dxmt_files); do
-      run mkdir -p "$(dirname "$DXGI/dxmt.fork.new/$f")"
+  if [ "$want" != engine ] && [ "$(dxmt_tree "$DXGI/dxmt.$want")" != "$want" ]; then
+    comp=dxmt mark=$DXMT_VERSION new="$DXGI/dxmt.$want.new"
+    if [ "$want" = mullion ]; then comp=mullion mark="Mullion $MULLION_VERSION"; fi
+    safe_rm "$new" "$DXGI/dxmt.$want"
+    run cp -Rp "$src" "$new"
+    for f in $(dxmt_files "$comp"); do
+      run mkdir -p "$(dirname "$new/$f")"
       # (the engine's winemetal.so is a link into lib/wine/aarch64-unix: removed, never written through)
-      run rm -f "$DXGI/dxmt.fork.new/$f"
-      run cp -p "$COMP/dxmt/$f" "$DXGI/dxmt.fork.new/$f"
+      run rm -f "$new/$f"
+      run cp -p "$COMP/$comp/$f" "$new/$f"
     done
     if [ -z "$DRY" ]; then
-      echo "$DXMT_VERSION" >"$DXGI/dxmt.fork.new/$DXMT_MARK"
+      echo "$mark" >"$new/$DXMT_MARK"
       # cp -p copies the quarantine attribute of an app copied out of a browser's download (a dev
       # build is ad hoc signed, not notarized), and the engine's tree has none (install_engine)
-      run xattr -dr com.apple.quarantine "$DXGI/dxmt.fork.new"
+      run xattr -dr com.apple.quarantine "$new"
     fi
-    run mv "$DXGI/dxmt.fork.new" "$DXGI/dxmt.fork"
+    run mv "$new" "$DXGI/dxmt.$want"
   fi
   case "$cur" in
-    engine) safe_rm "$DXGI/dxmt.engine"; run mv "$DXGI/dxmt" "$DXGI/dxmt.engine" ;;
-    fork) safe_rm "$DXGI/dxmt.fork"; run mv "$DXGI/dxmt" "$DXGI/dxmt.fork" ;;
-    oldfork) safe_rm "$DXGI/dxmt" ;;
+    engine|fork|mullion) safe_rm "$DXGI/dxmt.$cur"; run mv "$DXGI/dxmt" "$DXGI/dxmt.$cur" ;;
+    oldfork|oldmullion) safe_rm "$DXGI/dxmt" ;;
   esac
   run mv "$DXGI/dxmt.$want" "$DXGI/dxmt"
   dxmt_look "$DXGI/dxmt"
-  say "DXMT: $(dxmt_label "$want") draws the game$([ "$want" = fork ] && echo ", the engine's own kept next to it")"
+  say "DXMT: $(dxmt_label "$want") draws the game$([ "$want" != engine ] && echo ", the engine's own kept next to it")"
 }
 
 # --- My unix libraries: files of the engine's lib/wine/aarch64-unix that a build of mine replaces,
@@ -6509,6 +6595,7 @@ status_graphics() {
   echo "dxmt_version=$DXMT_VERSION"
   echo "dxmt_release=$DXMT_RELEASE"
   echo "dxmt_commit=$DXMT_COMMIT"
+  ! mullion_bundled || echo "mullion_version=$MULLION_VERSION"
   # (the Metal my fork draws with at the next start: 3 or 4, the Metal row)
   setting_into b metal
   echo "metal=$b"
@@ -6682,6 +6769,7 @@ cmd_set() {
   local key="${1:-}" value="${2:-}"
   # (arcdps: not kept in settings.conf; the game folder says whether it is on, arcdps_state.
   # reshade: the player's wish is kept there, set_reshade writes it)
+  if [ "$key=$value" = dxmt=mullion ] && ! mullion_bundled; then echo "@error This build of the app carries no Mullion."; exit 1; fi
   { [ "$key" = arcdps ] && { [ "$value" = on ] || [ "$value" = off ]; }; } || setting_valid "$key" "$value" ||
     { echo "@error Unknown setting: $key=$value"; exit 2; }
   case "$(setting_state "$key")" in off:*) echo "@error $(setting_state "$key" | cut -c5-)"; exit 1 ;; esac
@@ -6703,7 +6791,7 @@ cmd_set() {
     uiscale|uiscale_size|uiscale_sans|uiscale_cinema|imports|launcher) sync_uiscale; [ ! -f "$RULES" ] || write_rules ;;
     # (and the ini's launcher=, which is 0 with Retina off)
     retina) apply_registry; sync_uiscale; [ ! -f "$RULES" ] || write_rules ;;
-    dxmt) apply_engine_files; [ "$(graphics_state)" != other ] || warn "The engine's DXMT is neither its own nor mine. Click Repair." ;;
+    dxmt) write_mullion_conf; apply_engine_files; [ "$(graphics_state)" != other ] || warn "The engine's DXMT is neither its own nor mine. Click Repair." ;;
   esac
   if in_list "$key" "$UNIX_LIBS"; then
     apply_engine_files
@@ -7027,6 +7115,7 @@ launch() {
       echo "ENGINE=$ENGINE_NAME"; echo "ENGINE_WINE=$ENGINE_WINE"; echo "ENGINE_FEX=$ENGINE_FEX"; echo "ENGINE_DXMT=$ENGINE_DXMT"
       # (the DXMT this session loads: the engine's tree as it is now)
       echo "DXMT_TREE=$(dxmt_tree "$DXGI/dxmt")"; echo "DXMT_FORK=$DXMT_VERSION"
+      [ "$(dxmt_in_use)" != mullion ] || echo "MULLION=$MULLION_VERSION"
       # (each unix library the session loads: <file> <mine|engine|other|none> <commit> <sha256>,
       # the sha256 of the file as it is in the engine)
       for k in $UNIX_LIBS; do
@@ -7673,8 +7762,8 @@ cmd_reset_shaders() {
   open_log
   log "---- reset-shaders"
   case "$(busy_of "$(proc_list)")" in game) die "Quit Guild Wars 2 first." ;; esac
-  if [ -d "$DXMT_CACHE_ROOT" ] || [ -d "$FORK_CACHE_BASE" ]; then
-    safe_rm "$DXMT_CACHE_ROOT" "$FORK_CACHE_BASE"
+  if [ -d "$DXMT_CACHE_ROOT" ] || [ -d "$FORK_CACHE_BASE" ] || [ -d "$MULLION_CACHE_ROOT" ]; then
+    safe_rm "$DXMT_CACHE_ROOT" "$FORK_CACHE_BASE" "$MULLION_CACHE_ROOT"
     run mkdir -p "$(dxmt_cache)"
   fi
   # (ReShade's compiled effects: emptied, the folder kept, since ReShade uses %TEMP% without it)

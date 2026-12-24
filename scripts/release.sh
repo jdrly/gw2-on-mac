@@ -53,6 +53,7 @@
 #                                    (APP_FILES, default dist/<name>.files). BUILD_RECORD is the
 #                                    workflow's record of the build; the DMG's sha256 is added to it.
 #                                    DXMT_COMMIT, if set, must be the commit the bundled DXMT names,
+#                                    MULLION_COMMIT the same for a bundled Mullion,
 #                                    WINE_COMMIT and MACDRV_COMMIT, if set, the commit the
 #                                    bundled ntdll.so's and winemac.so's VERSION names, with the
 #                                    file's sha256,
@@ -505,6 +506,8 @@ package() {
     { echo "The app bundles the stand-in mmdevapi.dll (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/fex/VERSION" 2>/dev/null ||
     { echo "The app bundles the stand-in FEX (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
+  ! grep -q '^stand-in' "$APP/Contents/Resources/components/mullion/VERSION" 2>/dev/null ||
+    { echo "The app bundles a stand-in Mullion; stage the real one or none" >&2; exit 1; }
   # From 0.2.2 on a release starts on my FEX (docs/adr/0025), so it has to carry it, of the commit
   # prebuilt.lock pins, and its interface addon has the import bodies alone at enabled=0
   # (docs/adr/0030), which gw2om.sh installs for every player: an addon from before that is
@@ -538,7 +541,8 @@ package() {
     # Inside out: the process lister, the session's lock and the call-site scan
     # (helpers/procpaths, sessionlock, callsites), my
     # DXMT fork's winemetal.so (gw2om.sh puts it into the engine's DXMT tree, where Wine loads it;
-    # every Mach-O of a notarized app is signed; the PE DLLs are not Mach-O), my ntdll.so,
+    # every Mach-O of a notarized app is signed; the PE DLLs are not Mach-O), Mullion's if the app
+    # has it, my ntdll.so,
     # winemac.so, FEX's libarm64ecfex.so and my KosmicKrisp if the app has them (the engine's loader has
     # library validation off, so it loads them with my signature too; the app tells each from the
     # engine's own by its bytes, not by the fork's hash), Sparkle in its
@@ -553,6 +557,7 @@ package() {
     sign "$APP/Contents/Resources/helpers/sessionlock"
     sign "$APP/Contents/Resources/helpers/callsites"
     sign "$APP/Contents/Resources/components/dxmt/aarch64-unix/winemetal.so"
+    [ ! -f "$APP/Contents/Resources/components/mullion/aarch64-unix/winemetal.so" ] || sign "$APP/Contents/Resources/components/mullion/aarch64-unix/winemetal.so"
     [ ! -f "$APP/Contents/Resources/components/ntdll/ntdll.so" ] || sign "$APP/Contents/Resources/components/ntdll/ntdll.so"
     [ ! -f "$APP/Contents/Resources/components/macdrv/winemac.so" ] || sign "$APP/Contents/Resources/components/macdrv/winemac.so"
     [ ! -f "$APP/Contents/Resources/components/fex/aarch64-unix/libarm64ecfex.so" ] || sign "$APP/Contents/Resources/components/fex/aarch64-unix/libarm64ecfex.so"
@@ -589,8 +594,8 @@ package() {
 
 # --adhoc: the app in the finished DMG is the one build.sh made, file for file, with a valid
 # signature, and it is a dev build of this app: its bundle id, the dev channel, no feed. With
-# DXMT_COMMIT, WINE_COMMIT, MACDRV_COMMIT, MMDEVAPI_COMMIT, FEX_COMMIT and KK_COMMIT, it bundles
-# those commits' DXMT, ntdll.so, winemac.so, mmdevapi.dll, FEX and KosmicKrisp.
+# DXMT_COMMIT, MULLION_COMMIT, WINE_COMMIT, MACDRV_COMMIT, MMDEVAPI_COMMIT, FEX_COMMIT and KK_COMMIT,
+# it bundles those commits' DXMT, Mullion, ntdll.so, winemac.so, mmdevapi.dll, FEX and KosmicKrisp.
 check_dmg() {
   local mnt a n err=""
   echo "[release] checking the app in the disk image"
@@ -606,6 +611,8 @@ check_dmg() {
   [ -n "$err" ] || ! plutil -extract SUPublicEDKey raw "$a/Contents/Info.plist" >/dev/null 2>&1 || err="The DMG's app has an SUPublicEDKey"
   [ -n "$err" ] || [ -z "${DXMT_COMMIT:-}" ] || grep -qx "commit: $DXMT_COMMIT" "$a/Contents/Resources/components/dxmt/VERSION" ||
     err="The DMG's app bundles another DXMT than commit $DXMT_COMMIT"
+  [ -n "$err" ] || [ -z "${MULLION_COMMIT:-}" ] || grep -qx "commit: $MULLION_COMMIT" "$a/Contents/Resources/components/mullion/VERSION" 2>/dev/null ||
+    err="The DMG's app bundles no Mullion of commit $MULLION_COMMIT"
   n="$a/Contents/Resources/components/ntdll"
   [ -n "$err" ] || [ -z "${WINE_COMMIT:-}" ] ||
     { grep -qx "commit: $WINE_COMMIT" "$n/VERSION" 2>/dev/null && [ -f "$n/ntdll.so" ] &&
