@@ -60,37 +60,41 @@ def words(text):
     return text.split()
 
 
-# The slices whose checks are about a function. A function that isn't here is the whole suite.
+# The slices whose checks are about a function, wherever in scripts/sandbox/ they are: a function that
+# another area's file checks too has that slice as well. One that isn't here is the whole suite, as is
+# every one with checks in three areas (set_arcdps, cmd_uninstall, cmd_repair, sync_uiscale).
 OWN = {}
 for _slices, _functions in (
-    ("install", "release_dmg macos_fallback"),
-    ("settings", "write_dxmt_conf set_nativefs"),
-    ("uiscale", "uiscale_state write_uiscale_ini sync_uiscale launcher_ini launcher_ini_into"),
-    ("uiscale rules", "addon_want addon_imports"),
-    ("rules", "app_icon app_identity fex_prof_id fex_fixed hf_local_out"),
-    ("rules dev-switches", "heat_entries fex_entries metal_present"),
-    ("arcdps addons", "sync_arcdps set_arcdps proxy_enabled proxy_safe"),
-    ("reshade", """pe_is64 reshade_game_ini our_game_ini reshade_refusal check_download
-        reshade_dll_cached reshade_fetch reshade_compiler"""),
-    ("reshade addons", "reshade_lines reshade_place set_reshade sync_reshade"),
+    ("install move", "release_dmg macos_fallback"),
+    ("settings steam", "set_nativefs"),
+    ("uiscale", "uiscale_state"),
+    ("rules", "fex_prof_id fex_fixed"),
+    ("rules loader", "app_icon app_identity"),
+    ("rules dev-switches", "heat_entries fex_entries metal_present heat_prof_on sampler_fex"),
+    ("arcdps addons", "sync_arcdps proxy_enabled proxy_safe"),
+    ("reshade", """pe_is64 reshade_game_ini our_game_ini reshade_refusal reshade_dll_cached
+        reshade_fetch reshade_compiler"""),
+    ("reshade addons", "reshade_lines reshade_place sync_reshade"),
     ("presets", """import_name preset_name preset_effects imported_from rs_refuse lines_count names_list
         counted reshade_import reshade_use cmd_reshade"""),
-    ("bisect", """bisect_step bisect_row bisect_entry bisect_label bisect_render_fence_source
-        bisect_lines bisect_mark bisect_ran bisect_outcome bisect_play bisect_session_line"""),
-    ("dev-switches", """dev_sets dev_file_version dev_update dev_names dev_gone
-        dev_hostfeatures dev_lines dev_entries dev_session_line heat_prof_on sampler_fex"""),
+    ("bisect", "bisect_label bisect_mark bisect_ran bisect_outcome bisect_play bisect_session_line"),
+    ("bisect dev-switches", "bisect_step bisect_row bisect_entry bisect_render_fence_source bisect_lines"),
+    ("dev-switches", """dev_sets dev_file_version dev_update dev_names dev_gone dev_hostfeatures
+        dev_lines dev_entries dev_session_line hf_local_out"""),
     ("loader uninstall", "identity_remove"),
     ("loader", """metal_cache metal_moved metal_follow loader_file loader_unsettled ls_register
         loader_register identity_plist identity_make identity_whole identity_stage
         loader_switch loader_mend loader_settled loader_takes_files engine_files_in"""),
-    ("steam", "cmd_end_leftovers cmd_vmmap cmd_reset_shaders"),
+    ("steam", "cmd_end_leftovers cmd_vmmap"),
     ("watch", """join_session start_watcher watch_stage apply_requests watch_exit watch_poll
         steam_decision cmd_watch_session"""),
     ("stages", """etime_seconds limiter_state steam_update_state steam_content_state steam_signed_in
-        cmd_session_status cmd_show_steam"""),
+        cmd_session_status"""),
     ("stages watch", "session_request session_live"),
-    ("repair", """cmd_repair repair_files libs_other cmd_reinstall_engine replacement_lock"""),
-    ("uninstall", "cmd_uninstall uninstall_files cmd_stop_waiting"),
+    ("repair steam", "libs_other"),
+    ("repair watch", "cmd_reinstall_engine"),
+    ("uninstall", "cmd_stop_waiting"),
+    ("uninstall move", "uninstall_files"),
     ("import", """wine_places source_label game_route_of settings_source game_at game_line
         cmd_scan cmd_check_game import_game import_settings install_imported"""),
     ("move", """addon_dir addon_real addons_save addons_links move_game_real addons_restore
@@ -110,7 +114,8 @@ HUBS = frozenset(words("""
     setting_state_into launch cmd_play cmd_set cmd_install finish_touches install_bottle
     apply_engine_files apply_registry on_install_exit move_recover recover_pending lock wine_do
     wine_cpu_env loader_settle identity_orphan macos_gate move_undo install_moved import_game
-    repair_files uninstall_files dev_lines
+    repair_files uninstall_files dev_lines set_arcdps set_reshade
+    sync_uiscale cmd_show_steam cmd_uninstall
 """))
 
 # A change to one of these runs the check of Mach9's and my loader's real signatures, as a whole
@@ -481,12 +486,13 @@ def self_test():
 
     # One narrow change for every area
     for name, want in (
-            ("macos_fallback", ""), ("write_dxmt_conf", "settings"), ("write_uiscale_ini", "uiscale"), ("app_identity", "rules"),
-            ("addon_imports", "rules uiscale"), ("set_arcdps", "arcdps addons"), ("reshade_compiler", "reshade addons"),
-            ("preset_effects", "presets"), ("bisect_outcome", "bisect"), ("dev_gone", "dev-switches"),
-            ("identity_plist", "loader"), ("cmd_vmmap", "steam"), ("watch_poll", "watch"), ("limiter_state", "stages"),
-            ("cmd_reinstall_engine", "repair"), ("cmd_stop_waiting", "uninstall"), ("game_line", "import"),
-            ("addons_restore", "move")):
+            ("macos_fallback", "move"), ("set_nativefs", "settings steam"), ("uiscale_state", "uiscale"),
+            ("fex_prof_id", "rules dev-switches"), ("app_icon", "rules loader"), ("app_identity", "rules loader"),
+            ("hf_local_out", "dev-switches"), ("sync_arcdps", "arcdps addons"), ("reshade_compiler", "reshade addons"),
+            ("preset_effects", "presets"), ("bisect_outcome", "bisect"), ("bisect_step", "bisect dev-switches"),
+            ("dev_gone", "dev-switches"), ("identity_plist", "loader"), ("cmd_vmmap", "steam"), ("watch_poll", "watch"),
+            ("limiter_state", "stages"), ("libs_other", "repair steam"), ("cmd_stop_waiting", "uninstall"),
+            ("uninstall_files", "uninstall move"), ("game_line", "import"), ("addons_restore", "move")):
         is_slices(name + "()", run([BACKEND], name), want)
     for a in SLICES:
         is_slices("scripts/sandbox/%s.sh" % a, run(["scripts/sandbox/%s.sh" % a]), "" if a in CORE_COVERS else a)
@@ -503,7 +509,9 @@ def self_test():
     for name in words("""safe_rm run put die log sha256 wine_do lock lock_take unlock lock9 open_lock lock_held write_rules rules_text
             apply_engine_files engine_matches install_engine swap_rename rename_dir settle_engine setting_into setting_valid
             write_settings read_settings read_file_into state_into game_state fetch download cmd_play cmd_install cmd_set launch
-            status settings session_set preflight macos_ok"""):
+            status settings session_set preflight macos_ok set_reshade set_arcdps
+            check_download cmd_uninstall cmd_repair repair_files cmd_reset_shaders cmd_show_steam write_dxmt_conf
+            sync_uiscale write_uiscale_ini launcher_ini addon_want addon_imports"""):
         is_full(name + "()", run([BACKEND], name))
     first = next(i for i, l in enumerate(lines, 1) if l.startswith("ENGINE_SHA256="))
     is_full("a pin", run([BACKEND], first, new="ENGINE_SHA256=1"))

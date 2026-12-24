@@ -7,7 +7,8 @@ section "My loader and Metal's cache (components/loader, docs/adr/0033)"
 # bundle with my Info.plist and icon files), Metal's cache of the engine's loader in the per-user cache folder (a
 # file in each of its two parts, and the gpuarchiver that stays), and the stand-in engine's loader
 # known by its sha256, as the real one is by the pin
-watch_done
+# (a slice's own install has played nothing, so it has no session to wait for)
+[ ! -f "$AD/session" ] || watch_done
 GW2_ON_MAC_ENGINE_LOADER_SHA256=$(shasum -a 256 "$S/$LOADER" | cut -d' ' -f1)
 GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256=$(shasum -a 256 "$S/$WINEREALLOC" | cut -d' ' -f1)
 export GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256

@@ -75,6 +75,10 @@ this pull request's own Checks, which runs all five groups, and the first narrow
   top-level line, and that is a decision of its own.
 - arcdps, ReShade and the two together share most of their helpers, so a change there is often three
   slices, which is the whole suite. The same goes for the pair of game folders in the move.
+- A function's slices are the areas that check it, not only the one it is named after. With checks in
+  three areas or more (`set_arcdps`, `cmd_uninstall`, `cmd_repair`, `sync_uiscale`) it is the whole
+  suite. A new check of a function in another area's file needs that area in `OWN` too, and nothing
+  finds that by itself.
 - A new function in `gw2om.sh` runs the whole suite until I give it its slices in `OWN`. Naming it
   there takes a caller check the script's self-test makes in `lint`, and it refuses an entry that
   would end up as the whole suite anyway.

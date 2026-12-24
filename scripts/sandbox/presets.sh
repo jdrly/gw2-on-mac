@@ -3,12 +3,12 @@
 
 . scripts/sandbox/reshade-fixture.sh
 section "ReShade presets and shaders (reshade import, reshade use)"
-# The section above's ReShade folder is put aside: the import works with ReShade off, before it was
-# ever on. Stand-ins of what players bring from preset pages: a preset, a zip of a preset with its
+# The section above's ReShade folder is put aside (a slice has none): the import works with ReShade
+# off, before it was ever on. Stand-ins of what players bring from preset pages: a preset, a zip of a preset with its
 # reshade-shaders folder (and files that must stay out), a folder of loose effects; hostile zips made
 # here or patched in place, and links in the ReShade folder that lead out of it.
 g set reshade off >/dev/null 2>&1
-mv "$RSF" "$SANDBOX/rsf.keep"
+[ ! -e "$RSF" ] || mv "$RSF" "$SANDBOX/rsf.keep"
 IM="$SANDBOX/import" OUT="$SANDBOX/outside"
 mkdir -p "$IM/zip" "$OUT"
 imp() { "$G" reshade import "$@" >"$SANDBOX/imp.txt" 2>&1; }
@@ -147,12 +147,12 @@ i=0; until "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock
 check "  while a Play holds the session's lock: reshade use refused" eval '! use Running.ini && err_has "A game session is starting" && same "$SANDBOX/ini.before" "$RSF/ReShade.ini"'
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
 check "no staging folder is left in the cache" [ ! -e "$CACHE/downloads/reshade/import" ]
-rm -rf "$RSF"; mv "$SANDBOX/rsf.keep" "$RSF"
+rm -rf "$RSF"; [ ! -e "$SANDBOX/rsf.keep" ] || mv "$SANDBOX/rsf.keep" "$RSF"
 
 section "ReShade's packs at On (after an import, deleted by hand)"
 # On brings the standard effects whenever Shaders has no ReShade.fxh, and SweetFX only once. The
 # folder from the sections above is put aside: each case starts before the first On.
-mv "$RSF" "$SANDBOX/rsf.keep"
+[ ! -e "$RSF" ] || mv "$RSF" "$SANDBOX/rsf.keep"
 imp "$LF"
 out=$(g set reshade on 2>&1) && rc=0 || rc=$?
 check "a pack imported before the first On: On adds the standard effects and SweetFX next to it" eval '[ "$rc" = 0 ] && same "$S1/Shaders/ReShade.fxh" "$RSF/Shaders/Standard/ReShade.fxh" && [ -f "$RSF/Shaders/SweetFX/SweetFX/CAS.fx" ] && same "$LF/CAS.fx" "$RSF/Shaders/loose fx/CAS.fx" || { echo "$out"; false; }'
@@ -170,5 +170,5 @@ imp "$IM/Night.ini"
 out=$(g set reshade on 2>&1) && rc=0 || rc=$?
 check "a preset imported before the first On: On adds both packs" eval '[ "$rc" = 0 ] && [ -f "$RSF/Shaders/Standard/ReShade.fxh" ] && [ -f "$RSF/Shaders/SweetFX/SweetFX/CAS.fx" ] && [ -f "$RSF/Presets/Night.ini" ]'
 g set reshade off >/dev/null 2>&1
-rm -rf "$RSF"; mv "$SANDBOX/rsf.keep" "$RSF"
+rm -rf "$RSF"; [ ! -e "$SANDBOX/rsf.keep" ] || mv "$SANDBOX/rsf.keep" "$RSF"
 
