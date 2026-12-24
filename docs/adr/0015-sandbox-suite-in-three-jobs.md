@@ -65,6 +65,11 @@ build dry run of the same commit the three groups took 254, 270 and 411 s.
   `move` and 415 for `rest`. `move` is one long section, so the split can't get much below that. The
   file's order, a run without `GROUP` and the 1,420 passes the groups add up to are unchanged. A
   check that reads which switches a component names belongs in `settings` or `rest` (0022).
+- Amended 2026-12-24 (#567, ADR 0046): the five groups don't run for a pull request that changes only
+  `prebuilt.lock` and docs. The check that `gw2om.sh` has no recursive `rm` outside `safe_rm`, and the
+  check of that check, moved from `move` to `lint` (`scripts/check-safe-rm.sh`), so the suite has two
+  passes fewer. `renders` runs next to `build` now, so it no longer holds a runner for all of the time
+  the groups need theirs.
 
 ## Alternatives I rejected
 

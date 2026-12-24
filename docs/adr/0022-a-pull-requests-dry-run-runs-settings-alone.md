@@ -68,6 +68,12 @@ not, runs every group and `renders`, as before.
   its pull request had other commits and ran the same checks by name in `sessions`, `addons` and
   `move`. Checks' app has all my components, so a build without `wine_commit`, `macdrv_commit`,
   `fex_commit`, a KosmicKrisp or an `mmdevapi.dll` runs everything.
+- Amended 2026-12-24 (#567, ADR 0046): a pull request starts a dry run only when it changes
+  `devbuild.yml` or `scripts/release.sh`, and the dry run leaves `packaging-checks` to Checks on the
+  same commit. For a change to another build script or to `checks.yml` I dispatch one with
+  `publish=false` when I need it. The plan job counts only Checks' pull request runs, not one I
+  started by hand on the same commit. A pull request that only pinned components skipped the sandbox,
+  so the dev build after it runs every group.
 
 ## Alternatives I rejected
 

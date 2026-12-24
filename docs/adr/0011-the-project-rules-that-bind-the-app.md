@@ -29,6 +29,11 @@ with the workspace ADR that holds the reasons.
 - **No reruns.** A job that failed a test or a build is never rerun. A new push starts a new run.
   One rerun is allowed for a job that a GitHub outage killed, that never got a runner, or that
   failed only in a GitHub-provided action's network call. Workspace ADRs `0006` to `0009`.
+- **A fix goes on the same pull request** (amended 2026-12-24, #567, ADR 0046). When a run fails or a
+  review asks for a change, I push the fix to the open pull request instead of closing it and opening
+  another. The push cancels the run before it, so only the newest commit holds runners. The rest of
+  the two rules above stays: one push per round, after the review and the local checks, never one to
+  see what the runner says.
 - The workspace has five more ADRs that touch this repository: everything is written in my first
   person (`0004`), checks run on GitHub's runners (`0005`), my builds are named arm64 (`0012`), the
   weekly upstream watch (`0013`), and design decisions are recorded as ADRs (`0014`).
