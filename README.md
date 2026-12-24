@@ -52,9 +52,10 @@ is for building, testing and releasing the app.
 
 ## What you need
 
-- A Mac with Apple silicon and macOS 27.0 or later. On macOS 26,
-  use [GW2 on Mac 0.1.5](https://github.com/jdrly/gw2-on-mac/releases/tag/v0.1.5).
-  If you open 0.3.0 on macOS 26, it offers that download and leaves your installation alone.
+- A Mac with Apple silicon and macOS 27.0 or later. On macOS 26.5 to 26.x,
+  use [GW2 on Mac 0.2.4](https://github.com/jdrly/gw2-on-mac/releases/tag/v0.2.4).
+  On macOS 26.0 to 26.4, use [GW2 on Mac 0.1.4](https://github.com/jdrly/gw2-on-mac/releases/tag/v0.1.4).
+  If you open 0.3.0 on macOS 26, it offers the matching download and leaves your installation alone.
 - No Rosetta. Wine, its Mac driver and DXMT run as arm64 code, and FEX runs the game's and Steam's
   x86_64 code inside Wine.
 - About 75 GB of free space for the game, plus about 3 GB for the engine and Steam. The install

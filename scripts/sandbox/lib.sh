@@ -509,8 +509,11 @@ case "${1:-}" in
     mkdir -p "$WINEPREFIX/drive_c/Program Files (x86)/Steam/steamapps" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/AppData/Local/Steam"
     echo "stand-in steam" >"$WINEPREFIX/drive_c/Program Files (x86)/Steam/steam.exe"
     echo "a new Steam's" >"$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/AppData/Local/Steam/htmlcache.txt" ;;
-  # Wine Mono's installer (fails with msiexec.fail)
-  msiexec) [ ! -e "$(dirname "$STANDIN_LOG")/msiexec.fail" ] && mkdir -p "$WINEPREFIX/drive_c/windows/mono/mono-2.0" ;;
+  # Wine Mono's installer (fails with msiexec.fail; with msiexec.foreign a Blish HUD of the player's
+  # comes meanwhile)
+  msiexec)
+    [ ! -e "$(dirname "$STANDIN_LOG")/msiexec.foreign" ] || mkdir "$WINEPREFIX/drive_c/Blish HUD"
+    [ ! -e "$(dirname "$STANDIN_LOG")/msiexec.fail" ] && mkdir -p "$WINEPREFIX/drive_c/windows/mono/mono-2.0" ;;
   # Blish HUD: its sleeper (pid in blish.pid), which taskkill ends unless blish.stubborn
   *'\Blish HUD.exe')
     ( "$(dirname "$0")/Blish HUD.exe" 120 </dev/null >/dev/null 2>&1 & echo $! >"$(dirname "$STANDIN_LOG")/blish.pid" ) ;;

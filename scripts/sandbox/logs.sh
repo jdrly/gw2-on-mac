@@ -18,8 +18,9 @@ printf 'started by %s from %s/Library, mail zz.person@example.com, token=abcDEF1
 echo "Session: privateSessionValue" >>"$LOGS/wine.log"
 rm -f "$LOGS/Gw2-64_d3d11.log"
 # (Blish HUD's folder in Documents, a link to the Mac's as Wine makes it: its settings with a GW2 API
-# key, five logs, the newest with that key as it logs one, a character, an account, the user and a
-# link among them, and two modules. blish_leak: what must never be in the zip)
+# key, four logs, the newest with that key as it logs one, a character, an account and the user, next
+# to them a link and one with a line break in its name, and two modules. blish_leak: what must never
+# be in the zip)
 GW2KEY=01234567-89AB-CDEF-0123-456789ABCDEF01234567-89AB-CDEF-0123-456789ABCDEF
 BHU="$BOTTLE/drive_c/users/$BUSER" BHD="$H/Documents/Guild Wars 2/addons/blishhud"
 mkdir -p "$BHD/logs" "$BHD/modules" && rm -rf "$BHU/Documents" && ln -s "$H/Documents" "$BHU/Documents"
@@ -35,6 +36,7 @@ done
   echo "10:12 | INFO | SomeModule | key=$GW2KEY for Zz Arc Acct.1234, from C:\\users\\$(id -un)\\x and $HOME/y"
 } >"$BHD/logs/blishhud.20261224-101010.log"
 ln -s ../settings.json "$BHD/logs/blishhud.20261225-101010.log"
+cp "$BHD/settings.json" "$BHD/logs/blishhud.20261226"$'\n'"1 settings.log"
 echo BHM >"$BHD/modules/bh.community.pathing_1.0.0.bhm"; echo BHM >"$BHD/modules/$(id -un).bhm"
 echo "blish dxmt" >"$LOGS/Blish HUD_d3d11.log"
 blish_leak() { grep -rqiF -e "$GW2KEY" -e 456789ABCDEF -e zz-settings-json -e "Zz Hero" -e "Arc Acct.1234" "$1" || [ -n "$(find "$1" -name 'settings.json')" ]; }

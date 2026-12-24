@@ -135,7 +135,7 @@ section "Below the engine's macOS nothing is written (macOS 26.4.1, over 0.1's i
 mv "$LOGS" "$LOGS.aside" 2>/dev/null; mv "$CACHE" "$CACHE.aside" 2>/dev/null
 old01 steam both
 O1SNAP=$(o1snap) O1INO="$(ino "$O1ST") $(ino "$O1GAME") $(ino "$O1B")"
-GATE_ERR="@error $APP_NAME needs macOS 27.0 or later for its Wine engine. This Mac has macOS 26.4.1. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.1.5 on this macOS."
+GATE_ERR="@error $APP_NAME needs macOS 27.0 or later for its Wine engine. This Mac has macOS 26.4.1. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.1.4 on this macOS."
 echo "[Mine]" >"$SANDBOX/gate-preset.ini"
 # every command that writes, each refused with preflight's sentence and nothing else
 gate_out=""
@@ -181,12 +181,12 @@ RV=$(echo "$out" | sed -n 's/^rollback_version=//p')
 check "status answers: macos_ok=no, 0.1's install to move, fallback and rollback 0.1.x DMGs" \
   eval 'echo "$out" | grep -qx macos_ok=no && echo "$out" | grep -qx move=yes && echo "$V" | grep -qx "0\.1\.[0-9]*" &&
     echo "$out" | grep -qxF "fallback_dmg=https://github.com/jdrly/gw2-on-mac/releases/download/v$V/GW2-on-Mac-$V.dmg" &&
-    [ "$V/$RV" = 0.1.5/0.1.4 ] && echo "$out" | grep -qxF "rollback_dmg=https://github.com/jdrly/gw2-on-mac/releases/download/v$RV/GW2-on-Mac-$RV.dmg"'
+    [ "$RV" = "$V" ] && echo "$out" | grep -qxF "rollback_dmg=https://github.com/jdrly/gw2-on-mac/releases/download/v$RV/GW2-on-Mac-$RV.dmg"'
 out=$(GW2_ON_MAC_MACOS=26.5 "$G" install move 2>&1 </dev/null) && rc=0 || rc=$?
 ST265=$(GW2_ON_MAC_MACOS=26.5 "$G" status 2>&1)
-check "  with MACOS_MIN=27.0 on macOS 26.5: install move is refused and status points fallback to 0.1.5 (Rollback stays 0.1.4)" \
-  eval '[ "$rc" != 0 ] && [ "$out" = "@error $APP_NAME needs macOS 27.0 or later for its Wine engine. This Mac has macOS 26.5. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.1.5 on this macOS." ] &&
-    [ "$(kv "$ST265" macos_ok move fallback_version fallback_dmg rollback_version rollback_dmg)" = "no/yes/0.1.5/https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.5/GW2-on-Mac-0.1.5.dmg/0.1.4/https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg" ]'
+check "  with MACOS_MIN=27.0 on macOS 26.5: install move is refused and status points fallback to 0.2.4 (Rollback stays 0.1.4)" \
+  eval '[ "$rc" != 0 ] && [ "$out" = "@error $APP_NAME needs macOS 27.0 or later for its Wine engine. This Mac has macOS 26.5. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.2.4 on this macOS." ] &&
+    [ "$(kv "$ST265" macos_ok move fallback_version fallback_dmg rollback_version rollback_dmg)" = "no/yes/0.2.4/https://github.com/jdrly/gw2-on-mac/releases/download/v0.2.4/GW2-on-Mac-0.2.4.dmg/0.1.4/https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg" ]'
 check "  and none of the app's three folders exists afterwards" eval '[ ! -e "$AD" ] && [ ! -e "$LOGS" ] && [ ! -e "$CACHE" ]'
 check "  0.1's install as it was: the same inodes, every file the same, no move record" \
   eval '[ "$(ino "$O1ST") $(ino "$O1GAME") $(ino "$O1B")" = "$O1INO" ] && o1_same && [ ! -e "$AD/moved-from-0.1" ]'

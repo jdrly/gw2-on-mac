@@ -21,6 +21,12 @@ out=$(g set blishhud on 2>&1) && rc=0 || rc=$?
 rm -f "$SANDBOX/msiexec.fail"
 check "Wine Mono's installer fails: refused, nothing left, the setting off" \
   eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error Wine Mono.s installer failed" && bh_none && [ "$(sett blishhud)" = off ]'
+touch "$SANDBOX/msiexec.foreign"
+out=$(g set blishhud on 2>&1) && rc=0 || rc=$?
+rm -f "$SANDBOX/msiexec.foreign"
+check "one the player puts there during the download: refused, nothing moved into it, the setting off" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error The bottle has a Blish HUD that" && [ -d "$BH" ] && [ -z "$(ls -A "$BH")" ] && [ "$(sett blishhud blishhud_state)" = off/foreign ]'
+rm -rf "$BH" "$MONO"
 g set nativefs on >/dev/null
 : >"$STANDIN_LOG"
 out=$(g set blishhud on 2>&1) && rc=0 || rc=$?

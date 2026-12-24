@@ -417,10 +417,9 @@ LAST_01=0.1.4
 LAST_01_DMG="https://github.com/jdrly/gw2-on-mac/releases/download/v$LAST_01/GW2-on-Mac-$LAST_01.dmg"
 # Fallback releases below MACOS_MIN, highest macOS floor first ("<min-macos>:<version>").
 # Below MACOS_MIN, macos_fallback picks the first row whose floor is below MACOS_MIN and at or below
-# this Mac's macOS (or the lowest active row if this Mac is older still). One row: 0.1.5 for all of
-# macOS 26 (docs/adr/0051). The v0.1.4 DMG stays published all the same: 0.2.4's Rollback downloads
-# it, and so does this version's (LAST_01).
-MACOS_FALLBACKS="26.0:0.1.5"
+# this Mac's macOS (or the lowest active row if this Mac is older still). At MACOS_MIN=26.5 only
+# 26.0 -> LAST_01 is below MACOS_MIN; setting MACOS_MIN=27.0 activates 26.5 -> 0.2.4 (docs/adr/0040).
+MACOS_FALLBACKS="26.5:0.2.4 26.0:$LAST_01"
 # What uninstall removes in APPDIR (the folder itself goes too once empty; gamemode is what a build
 # of this line before the Mach9 engine made). Not .session.lock: a lock file stays, held or not.
 # IDENTITY_APP goes too, apart from these, since it is unregistered first (identity_remove).
@@ -5011,6 +5010,8 @@ install_blishhud() {
     # (what is left of a run that was killed, or of the app's folder without its exe)
     safe_rm --quiet "$BLISHHUD_NEW" || die "$APP_NAME couldn't remove $BLISHHUD_NEW. Try again."
     remove_blishhud
+    # (one of the player's own may have come while this downloaded)
+    { [ ! -e "$BLISHHUD" ] && [ ! -L "$BLISHHUD" ]; } || die "$(blishhud_refusal)"
     mkdir -p "$BLISHHUD_NEW" && unzip -q "$zip" -d "$BLISHHUD_NEW" >>"$LOGFILE" 2>&1 &&
       [ -f "$BLISHHUD_NEW/Blish HUD.exe" ] && echo "$BLISHHUD_VERSION" >"$BLISHHUD_NEW/$BLISHHUD_RECORD" &&
       run mv "$BLISHHUD_NEW" "$BLISHHUD" ||
@@ -5023,11 +5024,11 @@ install_blishhud() {
 # set blishhud on|off (cmd_set): only while no session runs or starts, as set reshade. On turns
 # Native fullscreen off, whose Space no overlay can cover, and setting_state holds it off.
 set_blishhud() {
-  local fs=""
+  local fs="" busy="Quit Guild Wars 2 and Steam first: Blish HUD goes in or out only while they are closed."
   blishhud_state
   [ "$BH" != nogame ] || die "Guild Wars 2 is not installed yet: Blish HUD goes into its bottle once it is."
-  ! session_running || die "Quit Guild Wars 2 and Steam first: Blish HUD goes in or out only while they are closed."
-  registry_lock || die "A game session is starting. Try again once Guild Wars 2 and Steam have quit."
+  registry_lock || die "$busy"
+  if session_running; then registry_unlock; die "$busy"; fi
   if [ "$1" = off ]; then
     remove_blishhud
     write_settings blishhud off
@@ -5101,7 +5102,7 @@ start_blishhud() {
 }
 stop_blishhud() {
   local i pids
-  has_kind blishhud "$WL" && ! real_wine_in_sandbox || return 0
+  setting_is blishhud on && has_kind blishhud "$WL" && ! real_wine_in_sandbox || return 0
   log "session: asking Blish HUD to close (taskkill)"
   blishhud_wine taskkill /IM "Blish HUD.exe"
   for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -6475,6 +6476,7 @@ install_moved() {
   # (what 0.1.x's folders lack of a Blish HUD that is on, Wine Mono above all. The move is done, so
   # nothing here fails it: a download that doesn't come is a warning, and Repair tries again)
   ( die() { warn "Blish HUD isn't ready yet. $* Click Repair to set it up again."; exit 1; }
+    trap 'safe_rm --quiet "$BLISHHUD_DOWNLOADS" "$BLISHHUD_NEW" || true' EXIT
     sync_blishhud ) || true
   if [ "$GAME" != yes ] && [ -z "$DRY" ]; then
     step "Steam opens: it brings Guild Wars 2 up to date"

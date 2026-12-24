@@ -547,7 +547,8 @@ fi
 # Blish HUD's newest logs and the names of its modules, only while it is on or in the bottle: Wine
 # links the bottle's Documents to the Mac's, and macOS asks the player before an app reads there.
 # blishhud_data: its folder in Documents, which is in the bottle or the Mac's own, with no link below
-# it. Its settings.json holds the player's GW2 API keys: nothing here names it or takes a whole folder.
+# it. Its settings.json holds the player's GW2 API keys: nothing here names it or takes a whole folder,
+# and a log with a line break in its name, which would read as two paths, stays out.
 blishhud_data() {
   local d b n
   d=$(cd -P "$BOTTLE/drive_c/users/$BOTTLE_USER/Documents" 2>/dev/null && pwd) && b=$(cd -P "$BOTTLE" && pwd) || return 1
@@ -561,7 +562,7 @@ blishhud_data() {
 case "$(key blishhud)/$(key blishhud_state)" in
   on/*|*/on|*/foreign)
     if bd=$(blishhud_data); then
-      [ -L "$bd/logs" ] || find "$bd/logs" -maxdepth 1 -type f -name 'blishhud.[0-9]*.log' -exec stat -f '%m %N' {} + 2>/dev/null |
+      [ -L "$bd/logs" ] || find "$bd/logs" -maxdepth 1 -type f -name 'blishhud.[0-9]*.log' ! -name $'*\n*' -exec stat -f '%m %N' {} + 2>/dev/null |
         sort -rn | head -3 | while read -r _ f; do add_log "$f" 5000000 game-logs/blishhud game; done
       if [ -d "$bd/modules" ] && [ ! -L "$bd/modules" ]; then
         mkdir -p "$out/game-logs/blishhud"
@@ -722,7 +723,8 @@ pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$RES/gw2om.sh"; }
   fi
   s=$(key blishhud_state)
   case "$s" in
-    on) s="in the bottle, placed as version $(key blishhud_version)" ;;
+    # (no version: moved from 0.1 without the app's record)
+    on) s=$(key blishhud_version); s="in the bottle, ${s:+placed as version }${s:-version unknown}" ;;
     foreign) s="foreign (a Blish HUD $APP_NAME didn't place, version unknown)" ;;
     "") s="not known (gw2om.sh's status said nothing)" ;;
   esac

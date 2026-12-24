@@ -1,7 +1,6 @@
 # Blish HUD is an addon of the app, in the bottle and never in the game folder
 
-Decided 2026-12-24. Status: accepted. `arm64` only. Issue #593. Amends ADR 0040: one
-fallback below `MACOS_MIN` in place of two.
+Decided 2026-12-24. Status: accepted. `arm64` only. Issue #593.
 
 [Blish HUD](https://blishhud.com) is a separate Windows program that draws maps, timers and other
 modules over the game. It is a .NET program, so it needs Wine Mono, and it follows the game's window
@@ -54,15 +53,13 @@ its files private.
   cloned, since writes through it would reach 0.1's files. With both settings on, `nativefs` goes off.
   Wine Mono is installed after the move is done, so a failed download leaves a warning and not a
   failed move, and Repair tries again.
-- **`MACOS_FALLBACKS` is `26.0:0.1.5`.** 0.1.5 is the version for every macOS 26 from now on, so the
-  two tiers of ADR 0040 become one. `LAST_01` stays `0.1.4`: Rollback gives the game back to the
-  0.1.4 a player came from, and 0.2.4's own Rollback has 0.1.4 hardcoded, so 0.1.4's DMG stays
-  published.
 
 ## Consequences
 
-- **`scripts/release.sh` refuses to publish from this commit on until 0.1.5's DMG is a published
-  release asset**, development builds included, because the app sends players there (ADR 0040).
+- `MACOS_FALLBACKS` stays as ADR 0040 has it. 0.1.5 becomes the version for every macOS 26, but
+  `scripts/release.sh` refuses to publish while a fallback's DMG isn't a published release asset. The
+  change to `26.0:0.1.5` comes with 0.1.5's release coordination, once `v0.1.5` is live. `v0.1.4`'s
+  DMG stays published after that too, because Rollback downloads it, 0.2.4's included.
 - The overlay is opaque and takes the clicks until my Mac driver has the click-through and the clear
   Metal view of #592 and `prebuilt.lock` pins that build. `DXMT_LAYER_ALPHA=1` is ready for it.
 - macOS may ask once whether GW2 on Mac may use the Documents folder: when Blish HUD writes there, and

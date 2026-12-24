@@ -45,16 +45,21 @@ check "  and still nothing created" eval '[ -z "$(ad_list)" ] && [ ! -e "$CACHE"
 
 section "macOS and the engine's checks (nothing is left behind)"
 FB01_DMG="https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg"
-FB_DMG="https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.5/GW2-on-Mac-0.1.5.dmg"
+FB02_DMG="https://github.com/jdrly/gw2-on-mac/releases/download/v0.2.4/GW2-on-Mac-0.2.4.dmg"
 out=$(GW2_ON_MAC_MACOS=27.0 GW2_ON_MAC_DRY_RUN=1 g install steam 2>&1) && rc=0 || rc=$?
 check "  a dry-run install on macOS 27.0 goes ahead (no gate)" eval '[ "$rc" = 0 ] && has <(echo "$out") "@phase 4" && [ -z "$(ad_list)" ]'
-check "status with MACOS_MIN=27.0: all of macOS 26 falls back to 0.1.5 (Rollback stays 0.1.4)" \
-  eval 'fb_ok=1; for v in 26.0 26.4.1 26.5 26.5.2 26.10; do o=$(GW2_ON_MAC_MACOS=$v "$G" status); [ "$(kv "$o" macos_ok macos_min fallback_version fallback_dmg rollback_version rollback_dmg)" = "no/27.0/0.1.5/$FB_DMG/0.1.4/$FB01_DMG" ] || fb_ok=0; done; [ "$fb_ok" = 1 ]'
+check "status with MACOS_MIN=27.0: 26.0, 26.4 and 26.4.1 fall back to 0.1.4" \
+  eval 'fb_ok=1; for v in 26.0 26.4 26.4.1; do o=$(GW2_ON_MAC_MACOS=$v "$G" status); [ "$(kv "$o" macos_ok macos_min fallback_version fallback_dmg rollback_version rollback_dmg)" = "no/27.0/0.1.4/$FB01_DMG/0.1.4/$FB01_DMG" ] || fb_ok=0; done; [ "$fb_ok" = 1 ]'
+check "  26.5, 26.5.2, 26.7 and 26.10 fall back to 0.2.4 (Rollback stays 0.1.4)" \
+  eval 'fb_ok=1; for v in 26.5 26.5.2 26.7 26.10; do o=$(GW2_ON_MAC_MACOS=$v "$G" status); [ "$(kv "$o" macos_ok macos_min fallback_version fallback_dmg rollback_version rollback_dmg)" = "no/27.0/0.2.4/$FB02_DMG/0.1.4/$FB01_DMG" ] || fb_ok=0; done; [ "$fb_ok" = 1 ]'
 check "  27.0 and 27.2 pass with MACOS_MIN=27.0 (no fallback)" \
   [ "$(for v in 27.0 27.2; do o=$(GW2_ON_MAC_MACOS=$v "$G" status); kv "$o" macos_ok macos_min fallback_version fallback_dmg; done | tr '\n' /)" = yes/27.0///yes/27.0/// ]
 out=$(GW2_ON_MAC_MACOS=26.5 g install steam 2>&1) && rc=0 || rc=$?
-check "install on macOS 26.5 with MACOS_MIN=27.0: refused, naming 27.0, 26.5 and 0.1.5" \
-  eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error $APP_NAME needs macOS 27.0 or later for its Wine engine. This Mac has macOS 26.5. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.1.5 on this macOS." && [ ! -e "$ENG" ] && [ ! -e "$AD/state" ]'
+check "install on macOS 26.5 with MACOS_MIN=27.0: refused, naming 27.0, 26.5 and 0.2.4" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error $APP_NAME needs macOS 27.0 or later for its Wine engine. This Mac has macOS 26.5. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.2.4 on this macOS." && [ ! -e "$ENG" ] && [ ! -e "$AD/state" ]'
+out=$(GW2_ON_MAC_MACOS=26.4.1 g install steam 2>&1) && rc=0 || rc=$?
+check "install on macOS 26.4.1 with MACOS_MIN=27.0: refused, naming 27.0, 26.4.1 and 0.1.4" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error $APP_NAME needs macOS 27.0 or later for its Wine engine. This Mac has macOS 26.4.1. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.1.4 on this macOS." && [ ! -e "$ENG" ] && [ ! -e "$AD/state" ]'
 # With the checks on (as outside a sandbox), against the stand-in's own files: the real engine's
 # Wine never runs in a sandbox, and these installs stop at the engine
 LOADER_SHA=$(shasum -a 256 "$S/$LOADER" | cut -d' ' -f1)
