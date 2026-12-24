@@ -93,6 +93,7 @@ struct MainView: View {
   private var actions: PanelActions {
     PanelActions(
       install: askInstall,
+      moveBack: askMoveBack,
       play: play,
       repair: { askRepair() },
       uninstall: { askUninstall() },
@@ -108,6 +109,20 @@ struct MainView: View {
         blocked = Blocked(title: "Can't install now", message: reason)
       } else {
         installer.start(.install)
+      }
+    }
+  }
+
+  // A fresh look first: something may run or be in the way by now. While the button says Check again
+  // the look is all it does; the move takes a click of its own.
+  private func askMoveBack() {
+    let offered = installer.moveBack == .offered
+    installer.refresh {
+      guard offered else { return }
+      switch installer.moveBack {
+      case .offered: installer.start(.moveBack)
+      case .waiting(let reason), .blocked(let reason): blocked = Blocked(title: "Can't move Guild Wars 2 yet", message: reason)
+      case nil: break
       }
     }
   }
@@ -155,6 +170,7 @@ struct MainView: View {
 
 struct PanelActions {
   let install: () -> Void
+  let moveBack: () -> Void
   let play: () -> Void
   let repair: () -> Void
   let uninstall: () -> Void
@@ -381,10 +397,14 @@ struct ThisMac: View {
     let engine = s["engine_title"] ?? "CrossOver 26.3 · Wine 11"
     let route = installer.installedRoute == .arenanet ? "ArenaNet" : "Steam"
     let game: Check
-    if installer.gameInstalled {
+    if installer.isOperating && installer.operation == .moveBack {
+      game = Check(id: "Guild Wars 2", icon: "swords", value: "Moving…", tone: .pending)
+    } else if installer.gameInstalled {
       game = Check(id: "Guild Wars 2", icon: "swords", value: "Installed · \(route)", tone: .good)
     } else if installer.phase == .waitingForGame || installer.isOperating && installer.operation != .uninstall {
       game = Check(id: "Guild Wars 2", icon: "swords", value: "Installing…", tone: .pending)
+    } else if installer.moveBack != nil {
+      game = Check(id: "Guild Wars 2", icon: "swords", value: "In GW2 on Mac 0.2", tone: .pending)
     } else {
       game = Check(id: "Guild Wars 2", icon: "swords", value: "Not installed yet", tone: .off)
     }
@@ -556,7 +576,12 @@ struct RightColumn: View {
           .accessibilityLabel("A painted landscape: a traveller on a cliff above a river valley and a city")
       }
       switch installer.panel {
-      case .choose: ChoosePanel(installer: installer, actions: actions)
+      case .choose:
+        if installer.offersMoveBack, let state = installer.moveBack {
+          MoveBackPanel(installer: installer, state: state, actions: actions)
+        } else {
+          ChoosePanel(installer: installer, actions: actions)
+        }
       case .installing: InstallingPanel(installer: installer, actions: actions)
       case .ready: ReadyPanel(installer: installer, actions: actions)
       case .starting: StartingPanel(installer: installer, session: installer.session ?? .init(fromPlay: false))
@@ -584,13 +609,63 @@ struct ResultNote: View {
         }
       }
     // (an install that ends in Ready: existing game files; the downloads go on to waiting)
-    case .succeeded(.uninstall, let message), .succeeded(.repair, let message), .succeeded(.install, let message):
+    case .succeeded(.uninstall, let message), .succeeded(.repair, let message), .succeeded(.install, let message),
+         .succeeded(.moveBack, let message):
       HStack(alignment: .top, spacing: 7) {
         LucideIcon(name: "circle-check", size: 13).foregroundStyle(Brand.good).padding(.top, 1)
         Text(message).font(.body(12.5)).bodyBox(12.5).foregroundStyle(Brand.fg2).fixedSize(horizontal: false, vertical: true)
       }
     default:
       EmptyView()
+    }
+  }
+}
+
+// GW2 on Mac 0.2 has Guild Wars 2 on this Mac and this version has none: one click moves it here
+// (gw2om.sh install move-back, docs/adr/0049). When something runs or is in the way, the sentence says
+// what, and the click looks again.
+struct MoveBackPanel: View {
+  @Bindable var installer: Installer
+  let state: Installer.MoveBack
+  let actions: PanelActions
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      InkHeading(title: "Move Guild Wars 2 here", size: 17, alignment: .center) { EmptyView() }
+      Text("GW2 on Mac 0.2 has your Guild Wars 2 on this Mac. It moves into this version with your settings, "
+           + "addons and presets, and nothing of the game downloads again.")
+        .font(.body(13)).bodyBox(13, 1.3).foregroundStyle(Brand.fg2)
+        .fixedSize(horizontal: false, vertical: true)
+      switch state {
+      case .offered:
+        note("hard-drive", "The game's files stay on this disk and take no extra space. The move needs "
+             + "\(Installer.gigabytes(installer.diskNeeded)) for this version's own files.", Brand.fg3)
+      case .waiting(let reason), .blocked(let reason):
+        note("triangle-alert", reason, Brand.accent)
+      }
+      Button(action: actions.moveBack) {
+        HStack(spacing: 10) {
+          LucideIcon(name: offered ? "undo-2" : "refresh-cw", size: 18)
+          Text(offered ? "Move Guild Wars 2 here" : "Check again")
+        }
+      }
+      .buttonStyle(.crimson)
+      .disabled(!installer.loaded || installer.isBusy)
+      .padding(.top, 2)
+      note("info", "GW2 on Mac 0.2 keeps everything until the move is checked. Then its engine and its bottle go.", Brand.fg3)
+      Button("Install another way…") { installer.installAnotherWay = true }
+        .buttonStyle(QuietButtonStyle(color: Brand.fg3))
+        .font(.body(12.5, .semibold)).bodyBox(12.5)
+    }
+  }
+
+  private var offered: Bool { state == .offered }
+
+  private func note(_ icon: String, _ text: String, _ color: Color) -> some View {
+    HStack(alignment: .top, spacing: 7) {
+      LucideIcon(name: icon, size: 13).foregroundStyle(color).padding(.top, 1)
+      Text(text).font(.body(12)).bodyBox(12, 1.3).foregroundStyle(color == Brand.accent ? Brand.fg2 : Brand.fg3)
+        .fixedSize(horizontal: false, vertical: true)
     }
   }
 }
@@ -604,8 +679,15 @@ struct ChoosePanel: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      InkHeading(title: "Install Guild Wars 2 from", size: 17, alignment: .center) { EmptyView() }
-        .padding(.bottom, 2)
+      InkHeading(title: "Install Guild Wars 2 from", size: 17, alignment: .center) {
+        if installer.moveBack != nil {
+          Button("Move instead") { installer.installAnotherWay = false }
+            .buttonStyle(QuietButtonStyle(color: Brand.fg3))
+            .font(.body(13, .semibold)).bodyBox(13)
+            .help("Move Guild Wars 2 here from GW2 on Mac 0.2, without a download")
+        }
+      }
+      .padding(.bottom, 2)
       RouteCard(selected: installer.route == .steam, icon: "store", title: "Steam", summary: "Valve's installer",
                 detail: "Downloads Valve's Steam installer from Valve. You sign in and install the game in it.") {
         installer.route = .steam
@@ -950,6 +1032,7 @@ struct InstallingPanel: View {
     switch installer.operation {
     case .uninstall: return "Uninstalling"
     case .repair: return "Repairing"
+    case .moveBack: return "Moving Guild Wars 2 here"
     default:
       if installer.imported || installer.isOperating && installer.route == .existing { return "Installing from your files" }
       return (installer.installedRoute ?? installer.route) == .arenanet ? "Installing through ArenaNet" : "Installing through Steam"
@@ -965,6 +1048,8 @@ struct InstallingPanel: View {
             .font(.body(13, .semibold)).bodyBox(13)
             .help(installer.phase == .waitingForGame
                   ? "Stops following the game's download. The engine and the bottle stay; Install picks up from there."
+                  : installer.operation == .moveBack
+                  ? "Stops the move and puts everything back in GW2 on Mac 0.2"
                   : "Stops the install and removes what it set up so far")
         }
       }
@@ -975,7 +1060,7 @@ struct InstallingPanel: View {
                 detail: detail(index, step), progress: index == installer.stepIndex ? installer.progress : nil)
       }
       if installer.phase == .waitingForGame {
-        Text(installer.imported
+        Text(installer.imported || installer.movedBack
              ? "Sign in to Steam: it brings your Guild Wars 2 up to date. This window follows it."
              : installer.installedRoute == .arenanet
              ? "Pick a folder in ArenaNet's installer and let it download. This window follows it."

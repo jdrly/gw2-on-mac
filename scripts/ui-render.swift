@@ -197,6 +197,37 @@ func installer(_ state: String) -> Installer {
     st["origin"] = "import"
     i.phase = .succeeded(.install, "Guild Wars 2 is ready: its files were cloned from CrossOver · Steam (no extra space), "
                          + "with your game settings. Steam may check the files at the first Play. Press Play.")
+  case "move-back", "move-back-waiting", "move-back-blocked", "move-back-other", "moving-back", "move-back-failed":
+    // GW2 on Mac 0.2's install on this Mac, none here (gw2om.sh status: move_back)
+    st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "gamemode": "no", "game": "no",
+                     "stage": "none", "steam": "no", "route": "", "installed_version": "", "disk_free": "62000000000",
+                     "move_back": "yes", "move_back_route": "steam", "move_back_bottle": "fresh", "move_back_why": "",
+                     "move_back_busy": "none", "move_back_wait": "", "move_back_disk_needed": "3072000000"]) { $1 }
+    switch state {
+    case "move-back-waiting":
+      st["move_back_busy"] = "steam"
+      st["move_back_wait"] = "Steam is running in GW2 on Mac 0.2. Quit Steam there first (Steam > Exit)."
+    case "move-back-blocked":
+      // (the longest of the sentences)
+      st["move_back"] = "blocked"
+      st["move_back_why"] = "GW2 on Mac 0.2's Steam keeps its games in another library folder (Z:\\Volumes\\Games\\SteamLibrary), "
+        + "and GW2 on Mac moves only Steam's own. Move Guild Wars 2 into Steam's own library in GW2 on Mac 0.2 first "
+        + "(Properties › Installed Files › Move install folder)."
+    case "move-back-other": i.installAnotherWay = true
+    case "moving-back":
+      i.operation = .moveBack
+      i.phase = .working(.moveBack)
+      i.stepIndex = 3
+    case "move-back-failed":
+      i.operation = .moveBack
+      i.phase = .failed(.moveBack, "Steam started in GW2 on Mac 0.2 while the move ran, so the move stopped and undid what it had done.")
+    default: break
+    }
+  case "moved-back":
+    st["origin"] = "move"
+    i.operation = .moveBack
+    i.phase = .succeeded(.moveBack, "Guild Wars 2 moved from GW2 on Mac 0.2, on this disk, with your settings and addons "
+                         + "(arcdps, ReShade with your presets). Steam may ask you to sign in once. Press Play.")
   case "uninstalling":
     i.operation = .uninstall
     i.phase = .working(.uninstall)
@@ -292,6 +323,15 @@ func renderAll(_ dir: URL, exports: URL?) async {
     ("main-arenanet-dark", "arenanet", true, nil),
     ("main-importing-light", "importing", false, nil),
     ("main-imported-light", "imported", false, nil),
+    ("main-move-back-light", "move-back", false, nil),
+    ("main-move-back-dark", "move-back", true, nil),
+    ("main-move-back-waiting-light", "move-back-waiting", false, nil),
+    ("main-move-back-blocked-light", "move-back-blocked", false, nil),
+    ("main-move-back-blocked-dark", "move-back-blocked", true, nil),
+    ("main-move-back-other-light", "move-back-other", false, nil),
+    ("main-moving-back-light", "moving-back", false, nil),
+    ("main-move-back-failed-light", "move-back-failed", false, nil),
+    ("main-moved-back-light", "moved-back", false, nil),
     ("main-starting-light", "session-starting", false, "7-starting.png"),
     ("main-starting-dark", "session-starting", true, "7-starting-dark.png"),
     ("main-playing-light", "session-playing", false, "8-playing.png"),
@@ -313,6 +353,23 @@ func renderAll(_ dir: URL, exports: URL?) async {
   for (state, want) in panels where installer(state).panel != want {
     print("FAIL \(state): the panel is \(installer(state).panel), not \(want)")
     exit(1)
+  }
+  // the move back from GW2 on Mac 0.2: offered in place of the install routes until the player wants
+  // another way, with its own disk need; its steps; and gone once the game is here
+  do {
+    let offered = installer("move-back"), other = installer("move-back-other"), blocked = installer("move-back-blocked")
+    let moving = installer("moving-back"), moved = installer("moved-back")
+    var why = ""
+    if case .blocked(let reason) = blocked.moveBack { why = reason }
+    guard offered.panel == .choose, offered.offersMoveBack, offered.moveBack == .offered, offered.diskNeeded == 3_072_000_000,
+          !offered.diskLow, !other.offersMoveBack, other.diskNeeded == 75_000_000_000, other.diskLow,
+          blocked.offersMoveBack, why.hasPrefix("GW2 on Mac 0.2's Steam keeps"),
+          case .waiting = installer("move-back-waiting").moveBack, moving.panel == .installing, moving.steps.count == 5,
+          Installer.moveBackSteps(.arenanet, newBottle: true).count == 4, moved.panel == .ready, !moved.offersMoveBack,
+          installer("choose").moveBack == nil else {
+      print("FAIL the move back from GW2 on Mac 0.2: the window's model")
+      exit(1)
+    }
   }
   // the session as the poller follows it: a restart's gap (the watcher's grace) keeps the session
   // and its polling, the game back shows Playing again, the watcher's end ends it
@@ -424,6 +481,17 @@ func renderAll(_ dir: URL, exports: URL?) async {
           let src = installer("existing")
           live.status = src.status; live.route = src.route; live.gameFolders = src.gameFolders
           live.chosenGame = src.chosenGame; live.phase = src.phase; live.session = nil
+        }),
+        ("move-back", size, {
+          let src = installer("move-back")
+          live.status = src.status; live.phase = src.phase; live.session = nil
+        }),
+        ("move-back-blocked", size, {
+          live.status = installer("move-back-blocked").status
+        }),
+        ("moving-back", size, {
+          let src = installer("moving-back")
+          live.status = src.status; live.operation = src.operation; live.phase = src.phase; live.stepIndex = src.stepIndex
         }),
         ("failed", CGSize(width: 1120, height: 760), {
           let src = installer("failed")

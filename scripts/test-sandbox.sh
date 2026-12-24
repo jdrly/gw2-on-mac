@@ -1979,6 +1979,320 @@ check "a copy without the free space is refused" eval '[ "$rc" != 0 ] && has <(e
 check "  and leaves nothing behind" eval '[ ! -e "$AD/engine" ] && [ ! -e "$AD/bottle" ] && [ ! -e "$AD/state" ] && [ ! -e "$AD/.lock" ]'
 check "the sources never changed" sources_unchanged
 
+# --- GW2 on Mac 0.2's install into this app (install move-back, docs/adr/0049)
+section "The move back from GW2 on Mac 0.2"
+sessions_reset
+g uninstall >/dev/null 2>&1; rm -rf "$AD"
+AM="$H/Library/Application Support/GW2 on Mac arm64" AMC="$H/Library/Caches/GW2 on Mac arm64" AML="$H/Library/Logs/GW2 on Mac arm64"
+AMB="$AM/bottle" AMS="$AM/bottle/drive_c/Program Files (x86)/Steam" AMU="$AM/bottle/drive_c/users/crossover"
+AMG="$AMS/steamapps/common/Guild Wars 2" MG="$STEAM/steamapps/common/Guild Wars 2" MU="$BOTTLE/drive_c/users/crossover"
+ANG="$AMB/drive_c/Program Files/Guild Wars 2" MNG="$BOTTLE/drive_c/Program Files/Guild Wars 2"
+ino() { stat -f %i "$1" 2>/dev/null; }
+wpath() { printf 'Z:%s' "$1" | tr '/' '\\'; }
+# game_in <folder>: a complete stand-in game there, with arcdps behind ReShade, ReShade's ini as 0.2
+# writes it, and an addon of the player's
+game_in() {
+  mkdir -p "$1/addons/arcdps/chain" "$1/addons/mine" && echo "stand-in game" >"$1/Gw2-64.exe" && mkfile -n 1100m "$1/Gw2.dat"
+  cp "$SANDBOX/pe/ReShade64.dll" "$1/d3d11.dll"; cp "$SANDBOX/pe/arcdps.dll" "$1/addons/arcdps/chain/d3d11.dll"
+  cp "$SANDBOX/pe/cef-compiler.dll" "$1/d3dcompiler_47.dll"; echo "my addon" >"$1/addons/mine/mine.dll"
+  printf '[INSTALL]\nBasePath=%s\n' "$(wpath "$AM/ReShade")" >"$1/ReShade.ini"
+}
+acf_in() {   # <Steam folder> <StateFlags>
+  mkdir -p "$1/steamapps" "$1/config" "$1/userdata/1"
+  printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"%s"\n}\n' "$2" >"$1/steamapps/appmanifest_1284210.acf"
+  printf '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"C:\\\\Program Files (x86)\\\\Steam"\n\t}\n}\n' >"$1/steamapps/libraryfolders.vdf"
+  echo "0.2's steam.exe" >"$1/steam.exe"; echo "screenshots" >"$1/userdata/1/shots"
+}
+# arm02 <steam|arenanet>: GW2 on Mac 0.2.4's install, as a player who has used it for a while has it
+arm02() {
+  local d
+  rm -rf "$AM" "$AMC"
+  mkdir -p "$AM/engine/bin" "$AMB/drive_c/windows/system32" "$AMB/dosdevices" "$AMU/AppData/Local/Steam" "$AMU/AppData/Roaming/Guild Wars 2" \
+    "$AMU/Documents/Guild Wars 2/Screens" "$AMU/Desktop" "$AMB/drive_c/ProgramData/x" "$AMB/drive_c/Program Files/Common Files/x" "$AMC/downloads" "$AMC/dxmt/Gw2-64.exe" "$AML"
+  mkdir -p "$AM/gamemode/GW2.app/Contents/MacOS" && echo "a loader" >"$AM/gamemode/GW2.app/Contents/MacOS/Gw2-64.exe"
+  echo "Mach9's wineserver" >"$AM/engine/bin/wineserver"; echo "Mach9's ntdll" >"$AMB/drive_c/windows/system32/ntdll.dll"
+  printf 'WINE REGISTRY Version 2\n#arch=arm64\n' >"$AMB/system.reg"
+  printf 'WINE REGISTRY Version 2\n#arch=arm64\n\n[Software\\\\Mach9Only] 1\n"x"="y"\n' >"$AMB/user.reg"
+  ln -s ../drive_c "$AMB/dosdevices/c:"
+  echo "0.2's steam settings" >"$AMU/AppData/Local/Steam/local.vdf"; echo "0.2's Local.dat" >"$AMU/AppData/Roaming/Guild Wars 2/Local.dat"
+  echo "a screenshot" >"$AMU/Documents/Guild Wars 2/Screens/gw001.jpg"; echo "a shortcut" >"$AMU/Desktop/Steam.lnk"
+  printf '{\n  "app": "GW2 on Mac",\n  "version": "0.2.4"\n}\n' >"$AM/install-manifest.json"
+  printf '# GW2 on Mac settings\nretina=off\nfpscap=60\nvsync=on\nmetal=4\nwarm=off\nfastlocks=off\nncpu=2\nuiscale=off\nuiscale_size=2.0\nuiscale_cinema=off\nlaunchopts=-maploadinfo\nrawmouse=off\nmousespeed=1.5\ndxmt=fork\nfex=mine\nreshade=on\nnativefs=on\n' >"$AM/settings.conf"
+  mkdir -p "$AM/ReShade/Presets" "$AM/ReShade/Shaders" "$AM/ReShade/Textures" "$AM/ReShade/Screenshots"
+  printf '[GENERAL]\nPresetPath=.\\Presets\\New.ini\nIntermediateCachePath=%s\nOther=%s,%s\n[PROXY]\nEnableProxyLibrary=1\nProxyLibrary=C:\\old\n' \
+    "$(wpath "$AMC/reshade")" "$(wpath "$AM/ReShade")" "$(wpath "$AM")er\\x" >"$AM/ReShade/ReShade.ini"
+  echo "0.2's preset" >"$AM/ReShade/Presets/New.ini"
+  sum "$SANDBOX/pe/cef-compiler.dll" >"$AM/reshade-compiler"
+  echo "0.2 only" >"$AM/compatdb.rules"; echo "cache" >"$AMC/dxmt/Gw2-64.exe/shaders.db"
+  # (what 0.1.x's game folder had on the day it moved to 0.2: history, never to come back)
+  mkdir -p "$AM/0.1-addons/files" && echo "file d3d11.dll" >"$AM/0.1-addons/list" && echo "stale 0.1 addon" >"$AM/0.1-addons/files/d3d11.dll"
+  if [ "$1" = steam ]; then
+    game_in "$AMG"; acf_in "$AMS" 4; d="$AMG"
+    printf 'route=steam\nstage=finished\ngame_dir=%s\norigin=download\n' "$d" >"$AM/state"
+  else
+    game_in "$ANG"; printf 'route=arenanet\nstage=finished\ngame_dir=%s\norigin=import\n' "$ANG" >"$AM/state"
+  fi
+}
+# own01 <steam|arenanet>: this app's own install as its game's move to 0.2 left it: engine, bottle,
+# settings, ReShade's folder and profile of then, no game; and 0.2's record of that move
+own01() {
+  local old new
+  rm -rf "$AD"
+  g install steam >/dev/null 2>&1; g stop-waiting >/dev/null
+  if [ "$1" = steam ]; then old="$STEAM" new="$AMS"; else old="$MNG" new="$ANG"; mkdir -p "$BOTTLE/drive_c/Program Files"; fi
+  rm -rf "$STEAM"
+  printf '\n[Software\\\\Valve\\\\Steam] 1700000000\n"AutoLoginUser"="me"\n' >>"$BOTTLE/user.reg"
+  sed -i '' -e 's/^mousespeed=.*/mousespeed=3/' -e 's/^coolworkers=.*/coolworkers=5/' -e 's/^gamemode=.*/gamemode=off/' "$AD/settings.conf"
+  mkdir -p "$MU/AppData/Local/Steam" "$MU/AppData/Roaming/Guild Wars 2" "$AD/ReShade/Presets"
+  echo "0.1's Local.dat" >"$MU/AppData/Roaming/Guild Wars 2/Local.dat"; echo "0.1's preset" >"$AD/ReShade/Presets/Old.ini"
+  printf 'route=%s\nstage=finished\ngame_dir=\ngame_exe=\norigin=download\n' "$1" >"$AD/state"
+  printf 'moved\nold=%s\nnew=%s\ngame=\ninode=%s\n' "$old" "$new" "$(ino "$new")" >"$AM/moved-from-0.1"
+}
+# tree <folder>: every file with its sha256 (the game's data by its inode and size), link and folder in
+# it, but for the locks and what a stopped install may leave better than it was (engine, gamemode)
+tree() {
+  [ -d "$1" ] || { echo none; return; }
+  (cd "$1" && find . \( -name .lock -o -name .session.lock -o -path ./engine/lib -o -path ./gamemode \) -prune -o \( -type f ! -name Gw2.dat ! -path './engine/.gw2om-components' -exec shasum -a 256 {} + \)
+    find . -name Gw2.dat -exec stat -f '%i %z %N' {} +
+    find . \( -name .lock -o -path ./engine -o -path ./gamemode \) -prune -o \( -type d -o -type l \) -print) | LC_ALL=C sort
+}
+both() { AM0=$(tree "$AM") AD0=$(tree "$AD"); }
+unchanged() { [ "$(tree "$AM")" = "$AM0" ] && [ "$(tree "$AD")" = "$AD0" ] || { diff <(echo "$AM0") <(tree "$AM"); diff <(echo "$AD0") <(tree "$AD"); false; }; }
+# nothing_in <folder>: it is empty but for the session's lock, a file both apps keep for good
+nothing_in() { [ -z "$(find "$1" -mindepth 1 ! -name .session.lock 2>/dev/null)" ]; }
+# (a first install that fails leaves this app's folder, empty)
+undone() { if [ "$AD0" = none ]; then [ "$(tree "$AM")" = "$AM0" ] && nothing_in "$AD" || { diff <(echo "$AM0") <(tree "$AM"); ls -A "$AD"; false; }; else unchanged; fi; }
+mb() { : >"$STANDIN_LOG"; : >"$LOGS/install.log"; out=$(g install move-back 2>&1) && rc=0 || rc=$?; }
+moved_in() { [ "$rc" = 0 ] && has <(echo "$out") "^@done Guild Wars 2 moved from GW2 on Mac 0.2" || { echo "$out" | tail -5; false; }; }
+# refused <words>: move-back refuses with a sentence that has them, and changes nothing on either side
+refused_mb() { both; mb; [ "$rc" != 0 ] && has <(echo "$out") "^@error .*$1" && undone || { echo "$out" | tail -3; false; }; }
+blocked_mb() { [ "$(st move_back)" = blocked ] && has <(st move_back_why) "$1"; }
+# what 0.3.0's status asks before it says move=yes: its own folder without an install, a bottle and a
+# record, and this app's with a complete one
+next_moves() {
+  [ ! -e "$AM/install-manifest.json" ] && [ ! -e "$AM/bottle" ] && [ ! -e "$AM/moved-from-0.1" ] && [ ! -e "$AM/ReShade" ] &&
+    [ -f "$AD/install-manifest.json" ] && [ -f "$BOTTLE/system.reg" ] && grep -q '^route=.' "$AD/state" && [ -f "$1/Gw2-64.exe" ] && [ "$(stat -f %z "$1/Gw2.dat")" -gt 1000000000 ]
+}
+never_copied() { ! grep -E '^\+ (cp|mv|ditto) ' "$LOGS/install.log" | grep -qE 'Gw2\.dat|common/Guild|steamapps|Program\\? Files\\?/Guild'; }
+
+export GW2_ON_MAC_MACOS=26.4   # (macOS 27 has a check of its own: the move isn't for it)
+mkdir -p "$LOGS"
+check "without a 0.2 install: move_back=no, and the command refuses" eval '[ "$(st move_back)" = no ] && refused_mb "There is no GW2 on Mac 0.2 install"'
+
+# a fresh 0.2 install, through Steam: nothing of this app here
+arm02 steam; i0=$(ino "$AMS") d0=$(ino "$AMG/Gw2.dat")
+check "0.2 through Steam, nothing here: move_back=yes, a new bottle, 3 GB needed" \
+  [ "$(st move_back) $(st move_back_route) $(st move_back_bottle) $(st move_back_busy) $(st move_back_disk_needed)" = "yes steam fresh none 3072000000" ]
+out=$(GW2_ON_MAC_DRY_RUN=1 g install move-back 2>&1); rc=$?
+check "  a dry run says what it would do, and does nothing" eval '[ "$rc" = 0 ] && has <(echo "$out") "^\[dry-run\] fresh bottle; rename " && [ ! -e "$AD" ] && [ -f "$AMG/Gw2.dat" ]'
+mb
+check "install move-back exits 0" moved_in
+check "  the phases 1-5" [ "$(echo "$out" | grep '^@phase' | tr '\n' ' ')" = "@phase 1 @phase 2 @phase 3 @phase 4 @phase 5 " ]
+check "  the Steam folder is the very same one, renamed, with its library and userdata" eval '[ "$(ino "$STEAM")" = "$i0" ] && [ "$(ino "$MG/Gw2.dat")" = "$d0" ] && has "$STEAM/steam.exe" "0.2" && [ -f "$STEAM/userdata/1/shots" ]'
+check "  the log has the rename, and no copy of the game" eval 'grep -q "^+ rename .*arm64.*Steam " "$LOGS/install.log" && never_copied'
+check "  installed, finished, Play ready: route=steam origin=move" [ "$(st installed) $(st game) $(st stage) $(st route) $(st origin) $(st graphics)" = "yes yes finished steam move yes" ]
+check "  a bottle of this engine (wineboot, Valve's installer), nothing of 0.2's system or registry" eval 'has "$STANDIN_LOG" "^wine wineboot" && has "$STANDIN_LOG" "^wine .*SteamSetup.exe /S" && ! grep -rq "Mach9\|arch=arm64" "$BOTTLE/user.reg" "$BOTTLE/system.reg" "$BOTTLE/drive_c/windows" && [ ! -e "$AD/compatdb.rules" ]'
+check "  Wine never ran in 0.2's bottle" eval '! grep -q "WINEPREFIX=.*arm64" "$STANDIN_LOG"'
+check "  0.2's settings; what only this version has keeps its default" \
+  [ "$(sett retina) $(sett fpscap) $(sett warm) $(sett ncpu) $(sett uiscale_size) $(sett uiscale_cinema) $(sett launchopts) $(sett rawmouse) $(sett mousespeed) $(sett reshade) $(sett nativefs) $(sett fastlocks) $(sett coolworkers) $(sett gamemode)" = "off 60 off 2 2.0 off -maploadinfo off 1.5 on on on off on" ]
+check "  the registry: the d3d11/dxgi order, Retina, raw mouse and its speed, native fullscreen, ReShade's compiler" \
+  eval 'reg "$GW2_DLLS" d3d11 native,builtin && reg "$GW2_DLLS" d3dcompiler_47 native,builtin && reg "$ALL_MAC" RetinaMode n && reg "$GW2_MAC" RawMouseWhenCursorHidden n && reg "$GW2_MAC" RawMouseGameControllerScale 1.5 && reg "$GW2_MAC" NativeFullscreen y && rundll on'
+check "  dxmt.conf has the frame cap" has "$AD/dxmt.conf" "preferredMaxFrameRate = 60"
+check "  Steam's and the game's folders of the profile, and the game's Documents" eval 'has "$MU/AppData/Local/Steam/local.vdf" "0.2" && has "$MU/AppData/Roaming/Guild Wars 2/Local.dat" "0.2" && has "$MU/Documents/Guild Wars 2/Screens/gw001.jpg" screenshot'
+check "  arcdps behind ReShade and the player's addon, as 0.2 had them, not 0.1's old ones" eval '[ "$(st arcdps) $(st reshade_state)" = "on on" ] && same "$SANDBOX/pe/arcdps.dll" "$MG/addons/arcdps/chain/d3d11.dll" && same "$SANDBOX/pe/ReShade64.dll" "$MG/d3d11.dll" && has "$MG/addons/mine/mine.dll" "my addon"'
+check "  ReShade's folder with the presets, its paths in this app's folders" eval 'has "$AD/ReShade/Presets/New.ini" "0.2" && grep -qxF "BasePath=$(wpath "$AD/ReShade")" "$MG/ReShade.ini" && grep -qxF "IntermediateCachePath=$(wpath "$CACHE/reshade")" "$AD/ReShade/ReShade.ini" && grep -qF "ProxyLibrary=C:\\Program Files (x86)\\Steam" "$AD/ReShade/ReShade.ini"'
+check "  a name that only starts like 0.2's folder stays" eval 'grep -qF "$(wpath "$AD/ReShade"),$(wpath "$AM")er" "$AD/ReShade/ReShade.ini"'
+check "  no journal or snapshot left, the record done" eval '[ ! -e "$AD/move-undo" ] && [ ! -e "$AD/move-undo.saved" ] && [ ! -e "$AD/before-move-back" ] && [ "$(head -1 "$AD/moved-from-0.2")" = moved ] && grep -qx cleanup=done "$AD/moved-from-0.2"'
+check "  0.2's engine, bottle, manifest, settings, ReShade and caches are gone, no hollow bottle: 0.3.0 would move from here" eval 'next_moves "$MG" && nothing_in "$AM" && [ ! -e "$AMC" ] || { ls -lA "$AM"; false; }'
+check "  the locks are free, and status offers no move" eval '[ ! -e "$AD/.lock" ] && [ ! -e "$AM/.lock" ] && [ "$(st move_back)" = no ]'
+: >"$STANDIN_LOG"; g play >/dev/null 2>&1; started
+check "  Play starts the game through Steam" has "$STANDIN_LOG" 'wine C:\\Program Files (x86)\\Steam\\steam.exe .*-applaunch 1284210 -maploadinfo'
+sessions_reset
+g uninstall >/dev/null 2>&1; rm -rf "$AD"
+
+# ArenaNet's route, and a player's own file in 0.2's bottle
+arm02 arenanet; i0=$(ino "$ANG"); mkdir -p "$AMU/Documents" && echo "a note" >"$AMU/Documents/note.txt"
+check "0.2 through ArenaNet: move_back=yes" [ "$(st move_back) $(st move_back_route) $(st move_back_bottle)" = "yes arenanet fresh" ]
+mb
+check "  install move-back exits 0, the phases 1-4" eval 'moved_in && [ "$(echo "$out" | grep "^@phase" | tr "\n" " ")" = "@phase 1 @phase 2 @phase 3 @phase 4 " ]'
+check "  the game's folder is the very same one, renamed, never copied; no Steam installed" eval '[ "$(ino "$MNG")" = "$i0" ] && never_copied && [ ! -e "$STEAM" ] && ! has "$STANDIN_LOG" SteamSetup'
+check "  installed and finished: route=arenanet, the game's folder" [ "$(st installed) $(st game) $(st stage) $(st route) $(st game_dir)" = "yes yes finished arenanet $MNG" ]
+check "  0.2's bottle has a file that may be the player's: kept aside, and the message says where" eval '[ "$(cat "$AM"/left-by-move-*/bottle/drive_c/users/crossover/Documents/note.txt)" = "a note" ] && has <(echo "$out") "^@done .*kept in $AM/left-by-move-" && [ ! -e "$AM"/left-by-move-*/engine ]'
+check "  and 0.3.0 would still move from here" next_moves "$MNG"
+sessions_reset
+g uninstall >/dev/null 2>&1; rm -rf "$AD"
+
+# 0.1.x's game that had moved to 0.2: its bottle is still here
+arm02 steam; own01 steam; i0=$(ino "$AMS"); cp "$BOTTLE/system.reg" "$SANDBOX/sys.reg"
+check "a game that moved from here to 0.2: move_back=yes, this app's bottle again, 1 GB needed" \
+  [ "$(st move_back) $(st move_back_bottle) $(st move_back_disk_needed)" = "yes reused 1024000000" ]
+mb
+check "  install move-back exits 0" moved_in
+check "  the bottle is reused: no wineboot, no Steam installer, its registry kept" eval '! has "$STANDIN_LOG" "wineboot\|SteamSetup" && same "$SANDBOX/sys.reg" "$BOTTLE/system.reg" && has "$BOTTLE/user.reg" AutoLoginUser'
+check "  the rename, where the first move took it from, knowing that move" eval '[ "$(ino "$STEAM")" = "$i0" ] && never_copied && has "$LOGS/install.log" "moved from here before: yes"'
+check "  0.2's newer settings, Local.dat and presets; this version's own settings kept" \
+  eval '[ "$(sett mousespeed) $(sett nativefs) $(sett coolworkers) $(sett gamemode)" = "1.5 on 5 off" ] && has "$MU/AppData/Roaming/Guild Wars 2/Local.dat" "0.2" && [ -f "$AD/ReShade/Presets/New.ini" ] && [ ! -e "$AD/ReShade/Presets/Old.ini" ]'
+check "  the addons are 0.2's newer ones: 0.1-addons is never put back" eval 'same "$SANDBOX/pe/ReShade64.dll" "$MG/d3d11.dll" && ! grep -rqs "stale 0.1 addon" "$MG" "$AD"'
+check "  what was here is kept in before-move-back" eval 'has "$(echo "$AD"/before-move-back/*/saved/ReShade/Presets/Old.ini)" "0.1" && has "$(echo "$AD"/before-move-back/*/saved/settings.conf)" "mousespeed=3" && [ ! -e "$AD/move-undo.saved" ]'
+check "  no hollow 0.2 bottle left: 0.3.0 would move from here" next_moves "$MG"
+sessions_reset
+
+# Steam still has something to bring; and a Steam nobody used in the bottle
+arm02 steam; acf_in "$AMS" 1026; own01 steam; mkdir -p "$STEAM/steamapps" && echo "bootstrap" >"$STEAM/steam.exe"
+mb; started
+check "a game Steam hasn't finished updating: moved, then Steam opens and the window waits for it" eval 'moved_in && [ "$(st stage)" = waiting_game ] && has "$STANDIN_LOG" "steam://install/1284210"'
+check "  an empty Steam in the bottle gave way to 0.2's" eval 'has "$STEAM/steam.exe" "0.2" && [ ! -e "$AD/move-undo.saved" ] && next_moves "$MG"'
+sessions_reset
+
+section "The move back: what it refuses"
+arm02 steam; own01 steam
+check "Steam runs in 0.2: refused" eval 'cp "$SANDBOX/sleeper" "$AM/engine/bin/steam.exe" && { "$AM/engine/bin/steam.exe" 60 & p=$!; sleep 0.3; [ "$(st move_back_busy)" = steam ] && has <(st move_back_wait) "Steam is running in GW2 on Mac 0.2" && refused_mb "Steam is running in GW2 on Mac 0.2"; r=$?; kill $p; wait $p 2>/dev/null; rm -f "$AM/engine/bin/steam.exe"; [ $r = 0 ]; }'
+mv "$AM/engine/bin/wineserver" "$SANDBOX/ws.keep"
+check "0.2's wineserver runs: refused" eval 'cp "$SANDBOX/sleeper" "$AM/engine/bin/wineserver" && { "$AM/engine/bin/wineserver" 60 & p=$!; sleep 0.3; refused_mb "GW2 on Mac 0.2.s Wine is still running"; r=$?; kill $p; wait $p 2>/dev/null; [ $r = 0 ]; }'
+mv -f "$SANDBOX/ws.keep" "$AM/engine/bin/wineserver"
+check "Steam runs here: refused" eval 'cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe" && { "$ENG/bin/steam.exe" 60 & p=$!; sleep 0.3; refused_mb "Steam is running in the game.s bottle"; r=$?; kill $p; wait $p 2>/dev/null; rm -f "$ENG/bin/steam.exe"; [ $r = 0 ]; }'
+HOLD="$APP/Contents/Resources/helpers/sessionlock"
+held_mb() { "$HOLD" hold "$1" 60 & p=$!; sleep 0.3; refused_mb "$2"; r=$?; kill $p; wait $p 2>/dev/null; return $r; }
+check "a Play of 0.2 is starting (its session's lock): refused" held_mb "$AM/.session.lock" "session of Guild Wars 2 is starting or ending in GW2 on Mac 0.2"
+check "a Play here is starting: refused" held_mb "$AD/.session.lock" "session of Guild Wars 2 is starting or ending. Quit"
+sleep 60 & p=$!
+mkdir "$AM/.lock" && echo $p >"$AM/.lock/pid"
+check "0.2 is installing or repairing (its lock): refused, its lock left alone" eval 'refused_mb "GW2 on Mac 0.2 is still installing, repairing or removing" && [ "$(cat "$AM/.lock/pid")" = $p ]'
+kill $p; wait $p 2>/dev/null
+check "  a lock 0.2 left when it was killed is taken over (here by a move that then fails)" eval 'both; GW2_ON_MAC_BACK_FAIL=snapshot g install move-back >"$SANDBOX/mb.txt" 2>&1; has "$SANDBOX/mb.txt" "failed at snapshot" && [ ! -e "$AM/.lock" ] && unchanged'
+rm -rf "$AM/.lock"
+echo "kind=install" >"$AM/move-undo"
+check "0.2 has an unfinished move of its own: blocked, refused" eval 'blocked_mb "has a move of its own that didn.t finish" && refused_mb "has a move of its own"'
+rm -f "$AM/move-undo"
+echo "kind=back" >"$AD/move-undo"
+check "a journal here that isn't whole: blocked, refused, nothing touched" eval 'blocked_mb "didn.t finish" && refused_mb "couldn.t undo it yet" && [ -f "$AD/move-undo" ]'
+check "  and nothing else runs over it (repair)" eval '! g repair >"$SANDBOX/mb.txt" 2>&1 && has "$SANDBOX/mb.txt" "couldn.t undo it yet"'
+rm -f "$AD/move-undo"
+sed -i '' 's/0\.2\.4/0.3.0/' "$AM/install-manifest.json"
+check "an install of another version there: blocked, refused" eval 'blocked_mb "is of GW2 on Mac 0.3.0, not 0.2" && refused_mb "not 0.2"'
+sed -i '' 's/0\.3\.0/0.2.4/' "$AM/install-manifest.json"
+printf '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"C:\\\\Program Files (x86)\\\\Steam"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"C:\\\\Games"\n\t}\n}\n' >"$AMS/steamapps/libraryfolders.vdf"
+check "another Steam library: blocked, refused, named" eval 'blocked_mb "another library folder" && refused_mb "another library folder (C:.Games)"'
+mv "$AMS/steamapps/appmanifest_1284210.acf" "$SANDBOX/acf.keep"
+check "  the game in that library: blocked, refused" eval 'blocked_mb "keeps its games in another library folder" && refused_mb "keeps its games in another library"'
+mv "$SANDBOX/acf.keep" "$AMS/steamapps/appmanifest_1284210.acf"; acf_in "$AMS" 4
+mv "$AMG" "$SANDBOX/game.real" && ln -s "$SANDBOX/game.real" "$AMG"
+check "the game's folder is a link: blocked, refused" eval 'blocked_mb "is a link or is reached through one" && refused_mb "is a link or is reached through one"'
+rm "$AMG" && mv "$SANDBOX/game.real" "$AMG"
+mv "$AMS" "$SANDBOX/steam.real" && ln -s "$SANDBOX/steam.real" "$AMS"
+check "Steam's folder is a link: refused" refused_mb "is a link or is reached through one"
+rm "$AMS" && mv "$SANDBOX/steam.real" "$AMS"
+ln -s "$AM/ReShade/Presets" "$AMG/presets"
+check "a link in the game's folder back into 0.2's: refused, named" refused_mb "Guild Wars 2/presets is a link that would lead nowhere"
+rm "$AMG/presets"
+mv "$AMG/d3d11.dll" "$AMG/real.dll" && ln -s real.dll "$AMG/d3d11.dll"
+check "an addon's file that is a link: refused, named" refused_mb "d3d11.dll is a link"
+rm "$AMG/d3d11.dll" && mv "$AMG/real.dll" "$AMG/d3d11.dll"
+export GW2_ON_MAC_IMPORT_COPY=1
+check "another disk: blocked, refused, never copied" eval 'blocked_mb "on another disk" && refused_mb "on another disk"'
+unset GW2_ON_MAC_IMPORT_COPY
+export GW2_ON_MAC_ROSETTA=no
+check "no Rosetta: blocked, refused" eval 'blocked_mb "Rosetta isn.t installed" && refused_mb "Rosetta isn.t installed"'
+unset GW2_ON_MAC_ROSETTA
+export GW2_ON_MAC_FREE_KB=900000
+check "less than 1 GB free, with this app's bottle: blocked, refused" eval 'blocked_mb "needs 1 GB" && refused_mb "needs 1 GB .*0.9 GB are free"'
+unset GW2_ON_MAC_FREE_KB
+export GW2_ON_MAC_MACOS=27.0
+check "macOS 27: not offered, and refused, naming 0.3.0" eval '[ "$(st move_back)" = no ] && refused_mb "macOS 27.0, which GW2 on Mac 0.3.0 is for"'
+export GW2_ON_MAC_MACOS=26.4
+mkdir -p "$STEAM/steamapps/common/Other Game"
+check "a game in this app's own Steam: blocked, refused, left alone" eval 'blocked_mb "is there already with files in it" && refused_mb "is there already with files in it"'
+rm -rf "$STEAM"
+mkdir -p "$BOTTLE/drive_c/Games/GW2" && echo x >"$BOTTLE/drive_c/Games/GW2/Gw2.dat"
+check "part of a Guild Wars 2 in this app's bottle: refused, named" refused_mb "has files of a Guild Wars 2 too (.*Games/GW2/Gw2.dat)"
+rm -rf "$BOTTLE/drive_c/Games"
+game_in "$MG"; acf_in "$STEAM" 4
+check "a complete game on both sides: not offered, refused" eval '[ "$(st move_back) $(st game)" = "no yes" ] && refused_mb "each have a complete Guild Wars 2"'
+rm -rf "$STEAM"
+rm "$AMG/Gw2.dat" && echo "not all" >"$AMG/Gw2.dat"
+check "0.2's game isn't complete: not offered, refused" eval '[ "$(st move_back)" = no ] && refused_mb "no GW2 on Mac 0.2 install with a complete"'
+rm -rf "$AD"; arm02 steam
+export GW2_ON_MAC_FREE_KB=2900000
+check "less than 3 GB free for a new engine and bottle: blocked, refused" eval 'blocked_mb "needs 3 GB" && refused_mb "needs 3 GB"'
+unset GW2_ON_MAC_FREE_KB
+arm02 arenanet; sed -i '' "s|^game_dir=.*|game_dir=$SANDBOX/elsewhere|" "$AM/state"
+check "ArenaNet's game folder outside 0.2's bottle: blocked, refused" eval 'blocked_mb "isn.t in its bottle" && refused_mb "isn.t in its bottle"'
+rm -rf "$AM"; mkdir -p "$AM"; VOL="$AM"
+if hdiutil create -quiet -size 200m -type SPARSE -fs APFS -volname gw2om-arm "$SANDBOX/arm" >/dev/null 2>&1 &&
+  hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$VOL" "$SANDBOX/arm.sparseimage" >/dev/null 2>&1; then
+  trap 'hdiutil detach -quiet -force "$VOL" 2>/dev/null' EXIT
+  mkdir -p "$ANG"; echo "stand-in game" >"$ANG/Gw2-64.exe"; mkfile -n 1100m "$ANG/Gw2.dat"; echo "x" >"$AMB/system.reg"
+  printf '{ "version": "0.2.4" }\n' >"$AM/install-manifest.json"; printf 'route=arenanet\ngame_dir=%s\n' "$ANG" >"$AM/state"
+  mb
+  check "0.2's folder on another disk (a disk image): blocked, refused, the game still there" eval 'blocked_mb "on another disk" && [ "$rc" != 0 ] && has <(echo "$out") "^@error .*on another disk" && [ -f "$ANG/Gw2.dat" ]'
+  hdiutil detach -quiet -force "$VOL" >/dev/null 2>&1; trap - EXIT; rmdir "$AM" 2>/dev/null
+else
+  echo "  skip the disk image (hdiutil could not attach one); GW2_ON_MAC_IMPORT_COPY above covers the refusal"
+fi
+rm -rf "$AM" "$AD"
+
+section "The move back, stopped at every step"
+P="$SANDBOX/mb.pause"
+# mb_stop <point> <signal>: move-back stopped while it waits at that point; ENDED: its exit status
+mb_stop() {
+  local i=0 p
+  : >"$P"; rm -f "$P.at"
+  GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT="$1" "$G" install move-back >"$SANDBOX/mb.txt" 2>&1 &
+  p=$!
+  while [ ! -e "$P.at" ] && kill -0 $p 2>/dev/null && [ $i -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+  [ -e "$P.at" ] || { echo "never reached $1"; tail -3 "$SANDBOX/mb.txt"; rm -f "$P"; wait $p; return 1; }
+  kill "-$2" $p; rm -f "$P"
+  wait $p 2>/dev/null; ENDED=$?
+}
+for kind in fresh reused; do
+  arm02 steam; rm -rf "$AD"
+  if [ "$kind" = reused ]; then own01 steam; mkdir -p "$STEAM/steamapps"; echo bootstrap >"$STEAM/steam.exe"; fi
+  both
+  for step in snapshot journal bottle cloned renamed touched; do
+    out=$(GW2_ON_MAC_BACK_FAIL=$step g install move-back 2>&1) && rc=0 || rc=$?
+    check "$kind bottle, a failure at $step: undone, both apps as they were, no lock left" eval '[ "$rc" != 0 ] && has <(echo "$out") "failed at $step" && undone && [ ! -e "$AD/.lock" ] && [ ! -e "$AM/.lock" ]'
+  done
+  for step in snapshot journal bottle cloned renamed touched; do
+    check "$kind bottle, killed at $step: the next status undoes it, both apps as they were" eval 'mb_stop back-$step KILL && [ "$(st move_back)" = yes ] && undone && [ ! -e "$AD/.lock" ] && [ ! -e "$AM/.lock" ]'
+  done
+  check "$kind bottle, cancelled after the rename: undone before it ends" eval 'mb_stop back-renamed TERM && [ "$ENDED" = 143 ] && undone'
+done
+# (own01's install, still there and unchanged)
+mb_stop back-renamed KILL
+: >"$P"; rm -f "$P.at"
+GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=back-undo "$G" recover >/dev/null 2>&1 & p=$!
+i=0; while [ ! -e "$P.at" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+kill -9 $p; wait $p 2>/dev/null; rm -f "$P"
+check "killed again in the middle of the undo: the next status finishes it" eval '[ -e "$P.at" ] && [ -f "$AD/move-undo" ] && [ "$(st move_back)" = yes ] && undone'
+mb_stop back-renamed KILL
+mkdir -p "$AMS/x"
+check "killed after the rename, and 0.2's place taken since: nothing changes, the window says so" eval '[ "$(st move_back)" = blocked ] && [ -f "$MG/Gw2.dat" ] && [ -f "$AD/move-undo" ] && ! g play >/dev/null 2>&1'
+rm -rf "$AMS"
+check "  once it is free again, undone" eval '[ "$(st move_back)" = yes ] && undone'
+mb_stop back-renamed KILL
+cp "$SANDBOX/sleeper" "$AM/engine/bin/steam.exe"; "$AM/engine/bin/steam.exe" 60 & p=$!
+sleep 0.3
+check "killed after the rename, and 0.2's Steam runs: the undo waits for it" eval '[ "$(st move_back)" = blocked ] && has <(st move_back_why) "Steam is running in GW2 on Mac 0.2" && [ -f "$MG/Gw2.dat" ]'
+kill $p; wait $p 2>/dev/null; rm -f "$AM/engine/bin/steam.exe"
+check "  then undone" eval 'g recover | grep -q "^@done" && undone'
+
+# after the commit nothing is undone: the next status finishes the cleanup
+mb_stop back-committed KILL
+check "killed right after the commit: the move stays, and the next status finishes it" eval '[ -d "$AMB" ] && [ "$(st game) $(st stage) $(st move_back)" = "yes finished no" ] && [ ! -e "$AD/move-undo" ] && [ ! -e "$AD/move-undo.saved" ] && grep -qx cleanup=done "$AD/moved-from-0.2" && next_moves "$MG" && [ ! -e "$AMC" ]'
+g uninstall >/dev/null 2>&1; rm -rf "$AD"; arm02 steam
+mb_stop back-retired KILL
+check "killed in the cleanup: no hollow 0.2 bottle even then, and the next status finishes it" eval 'next_moves "$MG" && ls -d "$AM"/left-by-move-*/bottle >/dev/null && [ "$(st game)" = yes ] && nothing_in "$AM"'
+g uninstall >/dev/null 2>&1; rm -rf "$AD"; arm02 steam
+out=$(GW2_ON_MAC_BACK_FAIL=retired g install move-back 2>&1) && rc=0 || rc=$?
+check "a cleanup that fails: the move is done all the same, with a warning" eval 'moved_in && has <(echo "$out") "^@warn GW2 on Mac 0.2.s leftovers" && grep -qx cleanup=pending "$AD/moved-from-0.2" && [ -f "$MG/Gw2.dat" ]'
+mv "$AM" "$SANDBOX/am.old"; arm02 steam   # (aside, not removed: its inodes stay taken)
+check "  a new 0.2 installed there before the retry: not taken for the old one's leftovers" eval '[ "$(st game)" = yes ] && grep -qx cleanup=done "$AD/moved-from-0.2" && [ -f "$AMG/Gw2.dat" ] && [ -f "$AM/install-manifest.json" ] && [ -d "$AMC" ]'
+mb_out=$(g install move-back 2>&1)
+check "  and the two complete games stay apart" has <(echo "$mb_out") "each have a complete Guild Wars 2"
+g uninstall >/dev/null 2>&1
+rm -rf "$AD" "$AM" "$AMC" "$AML"
+unset GW2_ON_MAC_MACOS
+
 echo
 echo "$pass passed, $fail failed"
 end_sandbox_processes

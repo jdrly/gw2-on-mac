@@ -15,6 +15,14 @@
 #                              2): engine, bottle (and Steam, if the folder is Steam's), then the
 #                              folder cloned into the bottle (same disk) or copied, the game's
 #                              settings with it, and the finishing touches; the source is only read
+#   gw2om.sh install move-back GW2 on Mac 0.2's install (its own folder, GW2 on Mac arm64) into this
+#                              app: engine, a new bottle or the one 0.1.x left at its move to 0.2,
+#                              copies of the settings, addons and presets, then its Steam or game
+#                              folder renamed over on the same disk (never copied), and once that
+#                              is done 0.2's engine, bottle and caches removed (docs/adr/0049);
+#                              status: move_back=yes, or blocked with move_back_why
+#   gw2om.sh recover           a move back that a killed run left (move-undo) undone, or its
+#                              cleanup finished; status runs it by itself
 #   gw2om.sh scan              the Guild Wars 2 installs of other Wine apps on this Mac (CrossOver,
 #                              Whisky, app wrappers, Heroic, GameHub, ~/.wine), one "game" line each
 #   gw2om.sh check-game DIR    is DIR (or a game folder in it) a Guild Wars 2 install: its "game"
@@ -115,13 +123,18 @@
 #                              earlier version's engine pieces (graphics_state update)
 #   GW2_ON_MAC_TEST_PAUSE, GW2_ON_MAC_TEST_PAUSE_AT   wait at a point while that file is there
 #                              (test_pause: play-classified, update-<n>, locked, lock-owner-read,
-#                              lock-stale-checked, arcdps-moved)
+#                              lock-stale-checked, arcdps-moved, back-snapshot, back-journal,
+#                              back-bottle, back-cloned, back-renamed, back-touched, back-committed,
+#                              back-retired, back-undo)
+#   GW2_ON_MAC_BACK_FAIL=<step> install move-back fails at that step (the names above without back-)
+#   GW2_ON_MAC_ROSETTA=yes|no  whether Rosetta is there
 #   GW2_ON_MAC_UPDATE_FAIL_AFTER, GW2_ON_MAC_UPDATE_KILL_AFTER   an update fails (or is killed)
 #                              after <n> of its files
 #   GW2_ON_MAC_UPDATE_KILL_IN_BACKUP   an update is killed halfway through backing up its <n>th file
 #   GW2_ON_MAC_LOCK_WAIT       how long a contender waits for the install lock's claim (5 s)
 #   GW2_ON_MAC_ALLOW_WINE=1    let the real engine's Wine run in a sandbox (never in the tests)
-#   GW2_ON_MAC_IMPORT_COPY=1   install import copies even on the same disk (the other-disk path)
+#   GW2_ON_MAC_IMPORT_COPY=1   install import copies even on the same disk (the other-disk path), and
+#                              install move-back refuses as from another disk
 #   GW2_ON_MAC_FREE_KB=<n>     the free space the app's disk reports (KB)
 #   GW2_ON_MAC_MACOS=<version> the macOS version status sees
 #   GW2_ON_MAC_WATCH_TIMEOUT, GW2_ON_MAC_WATCH_GRACE, GW2_ON_MAC_WATCH_QUITWAIT,
@@ -205,6 +218,7 @@ if [ -n "$ROOT" ]; then
   IMPORT_COPY="${GW2_ON_MAC_IMPORT_COPY:-}"
   FREE_KB="${GW2_ON_MAC_FREE_KB:-}"
   MACOS="${GW2_ON_MAC_MACOS:-}"
+  ROSETTA="${GW2_ON_MAC_ROSETTA:-}"
   WATCH_TIMEOUT="${GW2_ON_MAC_WATCH_TIMEOUT:-$WATCH_TIMEOUT}" WATCH_GRACE="${GW2_ON_MAC_WATCH_GRACE:-$WATCH_GRACE}"
   WATCH_QUITWAIT="${GW2_ON_MAC_WATCH_QUITWAIT:-$WATCH_QUITWAIT}" WATCH_POLL="${GW2_ON_MAC_WATCH_POLL:-$WATCH_POLL}"
 else
@@ -213,7 +227,7 @@ else
   ENGINE_CHECKS=1
   SIGNER=ArenaNet
   SYS_APPS=/Applications
-  IMPORT_COPY="" FREE_KB="" MACOS=""
+  IMPORT_COPY="" FREE_KB="" MACOS="" ROSETTA=""
 fi
 APPDIR="$H/Library/Application Support/GW2 on Mac"
 LOGS="$H/Library/Logs/GW2 on Mac"
@@ -239,8 +253,24 @@ DXMT_CACHE_ROOT="$CACHE/dxmt"
 DXMT_CACHE="$DXMT_CACHE_ROOT/Gw2-64.exe"
 STEAM_DIR="$BOTTLE/drive_c/Program Files (x86)/Steam"
 STEAM_EXE='C:\Program Files (x86)\Steam\steam.exe'
+# GW2 on Mac 0.2's install, which install move-back takes over (docs/adr/0049), in 0.2's own folders.
+# Its bottle and engine are Mach9's arm64 Wine: nothing here ever starts Wine in that bottle or
+# copies its registry, system files, drives, engine or caches. MOVE_UNDO is the move under way, written
+# before its first change and gone once it is done or undone; MOVE_SNAP what it needs to undo it.
+# BACK_RECORD: the finished move (its commit), and whether 0.2's leftovers are still to go. BACK_KEPT:
+# this app's own settings, ReShade folder and profile from before the move.
+ARM_LABEL="GW2 on Mac 0.2"
+ARM_APPDIR="$H/Library/Application Support/GW2 on Mac arm64"
+ARM_LOGS="$H/Library/Logs/GW2 on Mac arm64"
+ARM_CACHE="$H/Library/Caches/GW2 on Mac arm64"
+ARM_BOTTLE="$ARM_APPDIR/bottle"
+ARM_STEAM="$ARM_BOTTLE/drive_c/Program Files (x86)/Steam"
+MOVE_UNDO="$APPDIR/move-undo"
+MOVE_SNAP="$APPDIR/move-undo.saved"
+BACK_RECORD="$APPDIR/moved-from-0.2"
+BACK_KEPT="$APPDIR/before-move-back"
 # What uninstall removes in APPDIR (the folder itself goes too once empty)
-APP_FILES="engine bottle gamemode settings.conf state install-manifest.json dxmt.conf engine.new bottle.new session session.req .session.lock reshade-compiler"
+APP_FILES="engine bottle gamemode settings.conf state install-manifest.json dxmt.conf engine.new bottle.new session session.req .session.lock reshade-compiler moved-from-0.2 before-move-back move-undo.saved"
 LOGFILE=/dev/null
 
 # --- Output and logging
@@ -280,7 +310,10 @@ json_get() { plutil -extract "$2" raw -o - "$1" 2>/dev/null || true; }   # <file
 mb() { echo $((($1 + 524288) / 1048576)); }
 thousands() { echo "$1" | sed -e :a -e 's/^\([0-9]\{1,\}\)\([0-9]\{3\}\)/\1,\2/;ta'; }   # 234978748 -> 234,978,748
 in_list() { local w; for w in $2; do [ "$w" = "$1" ] && return 0; done; return 1; }
-rosetta_ok() { /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; }
+rosetta_ok() { if [ -n "$ROSETTA" ]; then [ "$ROSETTA" = yes ]; else /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; fi; }
+macos_version() { echo "${MACOS:-$(sw_vers -productVersion 2>/dev/null || echo unknown)}"; }
+# next_macos: this Mac's macOS is one that NEXT_VERSION is for
+next_macos() { local v; v=$(macos_version); [ "${v%%.*}" -ge "$NEXT_MACOS" ] 2>/dev/null; }
 # free_kb: free space (KB) on the volume the app's folder is (or will be) on
 free_kb() {
   local d="$APPDIR"
@@ -308,11 +341,15 @@ winetemp_tag() {
   local l="$ENG/lib/wine/x86_64-unix/wine"
   if [ -f "$l" ]; then echo "/winetemp-$(stat -f '%i-%z' "$l")-"; fi
 }
+# proc_list arm: GW2 on Mac 0.2's processes instead: every executable in its folder (its engine's loader,
+# which also runs the game and Steam, and its wineserver).
 proc_list() {
-  local helper="$RES/helpers/procpaths"
+  local helper="$RES/helpers/procpaths" e="$ENG/" g="$GAMEMODE_APP/" s="$ENG/bin/wineserver" t
+  t=$(winetemp_tag)
+  if [ "${1:-}" = arm ]; then e="$ARM_APPDIR/" g="$ARM_APPDIR/" s="$ARM_APPDIR/engine/bin/wineserver" t=""; fi
   { if [ -x "$helper" ]; then "$helper" 2>/dev/null | sed 's/^/P /'; fi
     ps -axww -o pid=,comm= 2>/dev/null | sed 's/^ */C /'; } |
-  awk -v e="$ENG/" -v g="$GAMEMODE_APP/" -v s="$ENG/bin/wineserver" -v t="$(winetemp_tag)" '
+  awk -v e="$e" -v g="$g" -v s="$s" -v t="$t" '
     $1 == "P" { x = $0; sub(/^P [0-9]+ /, "", x); real[$2] = x; next }
     { pid = $2; prog = $0; sub(/^C [0-9]+ /, "", prog)
       exe = (pid in real) ? real[pid] : prog
@@ -529,7 +566,7 @@ wine_do() {
   env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH \
     WINEPREFIX="$BOTTLE" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" \
     WINE_COMPATDB="$COMPATDB" WINEMSYNC=1 ROSETTA_X87_PATH="" \
-    "$ENG/bin/wine" "$@" </dev/null >>"$LOGFILE" 2>&1
+    "$ENG/bin/wine" "$@" </dev/null >>"$LOGFILE" 2>&1 7>&- 8>&-   # (no session's lock for Wine to keep)
 }
 
 # End the bottle's Wine session and make sure nothing of it stays running
@@ -2650,6 +2687,908 @@ install_imported() {
   fi
 }
 
+# --- The move back (install move-back): GW2 on Mac 0.2's install into this app, on the same disk
+#
+# 0.2 (its own folder, ARM_APPDIR) runs the game in an arm64 Wine bottle, which this app's engine
+# can't open, so only what a bottle holds for the player comes along: the Steam folder (or
+# ArenaNet's game folder), renamed, never copied; and clones of the small folders next to it (Steam's
+# and the game's in the profile, ReShade with its presets). This app's bottle is the one 0.1.x left
+# when its game moved to 0.2, or a new one (wineboot, Valve's installer for Steam's registry). As in
+# 0.2's own move (its docs/adr/0020) one rename(2) moves the game, a journal (MOVE_UNDO) written before
+# the first change says how to undo everything, and the record (BACK_RECORD), written atomically once
+# the game and the registry are checked at the new place, is the commit. Before it a failure, a
+# cancel or a kill puts 0.2's install and this app's own files back as they were; after it, 0.2's
+# hollow engine and bottle go, and a failure there never undoes the move (docs/adr/0049).
+
+ADDON_FILES="d3d11.dll dxgi.dll d3dcompiler_47.dll ReShade.ini version.dll gw2-ui-scale.ini gw2-ui-scale.log addons/arcdps/chain/d3d11.dll"
+ADDON_DIRS="addons/arcdps/chain addons/arcdps addons"
+# This app's own files the move changes (the snapshot has them), next to the bottle's registry and
+# the profile's folders
+BACK_FILES="settings.conf state install-manifest.json dxmt.conf reshade-compiler moved-from-0.2 ReShade"
+# What of 0.2's folder goes after the move, in this order: without its manifest, its record and its
+# bottle, 0.2 and later see no install there. (.session.lock and metal-cache-moved stay, as 0.2's own
+# Uninstall leaves them.)
+ARM_FILES="install-manifest.json moved-from-0.1 bottle state engine gamemode settings.conf dxmt.conf compatdb.rules compatdb.local dev-switches.conf engine.new bottle.new session session.req reshade-compiler ReShade 0.1-addons callsites bisect.conf"
+BACK_STUCK="A move of Guild Wars 2 from $ARM_LABEL didn't finish, and GW2 on Mac couldn't undo it yet. Quit Steam and the game in both, then open GW2 on Mac again. Nothing changes until then (details in $LOGS/install.log)."
+
+# arm_state <key>, arm_record <key>: a line of 0.2's state, of its record of the move from 0.1.x;
+# undo_key <key>, back_key <key>: a line of MOVE_UNDO, of BACK_RECORD
+arm_state() { sed -n "s/^$1=//p" "$ARM_APPDIR/state" 2>/dev/null | tail -1 || true; }
+arm_record() { sed -n "s/^$1=//p" "$ARM_APPDIR/moved-from-0.1" 2>/dev/null | tail -1 || true; }
+undo_key() { sed -n "s/^$1=//p" "$MOVE_UNDO" 2>/dev/null | tail -1 || true; }
+back_key() { sed -n "s/^$1=//p" "$BACK_RECORD" 2>/dev/null | tail -1 || true; }
+# back_unfinished: a move back was stopped before its commit (MOVE_UNDO, or only its snapshot yet), or
+# 0.2's leftovers are still to go
+back_unfinished() { [ -f "$MOVE_UNDO" ] || [ -d "$MOVE_SNAP" ] || [ "$(back_key cleanup)" = pending ]; }
+
+# safe_rm [--quiet] <path>...: a recursive removal that never takes a game with it. A folder with a
+# file named Gw2.dat or Gw2-64.exe anywhere inside (but for the Game Mode bundle's, a copy of Wine's
+# loader: install_gamemode) stays, and so does one find can't look through and
+# one with another volume mounted inside; the log says why, and safe_rm returns 1 once it has done
+# the rest. A leftover folder can be removed later; a renamed game can't be had back. --quiet: no
+# "+ rm" line in the log (scratch folders).
+safe_rm() {
+  local quiet="" p hit dev devs st=0
+  if [ "${1:-}" = --quiet ]; then quiet=yes; shift; fi
+  for p in "$@"; do
+    { [ -e "$p" ] || [ -L "$p" ]; } || continue
+    if [ -d "$p" ] && [ ! -L "$p" ]; then
+      dev=$(stat -f %d "$p")
+      devs=$(find "$p" -xdev -type d -exec stat -f %d {} + 2>/dev/null) ||
+        { log "$p stays: find couldn't look through all of it"; st=1; continue; }
+      if printf '%s\n' "$devs" | awk -v d="$dev" '$0 != d { f = 1 } END { exit !f }'; then
+        log "$p stays: another volume is mounted inside it"; st=1; continue
+      fi
+      hit=$(find "$p" -xdev -type f \( -iname Gw2.dat -o -iname Gw2-64.exe \) ! -path '*/GW2.app/Contents/MacOS/Gw2-64.exe' -print -quit 2>/dev/null) ||
+        { log "$p stays: find couldn't look through all of it for a game"; st=1; continue; }
+      [ -z "$hit" ] || { log "$p stays: a game is in it ($hit)"; st=1; continue; }
+    fi
+    if [ -n "$quiet" ]; then rm -rfx "$p" || st=1; else run rm -rfx "$p" || st=1; fi
+  done
+  return $st
+}
+
+# path_under <path> <folder>: <path> is inside <folder> (a case of its own: bash 3.2 can't parse a
+# case pattern's parenthesis inside a $(...))
+path_under() { case "$1" in "$2/"?*) return 0 ;; esac; return 1; }
+# in_drive_c <path> <bottle>: inside the bottle's drive_c, with no "." or ".." on the way
+in_drive_c() { path_under "$1" "$2/drive_c" && case "/$1/" in */../*|*/./*) return 1 ;; esac; }
+# back_pair <path> <path> [<game>]: one is in 0.2's bottle's drive_c, the other in this app's: the
+# only two places a rename read from MOVE_UNDO may join
+back_pair() {
+  case "/${3:-}/" in */../*|*/./*) return 1 ;; esac
+  { in_drive_c "$1" "$ARM_BOTTLE" && in_drive_c "$2" "$BOTTLE"; } || { in_drive_c "$1" "$BOTTLE" && in_drive_c "$2" "$ARM_BOTTLE"; }
+}
+# no_link <folder>: a folder under the home folder with no link anywhere on the way from the home
+# folder to it: its resolved path is its own path
+no_link() {
+  local h
+  path_under "$1" "$H" && [ -d "$1" ] || return 1
+  h=$(cd "$H" && pwd -P) || return 1
+  [ "$(cd "$1" 2>/dev/null && pwd -P)" = "$h${1#"$H"}" ]
+}
+# there <path>: the nearest folder on the way to <path> that exists
+there() { local d=$1; while [ ! -d "$d" ] && [ ! -L "$d" ] && [ "$d" != / ]; do d=$(dirname "$d"); done; echo "$d"; }
+# same_disk <folder> <folder>: both on one volume, so a rename moves between them (not in the
+# sandbox's other-disk test, GW2_ON_MAC_IMPORT_COPY)
+same_disk() { [ -z "$IMPORT_COPY" ] && [ "$(stat -L -f %d "$1")" = "$(stat -L -f %d "$2")" ]; }
+# rename_dir <from> <to>: rename(2) itself, through macOS's perl. Unlike mv it never copies (another
+# volume fails with EXDEV) and never moves a folder into one that is there. Its command line says
+# gw2om-rename (backend_alive). Logged as "+ rename".
+rename_dir() {
+  { printf '+ rename'; printf ' %q' "$1" "$2"; printf '\n'; } >>"$LOGFILE"
+  /usr/bin/perl -e 'rename($ARGV[1], $ARGV[2]) or die "rename: $!\n"' gw2om-rename "$1" "$2" 2>>"$LOGFILE"
+}
+# move_ok <from> <to> <game>: the rename may go ahead, there or back: between the two bottles, <from>
+# a folder and <to>'s folder a folder with no link on the way, <to> not there, both on one volume;
+# else 1, and MOVE_WHY says why
+move_ok() {
+  MOVE_WHY=""
+  if ! back_pair "$1" "$2" "$3"; then MOVE_WHY="GW2 on Mac moves the game only between $ARM_LABEL's bottle and its own, not $1 to $2."
+  elif ! no_link "$1"; then MOVE_WHY="$1 isn't a folder, or is reached through a link, so GW2 on Mac doesn't move it."
+  elif [ -e "$2" ] || [ -L "$2" ]; then MOVE_WHY="$2 is there already, so GW2 on Mac doesn't move the game there."
+  elif ! no_link "${2%/*}"; then MOVE_WHY="${2%/*} isn't a folder, or is reached through a link, so GW2 on Mac doesn't move the game there."
+  elif ! same_disk "$1" "${2%/*}"; then MOVE_WHY="$1 is on another disk than ${2%/*}. GW2 on Mac moves the game only by renaming it, never by copying it."
+  fi
+  [ -z "$MOVE_WHY" ]
+}
+# is_folder <path> <inode>: that very folder, not a link to it
+is_folder() { [ -n "$2" ] && [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -f %i "$1")" = "$2" ]; }
+# back_clone <from> <to>: a small folder or file cloned (same disk: no extra space), else copied
+back_clone() {
+  run cp -Rpc "$1" "$2" 2>>"$LOGFILE" && return 0
+  safe_rm --quiet "$2" || return 1
+  run cp -Rp "$1" "$2" 2>>"$LOGFILE"
+}
+
+# addon_real <game dir> <file>: no folder on the way to <file> inside the game folder is a link
+addon_real() {
+  local d=${2%/*}
+  [ "$d" != "$2" ] || return 0
+  while [ -n "$d" ] && [ "$d" != . ]; do
+    [ ! -L "$1/$d" ] || return 1
+    case "$d" in */*) d=${d%/*} ;; *) d="" ;; esac
+  done
+}
+# addon_link <game dir>: the first ADDON_FILES name in it that is a link or behind a linked folder
+# (its file, which the move may rewrite, wouldn't come back with an undo)
+addon_link() {
+  local f
+  for f in $ADDON_FILES; do
+    if [ -L "$1/$f" ] || { ! addon_real "$1" "$f" && [ -e "$1/$f" ]; }; then echo "$1/$f"; return 0; fi
+  done
+}
+# addons_save <game dir> <folder>: ADDON_FILES as the game folder has them, copied file by file into
+# <folder>/files, and in <folder>/list what was there: "file", or "dir" for ADDON_DIRS
+addons_save() {
+  local g=$1 d=$2 f
+  mkdir -p "$d/files" || return 1
+  : >"$d/list.new" || return 1
+  for f in $ADDON_FILES; do
+    [ -f "$g/$f" ] || continue
+    mkdir -p "$(dirname "$d/files/$f")" && cp -p "$g/$f" "$d/files/$f" && echo "file $f" >>"$d/list.new" || return 1
+  done
+  for f in $ADDON_DIRS; do [ ! -d "$g/$f" ] || echo "dir $f" >>"$d/list.new" || return 1; done
+  mv -f "$d/list.new" "$d/list"
+}
+# addons_restore <game dir> <folder> <root>: ADDON_FILES as addons_save found them: each file put
+# back (its content, mode and time), one that wasn't there removed; then the folders of ADDON_DIRS
+# that weren't there, if empty. Only inside <root>, the renamed folder, once links are resolved.
+addons_restore() {
+  local g=$1 d=$2 r f
+  [ -f "$d/list" ] || return 1
+  r=$(cd "$3" 2>/dev/null && pwd -P) || return 1
+  f=$(cd "$g" 2>/dev/null && pwd -P) || return 1
+  [ "$f" = "$r" ] || path_under "$f" "$r" || { log "$g leads out of $3: its addon files stay as they are"; return 1; }
+  for f in $ADDON_FILES; do
+    addon_real "$g" "$f" || return 1
+    if grep -qxF "file $f" "$d/list"; then
+      # (a copy beside it, then a rename over it: the file is never missing)
+      mkdir -p "$(dirname "$g/$f")" && cp -p "$d/files/$f" "$g/$f.gw2om-new.$$" && mv -f "$g/$f.gw2om-new.$$" "$g/$f" ||
+        { rm -f "$g/$f.gw2om-new.$$"; return 1; }
+    elif [ -f "$g/$f" ] || [ -L "$g/$f" ]; then
+      rm -f "$g/$f" || return 1
+    fi
+  done
+  for f in $ADDON_DIRS; do
+    grep -qxF "dir $f" "$d/list" || rmdir "$g/$f" 2>/dev/null || true
+  done
+  log "the addon files of $g as $ARM_LABEL had them ($d)"
+}
+
+# move_paths <ini>: 0.2's folders in it, as ReShade's ini spells them (Z:\...\GW2 on Mac arm64, a
+# comma doubled), now this app's: its BasePath, IntermediateCachePath and any path a player set by
+# hand. A name is replaced where it ends: at a backslash, a quote, a comma, a semicolon or the
+# line's end.
+move_paths() {
+  local f=$1 tmp="$1.gw2om-new.$$"
+  [ -f "$f" ] || return 0
+  [ ! -L "$f" ] || return 1
+  OA="$(winpath "$ARM_APPDIR")" NA="$(winpath "$APPDIR")" OC="$(winpath "$ARM_CACHE")" NC="$(winpath "$CACHE")" LC_ALL=C awk '
+    function rep(s, a, b,   i, o, c) {
+      o = ""
+      while ((i = index(s, a)) > 0) {
+        c = substr(s, i + length(a), 1)
+        if (c == "" || c == "\\" || c == "\"" || c == "," || c == ";" || c == "\r") o = o substr(s, 1, i - 1) b
+        else o = o substr(s, 1, i - 1 + length(a))
+        s = substr(s, i + length(a))
+      }
+      return o s
+    }
+    { print rep(rep($0, ENVIRON["OA"], ENVIRON["NA"]), ENVIRON["OC"], ENVIRON["NC"]) }' "$f" >"$tmp" || { rm -f "$tmp"; return 1; }
+  if cmp -s "$tmp" "$f"; then rm -f "$tmp"; return 0; fi
+  chmod 644 "$tmp" && mv -f "$tmp" "$f" || { rm -f "$tmp"; return 1; }
+  log "$f: $ARM_LABEL's folders renamed to this app's"
+}
+
+# --- What can move (status, and the command before and again under its locks)
+
+# back_library: a library folder 0.2's Steam has besides its own (its libraryfolders.vdf), if any
+back_library() {
+  sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$ARM_STEAM/steamapps/libraryfolders.vdf" 2>/dev/null |
+    sed 's/\\\\/\\/g' | awk 'tolower($0) != "c:\\program files (x86)\\steam" { print; exit }'
+}
+back_blocked() { BACK=blocked BACK_WHY=$1; }
+# back_target_busy: this app's place for the folder has something in it that isn't Steam as
+# Valve's installer leaves it (a game, a download, a record), or for ArenaNet's folder anything
+back_target_busy() {
+  { [ -e "$BACK_DST" ] || [ -L "$BACK_DST" ]; } || return 1
+  [ -d "$BACK_DST" ] && [ ! -L "$BACK_DST" ] || return 0
+  if [ "$BACK_ROUTE" = steam ]; then steam_library_used "$BACK_DST"; else [ -n "$(ls -A "$BACK_DST")" ]; fi
+}
+steam_library_used() {   # <Steam folder>: a game, a download or a record of one is in its library
+  local f
+  [ ! -L "$1/steamapps" ] || return 0
+  for f in "$1"/steamapps/appmanifest_*.acf; do [ ! -e "$f" ] || return 0; done
+  for f in common downloading; do
+    [ -z "$(ls -A "$1/steamapps/$f" 2>/dev/null)" ] || return 0
+  done
+  return 1
+}
+
+# back_look (after game_state): BACK: yes (0.2 has a complete Guild Wars 2 and this app has none:
+# it can move), blocked (it has, and something is in the way) or no (nothing to move); BACK_WHY, the
+# sentence for blocked and no; BACK_ROUTE; BACK_SRC, the folder the move renames (Steam's, or
+# ArenaNet's game folder), BACK_DST, its place in this app's bottle, BACK_GAME, the game folder's path
+# in it (empty: the folder is the game's) and BACK_FROM, the game folder in 0.2; BACK_BOTTLE: reused
+# (this app's own, from before 0.2) or fresh; BACK_PRIOR: 0.2's record says that very folder came from
+# here; BACK_NEED: the free space it needs (KB). A few stats: status runs it.
+back_look() {
+  local m v d own=no
+  BACK=no BACK_ROUTE="" BACK_SRC="" BACK_DST="" BACK_GAME="" BACK_FROM="" BACK_BOTTLE="" BACK_PRIOR=no BACK_NEED=0
+  BACK_WHY="There is no $ARM_LABEL install with a complete Guild Wars 2 on this Mac to move."
+  if [ -f "$MOVE_UNDO" ]; then back_blocked "${BACK_UNDO_WHY:-$BACK_STUCK}"; return 0; fi
+  [ -f "$ARM_APPDIR/install-manifest.json" ] && [ -f "$ARM_BOTTLE/system.reg" ] || return 0
+  if [ "$GAME" = yes ] || { [ -n "$GAME_DIR" ] && game_ok "$GAME_DIR"; }; then own=yes; fi
+  # (0.2's own move, or its Rollback, stopped halfway: the game may be on either side)
+  if [ -e "$ARM_APPDIR/move-undo" ] || [ -L "$ARM_APPDIR/move-undo" ]; then
+    [ "$own" = no ] || return 0
+    back_blocked "$ARM_LABEL has a move of its own that didn't finish. Open $ARM_LABEL once, so it can finish or undo it, then try again here."
+    return 0
+  fi
+  BACK_ROUTE=$(arm_state route)
+  case "$BACK_ROUTE" in
+    steam)
+      m="$ARM_STEAM/steamapps/appmanifest_$GW2_APPID.acf"
+      if [ ! -f "$m" ]; then
+        [ -n "$(back_library)" ] && [ "$own" = no ] || return 0
+        back_blocked "$ARM_LABEL's Steam keeps its games in another library folder ($(back_library)), and GW2 on Mac moves only Steam's own. Move Guild Wars 2 into Steam's own library in $ARM_LABEL first (Properties › Installed Files › Move install folder)."
+        return 0
+      fi
+      v=$(acf "$m" installdir)
+      BACK_SRC=$ARM_STEAM BACK_DST=$STEAM_DIR BACK_GAME="steamapps/common/$v"
+      BACK_FROM="$BACK_SRC/$BACK_GAME"
+      case "$v" in ''|.|..|*/*|*\\*) back_blocked "$ARM_LABEL's Steam doesn't say where Guild Wars 2 is ($m), so GW2 on Mac doesn't move it."; return 0 ;; esac ;;
+    arenanet)
+      d=$(arm_state game_dir)
+      [ -n "$d" ] || d="$ARM_BOTTLE/drive_c/Program Files/Guild Wars 2"
+      if ! in_drive_c "$d" "$ARM_BOTTLE" || [ "$d" != "${d%/}" ]; then
+        [ "$own" = yes ] || back_blocked "$ARM_LABEL's game folder isn't in its bottle ($d), so GW2 on Mac doesn't move it."
+        return 0
+      fi
+      BACK_SRC=$d BACK_FROM=$d BACK_DST="$BOTTLE/drive_c/${d#"$ARM_BOTTLE/drive_c/"}" ;;
+    *) return 0 ;;
+  esac
+  game_ok "$BACK_FROM" || return 0
+  if [ "$own" = yes ]; then
+    BACK_WHY="GW2 on Mac and $ARM_LABEL each have a complete Guild Wars 2, so GW2 on Mac moves neither. Uninstall in the one you don't want to keep."
+    return 0
+  fi
+  if next_macos; then
+    BACK_WHY="This Mac runs macOS $(macos_version), which GW2 on Mac $NEXT_VERSION is for. $ARM_LABEL's install stays as it is, and GW2 on Mac $NEXT_VERSION takes it over."
+    return 0
+  fi
+  if [ -f "$BOTTLE/system.reg" ] && [ -f "$BOTTLE/user.reg" ]; then BACK_BOTTLE=reused; else BACK_BOTTLE=fresh; fi
+  BACK_NEED=3000000
+  if [ "$BACK_BOTTLE" = reused ] && engine_ok; then BACK_NEED=1000000; fi
+  if [ "$(head -1 "$ARM_APPDIR/moved-from-0.1" 2>/dev/null || true)" = moved ] && [ "$(arm_record old)" = "$BACK_DST" ] &&
+    [ "$(arm_record new)" = "$BACK_SRC" ] && is_folder "$BACK_SRC" "$(arm_record inode)"; then BACK_PRIOR=yes; fi
+  v=$(json_get "$ARM_APPDIR/install-manifest.json" version)
+  case "$v" in
+    0.2.*) ;;
+    *) back_blocked "The install in $ARM_APPDIR is of GW2 on Mac ${v:-an unknown version}, not 0.2, so GW2 on Mac $VERSION doesn't move it."; return 0 ;;
+  esac
+  [ "$(uname -m)" = arm64 ] || { back_blocked "GW2 on Mac needs a Mac with Apple silicon."; return 0; }
+  rosetta_ok || { back_blocked "GW2 on Mac $VERSION runs the game through Rosetta, and Rosetta isn't installed. Install it (softwareupdate --install-rosetta in Terminal), then try again."; return 0; }
+  [ -x "$LOCKER" ] || { back_blocked "GW2 on Mac's session helper is missing ($LOCKER). Reinstall GW2 on Mac, then try again."; return 0; }
+  if [ "$BACK_ROUTE" = steam ] && [ -n "$(back_library)" ]; then
+    back_blocked "$ARM_LABEL's Steam has another library folder ($(back_library)), and GW2 on Mac moves only Steam's own. Remove that library in Steam's settings in $ARM_LABEL (Storage), then try again."
+    return 0
+  fi
+  # (a game under the bottle's user folders: the profile's folders there are cloned, not renamed)
+  case "$BACK_SRC/" in "$ARM_BOTTLE/drive_c/users/"*) back_blocked "$ARM_LABEL's game folder is inside its Windows user's folder ($BACK_SRC), so GW2 on Mac doesn't move it."; return 0 ;; esac
+  no_link "$BACK_SRC" && no_link "$BACK_FROM" ||
+    { back_blocked "$BACK_FROM is a link or is reached through one, so GW2 on Mac doesn't move it: the move would leave the game's real folder behind."; return 0; }
+  d=$(there "$BACK_DST")
+  if [ "$d" = "$BACK_DST" ]; then d=${d%/*}; fi
+  no_link "$d" || { back_blocked "$d is a link or is reached through one, so GW2 on Mac doesn't move the game there."; return 0; }
+  same_disk "$BACK_SRC" "$d" ||
+    { back_blocked "$ARM_LABEL's game is on another disk than GW2 on Mac's folder. GW2 on Mac moves the game only by renaming it, never by copying about 75 GB."; return 0; }
+  if [ -f "$BOTTLE/system.reg" ] && [ ! -f "$BOTTLE/user.reg" ]; then
+    back_blocked "GW2 on Mac's own bottle is incomplete ($BOTTLE/user.reg is missing), so nothing moves into it. Move $BOTTLE away in Finder, then try again."
+    return 0
+  fi
+  if back_target_busy; then
+    back_blocked "$BACK_DST is there already with files in it, so GW2 on Mac doesn't move the game there. Move that folder away in Finder, then try again."
+    return 0
+  fi
+  v=$(free_kb)
+  [ "${v:-0}" -ge "$BACK_NEED" ] ||
+    { back_blocked "Not enough free disk space: the move needs $((BACK_NEED / 1000000)) GB (the game itself needs none), and $(awk -v k="${v:-0}" 'BEGIN { printf "%.1f", k / 1000000 }') GB are free."; return 0; }
+  BACK=yes BACK_WHY=""
+}
+
+# back_busy: BACK_BUSY (none, or what runs on either side: game, steam, installer, session) and
+# BACK_WAIT, the sentence for it. Leftovers (Wine processes without their wineserver) can't write the
+# game's files and don't count.
+back_busy() {
+  local l
+  l=$(proc_list)
+  BACK_BUSY=$(busy_of "$l") BACK_WAIT=""
+  case "$BACK_BUSY" in game|steam|installer|session) BACK_WAIT=$(busy_message "$BACK_BUSY" "$l"); return 0 ;; esac
+  arm_busy
+}
+arm_busy() {
+  local l
+  l=$(proc_list arm)
+  BACK_BUSY=$(busy_of "$l") BACK_WAIT=""
+  case "$BACK_BUSY" in
+    game) BACK_WAIT="Guild Wars 2 is running in $ARM_LABEL. Quit it first." ;;
+    steam) BACK_WAIT="Steam is running in $ARM_LABEL. Quit Steam there first (Steam > Exit)." ;;
+    installer) BACK_WAIT="ArenaNet's installer is running in $ARM_LABEL. Let it finish or quit it first." ;;
+    session) BACK_WAIT="$ARM_LABEL's Wine is still running ($(proc_names "$l" session engine)). It ends by itself a few seconds after Steam and the game have quit; try again then." ;;
+    *) BACK_BUSY=none ;;
+  esac
+}
+
+back_lines() {   # (status)
+  BACK_BUSY=none BACK_WAIT=""
+  back_look
+  if [ "$BACK" != no ]; then back_busy; fi
+  echo "move_back=$BACK"
+  echo "move_back_why=$([ "$BACK" != blocked ] || echo "$BACK_WHY")"
+  echo "move_back_route=$BACK_ROUTE"
+  echo "move_back_bottle=$BACK_BOTTLE"
+  echo "move_back_busy=$BACK_BUSY"
+  echo "move_back_wait=$BACK_WAIT"
+  echo "move_back_disk_needed=$((BACK_NEED * 1024))"
+}
+
+# back_link <folder>...: the first link in them that isn't a relative one to a file inside the same
+# folder: any other would lead back into 0.2's folder, which goes after the move, or out of both
+back_link() {
+  local d l p r
+  for d in "$@"; do
+    [ -d "$d" ] || continue
+    if [ -L "$d" ]; then echo "$d"; continue; fi
+    r=$(cd "$d" && pwd -P)
+    find "$d" -type l 2>/dev/null | while IFS= read -r l; do
+      p=$(realpath "$l" 2>/dev/null) || p=""
+      [ "$(readlink "$l" | cut -c1)" != / ] && [ -n "$p" ] && [ -f "$p" ] && path_under "$p" "$r" || echo "$l"
+    done
+  done | head -1 || true
+}
+# user_of <bottle>: its Windows user (both engines: crossover)
+user_of() {
+  local u
+  if [ -d "$1/drive_c/users/crossover" ]; then echo crossover; return; fi
+  for u in "$1/drive_c/users"/*; do
+    case "${u##*/}" in Public|public|'*') continue ;; esac
+    if [ -d "$u" ]; then echo "${u##*/}"; return; fi
+  done
+  echo crossover
+}
+
+# back_check: back_look and back_busy, and what takes longer than a status may: a Guild Wars 2
+# anywhere in this app's bottle, links in what moves, addon files that are links. Dies with the
+# sentence; nothing has changed.
+back_check() {
+  local l u d
+  game_state
+  back_look
+  [ "$BACK" = yes ] || die "$BACK_WHY"
+  back_busy
+  [ "$BACK_BUSY" = none ] || die "$BACK_WAIT"
+  if [ -d "$BOTTLE" ]; then
+    l=$(find "$BOTTLE" \( -iname Gw2.dat -o -iname Gw2-64.exe \) -print 2>/dev/null | head -1) || true
+    [ -z "$l" ] || die "GW2 on Mac's own bottle has files of a Guild Wars 2 too ($l), so GW2 on Mac doesn't move another one in. Move that folder away in Finder, then try again."
+  fi
+  l=$(addon_link "$BACK_FROM")
+  [ -z "$l" ] || die "$l is a link, so GW2 on Mac couldn't put $ARM_LABEL's addon files back exactly if the move failed, and doesn't move this install. Put the file itself there, then try again."
+  u="$ARM_BOTTLE/drive_c/users/$(user_of "$ARM_BOTTLE")"
+  l=$(back_link "$BACK_SRC" "$u/AppData/Local/Steam" "$u/AppData/Roaming/Guild Wars 2" "$ARM_APPDIR/ReShade")
+  [ -z "$l" ] || die "$l is a link that would lead nowhere after the move, so GW2 on Mac doesn't move this install. Put the file or folder itself there, then try again."
+  if [ "$BACK_BOTTLE" = reused ]; then
+    d="$BOTTLE/drive_c/users/$(user_of "$BOTTLE")"
+    for l in "$d" "$d/AppData/Local" "$d/AppData/Roaming"; do
+      l=$(there "$l")
+      no_link "$l" || die "$l is a link or is reached through one, so GW2 on Mac doesn't move the game's settings there."
+    done
+  fi
+}
+
+# --- The transaction
+
+# backend_alive: a rename helper (gw2om-rename) or another run of this backend that changes things
+# is still running: not this process, nor a subshell of it
+backend_alive() {
+  local l
+  l="$(pgrep -f 'gw2om-rename' 2>/dev/null || true) $(pgrep -f 'gw2om\.sh (install|repair|uninstall|reinstall-engine)( |$)' 2>/dev/null || true)"
+  l=$(printf '%s' "$l" | tr -s ' \n' ',,' | sed 's/^,//; s/,$//')
+  [ -n "$l" ] || return 1
+  ps -o pid=,ppid= -p "$l" 2>/dev/null | awk -v me="$$" '$1 != me && $2 != me { f = 1 } END { exit !f }'
+}
+# arm_session: 0.2's session lock, on fd 7: no Play of 0.2 starts meanwhile
+arm_session() {
+  exec 7>>"$ARM_APPDIR/.session.lock"
+  "$LOCKER" take 7 2>/dev/null && return 0
+  exec 7>&-
+  return 1
+}
+# back_session: nothing runs on either side (this app's leftovers are ended), and both sessions'
+# locks are held until back_locks_end, so no Play of either starts Wine. SESSION_LOCKED=move: the
+# registry writes on the way don't let go of this app's.
+back_session() {
+  end_leftovers
+  back_busy
+  [ "$BACK_BUSY" = none ] || die "$BACK_WAIT"
+  stop_watcher
+  registry_lock || die "A session of Guild Wars 2 is starting or ending. Quit the game and Steam, then try again."
+  SESSION_LOCKED=move
+  arm_session || die "A session of Guild Wars 2 is starting or ending in $ARM_LABEL. Quit the game and Steam there, then try again."
+  back_busy
+  [ "$BACK_BUSY" = none ] || die "$BACK_WAIT"
+}
+back_locks_end() {
+  exec 7>&-
+  if [ "${SESSION_LOCKED:-}" = move ]; then SESSION_LOCKED=""; registry_unlock; fi
+  arm_unlock
+  unlock
+}
+# back_arm_idle: nothing of 0.2 has started since (before the rename, and around the clones)
+back_arm_idle() { arm_busy; [ "$BACK_BUSY" = none ] || die "$ARM_LABEL started while the move ran, so the move stopped and undid what it had done. $BACK_WAIT"; }
+# back_fail <step>: the sandbox's failure at that step (GW2_ON_MAC_BACK_FAIL)
+back_fail() {
+  [ -n "$ROOT" ] && [ "${GW2_ON_MAC_BACK_FAIL:-}" = "$1" ] || return 0
+  die "The move failed at $1 (GW2_ON_MAC_BACK_FAIL, a test)."
+}
+
+# back_profile: the profile's folders that come along, as "<folder>" lines under the Windows user:
+# Steam's (its route only), the game's settings, and the game's folder in Documents
+back_profile() {
+  if [ "$BACK_ROUTE" = steam ]; then echo "AppData/Local/Steam"; fi
+  echo "AppData/Roaming/Guild Wars 2"
+  echo "Documents/Guild Wars 2"
+}
+
+# back_save: MOVE_SNAP, everything an undo needs, before the first change: of this app's own files
+# (saved/, and in list "have <path>" or "none <path>" for each), and 0.2's addon files in the game
+# folder (addons/)
+back_save() {
+  local f u=""
+  safe_rm --quiet "$MOVE_SNAP" || die "GW2 on Mac couldn't remove what an earlier move left ($MOVE_SNAP; details in $LOGS/install.log)."
+  mkdir -p "$MOVE_SNAP/saved"
+  {
+    for f in engine gamemode bottle; do
+      if [ -e "$APPDIR/$f" ] || [ -L "$APPDIR/$f" ]; then echo "skip $f"; else echo "none $f"; fi
+    done
+    { for f in $BACK_FILES; do echo "$f"; done
+      if [ "$BACK_BOTTLE" = reused ]; then
+        for f in user.reg system.reg userdef.reg; do echo "bottle/$f"; done
+        u="bottle/drive_c/users/$(user_of "$BOTTLE")"
+        back_profile | while IFS= read -r f; do
+          # (never through a link: Wine may point Documents at the Mac's own)
+          if no_link "$(there "$APPDIR/$u/${f%/*}")"; then echo "$u/$f"; fi
+        done
+      fi; } | while IFS= read -r f; do
+      if [ -e "$APPDIR/$f" ] || [ -L "$APPDIR/$f" ]; then
+        mkdir -p "$(dirname "$MOVE_SNAP/saved/$f")" && back_clone "$APPDIR/$f" "$MOVE_SNAP/saved/$f" || exit 1
+        echo "have $f"
+      else
+        # (the folder on the way to it that isn't there either: an undo leaves no empty one)
+        while [ ! -e "$APPDIR/$(dirname "$f")" ]; do f=$(dirname "$f"); done
+        echo "none $f"
+      fi
+    done
+  } >"$MOVE_SNAP/list" || die "GW2 on Mac couldn't keep a copy of its own settings before the move, so nothing changed (details in $LOGS/install.log)."
+  addons_save "$BACK_FROM" "$MOVE_SNAP/addons" ||
+    die "GW2 on Mac couldn't keep a copy of $ARM_LABEL's addon files before the move, so nothing changed (details in $LOGS/install.log)."
+}
+# back_journal <id>: MOVE_UNDO: the folder's two places and its inode, the game folder's path in it,
+# and whether something is at the new place already (target=kept: it goes to MOVE_SNAP/target)
+back_journal() {
+  printf 'kind=back\nid=%s\nfrom=%s\nto=%s\ninode=%s\ngame=%s\ntarget=%s\n' "$1" "$BACK_SRC" "$BACK_DST" "$(stat -f %i "$BACK_SRC")" \
+    "$BACK_GAME" "$(if [ -e "$BACK_DST" ]; then echo kept; else echo none; fi)" | put "$MOVE_UNDO" 644
+}
+# journal_ok: MOVE_UNDO is one back_journal wrote, whole, and its snapshot is there
+journal_ok() {
+  local i
+  i=$(undo_key inode)
+  [ "$(undo_key kind)" = back ] && [ -n "$(undo_key id)" ] && [ -f "$MOVE_SNAP/list" ] && [ -f "$MOVE_SNAP/addons/list" ] || return 1
+  case "$i" in ''|*[!0-9]*) return 1 ;; esac
+  case "$(undo_key target)" in kept|none) ;; *) return 1 ;; esac
+  in_drive_c "$(undo_key from)" "$ARM_BOTTLE" && back_pair "$(undo_key from)" "$(undo_key to)" "$(undo_key game)"
+}
+# back_where: where MOVE_UNDO's folder is, by its path and its inode: to, from, or empty (neither)
+back_where() {
+  if is_folder "$(undo_key to)" "$(undo_key inode)"; then echo to
+  elif is_folder "$(undo_key from)" "$(undo_key inode)"; then echo from
+  fi
+}
+# back_committed: MOVE_UNDO's move is done: the record names it by its id (a record of an earlier
+# move back doesn't)
+back_committed() {
+  [ "$(head -1 "$BACK_RECORD" 2>/dev/null || true)" = moved ] && [ -n "$(undo_key id)" ] && [ "$(back_key id)" = "$(undo_key id)" ]
+}
+
+# back_undo: MOVE_UNDO's move undone: the folder found by its inode; 0.2's addon files put back while
+# it is still here, then the folder renamed back; what was at the new place and this app's own files
+# as the snapshot has them, and what the move made removed. Every step can run again after a kill. 1
+# if the folder is at neither place, or a step fails: then MOVE_UNDO and the snapshot stay.
+back_undo() {
+  local f t g what p
+  journal_ok || { log "$MOVE_UNDO or its snapshot ($MOVE_SNAP) isn't whole; everything stays"; return 1; }
+  f=$(undo_key from) t=$(undo_key to) g=$(undo_key game)
+  case "$(back_where)" in
+    to)
+      move_ok "$t" "$f" "$g" || { log "$t can't be renamed back to $f: $MOVE_WHY Everything stays."; return 1; }
+      addons_restore "$t${g:+/$g}" "$MOVE_SNAP/addons" "$t" || { log "the addon files of $t${g:+/$g} couldn't all be put back; $MOVE_UNDO stays"; return 1; }
+      rename_dir "$t" "$f" || { log "$t couldn't be renamed back to $f; everything stays"; return 1; }
+      log "renamed $t back to $f"
+      test_pause back-undo ;;
+    from) log "$f is where $ARM_LABEL has it" ;;
+    *) log "the folder of $MOVE_UNDO is at neither $f nor $t with inode $(undo_key inode); everything stays"; return 1 ;;
+  esac
+  # (kept, and not in the snapshot: the move had not set it aside yet)
+  if [ "$(undo_key target)" = none ] || [ -e "$MOVE_SNAP/target" ]; then
+    safe_rm "$t" || return 1
+    if [ -e "$MOVE_SNAP/target" ]; then rename_dir "$MOVE_SNAP/target" "$t" || return 1; fi
+  fi
+  while read -r what p; do
+    case "$what" in
+      have)
+        safe_rm --quiet "$APPDIR/$p" && mkdir -p "$(dirname "$APPDIR/$p")" && back_clone "$MOVE_SNAP/saved/$p" "$APPDIR/$p" ||
+          { log "$APPDIR/$p couldn't be put back; $MOVE_UNDO stays"; return 1; } ;;
+      none) safe_rm "$APPDIR/$p" || { log "$APPDIR/$p couldn't be removed; $MOVE_UNDO stays"; return 1; } ;;
+    esac
+  done <"$MOVE_SNAP/list"
+  safe_rm --quiet "$ENG.new" "$BOTTLE.new" "$APPDIR/gamemode"/.GW2.app.new.* || true
+  log "the move back is undone: $ARM_LABEL's install and GW2 on Mac's own files are as they were"
+}
+# back_end: MOVE_UNDO goes (the move is undone), its snapshot after it
+back_end() { rm -f "$MOVE_UNDO"; safe_rm --quiet "$MOVE_SNAP" || true; }
+
+# back_settle: after the commit: this app's settings, ReShade folder and profile from before the
+# move stay in BACK_KEPT/<id> (0.2's took their place), the rest of the snapshot goes, and MOVE_UNDO
+# with it. Runs again after a kill.
+back_settle() {
+  local id t="$MOVE_SNAP/target"
+  id=$(undo_key id)
+  if [ -d "$MOVE_SNAP" ]; then
+    # (a Steam nobody signed in to is Valve's installer's own files: nothing to keep)
+    if [ -z "$(ls -A "$t/userdata" 2>/dev/null)" ]; then safe_rm --quiet "$t" || true; fi
+    safe_rm --quiet "$MOVE_SNAP/addons" || true
+    rm -f "$MOVE_SNAP/saved/state" "$MOVE_SNAP/saved/install-manifest.json" "$MOVE_SNAP/saved/moved-from-0.2" "$MOVE_SNAP/saved/reshade-compiler" \
+      "$MOVE_SNAP/saved/dxmt.conf" "$MOVE_SNAP/saved/bottle"/*.reg
+    if [ -e "$t" ] || [ -n "$(find "$MOVE_SNAP/saved" ! -type d 2>/dev/null | head -1)" ]; then
+      mkdir -p "$BACK_KEPT"
+      if rename_dir "$MOVE_SNAP" "$BACK_KEPT/$id"; then log "this app's own files from before the move: $BACK_KEPT/$id"; fi
+    fi
+  fi
+  back_end
+}
+
+# move_recover (lock, with the install lock held): a MOVE_UNDO here belongs to a move back that was
+# killed, since a running one would hold the lock. Nothing happens while its rename helper or another
+# run of this backend is alive, or Wine runs on either side (the next start tries again); else, under
+# the locks of both apps, a committed move is settled and any other undone. MOVE_UNDO goes last, so a
+# kill in the middle of this runs it again.
+move_recover() {
+  if [ ! -f "$MOVE_UNDO" ]; then
+    # (a snapshot without its journal: nothing had changed yet, or everything was put back. Its run
+    # had 0.2's install lock too, which goes unless 0.2 has it now; $$ is this process's in ( ) too)
+    if [ -d "$MOVE_SNAP" ]; then
+      safe_rm --quiet "$MOVE_SNAP" || true
+      if [ -d "$ARM_APPDIR/.lock" ] && (arm_lock) >/dev/null; then arm_unlock; fi
+    fi
+    return 0
+  fi
+  log "a move back that was stopped left $MOVE_UNDO"
+  trap back_locks_end EXIT
+  if backend_alive; then die "GW2 on Mac is still finishing a move of the game. Try again in a few seconds."; fi
+  # (arm_lock would make 0.2's folder: without it the game can't go back there)
+  back_committed || [ -d "$ARM_APPDIR" ] || { log "$ARM_APPDIR isn't there any more"; die "$BACK_STUCK"; }
+  if [ -d "$ARM_APPDIR" ]; then arm_lock; else mkdir -p "$ARM_APPDIR"; fi
+  back_session
+  if back_committed; then
+    log "its move was done; it stays"
+    back_settle
+  else
+    back_undo || die "$BACK_STUCK"
+    back_end
+  fi
+  exec 7>&-
+  SESSION_LOCKED=""
+  registry_unlock
+  arm_unlock
+  trap - EXIT
+}
+
+# on_back_exit: install move-back's end: a failure or a cancel before the commit is undone here,
+# after it the move stays; then every lock goes
+on_back_exit() {
+  local st=$?
+  trap '' TERM INT HUP   # (a second Cancel doesn't stop the undo)
+  if [ $st -ne 0 ]; then
+    if [ -n "${FETCH_PID:-}" ]; then kill "$FETCH_PID" 2>/dev/null || true; wait "$FETCH_PID" 2>/dev/null || true; fi
+    if [ -f "$MOVE_UNDO" ]; then
+      stop_wine >/dev/null 2>&1 || true
+      if back_committed; then back_settle
+      elif back_undo; then back_end
+      else log "the undo didn't finish; $MOVE_UNDO stays for the next start"
+      fi
+    elif [ "${BACK_STARTED:-}" = yes ]; then
+      safe_rm --quiet "$MOVE_SNAP" || true
+    fi
+    log "install move-back ended with status $st"
+  fi
+  back_locks_end
+}
+
+# arm_setting <key>: 0.2's value of a setting both have, else its default there (the same as here,
+# but for uiscale_cinema); a value this version doesn't know becomes this version's default
+arm_setting() {
+  local v=""
+  if grep -q "^$1=" "$ARM_APPDIR/settings.conf" 2>/dev/null; then
+    v=$(sed -n "s/^$1=//p" "$ARM_APPDIR/settings.conf" | tail -1)
+    if setting_valid "$1" "$v"; then echo "$v"; return; fi
+  elif [ "$1" = uiscale_cinema ]; then echo off; return
+  fi
+  setting_default "$1"
+}
+# back_settings: settings.conf with 0.2's values. What only this version's engine has (coolworkers,
+# fastlocks' spins, Game Mode's bundle) keeps the value it has here.
+back_settings() {
+  local k v
+  say "Your settings, from $ARM_LABEL"
+  for k in $SETTING_KEYS; do
+    case "$k" in coolworkers|fastlocks|gamemode) v=$(setting "$k") ;; *) v=$(arm_setting "$k") ;; esac
+    echo "$k=$v"
+  done >"$SETTINGS.move.$$"
+  { echo "# GW2 on Mac settings (change them in the app: GW2 on Mac > Settings…)"; cat "$SETTINGS.move.$$"; } | put "$SETTINGS" 644
+  rm -f "$SETTINGS.move.$$"
+}
+
+# back_steam: the bottle's registry knows Steam (Valve's installer, run once), and the place for
+# 0.2's Steam folder is free
+back_steam() {
+  if ! grep -qi '^\[Software\\\\Valve\\\\Steam\]' "$BOTTLE/user.reg" 2>/dev/null; then
+    install_steam
+    stop_wine
+  fi
+  [ -e "$STEAM_DIR" ] || return 0
+  if steam_library_used "$STEAM_DIR"; then die "The Steam folder Valve's installer made has a game in its library ($STEAM_DIR), so GW2 on Mac doesn't replace it."; fi
+  safe_rm "$STEAM_DIR" || die "GW2 on Mac couldn't remove the empty Steam folder Valve's installer made (details in $LOGS/install.log)."
+}
+
+# back_clones: 0.2's small folders into this app: the profile's, and ReShade's with the record of the
+# compiler next to Gw2-64.exe. What was here goes (the snapshot has it): 0.2's are the newer ones.
+back_clones() {
+  local from to f
+  from="$ARM_BOTTLE/drive_c/users/$(user_of "$ARM_BOTTLE")" to="$BOTTLE/drive_c/users/$(user_of "$BOTTLE")"
+  back_profile >"$MOVE_SNAP/profile"
+  while IFS= read -r f; do
+    [ -d "$from/$f" ] && no_link "$from/$f" || continue
+    if ! no_link "$(there "$to/${f%/*}")"; then log "$to/${f%/*} is reached through a link: $from/$f isn't cloned there"; continue; fi
+    back_arm_idle
+    say "Your ${f##*/} folder from $ARM_LABEL ($f)"
+    safe_rm "$to/$f" && run mkdir -p "$(dirname "$to/$f")" && back_clone "$from/$f" "$to/$f" ||
+      die "GW2 on Mac couldn't copy $from/$f (details in $LOGS/install.log)."
+    echo "$f" >>"$MOVE_SNAP/cloned"
+  done <"$MOVE_SNAP/profile"
+  if [ -d "$ARM_APPDIR/ReShade" ]; then
+    say "ReShade's folder from $ARM_LABEL, with your presets"
+    safe_rm "$RS" && back_clone "$ARM_APPDIR/ReShade" "$RS" || die "GW2 on Mac couldn't copy $ARM_APPDIR/ReShade (details in $LOGS/install.log)."
+    move_paths "$RS/ReShade.ini" || die "GW2 on Mac couldn't change ReShade's settings ($RS/ReShade.ini; details in $LOGS/install.log)."
+  fi
+  rm -f "$RS_COMPILER_RECORD"
+  if [ -f "$ARM_APPDIR/reshade-compiler" ]; then run cp -p "$ARM_APPDIR/reshade-compiler" "$RS_COMPILER_RECORD"; fi
+  back_arm_idle
+}
+
+# back_verify: the move is whole, before its commit: the very folder at its new place, the game
+# complete in it and where this app looks for it, the engine, the bottle and its registry
+back_verify() {
+  local bad=""
+  is_folder "$BACK_DST" "$(undo_key inode)" || bad="$BACK_DST isn't the folder that was moved"
+  [ -n "$bad" ] || game_ok "$BACK_DST${BACK_GAME:+/$BACK_GAME}" || bad="Guild Wars 2 isn't complete in $BACK_DST"
+  game_state
+  [ -n "$bad" ] || [ "$GAME_DIR" = "$BACK_DST${BACK_GAME:+/$BACK_GAME}" ] || bad="the game's folder reads as ${GAME_DIR:-none}"
+  [ -n "$bad" ] || { engine_ok && [ -z "$(components_missing | head -1)" ]; } || bad="the engine isn't whole"
+  [ -n "$bad" ] || { [ -f "$BOTTLE/system.reg" ] && [ -f "$MANIFEST" ]; } || bad="the bottle isn't whole"
+  [ -n "$bad" ] || { [ "$(get_reg "$REG_GW2_DLLS" d3d11)" = native,builtin ] && [ "$(get_reg "$REG_GW2_DLLS" dxgi)" = native,builtin ] &&
+    [ "$(get_reg "$REG_MAC" RetinaMode)" = "$([ "$(setting retina)" = on ] && echo y || echo n)" ] &&
+    [ "$(get_reg "$REG_GW2_MAC" RawMouseWhenCursorHidden)" = "$([ "$(setting rawmouse)" = on ] && echo y || echo n)" ] &&
+    [ "$(get_reg "$REG_GW2_MAC" NativeFullscreen)" = "$([ "$(setting nativefs)" = on ] && echo y || echo n)" ]; } || bad="the bottle's registry settings aren't in"
+  [ -z "$bad" ] || die "The move didn't come out whole ($bad), so GW2 on Mac undid it: $ARM_LABEL's install is as it was."
+}
+
+# back_commit: the record, written atomically: from here the move is done. cleanup=pending until 0.2's
+# leftovers are gone, each named with its inode (retire=), so what a later install of 0.2 makes there
+# is never taken for them; docs=no when the game's Documents folder of 0.2 has no clone here
+back_commit() {
+  local n docs=yes
+  if [ -d "$ARM_BOTTLE/drive_c/users/$(user_of "$ARM_BOTTLE")/Documents/Guild Wars 2" ] &&
+    ! grep -qxF "Documents/Guild Wars 2" "$MOVE_SNAP/cloned" 2>/dev/null; then docs=no; fi
+  { printf 'moved\nid=%s\nold=%s\nnew=%s\ngame=%s\ninode=%s\ncleanup=pending\ndocs=%s\n' "$(undo_key id)" "$BACK_SRC" "$BACK_DST" "$BACK_GAME" "$(undo_key inode)" "$docs"
+    for n in $ARM_FILES; do
+      if [ -e "$ARM_APPDIR/$n" ] && [ ! -L "$ARM_APPDIR/$n" ]; then echo "retire=$(stat -f %i "$ARM_APPDIR/$n") $n"; fi
+    done; } | put "$BACK_RECORD" 644
+}
+
+# --- 0.2's leftovers, after the commit
+
+# player_files <bottle>: the first file in it that may be the player's own and has no clone here: in
+# the Windows user's folders (Documents, Desktop, ...; not shortcuts, and the game's Documents
+# folder only when it wasn't cloned), or a folder next to Windows' and Steam's own in drive_c and the
+# two Program Files
+player_files() {
+  local u c="$1/drive_c" d f n
+  u="$c/users/$(user_of "$1")"
+  for d in Documents Desktop Downloads Music Pictures Videos "Saved Games"; do
+    [ -d "$u/$d" ] && [ ! -L "$u/$d" ] || continue
+    find "$u/$d" -type f ! -iname '*.lnk' ! -iname '*.url' ! -iname desktop.ini ! -name .DS_Store 2>/dev/null | while IFS= read -r f; do
+      if [ "$(back_key docs)" = yes ] && path_under "$f" "$u/Documents/Guild Wars 2"; then continue; fi
+      echo "$f"
+    done | head -1
+  done
+  for d in "$c" "$c/Program Files" "$c/Program Files (x86)"; do
+    for f in "$d"/*; do
+      n=$(printf '%s' "${f##*/}" | tr '[:upper:]' '[:lower:]')
+      case "$n" in
+        windows|users|programdata|'program files'|'program files (x86)'|'common files'|'internet explorer'|'windows media player'|'windows nt'|windowspowershell|desktop.ini) continue ;;
+      esac
+      if [ -f "$f" ]; then echo "$f"; elif [ -d "$f" ]; then find "$f" -type f 2>/dev/null | head -1; fi
+    done
+  done
+}
+# back_done [<kept folder>]: BACK_RECORD with cleanup=done
+back_done() {
+  { sed '/^cleanup=/d; /^retire=/d; /^docs=/d; /^kept=/d' "$BACK_RECORD"; echo cleanup=done; [ -z "${1:-}" ] || echo "kept=$1"; } | put "$BACK_RECORD" 644
+}
+# back_cleanup (0.2's install lock and session lock held, nothing of it running): only once the
+# move is committed and the game is here: the very folder, complete. 0.2's leftovers, by the inodes
+# the record has, are first renamed into one folder (its manifest, record and bottle first, so no
+# empty install of 0.2 is ever half there), then removed (safe_rm); a bottle with a game or a
+# player's files in it stays in that folder. BACK_LEFT: the folder, if it stays. 1 if it has to run
+# again later; the move stays either way.
+back_cleanup() {
+  local id left i n f new game hit=""
+  BACK_LEFT=""
+  id=$(back_key id) new=$(back_key new) game=$(back_key game)
+  [ "$(head -1 "$BACK_RECORD" 2>/dev/null || true)" = moved ] && [ "$(back_key cleanup)" = pending ] && [ -n "$id" ] || return 0
+  case "$id" in *[!0-9-]*) log "$BACK_RECORD isn't whole: $ARM_LABEL's leftovers stay"; return 1 ;; esac
+  in_drive_c "$new" "$BOTTLE" && is_folder "$new" "$(back_key inode)" && game_ok "$new${game:+/$game}" && [ -f "$MANIFEST" ] && [ -f "$BOTTLE/system.reg" ] ||
+    { log "the moved game isn't complete in $new: $ARM_LABEL's leftovers stay"; return 1; }
+  no_link "$ARM_APPDIR" || { log "$ARM_APPDIR isn't a folder, or is reached through a link: $ARM_LABEL's leftovers stay"; return 1; }
+  left="$ARM_APPDIR/left-by-move-$id"
+  mkdir -p "$left" && no_link "$left" || return 1
+  sed -n 's/^retire=//p' "$BACK_RECORD" >"$left/.list" || return 1
+  while read -r i n; do
+    in_list "$n" "$ARM_FILES" || continue
+    f="$ARM_APPDIR/$n"
+    [ -e "$f" ] && [ ! -L "$f" ] && [ ! -e "$left/$n" ] || continue
+    [ "$(stat -f %i "$f")" = "$i" ] || { log "$f isn't the one the move left: it stays"; continue; }
+    rename_dir "$f" "$left/$n" || return 1
+  done <"$left/.list"
+  test_pause back-retired
+  [ "${GW2_ON_MAC_BACK_FAIL:-}" != retired ] || [ -z "$ROOT" ] || return 1
+  if [ -d "$left/bottle" ]; then hit=$(player_files "$left/bottle" | head -1) || true; fi
+  for f in "$left"/*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    if [ "$f" = "$left/bottle" ] && [ -n "$hit" ]; then log "$f stays: it has files that may be yours ($hit)"; continue; fi
+    safe_rm "$f" || true
+  done
+  # (a later install of 0.2 has its caches there)
+  if [ ! -f "$ARM_APPDIR/install-manifest.json" ]; then safe_rm "$ARM_CACHE" || true; fi
+  rm -f "$left/.list"
+  rmdir "$left" 2>/dev/null || BACK_LEFT=$left
+  back_done "$BACK_LEFT"
+  log "$ARM_LABEL's engine, bottle and caches are gone${BACK_LEFT:+, but for $BACK_LEFT}"
+}
+
+# recover: a killed move back undone (lock does it), or what its commit left to do done
+cmd_recover() {
+  [ -z "$DRY" ] && back_unfinished || { echo "@done Nothing to finish."; return 0; }
+  open_log
+  log "---- recover $VERSION root=${ROOT:-/}"
+  lock
+  trap back_locks_end EXIT
+  if [ "$(back_key cleanup)" = pending ]; then
+    if [ -d "$ARM_APPDIR" ]; then
+      arm_lock
+      arm_session || die "A session of Guild Wars 2 is starting or ending in $ARM_LABEL. Its leftovers go later."
+      arm_busy
+      [ "$BACK_BUSY" = none ] || die "$BACK_WAIT"
+      back_cleanup || die "$ARM_LABEL's leftovers couldn't be removed (details in $LOGS/install.log)."
+    else
+      back_done
+    fi
+  fi
+  echo "@done Finished what a stopped move of Guild Wars 2 left."
+}
+
+# install move-back
+install_back() {
+  local id what="" kept=""
+  FETCH_PID="" CREATED="" BACK_STARTED=""
+  open_log
+  log "---- install move-back $VERSION (dxmt $DXMT_VERSION, engine $ENGINE_NAME) root=${ROOT:-/} dry=${DRY:-0}"
+  phase 1
+  step "Checking your Mac"
+  # (before the locks, so a refusal changes nothing; with a stopped move here, after lock has undone it)
+  [ -f "$MOVE_UNDO" ] || back_check
+  if [ -n "$DRY" ]; then
+    [ "${BACK:-}" = yes ] || back_check
+    echo "[dry-run] $BACK_BOTTLE bottle; rename $BACK_SRC to $BACK_DST; then remove $ARM_LABEL's engine, bottle and caches"
+    echo "@done Guild Wars 2 can move from $ARM_LABEL (a dry run: nothing changed)."
+    return 0
+  fi
+  lock
+  trap on_back_exit EXIT
+  trap 'exit 143' TERM INT HUP
+  arm_lock
+  back_session
+  back_check
+  log "move back: route $BACK_ROUTE, $BACK_BOTTLE bottle, moved from here before: $BACK_PRIOR, $BACK_SRC to $BACK_DST"
+  id="$(date +%s)-$$"
+  BACK_STARTED=yes
+  back_save
+  test_pause back-snapshot
+  back_fail snapshot
+  back_journal "$id"
+  test_pause back-journal
+  back_fail journal
+  step "The Wine engine"
+  install_engine
+  phase 2
+  step "The game's own bottle"
+  if [ -e "$BACK_DST" ]; then
+    rename_dir "$BACK_DST" "$MOVE_SNAP/target" || die "GW2 on Mac couldn't set $BACK_DST aside (details in $LOGS/install.log)."
+  fi
+  back_settings
+  install_bottle
+  if [ "$BACK_ROUTE" = steam ]; then phase 3; back_steam; fi
+  test_pause back-bottle
+  back_fail bottle
+  if [ "$BACK_ROUTE" = steam ]; then phase 4; else phase 3; fi
+  step "Your install, from $ARM_LABEL"
+  back_clones
+  test_pause back-cloned
+  back_fail cloned
+  run mkdir -p "${BACK_DST%/*}"
+  move_ok "$BACK_SRC" "$BACK_DST" "$BACK_GAME" || die "$MOVE_WHY"
+  say "Moving $BACK_SRC to $BACK_DST: a rename on the same disk, so it takes no extra space"
+  rename_dir "$BACK_SRC" "$BACK_DST" || die "GW2 on Mac couldn't rename $BACK_SRC to $BACK_DST (details in $LOGS/install.log)."
+  is_folder "$BACK_DST" "$(undo_key inode)" || die "$BACK_DST isn't the folder GW2 on Mac renamed (details in $LOGS/install.log)."
+  test_pause back-renamed
+  back_fail renamed
+  set_state route "$BACK_ROUTE"
+  set_state origin move
+  set_state game_dir "$BACK_DST${BACK_GAME:+/$BACK_GAME}"
+  move_paths "$BACK_DST/${BACK_GAME:+$BACK_GAME/}ReShade.ini" || die "GW2 on Mac couldn't change ReShade's settings in the game folder (details in $LOGS/install.log)."
+  if [ "$BACK_ROUTE" = steam ]; then phase 5; else phase 4; fi
+  step "Finishing touches"
+  game_state
+  finish_touches
+  # (Steam's record says it has something to bring first: the window follows Steam, as at an install)
+  [ "$GAME" = yes ] || set_state stage waiting_game
+  test_pause back-touched
+  back_fail touched
+  back_verify
+  back_commit
+  trap '' TERM INT HUP   # (done: a Cancel from here on would only leave the cleanup for later)
+  test_pause back-committed
+  back_settle
+  if ! back_cleanup; then warn "$ARM_LABEL's leftovers ($ARM_APPDIR) couldn't be removed yet. GW2 on Mac tries again when it opens."; fi
+  log "install move-back complete ($BACK_SRC renamed to $BACK_DST)"
+  back_locks_end
+  trap - EXIT TERM INT HUP
+  arcdps_state
+  reshade_state
+  [ "$ARC" != on ] || what=arcdps
+  [ "$RSH" != on ] || what="${what:+$what, }ReShade with your presets"
+  [ "$(uiscale_state)" != on ] || what="${what:+$what, }the larger interface"
+  [ -z "$BACK_LEFT" ] || kept=" Some of $ARM_LABEL's files may be yours (or couldn't be removed), so they are kept in $BACK_LEFT."
+  if [ "$GAME" = yes ]; then
+    echo "@done Guild Wars 2 moved from $ARM_LABEL, on this disk, with your settings${what:+ and addons ($what)}.$kept$([ "$BACK_ROUTE" != steam ] || echo " Steam may ask you to sign in once.") Press Play."
+  else
+    step "Steam opens: it brings Guild Wars 2 up to date"
+    launch "$STEAM_EXE" "steam://install/$GW2_APPID"
+    echo "@done Guild Wars 2 moved from $ARM_LABEL, on this disk.$kept Steam is starting: it brings the game up to date, and may ask you to sign in once; this window follows it."
+  fi
+}
+
 # --- check-setup: ArenaNet's Gw2Setup-64.exe, checked without new tools (macOS's own openssl):
 # a PE x86_64 executable with an Authenticode signature that is valid (the signer's signature over
 # its signed attributes; their message digest over the SpcIndirectData content), covers this very
@@ -2736,7 +3675,12 @@ cmd_check_setup() {
 # --- Status
 
 status() {
-  local free b l macos next="" installed=no
+  local free b l installed=no
+  # (a move back that was killed is undone, or its cleanup finished, before anything is reported; in a
+  # process of its own, since the lock's owner is its pid. A run that holds the lock is still at work.)
+  if [ -z "$DRY" ] && back_unfinished; then
+    BACK_UNDO_WHY=$(/bin/bash "$0" recover 2>/dev/null </dev/null | sed -n 's/^@error //p' | tail -1) || true
+  fi
   echo "version=$VERSION"
   echo "engine=$ENGINE_NAME"
   echo "engine_title=$ENGINE_TITLE"
@@ -2745,10 +3689,8 @@ status() {
   echo "app_dir=$APPDIR"
   echo "rosetta=$(rosetta_ok && echo yes || echo no)"
   echo "arch=$(uname -m)"
-  macos="${MACOS:-$(sw_vers -productVersion 2>/dev/null || echo unknown)}"
-  echo "macos=$macos"
-  if [ "${macos%%.*}" -ge "$NEXT_MACOS" ] 2>/dev/null; then next=$NEXT_VERSION; fi
-  echo "next_version=$next"
+  echo "macos=$(macos_version)"
+  echo "next_version=$(next_macos && echo "$NEXT_VERSION" || true)"
   [ -f "$MANIFEST" ] && engine_ok && [ -f "$BOTTLE/system.reg" ] && installed=yes
   echo "installed=$installed"
   echo "installed_version=$(json_get "$MANIFEST" version)"
@@ -2781,6 +3723,7 @@ status() {
   echo "reshade=$(setting reshade)"
   reshade_lines
   echo "session=$(session_live)"
+  back_lines
 }
 
 settings() {
@@ -2837,9 +3780,9 @@ cmd_set() {
 LOCK_CLAIM="$LOGS/.lock-claim"     # (in the logs folder, which uninstall keeps: the same file for good)
 LOCK_WAIT=5                       # seconds a contender waits for the claim (held only briefly)
 [ -z "$ROOT" ] || LOCK_WAIT="${GW2_ON_MAC_LOCK_WAIT:-$LOCK_WAIT}"
-claim() {   # <seconds>: the claim on fd 6, waiting up to that long
+claim() {   # <seconds> [<claim file>]: the claim on fd 6, waiting up to that long
   local i=0 n=$(( $1 * 10 ))
-  exec 6>>"$LOCK_CLAIM"
+  exec 6>>"${2:-$LOCK_CLAIM}"
   until "$LOCKER" take 6 2>/dev/null; do
     i=$((i + 1))
     [ "$i" -lt "$n" ] || { exec 6>&-; return 1; }
@@ -2847,46 +3790,58 @@ claim() {   # <seconds>: the claim on fd 6, waiting up to that long
   done
 }
 unclaim() { exec 6>&-; }
+# lock: this app's install lock, then a move back that a killed run left is undone or finished
+# (move_recover). arm_lock: GW2 on Mac 0.2's, the same folder and claim in its own folders, so neither
+# app installs, repairs or removes anything there meanwhile.
 lock() {
-  local p age
-  [ -n "$DRY" ] && return
-  mkdir -p "$APPDIR" "$LOGS"
+  [ -z "$DRY" ] || return 0
+  lock_take "$APPDIR" "$LOGS" "Another GW2 on Mac install, repair or uninstall is running."
+  move_recover
+}
+arm_lock() {
+  lock_take "$ARM_APPDIR" "$ARM_LOGS" "$ARM_LABEL is still installing, repairing or removing something. Let it finish, then try again."
+}
+unlock() { unlock_folder "$APPDIR" "$LOCK_CLAIM"; }
+arm_unlock() { unlock_folder "$ARM_APPDIR" "$ARM_LOGS/.lock-claim"; }
+lock_take() {   # <app folder> <its logs folder> <what to say when another holds it>
+  local dir=$1 claim="$2/.lock-claim" busy=$3 p age
+  mkdir -p "$dir" "$2"
   if [ ! -x "$LOCKER" ]; then
     # (without the helper: no claim, so no takeover either)
-    mkdir "$APPDIR/.lock" 2>/dev/null || die "Another GW2 on Mac install, repair or uninstall is running."
-    echo $$ >"$APPDIR/.lock/pid"
+    mkdir "$dir/.lock" 2>/dev/null || die "$busy"
+    echo $$ >"$dir/.lock/pid"
     return 0
   fi
-  claim "$LOCK_WAIT" || die "Another GW2 on Mac install, repair or uninstall is running."
-  if mkdir "$APPDIR/.lock" 2>/dev/null; then
-    echo $$ >"$APPDIR/.lock/pid"
+  claim "$LOCK_WAIT" "$claim" || die "$busy"
+  if mkdir "$dir/.lock" 2>/dev/null; then
+    echo $$ >"$dir/.lock/pid"
     unclaim
     test_pause locked
     return 0
   fi
-  p=$(cat "$APPDIR/.lock/pid" 2>/dev/null || true)
+  p=$(cat "$dir/.lock/pid" 2>/dev/null || true)
   test_pause lock-owner-read
-  age=$(( $(date +%s) - $(stat -f %m "$APPDIR/.lock" 2>/dev/null || date +%s) ))
+  age=$(( $(date +%s) - $(stat -f %m "$dir/.lock" 2>/dev/null || date +%s) ))
   # (gone: its pid no longer runs, which it can't while it holds .lock (unlock needs the claim);
   # or no pid after a minute: its owner killed right after mkdir)
-  if [ -d "$APPDIR/.lock" ] && { { [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; } || { [ -z "$p" ] && [ "$age" -gt 60 ]; }; }; then
+  if [ -d "$dir/.lock" ] && { { [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; } || { [ -z "$p" ] && [ "$age" -gt 60 ]; }; }; then
     test_pause lock-stale-checked
-    log "taking over the install lock left by ${p:-a process} that is gone"
-    echo $$ >"$APPDIR/.lock/pid"
+    log "taking over the install lock left by ${p:-a process} that is gone ($dir)"
+    echo $$ >"$dir/.lock/pid"
     unclaim
     test_pause locked
     return 0
   fi
   unclaim
-  die "Another GW2 on Mac install, repair or uninstall is running."
+  die "$busy"
 }
-unlock() {
-  [ "$(cat "$APPDIR/.lock/pid" 2>/dev/null || true)" = "$$" ] || return 0
+unlock_folder() {   # <app folder> <claim file>
+  [ "$(cat "$1/.lock/pid" 2>/dev/null || true)" = "$$" ] || return 0
   if [ -x "$LOCKER" ]; then
     # (if the claim can't be had, .lock stays: once this process is gone, it is taken over)
-    claim 20 || { log "the install lock's claim stayed busy; .lock is left for a takeover"; return 0; }
+    claim 20 "$2" || { log "the install lock's claim stayed busy; $1/.lock is left for a takeover"; return 0; }
   fi
-  [ "$(cat "$APPDIR/.lock/pid" 2>/dev/null || true)" != "$$" ] || rm -rf "$APPDIR/.lock"
+  [ "$(cat "$1/.lock/pid" 2>/dev/null || true)" != "$$" ] || rm -rf "$1/.lock"
   unclaim
 }
 
@@ -2951,7 +3906,7 @@ preflight() {
 install_bottle() {
   if [ ! -f "$BOTTLE/system.reg" ]; then
     say "Creating the game's bottle (wineboot, about a minute)"
-    run rm -rf "$BOTTLE"
+    safe_rm "$BOTTLE" || die "The game's bottle has no system.reg, and a game is in it ($BOTTLE), so GW2 on Mac doesn't make it anew. Move the game out of it first (details in $LOGS/install.log)."
     run mkdir -p "$BOTTLE"
     CREATED="$CREATED bottle"
     # no Mono or Gecko: Steam and the game need neither
@@ -3336,10 +4291,11 @@ cmd_watch_session() {
 
 cmd_install() {
   local route=${1:-} setup=${2:-} want src="" with_settings=yes
+  if [ "$route" = move-back ]; then install_back; return; fi
   CREATED="" FETCH_PID="" IMPORT_DST="" IMPORT_ACF=""
   # a first install's state and manifest go too if it fails
   [ -f "$MANIFEST" ] || CREATED="state install-manifest.json"
-  case "$route" in steam|arenanet|import) ;; *) echo "@error Usage: gw2om.sh install steam | install arenanet <Gw2Setup-64.exe> | install import <game folder> [--no-settings]"; exit 2 ;; esac
+  case "$route" in steam|arenanet|import) ;; *) echo "@error Usage: gw2om.sh install steam | install arenanet <Gw2Setup-64.exe> | install import <game folder> [--no-settings] | install move-back"; exit 2 ;; esac
   if [ "$route" = import ]; then
     [ "${3:-}" != --no-settings ] || with_settings=no
     src=$(game_dir_of "$setup") || { echo "@error There is no Guild Wars 2 in ${setup:-that folder} (Gw2-64.exe and a Gw2.dat of more than 1 GB)."; exit 2; }
@@ -3509,6 +4465,11 @@ cmd_play() {
   local key
   open_log
   log "---- play $VERSION root=${ROOT:-/} dry=${DRY:-0}"
+  # (a move back that was killed is undone first: until then this install isn't one)
+  if [ -z "$DRY" ] && [ -f "$MOVE_UNDO" ]; then
+    /bin/bash "$0" recover >/dev/null 2>&1 </dev/null || true
+    [ ! -f "$MOVE_UNDO" ] || die "$BACK_STUCK"
+  fi
   [ -f "$MANIFEST" ] && engine_ok || [ -n "$DRY" ] || die "GW2 on Mac is not installed. Install it first."
   [ "$(state stage)" = finished ] || [ -n "$DRY" ] || die "Guild Wars 2 is not installed yet."
   game_state
@@ -3881,6 +4842,8 @@ cmd_uninstall() {
   local c
   open_log
   log "---- uninstall $VERSION root=${ROOT:-/} dry=${DRY:-0}"
+  # (0.2's leftovers of a move back, if they are still there: nothing here would remove them later)
+  if [ -z "$DRY" ] && back_unfinished; then /bin/bash "$0" recover >/dev/null 2>&1 </dev/null || true; fi
   phase 1
   step "Stopping the game's Wine"
   check_not_running
@@ -3950,6 +4913,7 @@ case "${1:-}" in
   reinstall-engine) cmd_reinstall_engine ;;
   end-leftovers) cmd_end_leftovers ;;
   fetch-engine) cmd_fetch_engine ;;
+  recover) cmd_recover ;;
   env) cmd_env ;;
   reshade) shift; cmd_reshade "$@" ;;
   *) sed -n '2,/^# Environment/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;

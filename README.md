@@ -343,6 +343,11 @@ Some updates bring new pieces for the engine, such as 0.1.1's Mac driver for raw
 go in at your next Play, before Wine starts. You don't need Repair. If the app finds an engine file
 it doesn't recognise, it leaves the file alone and *This Mac* says *needs Repair*.
 
+If you come from 0.2.4, the window offers *Move Guild Wars 2 here*. The game moves over on the same
+disk with your settings, addons and presets, so nothing downloads again. Until the move is checked,
+a failure or *Cancel* puts everything back in 0.2.4. After it, 0.2.4's engine and bottle are removed.
+Quit Steam and the game first. The app says so if anything else is in the way.
+
 0.1.x is made for macOS 26. On macOS 27 or later, 0.1.5 and newer say in the window that GW2 on Mac
 0.3.0 is the supported version there, with a button that checks for it. The installed version keeps
 working until you update.
@@ -912,7 +917,7 @@ which has Sparkle's key and my Developer ID), building the components themselves
 route's and the real arcdps's checks, and playing.
 
 `scripts/test-sandbox.sh` tests the backend of a built app end to end in `work/app-sandbox/test`,
-with 558 checks on GitHub's runner, which skips the few that need my workspace or more CPUs. It
+with 735 checks on GitHub's runner, which skips the few that need my workspace or more CPUs. It
 uses a stand-in engine archive whose `bin/wine` only pretends, plays Steam's and
 ArenaNet's downloads itself, and uses a clone of the game's own ArenaNet-signed `Gw2-64.exe` as the
 installer to check. That's `SIGNED_PE`, by default the copy in my development workspace's bottle.
@@ -920,6 +925,9 @@ Without one, those checks are skipped. It covers:
 
 - the bundle versions, what `release.sh` refuses and writes into a feed's item, and the 0.3.0 that
   `status` names on macOS 27 (`GW2_ON_MAC_MACOS` sets the macOS it sees)
+- the move back from 0.2.4 (`install move-back`, [ADR 0049](docs/adr/0049-reverse-move-from-0.2.4-to-0.1.5.md)):
+  both routes, a new and a reused bottle, every refusal, a failure and a kill at each step, and the
+  cleanup of 0.2's folder
 - dry runs, both routes, finish, every setting and its effect, and the addon
 - raw mouse-look's registry values, which go to `Gw2-64.exe` only and never set `PhysicalKeyboard`,
   and registry writes waiting while a session holds the lock

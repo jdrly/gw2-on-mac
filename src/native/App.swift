@@ -44,7 +44,11 @@ final class Installer {
       self.sameDisk = sameDisk; self.hasSettings = hasSettings; self.path = path
     }
   }
-  enum Operation: String { case install, finish, repair, uninstall }
+  // moveBack: GW2 on Mac 0.2's install into this app (gw2om.sh install move-back)
+  enum Operation: String { case install, finish, repair, uninstall, moveBack }
+  // GW2 on Mac 0.2's install on this Mac, while this app has no game: it can move here, waits for what
+  // still runs, or something is in the way (gw2om.sh's own sentences)
+  enum MoveBack: Equatable { case offered, waiting(String), blocked(String) }
   enum Phase: Equatable {
     case idle
     case working(Operation)
@@ -97,6 +101,22 @@ final class Installer {
       ]
     }
   }
+  // the move back from GW2 on Mac 0.2 (newBottle: this app's own from before 0.2 isn't there)
+  static func moveBackSteps(_ route: Route, newBottle: Bool) -> [Step] {
+    let engine = Step(id: 1, title: "The Wine engine", detail: "athei's CrossOver 26.3 · from jdrly/wine-engine")
+    let bottle = Step(id: 2, title: "The game's own bottle",
+                      detail: newBottle ? "A new one for this engine" : "The one from before GW2 on Mac 0.2")
+    func files(_ id: Int) -> Step {
+      Step(id: id, title: "Guild Wars 2 from GW2 on Mac 0.2", detail: "Moved on this disk, nothing downloads again")
+    }
+    func finishing(_ id: Int) -> Step {
+      Step(id: id, title: "Finishing touches", detail: "Checks the game, then removes 0.2's engine")
+    }
+    guard route == .steam else { return [engine, bottle, files(3), finishing(4)] }
+    return [engine, bottle,
+            Step(id: 3, title: "Steam, from Valve", detail: newBottle ? "SteamSetup.exe, Valve's installer" : "Set up in this bottle already"),
+            files(4), finishing(5)]
+  }
   static let uninstallSteps = [
     Step(id: 1, title: "Stop the game's Wine", detail: "Steam, the game and their Wine session"),
     Step(id: 2, title: "Remove the bottle", detail: "With the game's files in it"),
@@ -120,6 +140,8 @@ final class Installer {
       if route == .existing && oldValue != .existing { scanGames() }
     }
   }
+  // the player chose Install another way… over the move back
+  var installAnotherWay = false
   var setupFile: URL?
   var setupCheck: SetupCheck?
   enum SetupCheck: Equatable { case checking, ok(String), bad(String) }
@@ -179,7 +201,23 @@ final class Installer {
   var installedVersion: String { status["installed_version"] ?? appVersion }
   var installedOtherVersion: Bool { installed && installedVersion != appVersion }
   var diskFree: Int64 { Int64(status["disk_free"] ?? "") ?? 0 }
-  var diskNeeded: Int64 { Int64(status["disk_needed"] ?? "") ?? 75_000_000_000 }
+  var diskNeeded: Int64 {
+    // (the game moves by a rename: only the engine and the bottle take space)
+    if offersMoveBack, let bytes = Int64(status["move_back_disk_needed"] ?? ""), bytes > 0 { return bytes }
+    return Int64(status["disk_needed"] ?? "") ?? 75_000_000_000
+  }
+  var moveBack: MoveBack? {
+    switch status["move_back"] {
+    case "yes":
+      let wait = status["move_back_wait"] ?? ""
+      return wait.isEmpty ? .offered : .waiting(wait)
+    case "blocked":
+      return .blocked(status["move_back_why"] ?? "")
+    default: return nil
+    }
+  }
+  // the right column offers the move back in place of the install routes
+  var offersMoveBack: Bool { moveBack != nil && !installAnotherWay }
   var diskLow: Bool { loaded && !gameInstalled && diskFree > 0 && diskFree < diskNeeded }
   // What runs (gw2om.sh status "busy"): game, steam, installer (ArenaNet's), session (the
   // bottle's Wine), leftovers, none
@@ -189,6 +227,10 @@ final class Installer {
   // The steps shown: the install's (of the route being installed), or the uninstall's
   var steps: [Step] {
     if operation == .uninstall { return Installer.uninstallSteps }
+    if operation == .moveBack {
+      return Installer.moveBackSteps(Route(rawValue: status["move_back_route"] ?? "") ?? installedRoute ?? .steam,
+                                     newBottle: status["move_back_bottle"] != "reused")
+    }
     let interface = status["uiscale"] == "on"
     // an install that runs now follows the route chosen in the window (the status is from before)
     if case .working(.install) = phase {
@@ -201,6 +243,8 @@ final class Installer {
   }
   // the game's files came from the Mac (gw2om.sh install import)
   var imported: Bool { status["origin"] == "import" }
+  // the game came from GW2 on Mac 0.2 (gw2om.sh install move-back)
+  var movedBack: Bool { status["origin"] == "move" }
 
   // The panel the right column shows
   enum Panel { case choose, installing, ready, starting, playing }
@@ -362,12 +406,13 @@ final class Installer {
     self.operation = operation
     stepIndex = operation == .finish ? 4 : nil
     step = operation == .uninstall ? "Removing…" : "Starting…"
+    if operation == .moveBack { installAnotherWay = false }
     progress = nil
     log = []
     warnings = []
     watch?.cancel()
 
-    var arguments = [script.path, operation.rawValue]
+    var arguments = [script.path] + (operation == .moveBack ? ["install", "move-back"] : [operation.rawValue])
     if operation == .install {
       if route == .existing, let chosenGame {
         arguments += ["import", chosenGame.path]
@@ -451,7 +496,9 @@ final class Installer {
     if status == 0 {
       phase = .succeeded(operation, doneMessage ?? "Done.")
     } else if status == 143 || status == 15 {
-      phase = .failed(operation, "Cancelled. Nothing of this run was kept.")
+      phase = .failed(operation, operation == .moveBack
+                      ? "Cancelled. Guild Wars 2 is still in GW2 on Mac 0.2, and nothing of this run was kept."
+                      : "Cancelled. Nothing of this run was kept.")
     } else {
       phase = .failed(operation, lastError ?? "Something went wrong (status \(status)). Details are in the log.")
     }
