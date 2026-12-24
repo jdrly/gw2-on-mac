@@ -34,10 +34,10 @@
 #               another commit, base or engine, a dylib its VERSION doesn't name or one without a
 #               valid signature, proved on copies. The app puts it into the engine whenever it
 #               carries it (#339).
-#   checks      the Checks workflow's jobs (lint, compatdb, build, sandbox, renders, addon) with those
-#               components and that version. A pull request's dry run runs no sandbox group and no
-#               renders. A run by hand on a commit Checks has passed, with all my components, runs
-#               settings and rest alone.
+#   checks      the Checks workflow's jobs (lint, compatdb, build, packaging-checks, sandbox, renders)
+#               with those components and that version. A pull request's dry run runs no sandbox
+#               group, no packaging-checks and no renders. A run by hand on a commit Checks has
+#               passed, with all my components, runs settings and rest alone of the groups.
 #   package     scripts/release.sh --adhoc on the app the build job made (it never builds again):
 #               the DMG, its app compared with build.sh's file list, the record
 #               GW2-on-Mac-<version>.build.txt, and with publish the pre-release. Only this
@@ -46,13 +46,14 @@
 # Run by hand on arm64: gh workflow run devbuild.yml --ref arm64 [-f dxmt_commit=<sha>]
 # [-f wine_commit=<sha>] [-f macdrv_commit=<sha>] [-f fex_commit=<sha>] [-f kosmickrisp_commit=<sha>]
 # [-f version=X.Y.Z-dev.N|X.Y.Z-rc.N]
-# [-f publish=false]. A pull request that changes the build's scripts or workflows runs it with
+# [-f publish=false]. A pull request that changes this workflow or scripts/release.sh runs it with
 # publish false and no wine_commit, macdrv_commit or fex_commit; a dry run keeps the DMG and the
 # record as an artifact for 7 days. Checks runs every group on the same commit, and renders when
-# the change can reach them (docs/adr/0013), so the dry run proves what Checks can't (docs/adr/0022): the plan, my real DXMT staged with its
-# refusals, the build from it and the package. A run by hand, with publish false or not, runs every
-# group and renders, unless Checks has passed on that commit, or on the pull request squashed into
-# it with the same files (the plan job's last step).
+# the change can reach them (docs/adr/0013), so the dry run proves what Checks can't
+# (docs/adr/0022): the plan, my real DXMT staged with its refusals, the build from it and the
+# package. A run by hand, with publish false or not, runs every group and renders, unless Checks has
+# passed on that commit, or on the pull request squashed into it with the same files (the plan job's
+# last step).
 name: Dev build
 
 on:
@@ -87,21 +88,20 @@ on:
         type: boolean
         default: true
   pull_request:
+    # (what the package job is made of. Checks' packaging-checks tests build.sh and
+    # stage-components.sh; a change to them or to checks.yml that needs a dry run gets one by hand,
+    # with publish false: docs/adr/0046)
     paths:
       - .github/workflows/devbuild.yml
-      - .github/workflows/checks.yml
       - scripts/release.sh
-      - scripts/stage-components.sh
-      - scripts/build-addon.sh
-      - scripts/app-files.sh
-      - build.sh
 
 permissions:
   contents: read
 
-# (not the called Checks' group; a publishing run is never cancelled)
+# (not the called Checks' group. A run by hand is never cancelled: it has a group of its own, since
+# GitHub drops a waiting run when a third one joins its group)
 concurrency:
-  group: devbuild-${{ github.ref }}
+  group: devbuild-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -238,8 +238,8 @@ jobs:
             full "this build leaves out a component of mine that Checks' app has"
           status="$(gh api "$repo/compare/arm64...$GITHUB_SHA" --jq .status)" || full "couldn't compare $GITHUB_SHA with arm64"
           case "$status" in ahead|identical) ;; *) full "$GITHUB_SHA doesn't have arm64's head in it ($status)" ;; esac
-          newest_run() { # <sha>: Checks' newest run on it, or nothing
-            gh api "$repo/actions/workflows/checks.yml/runs?head_sha=$1&per_page=1" \
+          newest_run() { # <sha>: Checks' newest pull request run on it, or nothing (not one by hand)
+            gh api "$repo/actions/workflows/checks.yml/runs?head_sha=$1&event=pull_request&per_page=1" \
               --jq '.workflow_runs[0] // empty | [.id, .head_sha, .status, .conclusion // "none", .event, .head_repository.full_name // "none", .html_url] | @tsv'
           }
           tested="$GITHUB_SHA" what="this commit, $GITHUB_SHA"

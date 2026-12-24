@@ -1,7 +1,8 @@
 #!/bin/bash
 # Runs the local verification gates touched by the current branch (or an explicit scope), cleanly
 # on Linux or macOS. Mirrors .github/workflows/checks.yml's diff classification so narrow edits
-# skip untouched sandbox and render gates.
+# skip untouched sandbox and render gates. Its packaging-checks job has no gate here: those checks are
+# steps of the workflow, and a changed build.sh, release.sh, stage-components.sh or workflow runs it.
 #
 #   scripts/verify.sh [--scope auto|<area>...|full] [--base <ref>] [--dry-run]
 #
@@ -100,9 +101,11 @@ classify_auto() {
   git rev-parse --verify "$BASE" >/dev/null 2>&1 ||
     { echo "verify: base ref '$BASE' not found (pass --base <ref>)" >&2; exit 1; }
   local files f backend app=0 renders=0 addon=0 compatdb=0 need_all_sb=0 need_report_sb=0 need_settings_sb=0
+  local lock=0 more_than_lock=0 pins
   files="$({
-    git diff --name-only "$BASE"...HEAD
-    git diff --name-only HEAD
+    # (a rename counts with both names)
+    git diff --no-renames --name-only "$BASE"...HEAD
+    git diff --no-renames --name-only HEAD
     git ls-files --others --exclude-standard
   } | awk 'NF' | LC_ALL=C sort -u)"
   if [ -z "$files" ]; then
@@ -115,7 +118,13 @@ classify_auto() {
       scripts/compatdb-check/*|src/gw2om.sh|.github/workflows/checks.yml) compatdb=1 ;;
     esac
     case "$f" in
-      addon/*|scripts/build-addon.sh|.github/workflows/checks.yml|prebuilt.lock) addon=1 ;;
+      addon/*|scripts/build-addon.sh|.github/workflows/checks.yml) addon=1 ;;
+    esac
+    case "$f" in
+      prebuilt.lock) lock=1 ;;
+      THIRD_PARTY_NOTICES.md) more_than_lock=1 ;;
+      docs/*|release-notes/*|*.md) ;;
+      *) more_than_lock=1 ;;
     esac
     case "$f" in
       THIRD_PARTY_NOTICES.md|addon/ui-scale/gw2-ui-scale.ini) app=1 ;;
@@ -124,7 +133,7 @@ classify_auto() {
     esac
     case "$f" in
       src/gw2om.sh|src/collect-logs.sh|src/helpers/*|prebuilt.lock) ;;
-      scripts/test-sandbox.sh|scripts/pgrun.c|scripts/session-report.sh|scripts/verify.sh) ;;
+      scripts/test-sandbox.sh|scripts/pgrun.c|scripts/session-report.sh|scripts/verify.sh|scripts/check-safe-rm.sh) ;;
       scripts/release.sh|scripts/restage-mac.sh|scripts/stage-components.sh|scripts/app-files.sh|scripts/check-appcast.swift) ;;
       .github/workflows/*|.github/actionlint.yaml) ;;
       scripts/compatdb-check/*|docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
@@ -132,13 +141,22 @@ classify_auto() {
     esac
     case "$f" in
       THIRD_PARTY_NOTICES.md|addon/ui-scale/gw2-ui-scale.ini) need_all_sb=1 ;;
-      docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
+      docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh|prebuilt.lock) ;;
       src/native/Updates.swift|src/Info.plist) need_settings_sb=1 ;;
       src/native/*|scripts/ui-render.*|src/art/*|src/Art/*|src/fonts/*|src/Fonts/*) ;;
       scripts/session-report.sh|src/collect-logs.sh) need_report_sb=1 ;;
       *) need_all_sb=1 ;;
     esac
   done <<<"$files"
+
+  # The pins alone, or with docs: the build checks them, and the addon job my FEX. With any other
+  # file, everything they reach
+  if [ "$lock$more_than_lock" = 11 ]; then
+    need_all_sb=1 addon=1
+  elif [ "$lock" = 1 ]; then
+    pins="$(git diff "$BASE"...HEAD -- prebuilt.lock; git diff HEAD -- prebuilt.lock)"
+    if grep -qE '^[-+]fex_' <<<"$pins"; then addon=1; fi
+  fi
 
   backend="$(git diff "$BASE"...HEAD -- src/gw2om.sh; git diff HEAD -- src/gw2om.sh)"
   if grep -qE '^[-+]ENGINE_(URL|SHA256)=' <<<"$backend"; then addon=1; fi
@@ -197,6 +215,7 @@ ensure_app() {
 
 run_lint() {
   local bash_scripts=() zsh_scripts=() f line
+  scripts/check-safe-rm.sh
   while IFS= read -r f; do
     [ -f "$f" ] || continue
     IFS= read -r line <"$f" || true
@@ -265,7 +284,6 @@ run_gate() {
         return 0
       fi
       echo "verify: ==> renders"
-      ensure_app
       "$ROOT/scripts/ui-render.sh"
       PASSED+=("$gate") ;;
     sandbox:*)

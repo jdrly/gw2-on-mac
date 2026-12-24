@@ -60,6 +60,10 @@ a contents-only token reads its pull requests' files. Giving `devbuild.yml`'s `c
   skip leaves out: the component commits in the About picture move with `prebuilt.lock`, and a pull
   request that edits the `renders` job itself doesn't run it, so I check such a change with a Dev
   build I dispatch without `wine_commit`, which runs everything (0022).
+- Amended 2026-12-24 (#567, ADR 0046): a pull request that changes only `prebuilt.lock` and docs
+  skips `sandbox`, and runs `addon` only when a `fex_` line changed. `packaging-checks` is a job of
+  its own with its own list, `renders` no longer waits for `build`, and the stress test's modes are in
+  `addon/`, so a new one doesn't change `checks.yml`.
 
 Source: `advisor-plans/2026-11-17-ci/005-app-renders-addon-only-when-reached.md` in my
 workspace, for #236.

@@ -29,7 +29,13 @@ over workarounds, one push per PR after review) live in
   `collect-logs.sh`-only PRs run `settings`, `sessions`, `addons`, and `rest` (skipping `move`),
   and `gw2om.sh` / build / workflow changes run all five groups. `renders` runs for Swift/UI,
   `build.sh` and any unlisted file, and skips when a PR changes only scripts, helpers, workflows,
-  `prebuilt.lock` or docs. Keep both classifiers (`checks.yml` and `scripts/verify.sh`) the same.
+  `prebuilt.lock` or docs. `prebuilt.lock`-only PRs (docs allowed) skip every sandbox job and run
+  `addon` as a smoke test only when a `fex_` line changed. `packaging-checks` runs for `build.sh`,
+  `release.sh`, `stage-components.sh` and workflows. Keep both classifiers (`checks.yml` and
+  `scripts/verify.sh`) the same.
+- A new addon stress mode goes into `addon/ui-scale/test/run-stress.sh`, never into `checks.yml`.
+- A PR starts a Dev build dry run only when it changes `devbuild.yml` or `scripts/release.sh`. Fix a
+  red PR with a push to the same PR (`docs/adr/0011`, `docs/adr/0046`).
 - Every `#!/bin/bash` script must stay macOS `/bin/bash` 3.2 compatible (no `declare -A`, no
   `${var,,}`, no `mapfile`) and pass `/bin/bash -n` and `shellcheck -S warning`; workflows must
   pass `actionlint`.

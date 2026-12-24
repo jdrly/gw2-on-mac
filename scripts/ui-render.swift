@@ -2,9 +2,9 @@
 // design (its exports, when given). Compiled with the app's sources (-D GW2_RENDER, which drops the
 // app's own entry point) by scripts/ui-render.sh. No window is ever shown: each view is hosted
 // in an NSHostingView inside a borderless window that is never ordered on screen, and drawn with
-// cacheDisplay at 2x into a PNG. The app never activates (activation policy .prohibited). The
-// installer state is made up here; nothing runs gw2om.sh (GW2OM_RENDER=1 keeps Settings from
-// reloading).
+// cacheDisplay at 2x into a PNG, up to eight windows at once. The app never activates (activation
+// policy .prohibited). The installer state is made up here; nothing runs gw2om.sh (GW2OM_RENDER=1
+// keeps Settings from reloading).
 //
 //   ui-render <out dir> [<design exports dir>]   PNGs of every state, light and dark; with the
 //                                                exports, compare-*.png: the design | the render
@@ -57,6 +57,39 @@ func render<V: View>(_ view: V, size: CGSize, dark: Bool, chrome: Bool = true) a
   host.cacheDisplay(in: host.bounds, to: rep)
   win.close()
   return chrome ? windowChrome(rep, size: size, dark: dark) : rep
+}
+
+// Draws up to `limit` views at once, each in a window of its own with render's whole settle, and
+// writes each to its file. Only the waiting overlaps: the layout and the drawing stay on the main
+// actor, one window at a time. What a view reads from outside its own window (SettingsView's pane is
+// in UserDefaults) may only change after finish().
+@MainActor
+final class RenderQueue {
+  private let limit = 8
+  private var tasks: [Task<Void, Never>] = []
+
+  // Returns once the view has its place, which may be before its picture is written. With a design's
+  // export, compare-<name> goes next to the picture.
+  func draw<V: View>(_ view: V, size: CGSize, dark: Bool, chrome: Bool = true, to url: URL, design: URL? = nil) async {
+    if tasks.count >= limit {
+      let oldest = tasks.removeFirst()
+      await oldest.value
+    }
+    tasks.append(Task { @MainActor in
+      let rep = await render(view, size: size, dark: dark, chrome: chrome)
+      write(rep, url)
+      if let design {
+        compare(design: design, render: rep,
+                to: url.deletingLastPathComponent().appendingPathComponent("compare-" + url.lastPathComponent))
+      }
+    })
+  }
+
+  // Waits until every picture is written
+  func finish() async {
+    for task in tasks { await task.value }
+    tasks.removeAll()
+  }
 }
 
 // The window's frame as the design draws it: rounded corners (12), a hairline and the traffic
@@ -752,11 +785,11 @@ func renderAll(_ dir: URL, exports: URL?) async {
       exit(1)
     }
   }
+  let queue = RenderQueue()
   for (name, state, dark, design) in mains {
-    let rep = await render(MainView(installer: installer(state), settings: settings()), size: size, dark: dark)
-    write(rep, dir.appendingPathComponent(name + ".png"))
-    if let exports, let design { compare(design: exports.appendingPathComponent(design), render: rep,
-                                         to: dir.appendingPathComponent("compare-" + name + ".png")) }
+    await queue.draw(MainView(installer: installer(state), settings: settings()), size: size, dark: dark,
+                     to: dir.appendingPathComponent(name + ".png"),
+                     design: design.flatMap { exports?.appendingPathComponent($0) })
   }
   // The checks' long texts, each in full, light and dark (#134): the Engine's from 38 characters
   // on, its Repair, and every check at its longest at once but Disk space, whose "needs" shows only
@@ -795,34 +828,35 @@ func renderAll(_ dir: URL, exports: URL?) async {
           print("FAIL the Engine check in main-\(name): \"\(engine)\", not \"\(want)\"")
           exit(1)
         }
-        write(await render(MainView(installer: i, settings: settings()), size: size, dark: dark),
-              dir.appendingPathComponent("main-\(name)-\(dark ? "dark" : "light").png"))
+        await queue.draw(MainView(installer: i, settings: settings()), size: size, dark: dark,
+                         to: dir.appendingPathComponent("main-\(name)-\(dark ? "dark" : "light").png"))
       }
     }
   }
   for pane in SettingsPane.allCases {
+    // (every open SettingsView follows the pane in UserDefaults, so the pictures of the one before
+    // are written first)
+    await queue.finish()
+    UserDefaults.standard.set(pane.rawValue, forKey: SettingsView.selectedPaneKey)
     for dark in [false, true] where !dark || [.graphics, .performance, .interface, .game, .mouse].contains(pane) {
-      UserDefaults.standard.set(pane.rawValue, forKey: SettingsView.selectedPaneKey)
       let name = "settings-\(pane.rawValue)-\(dark ? "dark" : "light")"
-      let rep = await render(SettingsView(settings: settings()), size: SettingsView.designSize, dark: dark)
-      write(rep, dir.appendingPathComponent(name + ".png"))
+      await queue.draw(SettingsView(settings: settings()), size: SettingsView.designSize, dark: dark,
+                       to: dir.appendingPathComponent(name + ".png"),
+                       design: pane == .performance && !dark ? exports?.appendingPathComponent("4-settings-performance.png") : nil)
       // (Troubleshooting with Start fresh: after a move from 0.1, and before one, nothing installed)
       if pane == .troubleshooting {
         // (moved: with Rollback to 0.1.4 above Start fresh, the game here)
         for (n, extra) in [("moved", ["old_install": "no", "move_record": "moved", "origin": "moved", "move_game": "here",
                                       "rollback_version": "0.1.4"]),
                            ("not-installed", ["installed": "no", "old_install": "yes", "move_record": ""])] {
-          write(await render(SettingsView(settings: settings(extra)), size: SettingsView.designSize, dark: dark),
-                dir.appendingPathComponent("settings-troubleshooting-start-fresh-\(n)-light.png"))
+          await queue.draw(SettingsView(settings: settings(extra)), size: SettingsView.designSize, dark: dark,
+                           to: dir.appendingPathComponent("settings-troubleshooting-start-fresh-\(n)-light.png"))
         }
-      }
-      if let exports, pane == .performance, !dark {
-        compare(design: exports.appendingPathComponent("4-settings-performance.png"), render: rep,
-                to: dir.appendingPathComponent("compare-" + name + ".png"))
       }
     }
   }
   // arcdps in the Interface pane: on, downloading, another addon's d3d11.dll in its place, just placed
+  await queue.finish()
   UserDefaults.standard.set(SettingsPane.interface.rawValue, forKey: SettingsView.selectedPaneKey)
   let arcdps: [(String, Bool, [String: String], (GameSettings) -> Void)] = [
     ("on", false, ["arcdps": "on", "arcdps_state": "on"], { _ in }),
@@ -844,31 +878,31 @@ func renderAll(_ dir: URL, exports: URL?) async {
   for (name, dark, values, adjust) in arcdps {
     let s = settings(values)
     adjust(s)
-    write(await render(SettingsView(settings: s), size: SettingsView.designSize, dark: dark),
-          dir.appendingPathComponent("settings-interface-arcdps-\(name)-\(dark ? "dark" : "light").png"))
+    await queue.draw(SettingsView(settings: s), size: SettingsView.designSize, dark: dark,
+                     to: dir.appendingPathComponent("settings-interface-arcdps-\(name)-\(dark ? "dark" : "light").png"))
   }
   // the About panel's content as AppKit's standard panel lays it out: the icon, the name, the
   // version and the credits (AppActions.aboutOptions, what the menu's About item shows)
   for dark in [false, true] {
     let about = AboutRender(options: AppActions.aboutOptions(credits: Installer().credits))
-    write(await render(about, size: CGSize(width: 300, height: 470), dark: dark),
-          dir.appendingPathComponent("about-\(dark ? "dark" : "light").png"))
+    await queue.draw(about, size: CGSize(width: 300, height: 470), dark: dark,
+                     to: dir.appendingPathComponent("about-\(dark ? "dark" : "light").png"))
   }
   for dark in [false, true] {
     let sheet = InterfaceWarning(isPresented: .constant(true)) {}
-    write(await render(sheet, size: CGSize(width: 460, height: 300), dark: dark, chrome: false),
-          dir.appendingPathComponent("sheet-interface-warning-\(dark ? "dark" : "light").png"))
+    await queue.draw(sheet, size: CGSize(width: 460, height: 300), dark: dark, chrome: false,
+                     to: dir.appendingPathComponent("sheet-interface-warning-\(dark ? "dark" : "light").png"))
     let arcSheet = AddonWarning.arcdps(isPresented: .constant(true)) {}
-    write(await render(arcSheet, size: CGSize(width: 460, height: 248), dark: dark, chrome: false),
-          dir.appendingPathComponent("sheet-arcdps-warning-\(dark ? "dark" : "light").png"))
+    await queue.draw(arcSheet, size: CGSize(width: 460, height: 248), dark: dark, chrome: false,
+                     to: dir.appendingPathComponent("sheet-arcdps-warning-\(dark ? "dark" : "light").png"))
     let reshadeSheet = AddonWarning.reshade(isPresented: .constant(true), version: "6.8.0") {}
-    write(await render(reshadeSheet, size: CGSize(width: 460, height: 278), dark: dark, chrome: false),
-          dir.appendingPathComponent("sheet-reshade-warning-\(dark ? "dark" : "light").png"))
+    await queue.draw(reshadeSheet, size: CGSize(width: 460, height: 278), dark: dark, chrome: false,
+                     to: dir.appendingPathComponent("sheet-reshade-warning-\(dark ? "dark" : "light").png"))
     let rollbackSheet = RollbackSheet(version: "0.1.4",
       dmg: URL(string: "https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg"),
       isPresented: .constant(true))
-    write(await render(rollbackSheet, size: CGSize(width: 460, height: 250), dark: dark, chrome: false),
-          dir.appendingPathComponent("sheet-rollback-\(dark ? "dark" : "light").png"))
+    await queue.draw(rollbackSheet, size: CGSize(width: 460, height: 250), dark: dark, chrome: false,
+                     to: dir.appendingPathComponent("sheet-rollback-\(dark ? "dark" : "light").png"))
     // below the engine's macOS: both fallback tiers (26.0-26.4 -> 0.1.4, 26.5-26.x -> 0.2.4),
     // before Download and after it
     let gateCases: [(String, String, RollbackSheet.Gate)] = [
@@ -880,13 +914,13 @@ func renderAll(_ dir: URL, exports: URL?) async {
         let gateSheet = RollbackSheet(version: ver,
           dmg: URL(string: "https://github.com/jdrly/gw2-on-mac/releases/download/v\(ver)/GW2-on-Mac-\(ver).dmg"),
           isPresented: .constant(true), gate: gate, downloaded: downloaded)
-        write(await render(gateSheet, size: CGSize(width: 460, height: downloaded ? 230 : 190), dark: dark, chrome: false),
-              dir.appendingPathComponent("sheet-macos-gate\(suffix)-\(downloaded ? "steps" : "download")-\(dark ? "dark" : "light").png"))
+        await queue.draw(gateSheet, size: CGSize(width: 460, height: downloaded ? 230 : 190), dark: dark, chrome: false,
+                         to: dir.appendingPathComponent("sheet-macos-gate\(suffix)-\(downloaded ? "steps" : "download")-\(dark ? "dark" : "light").png"))
       }
     }
     let presetSheet = AddonWarning.preset(isPresented: .constant(true), name: "Golden Hour.ini") {}
-    write(await render(presetSheet, size: CGSize(width: 460, height: 172), dark: dark, chrome: false),
-          dir.appendingPathComponent("sheet-reshade-preset-\(dark ? "dark" : "light").png"))
+    await queue.draw(presetSheet, size: CGSize(width: 460, height: 172), dark: dark, chrome: false,
+                     to: dir.appendingPathComponent("sheet-reshade-preset-\(dark ? "dark" : "light").png"))
   }
   // A row's line of buttons with two of them, at the pane's width in the narrowest window (the
   // ReShade row's, alone)
@@ -904,8 +938,8 @@ func renderAll(_ dir: URL, exports: URL?) async {
     .padding(12)
     .frame(width: rowWidth, height: 160, alignment: .top)
     .background(Brand.bg)
-    write(await render(row, size: CGSize(width: rowWidth, height: 160), dark: dark, chrome: false),
-          dir.appendingPathComponent("row-two-buttons-\(dark ? "dark" : "light").png"))
+    await queue.draw(row, size: CGSize(width: rowWidth, height: 160), dark: dark, chrome: false,
+                     to: dir.appendingPathComponent("row-two-buttons-\(dark ? "dark" : "light").png"))
   }
   // ReShade in the Interface pane: off with its folder from an earlier time (the pane's own render
   // has no folder yet), downloading, just placed, both on (ReShade loads arcdps), another ReShade,
@@ -966,9 +1000,10 @@ func renderAll(_ dir: URL, exports: URL?) async {
   for (name, dark, values, adjust) in reshade {
     let s = settings(values)
     adjust(s)
-    write(await render(SettingsView(settings: s), size: SettingsView.designSize, dark: dark),
-          dir.appendingPathComponent("settings-interface-reshade-\(name)-\(dark ? "dark" : "light").png"))
+    await queue.draw(SettingsView(settings: s), size: SettingsView.designSize, dark: dark,
+                     to: dir.appendingPathComponent("settings-interface-reshade-\(name)-\(dark ? "dark" : "light").png"))
   }
+  await queue.finish()
 }
 
 // MARK: - The About panel

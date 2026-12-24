@@ -2013,7 +2013,7 @@ string in the bundled `version.dll`. `imports`, `barge_cs`, `fast_qpc`, `queue_l
 `release.sh` refuses a release from 0.2.2 on without `imports-only` or from 0.2.3 on without
 `launcher-size`. The script also builds `imports-stress.exe`, the stress test of the import bodies
 and of the queue's probe and pool (`addon/ui-scale/test/stress.c`), which Checks runs under the
-arm64 engine.
+arm64 engine in the modes `addon/ui-scale/test/run-stress.sh` lists.
 
 **What build.sh does.** It checks `prebuilt/` again, compiles `src/native/*.swift` for arm64 and the
 `procpaths` and `sessionlock` helpers, and bundles my DXMT fork, my `ntdll.so` and `winemac.so` if
@@ -2044,9 +2044,14 @@ Tests never touch a real install, and never run while Wine, Steam or the game is
 
 **On GitHub.** The Checks workflow ([`.github/workflows/checks.yml`](.github/workflows/checks.yml))
 runs on every pull request and every push to `main`, on GitHub's runners, so none of it needs my
-Mac. It has read-only access and no secrets, and its actions are pinned by commit.
+Mac. It has read-only access and no secrets, and its actions are pinned by commit. A pull request
+runs the jobs its files can reach, and a new push to it cancels the run before. A push to `main`, the
+nightly run and `gh workflow run checks.yml --ref arm64` run every job. GitHub starts the nightly run
+from `main`'s `checks.yml` alone, so it begins when this one is there
+([ADR 0046](docs/adr/0046-checks-run-what-a-change-reaches-and-the-rest-at-night.md)).
 
-- `lint`: `shellcheck -S warning` on the bash scripts and `actionlint` on the workflows
+- `lint`: `shellcheck -S warning` on the bash scripts, `actionlint` on the workflows, and
+  `scripts/check-safe-rm.sh`: `gw2om.sh` has no recursive `rm` outside its `safe_rm`
 - `compatdb`: `scripts/compatdb-check`, a small Rust program, reads each rules text the sandbox
   suite pins with Mach9 0.8.1's `compatdb-core` (`Table::parse_strict`) and checks that it writes
   back byte for byte. It needs `cargo`, so it runs only there, never in the app's build.
@@ -2054,12 +2059,15 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
   then the build's `VERSIONS` and component hashes in the run's summary. `build.sh` writes
   `dist/<name>.files`, every file's sha256, which a dev build's DMG is compared with.
   `stage-components.sh --standin` adds a stand-in for any component `prebuilt.lock` does not pin (a
-  no-op while `prebuilt.lock` pins all five). It also checks that `build.sh` refuses a DXMT file, an `ntdll.so` or
+  no-op while `prebuilt.lock` pins all five).
+- `packaging-checks`: checks that `build.sh` refuses a DXMT file, an `ntdll.so` or
   a `winemac.so` that doesn't match its record, a file the record doesn't name, a changed
   `version.dll` and an addon older than its source, and `stage-components.sh` a changed archive. It stages an `ntdll.so` and a
   `winemac.so` from pinned downloads in their assets' layout (signed dylibs
   built on the runner, as `file://` URLs), refuses each under another sha256, and refuses a Mac
-  driver archive that carries or declares a `win32u.so`.
+  driver archive that carries or declares a `win32u.so`. It also tests `build.sh --fast` and what
+  `release.sh` refuses. It builds the app itself, and a pull request runs it only when it changes one
+  of those three scripts or a workflow.
 - `sandbox (settings)`, `sandbox (sessions)`, `sandbox (addons)`, `sandbox (rest)` and
   `sandbox (move)`: `test-sandbox.sh` on that build, its five groups (`GROUP`, below) as five jobs
   side by side. Without my workspace, the ArenaNet route and the real arcdps are skipped, and each
@@ -2067,9 +2075,10 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
   pinned release, with and without a file of mine in it and inside my signed loader from my 0.2.4
   release, and it has to refuse a changed `Info.plist`. It starts nothing of either.
   Pull requests that change only docs or addon files unreachable
-  by `build.sh` skip `build`, `sandbox` and `renders` ([ADR 0013](docs/adr/0013-checks-skip-renders-and-addon-by-change.md)).
-- `renders`: `ui-render.sh`, with the PNGs as the run's `renders` artifact. A runner has no design
-  exports, so there are no `compare-*.png`. A pull request that changes only scripts, helpers,
+  by `build.sh` skip `build`, `sandbox` and `renders`, and one that changes only `prebuilt.lock` and
+  docs skips `sandbox` and `renders` ([ADR 0013](docs/adr/0013-checks-skip-renders-and-addon-by-change.md)).
+- `renders`: `ui-render.sh`, next to `build` and without its app, with the PNGs as the run's
+  `renders` artifact. A runner has no design exports, so there are no `compare-*.png`. A pull request that changes only scripts, helpers,
   workflows, `prebuilt.lock` or docs skips it, unless it changes a line of `src/gw2om.sh` the
   pictures or the Swift model read. A file `checks.yml` doesn't list runs it.
 - `addon`: `scripts/build-addon.sh` with Homebrew's mingw-w64, so the addon compiles and its native
@@ -2078,6 +2087,7 @@ Mac. It has read-only access and no secrets, and its actions are pinned by commi
   half through the bodies and half through kernel32, with a ninth thread unmapping entries of one
   list while the others pop. The same program then tests the barging lock, the user-space clock and
   the queue's probe, and the queue's lock-free pool with 17 workers, 10 s in each of three processes.
+  A pull request that only pins another FEX runs the same modes with a shorter probe and pool.
   The app's build takes `version.dll` from the components archive instead.
 
 The Dev build workflow calls the same jobs with my real DXMT fork and the addon built on the
@@ -2250,7 +2260,8 @@ time: each ends every watch-session of this app. At its end the suite prints the
 section took, and on a runner it adds them to the job's summary.
 
 `scripts/ui-render.sh` renders every window state, light and dark, headlessly into
-`work/app-renders/`. Nothing shows on screen and the app never activates. With the exports of
+`work/app-renders/`, eight windows at a time. It needs no built app. Nothing shows on screen and the
+app never activates. With the exports of
 the design I approved in `DESIGN_EXPORTS`, by default my workspace's, it also writes `compare-*.png`
 with the design next to the render. The design file isn't in this repository.
 
@@ -2361,8 +2372,8 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
   of jdrly/mesa's `arm64-builds`, checked against GitHub's digest and refused on copies as my FEX
   is. A build with it puts it into the engine; one without it leaves the engine's own.
 - The addon is built on the runner from the commit, with Homebrew's mingw-w64.
-- Checks' jobs run on that build: `lint`, `compatdb`, `build`, `sandbox` and `renders`, and
-  `addon` builds the addon a second time, as on a pull request. Then `release.sh --adhoc` packages
+- Checks' jobs run on that build: `lint`, `compatdb`, `build`, `packaging-checks`, `sandbox` and
+  `renders`. Then `release.sh --adhoc` packages
   the app the `build` job made and never builds it again. When Checks has passed on that
   commit, or on the head of the pull request squashed into it with the same git tree, and the build
   has all my components, only `sandbox (settings)` and `sandbox (rest)` run, without `renders`. A
@@ -2376,9 +2387,8 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
   another commit, base or engine, a file that isn't the one its `VERSION` names and a `.so` without
   a valid signature. `release.sh` checks that the DMG's app has that commit's file with the sha256
   its `VERSION` names.
-- A pull request that changes the workflow, `checks.yml`, `build.sh`, `release.sh`,
-  `stage-components.sh`, `build-addon.sh` or `app-files.sh` runs it with `publish` false, without
-  the sandbox and `renders`, which Checks runs on the same commit
+- A pull request that changes the workflow or `release.sh` runs it with `publish` false, without
+  the sandbox, `packaging-checks` and `renders`, which Checks runs on the same commit
   ([ADR 0022](docs/adr/0022-a-pull-requests-dry-run-runs-settings-alone.md)).
 
 A dev build is signed ad hoc and not notarized. `gh release download` sets no quarantine
