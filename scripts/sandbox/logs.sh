@@ -17,7 +17,32 @@ printf 'Crash\nName: ZZ-MACHINE\nIpAddr: 192.168.77.5\nLogin: zz.person@example.
 printf 'started by %s from %s/Library, mail zz.person@example.com, token=abcDEF123secret\n' "$(id -un)" "$HOME" >>"$LOGS/wine.log"
 echo "Session: privateSessionValue" >>"$LOGS/wine.log"
 rm -f "$LOGS/Gw2-64_d3d11.log"
+# (Blish HUD's folder in Documents, a link to the Mac's as Wine makes it: its settings with a GW2 API
+# key, four logs, the newest with that key as it logs one, a character, an account and the user, next
+# to them a link and one with a line break in its name, and two modules. blish_leak: what must never
+# be in the zip)
+GW2KEY=01234567-89AB-CDEF-0123-456789ABCDEF01234567-89AB-CDEF-0123-456789ABCDEF
+BHU="$BOTTLE/drive_c/users/$BUSER" BHD="$H/Documents/Guild Wars 2/addons/blishhud"
+mkdir -p "$BHD/logs" "$BHD/modules" && rm -rf "$BHU/Documents" && ln -s "$H/Documents" "$BHU/Documents"
+printf '{"ApiKeyRepository":"%s","note":"zz-settings-json"}\n' "$GW2KEY" >"$BHD/settings.json"
+cp "$BHD/settings.json" "$BHD/logs/settings.json"
+for n in 1 2 3 4; do
+  echo "blish log $n" >"$BHD/logs/blishhud.2026122$n-101010.log"
+  touch -t "2026122${n}1010" "$BHD/logs/blishhud.2026122$n-101010.log"
+done
+{ echo "Blish HUD v1.3.2"
+  echo "10:10 | DEBUG | ManagedConnection | BlishHUD/1.3.2 updated API token to $GW2KEY."
+  echo "10:11 | INFO | Gw2WebApiService | Associated API key Zz Arc Acct.1234 with characters: Zz Hero One, Zz Hero Two"
+  echo "10:12 | INFO | SomeModule | key=$GW2KEY for Zz Arc Acct.1234, from C:\\users\\$(id -un)\\x and $HOME/y"
+} >"$BHD/logs/blishhud.20261224-101010.log"
+ln -s ../settings.json "$BHD/logs/blishhud.20261225-101010.log"
+cp "$BHD/settings.json" "$BHD/logs/blishhud.20261226"$'\n'"1 settings.log"
+echo BHM >"$BHD/modules/bh.community.pathing_1.0.0.bhm"; echo BHM >"$BHD/modules/$(id -un).bhm"
+echo "blish dxmt" >"$LOGS/Blish HUD_d3d11.log"
+blish_leak() { grep -rqiF -e "$GW2KEY" -e 456789ABCDEF -e zz-settings-json -e "Zz Hero" -e "Arc Acct.1234" "$1" || [ -n "$(find "$1" -name 'settings.json')" ]; }
 collect
+check "  Blish HUD never installed: nothing of its folder in Documents is taken" eval '[ ! -e "$Z/game-logs/blishhud" ] && ! blish_leak "$Z"'
+mkdir -p "$BOTTLE/drive_c/Blish HUD" && echo "mine" >"$BOTTLE/drive_c/Blish HUD/Blish HUD.exe"
 check "  before DXMT starts, the report names the logs folder and keeps Wine, FEX and the game's switches" \
   eval '[ "$(head -1 "$Z/session-report.txt")" = "Session folder: ~/Library/Logs/$APP_FOLDER" ] &&
     has "$Z/session-report.txt" "^ntdll.so that ran: " && has "$Z/session-report.txt" "^FEX that ran: .* $ENGINE_FEX$" &&
@@ -109,6 +134,14 @@ check "  no game running: no vmmap taken, and no vmmap file in the logs folder o
 for f in logs/install.log logs/wine.log logs/Gw2-64_d3d11.log settings.conf compatdb.rules compatdb.local install-manifest.json session-report.txt system-info.txt gpu-errors.txt game-logs/ArenaNet.log game-logs/steam/content_log.txt; do
   check "  has $f" [ -f "$Z/$f" ]
 done
+check "  Blish HUD's newest 3 logs, no link, and its own DXMT log" \
+  eval '[ "$(ls "$Z/game-logs/blishhud" | tr "\n" " ")" = "blishhud.20261222-101010.log blishhud.20261223-101010.log blishhud.20261224-101010.log modules.txt " ] && has "$Z/logs/Blish HUD_d3d11.log" "blish dxmt"'
+check "  no settings.json, no GW2 API key, no character or account of its logs anywhere in the zip" eval '! blish_leak "$Z" && ! grep -qi blish "$Z/left-out.txt" 2>/dev/null'
+check "  its newest log otherwise whole, redacted" \
+  eval '[ "$(cat "$Z/game-logs/blishhud/blishhud.20261224-101010.log")" = "$(printf "%s\n" "Blish HUD v1.3.2" "10:10 | DEBUG | ManagedConnection | BlishHUD/1.3.2 updated API REDACTED" "10:11 | INFO | Gw2WebApiService | Associated API REDACTED" "10:12 | INFO | SomeModule | key=ACCOUNT, from C:\\users\\USER\\x and ~/y")" ]'
+check "  its modules by name, the user's name out of them; system-info.txt says which Blish HUD" \
+  eval '[ "$(LC_ALL=C sort "$Z/game-logs/blishhud/modules.txt")" = "$(printf "USER.bhm\nbh.community.pathing_1.0.0.bhm")" ] && has "$Z/system-info.txt" "^Blish HUD: setting off, foreign (a Blish HUD $APP_NAME didn.t place, version unknown); Wine Mono none$"'
+rm -rf "$BOTTLE/drive_c/Blish HUD" "$H/Documents" "$BHU/Documents" "$LOGS/Blish HUD_d3d11.log" && mkdir "$BHU/Documents"
 for pid in 9202 9303 9404; do
   check "  has the heat log of game $pid and its server requests" sh -c "[ -f '$Z/logs/heat-$pid.log' ] && [ -f '$Z/logs/heat-requests-$pid.log' ]"
 done

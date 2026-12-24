@@ -51,7 +51,7 @@ MU_DEBUG=$(sett debug)
 g set debug off >/dev/null
 printf '%s\n' "MULLION_CONFIG_FILE=$AD/mullion.conf" "MULLION_DIAG_PATH=$LOGS" MULLION_LOG_LEVEL=info "MULLION_LOG_PATH=$LOGS" \
   "MULLION_SHADER_CACHE_PATH=$CACHE/mullion/steam" >"$MUR/env.want"
-check "  Steam's environment: Mullion's config, log, dump and cache paths, no other variable of it and no DXMT_ one it could fall back to" \
+check "  Steam's environment: Mullion's config, log, dump and cache paths, no other variable of it and no DXMT_ one" \
   eval 'g env >"$MUR/env"; grep "^MULLION_" "$MUR/env" | LC_ALL=C sort | cmp -s - "$MUR/env.want" && ! grep -q "^DXMT_" "$MUR/env"'
 ! mine || g set wine engine >/dev/null
 ! drv || g set macdrv engine >/dev/null
@@ -70,19 +70,6 @@ check "  mullion.conf: the frame cap and nothing else" \
   eval '[ "$(grep -v "^#" "$AD/mullion.conf")" = "d3d11.preferredMaxFrameRate = 60" ]'
 g set fpscap off >/dev/null
 check "  and no option without a cap" eval '[ -s "$AD/mullion.conf" ] && ! grep -q -v "^#" "$AD/mullion.conf"'
-
-# (a development build's dev-switches.conf, edited by hand: a copy of the app's Resources whose
-# channel is dev, as the area dev-switches makes them)
-MRES="$SANDBOX/res-mullion"
-mkdir -p "$MRES"
-for f in "$APP/Contents/Resources"/*; do ln -s "$f" "$MRES/${f##*/}"; done
-rm -f "$MRES/gw2om.sh" "$MRES/app.properties"
-cp "$APP/Contents/Resources/gw2om.sh" "$MRES/"
-{ grep -v '^channel=' "$APP/Contents/Resources/app.properties"; echo channel=dev; } >"$MRES/app.properties"
-mdev() { GW2OM="$MRES/gw2om.sh" GW2_ON_MAC_DEV_SWITCHES='' "$G" rules | head -1 | tr ';' '\n' | sed -n -E '/^env=[A-Z]*_FOO=/s/^env=//p' | tr '\n' ' '; }
-printf 'version=999\nMULLION_FOO=1\nDXMT_FOO=1\n' >"$AD/dev-switches.conf"
-check "  a DXMT_ line added to dev-switches.conf stays out: Mullion would read it as MULLION_FOO" \
-  eval '[ "$(mdev)" = "MULLION_FOO=1 " ]'
 
 : >"$STANDIN_LOG"; GW2_ON_MAC_WATCH_GRACE=0 g play >/dev/null 2>&1; started
 check "Play: Steam gets Mullion's variables and no DXMT_ one; session.env names Mullion and its build" \
@@ -127,5 +114,5 @@ check "an app without Mullion: the setting reads fork and graphics=switch" [ "$(
 : >"$STANDIN_LOG"; GW2_ON_MAC_WATCH_GRACE=0 g play >/dev/null 2>&1; started; watch_done
 check "  the next Play puts my fork back, byte for byte" eval 'same_state before healed && has "$LOGS/session.env" "^DXMT_TREE=fork$"'
 # (what the areas after this one start from)
-rm -rf "$DXG/dxmt.mullion" "$AD/mullion.conf" "$AD/dev-switches.conf" "$MRES"
+rm -rf "$DXG/dxmt.mullion" "$AD/mullion.conf"
 rm -f "$LOGS"/Gw2-64_d3d11.log* "$LOGS/Gw2-64.exe.flight" "$LOGS"/mullion-*.diag "$LOGS"/session.* "$LOGS"/wine.log*

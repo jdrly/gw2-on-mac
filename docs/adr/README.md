@@ -5,8 +5,8 @@ wrote them down on 2026-11-17, after 0012 and 0013 had landed, and kept their nu
 those two. Their dates don't follow their numbers. A new decision takes the next free number.
 
 0001, 0002 and 0014 are about 0.1.x and live on `main`, where 0048 and 0049 are taken too. 0003 to
-0010, 0012, 0013, 0015 to 0047 and 0050 are about the 0.2 line on this branch, `arm64`. 0011 is on
-both. The two branches share one set of numbers, so a number taken on one is not used on the other.
+0010, 0012, 0013, 0015 to 0047 and 0050 to 0052 are about the 0.2 line on this branch, `arm64`. 0011 is
+on both. The two branches share one set of numbers, so a number taken on one is not used on the other.
 
 | File | Decided | One line |
 |---|---|---|
@@ -58,3 +58,5 @@ both. The two branches share one set of numbers, so a number taken on one is not
 | [0046](0046-checks-run-what-a-change-reaches-and-the-rest-at-night.md) | 2026-12-24 | A pull request that only pins components runs `lint`, `compatdb` and `build`, and a short FEX smoke test when that pin moved. The packaging scripts' refusals are a job of their own, `renders` doesn't wait for `build` and draws eight windows at once, a dry run starts only for `devbuild.yml` and `release.sh`, and a new push cancels only a pull request's run. Every job runs at night once `checks.yml` is on `main`. |
 | [0047](0047-a-narrow-change-runs-its-own-slices-of-the-sandbox.md) | 2026-12-24 | The sandbox suite is one file per area. A pull request whose every changed line is in a place `scripts/classify-changes.py` knows runs `core-smoke` and one or two areas as `sandbox-slice (...)`, and anything else runs the five whole groups. A slice never counts as a group's pass for a dev build. `gw2om.sh` starts far fewer processes. |
 | [0050](0050-mullion-d3d11-opt-in-candidate.md) | 2026-12-24, on the side branch of #580 | `gw2om.sh set dxmt mullion`, from Terminal only, puts jdrly/mullion in the place of my DXMT fork, with a config, logs and shader caches of its own and no switch of mine in it. The default stays `fork`, byte for byte as before, no row of `DEV_SWITCHES` turns Mullion on, and a build carries it only when asked to. |
+| [0051](0051-blish-hud-overlay-addon.md) | 2026-12-24 | *Blish HUD* in Settings › Interface downloads Blish HUD and Wine Mono, pinned, into the bottle and never the game folder. The session's watcher starts it after the game and ends it before Steam quits, with an environment of its own. It excludes *Native fullscreen*. Collect Logs takes its logs redacted and never its `settings.json`. The move from 0.1.x brings it and `nativefs`. |
+| [0052](0052-combined-two-item-sparkle-appcast.md) | 2026-12-24 | The feed has a second item, 0.1.x's for macOS 26, when `scripts/release.sh` gets `COMPANION=0.1.Z`. The item is the one 0.1.x's own release carries, already signed. 0.3.0 goes out first, then 0.1.5 without becoming the latest release, then the feed with both on 0.3.0. `scripts/check-appcast.swift` refuses overlapping macOS ranges, versions out of order, wrong tags and missing signatures. |

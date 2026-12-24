@@ -292,6 +292,9 @@ jobs:
           if scripts/release.sh --feed-min "$d/none.xml" >"$d/release.txt" 2>&1; then echo "release.sh took an item without a minimum macOS"; exit 1; fi
           grep -F "item doesn't say sparkle:minimumSystemVersion $min (src/gw2om.sh's MACOS_MIN)" "$d/release.txt"
 
+      - name: The feed with one item and with two, and the feeds release.sh refuses
+        run: scripts/test-appcast.sh
+
       # A publishing mode with an extra argument stops at release.sh's argument check, before the
       # publish guard and any gh call, with or without GW2_ON_MAC_PUBLISH. The mode alone still
       # stops at the guard.
@@ -309,7 +312,7 @@ jobs:
             echo "$s"
           }
           for publish in "" 1; do
-            for args in "''" "'' x" "--ci x" "--dev x" "--adhoc x" "--dev --no-release x" "--feed 0.2.0 x"; do
+            for args in "''" "'' x" "--ci x" "--dev x" "--adhoc x" "--dev --no-release x" "--feed 0.2.0 x" "--feed-pair x"; do
               eval "set -- $args"
               s=$(run "$publish" "$@")
               if [ "$s" != 2 ] || ! grep -Eq '^(unknown option|usage): ' "$d/release.txt" || [ -e "$d/called" ]; then

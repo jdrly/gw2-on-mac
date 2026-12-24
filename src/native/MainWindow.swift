@@ -175,6 +175,7 @@ struct MainView: View {
     case "game": return "Guild Wars 2 is running. Quit it first."
     case "steam": return "Steam is running. Quit Steam first (Steam › Exit)."
     case "installer": return "ArenaNet's installer is running. Let it finish or quit it first."
+    case "blishhud": return "Blish HUD is running. Quit it first."
     case "session": return "The game engine is still shutting down\(detail). Wait a few seconds and try again."
     default: return nil
     }

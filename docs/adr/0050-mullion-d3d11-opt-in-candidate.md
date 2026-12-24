@@ -1,16 +1,18 @@
 # Mullion is a D3D11 candidate I opt into from Terminal
 
 Decided 2026-12-24. Status: accepted for the side branch `feat/580-mullion-opt-in`, which merges into
-`arm64` only after Mullion passes its Phase 0 kill gate. Issue #580. Builds on ADR 0005 and ADR 0009.
+`arm64` only after Mullion passes its Phase 0 kill gate. Issue #580. Builds on ADR 0005, ADR 0009 and
+ADR 0051.
 
 [jdrly/mullion](https://github.com/jdrly/mullion) is a fork of DXMT that may one day draw the game in
 place of my DXMT fork. To find out, I have to play the same account on the same Mac with one and then
 the other. Three things make that risky for what I play on now:
 
-- Mullion reads `DXMT_X` wherever `MULLION_X` is unset or empty. With the app's usual environment it
-  would take my DXMT fork's config, log folder and shader cache.
-- Pointed at DXMT's cache, it could delete `shaders_320.db`, and the next session on DXMT would
-  compile every shader again.
+- Mullion reads none of the app's usual `DXMT_` variables (my branch has deleted upstream's fallback
+  to them). Without variables of its own it has no frame cap, no log where the app looks for one, and
+  its shader cache in the per-user cache folder.
+- Its shader databases have DXMT's file names. Pointed at DXMT's cache, it could delete
+  `shaders_320.db`, and the next session on DXMT would compile every shader again.
 - A development build turns on every row of `DEV_SWITCHES` (ADR 0009). A row for Mullion would put it
   in front of every tester.
 
@@ -29,11 +31,14 @@ the other. Three things make that risky for what I play on now:
 - **The app sets Mullion's paths and log level, and nothing else.** With Mullion in use it sets
   `MULLION_CONFIG_FILE`, `MULLION_LOG_PATH`, `MULLION_LOG_LEVEL`, `MULLION_DIAG_PATH` (for its
   `.flight` dumps) and `MULLION_SHADER_CACHE_PATH`, and no `DXMT_` variable. They are upstream
-  Mullion's own. My Mullion branch adds no switch, so the app has none to turn on, and
+  Mullion's own. My Mullion branch adds no switch (its ADR 0002), so the app has none to turn on, and
   `dev-switches.conf` gets no rows or checks for one.
+- **Blish HUD draws with the DXMT tree in place too**, so with Mullion in it the app gives it Mullion's
+  log, dump and cache folders instead of DXMT's variables (ADR 0051). `DXMT_LAYER_ALPHA` is my DXMT
+  fork's and Mullion has nothing like it, so it stays out of Blish HUD's rule as well.
 - **Its shader caches are folders of its own**, under `mullion/` in the app's cache folder: one for
-  the game, one for `CefHost.exe` and one for Steam. *Reset the shader cache* empties them with the
-  others.
+  the game, one for `CefHost.exe`, one for Steam and one for Blish HUD. *Reset
+  the shader cache* empties them with the others.
 - **`mullion.conf` holds the frame cap** (`d3d11.preferredMaxFrameRate`) while one is set, and no
   other option. The app writes it only while Mullion is chosen or in use.
 - **Settings that only my DXMT fork has are greyed**: the rows of `metal`, `metalfx`, `warm` and
@@ -55,12 +60,14 @@ the other. Three things make that risky for what I play on now:
   that were pinned before this change are untouched.
 - The first session on Mullion starts with an empty cache and compiles what it draws. A comparison
   with DXMT needs both caches warm.
-- A `DXMT_` line I add to `dev-switches.conf` stays out of the rule while Mullion is in use, with the
-  reason shown. Mullion would read it as its own switch of the same name. A line in `compatdb.local`
-  isn't checked for that.
+- **Blish HUD will probably cover the game while Mullion is in use.** My Mac driver makes the overlay's
+  Metal view clear, but Mullion `a6adaf7e` sets its layer opaque at each present (`Presenter` in
+  `mullion_presenter.cpp`), and the driver's ADR 0033 says that undoes it. The mouse still goes through.
+  The fix belongs in Mullion, which can leave the layer as the driver made it. I read this in the
+  sources and haven't played it. Until then a session on Mullion is for playing without Blish HUD.
 - Comparing frame rates takes something outside the logs, such as the Metal HUD, or a profile. Mullion
   writes a profile only with `MULLION_DIAG=profile`, which the app doesn't set.
-- Whether Steam's web helper draws through a Mullion without such changes is still to be seen in play.
+- Whether Steam's web helper draws through Mullion is still to be seen in play.
 - `gw2om.sh`'s two new functions aren't in `OWN` (ADR 0047). What calls them is the whole suite
   already.
 - If the kill gate fails, the branch is closed and `arm64` never had any of this.
@@ -69,13 +76,13 @@ the other. Three things make that risky for what I play on now:
 
 - **A row in Settings or in `DEV_SWITCHES`.** Either would reach players or testers before I have
   played on it.
-- **`DXMT_` variables for both.** Mullion would read them, and one forgotten name is enough to open
-  DXMT's cache.
+- **`DXMT_` variables for both.** My Mullion doesn't read them. Upstream's does, and one forgotten name
+  would be enough to open DXMT's cache.
 - **`d3d11.timestampQueries = False`.** I had it in `mullion.conf` first, to save the work of
   timestamp queries. In Mullion `835880ef` such a query is then never marked as issued, so `GetData`
-  returns `DXGI_ERROR_INVALID_CALL` every time and the game hangs.
+  returns `DXGI_ERROR_INVALID_CALL` every time and the game hangs. My branch has deleted the option.
 - **Switches of my own in Mullion**, for telemetry, module pinning or Steam's windows. I had seven of
-  them here before I set my Mullion branch back to upstream's code with only a new key for its shader
-  cache. Each one would make this a test of my changes and not of Mullion.
+  them here before I started my Mullion branch again from upstream's code without them. Each one is a
+  second path to test next to the first.
 - **A second engine or bottle.** That is gigabytes for nine files, and the two sessions would differ in
   more than the driver.
