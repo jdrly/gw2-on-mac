@@ -139,9 +139,10 @@ case "${1:-}" in
   *SteamSetup.exe)
     mkdir -p "$WINEPREFIX/drive_c/Program Files (x86)/Steam/steamapps"
     echo "stand-in steam" >"$WINEPREFIX/drive_c/Program Files (x86)/Steam/steam.exe" ;;
-  # Wine Mono's installer (fails with msiexec.fail; with msiexec.foreign a Blish HUD of the player's
+  # Wine Mono's installer (fails with msiexec.fail; takes 3 s with msiexec.slow; with msiexec.foreign a Blish HUD of the player's
   # comes meanwhile)
   msiexec)
+    [ ! -e "$(dirname "$STANDIN_LOG")/msiexec.slow" ] || sleep 3
     [ ! -e "$(dirname "$STANDIN_LOG")/msiexec.foreign" ] || mkdir "$WINEPREFIX/drive_c/Blish HUD"
     [ ! -e "$(dirname "$STANDIN_LOG")/msiexec.fail" ] && mkdir -p "$WINEPREFIX/drive_c/windows/mono/mono-2.0" ;;
   # Blish HUD: its sleeper (pid in blish.pid), which taskkill ends unless blish.stubborn; the
@@ -2353,6 +2354,16 @@ kill $p; wait $p; rc=$?; rm -f "$SANDBOX/bin/curl"
 out=$(cat "$SANDBOX/mb.txt")
 check "Cancel while Blish HUD downloads after the move: the move is done, with a warning" \
   eval 'moved_in && has <(echo "$out") "^@warn Blish HUD isn.t ready yet. It was cancelled" && [ "$(st game)/$(st stage)" = yes/finished ] && [ ! -e "$BH" ] && [ ! -e "$CACHE/downloads/blishhud" ] && [ ! -e "$AD/.lock" ] && [ ! -e "$AM/.lock" ]'
+sessions_reset
+
+arm02 steam; rm -rf "$AD"; echo "blishhud=on" >>"$AM/settings.conf"
+touch "$SANDBOX/msiexec.slow"
+: >"$STANDIN_LOG"; "$G" install move-back >"$SANDBOX/mb.txt" 2>&1 & p=$!
+i=0; while ! has "$STANDIN_LOG" "^wine msiexec" && [ $i -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+kill $p; sleep 0.3; kill $p; sleep 0.3; kill $p 2>/dev/null; wait $p; rc=$?
+rm -f "$SANDBOX/msiexec.slow"
+check "Cancel clicked three times while Wine Mono installs: the move ends, and lets its locks go, only after the installer has" \
+  eval '! pgrep -f "$G install move-back" >/dev/null && out=$(cat "$SANDBOX/mb.txt") && moved_in && has <(echo "$out") "It was cancelled" && [ ! -e "$BH" ] && [ ! -e "$CACHE/downloads/blishhud" ] && [ ! -e "$AD/.lock" ] && [ ! -e "$AM/.lock" ]'
 sessions_reset
 
 section "The move back: what it refuses"

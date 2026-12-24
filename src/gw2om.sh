@@ -2179,7 +2179,7 @@ nativefs_state() {
 # player's settings and modules (Blish HUD's portable mode), so it stays.
 remove_blishhud() {
   blishhud_ours || return 0
-  [ ! -e "$BLISHHUD/Settings" ] ||
+  { [ ! -e "$BLISHHUD/Settings" ] && [ ! -L "$BLISHHUD/Settings" ]; } ||
     die "Blish HUD keeps your settings and modules in its own folder ($BLISHHUD/Settings), so GW2 on Mac doesn't remove it. Move that Settings folder away first, then try again."
   safe_rm "$BLISHHUD" || die "GW2 on Mac couldn't remove Blish HUD ($BLISHHUD). Details in $LOGS/install.log."
 }
@@ -2280,13 +2280,13 @@ sync_blishhud() {
 back_blishhud() {
   local p
   ( die() { warn "Blish HUD isn't ready yet. $* Click Repair to set it up again."; exit 1; }
-    trap '[ -z "${FETCH_PID:-}" ] || kill "$FETCH_PID" 2>/dev/null || true; safe_rm --quiet "$BLISHHUD_DOWNLOADS" "$BLISHHUD_NEW" || true' EXIT
+    trap 'trap "" TERM INT HUP; [ -z "${FETCH_PID:-}" ] || { kill "$FETCH_PID"; wait "$FETCH_PID"; } 2>/dev/null || true; safe_rm --quiet "$BLISHHUD_DOWNLOADS" "$BLISHHUD_NEW" || true' EXIT
     trap 'die "It was cancelled."' TERM INT HUP
     sync_blishhud ) &
   p=$!
   trap 'kill "$p" 2>/dev/null || true' TERM INT HUP
-  # (a signal ends the first wait before the process has)
-  wait "$p" || wait "$p" 2>/dev/null || true
+  # (every signal ends a wait before the process has: the locks stay until it is gone)
+  while kill -0 "$p" 2>/dev/null; do wait "$p" 2>/dev/null || true; done
   trap '' TERM INT HUP
 }
 
@@ -3694,7 +3694,7 @@ player_files() {
       case "$n" in
         windows|users|programdata|'program files'|'program files (x86)'|'common files'|'internet explorer'|'windows media player'|'windows nt'|windowspowershell|desktop.ini) continue ;;
       esac
-      if [ "$f" = "$c/Blish HUD" ] && [ -f "$f/$BLISHHUD_RECORD" ] && [ ! -e "$f/Settings" ]; then continue; fi
+      if [ "$f" = "$c/Blish HUD" ] && [ -f "$f/$BLISHHUD_RECORD" ] && [ ! -L "$f" ] && [ ! -e "$f/Settings" ] && [ ! -L "$f/Settings" ]; then continue; fi
       if [ -f "$f" ]; then echo "$f"; elif [ -d "$f" ]; then find "$f" -type f 2>/dev/null | head -1; fi
     done
   done
