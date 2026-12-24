@@ -18,20 +18,14 @@ struct MainView: View {
 
   @Bindable var installer: Installer
   let settings: GameSettings
-  var openSettings: () -> Void = {}
-  @State private var confirmUninstall = false
-  // Game files I already have: the copy only after a yes to this folder at this size (gw2om.sh
-  // install import --copy --confirm-path --confirm-bytes, with the folder the alert showed)
-  @State private var confirmCopy: Installer.GameFolder?
-  @State private var showLogSheet = false
-  // after Rollback: how to install GW2 on Mac 0.1.x (RollbackSheet, from RolledBackPanel)
-  @State private var showRollbackSheet = false
-  @State private var blocked: Blocked?
+  let openSettings: () -> Void
+  @State private var flow: PanelFlow
 
-  struct Blocked: Identifiable {
-    let id = UUID()
-    let title: String
-    let message: String
+  init(installer: Installer, settings: GameSettings, openSettings: @escaping () -> Void = {}) {
+    self.installer = installer
+    self.settings = settings
+    self.openSettings = openSettings
+    _flow = State(initialValue: PanelFlow(installer: installer))
   }
 
   var body: some View {
@@ -64,9 +58,9 @@ struct MainView: View {
     .frame(minWidth: MainView.designSize.width, idealWidth: MainView.designSize.width, maxWidth: .infinity,
            minHeight: MainView.designSize.height, idealHeight: MainView.designSize.height, maxHeight: .infinity)
     .ignoresSafeArea()
-    .sheet(isPresented: $showLogSheet) { LogSheet(installer: installer) }
-    .sheet(isPresented: $showRollbackSheet) {
-      RollbackSheet(version: installer.rollbackVersion, dmg: installer.rollbackDMG, isPresented: $showRollbackSheet)
+    .sheet(isPresented: $flow.showLog) { LogSheet(installer: installer) }
+    .sheet(isPresented: $flow.showRollback) {
+      RollbackSheet(version: installer.rollbackVersion, dmg: installer.rollbackDMG, isPresented: $flow.showRollback)
     }
     // below the engine's macOS: the popup that sends the player to this macOS's fallback release
     // (gw2om.sh's MACOS_FALLBACKS), at every start, with no way past it but Quit
@@ -76,43 +70,24 @@ struct MainView: View {
                                 appVersion: installer.appVersion))
         .interactiveDismissDisabled()
     }
-    .onChange(of: installer.closeSheets) { _, _ in
-      showLogSheet = false
-      showRollbackSheet = false
-      confirmUninstall = false
-      confirmCopy = nil
-      blocked = nil
-    }
-    .onChange(of: showLogSheet || showRollbackSheet || confirmUninstall || confirmCopy != nil || blocked != nil) { _, open in
-      installer.sheetOpen = open
-    }
-    // (a setting saved in the Settings window: the checks read it again, the Metal row's in Graphics)
-    .onChange(of: settings.saving) { _, saving in
-      if !saving { installer.refresh() }
-    }
-    // (after Troubleshooting's actions: Start fresh changes what this window shows)
-    .onChange(of: settings.action) { _, action in
-      if action == nil { installer.refresh() }
-    }
-    .alert("Uninstall \(appName)?", isPresented: $confirmUninstall) {
+    .follows(flow, settings: settings)
+    .alert(PanelFlow.uninstallTitle, isPresented: $flow.confirmUninstall) {
       Button("Uninstall", role: .destructive) { installer.start(.uninstall) }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("Removes \(appName)'s game files, engine, and caches. You will need to download Guild Wars 2 again if "
-           + "you reinstall later. Your account, characters, and logs stay untouched.")
+      Text(PanelFlow.uninstallText)
     }
-    .alert("Copy Guild Wars 2 into \(appName)?",
-           isPresented: Binding(get: { confirmCopy != nil }, set: { if !$0 { confirmCopy = nil } }),
-           presenting: confirmCopy) { game in
+    .alert(PanelFlow.copyTitle,
+           isPresented: Binding(get: { flow.confirmCopy != nil }, set: { if !$0 { flow.confirmCopy = nil } }),
+           presenting: flow.confirmCopy) { game in
       Button("Copy \(Installer.gigabytes(game.bytes))") { installer.start(.install, copying: game) }
       Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
     } message: { game in
-      Text("Copies \(game.path) into \(appName). This may take up to \(Installer.gigabytes(game.bytes)) "
-           + "on this disk (\(Installer.gigabytes(installer.diskFree)) free). Your original files stay untouched.")
+      Text(flow.copyText(game))
     }
-    .alert(blocked?.title ?? "", isPresented: Binding(get: { blocked != nil }, set: { if !$0 { blocked = nil } }),
-           presenting: blocked) { _ in
-      Button("OK", role: .cancel) { blocked = nil }
+    .alert(flow.blocked?.title ?? "", isPresented: Binding(get: { flow.blocked != nil }, set: { if !$0 { flow.blocked = nil } }),
+           presenting: flow.blocked) { _ in
+      Button("OK", role: .cancel) { flow.blocked = nil }
     } message: { b in
       Text(b.message)
     }
@@ -120,73 +95,13 @@ struct MainView: View {
 
   private var actions: PanelActions {
     PanelActions(
-      install: askInstall,
-      play: play,
-      repair: { askRepair() },
-      uninstall: { askUninstall() },
+      install: flow.askInstall,
+      play: flow.play,
+      repair: flow.askRepair,
+      uninstall: flow.askUninstall,
       settings: openSettings,
-      showLog: { showLogSheet = true },
-      downloadRollback: { showRollbackSheet = true })
-  }
-
-  private func askInstall() {
-    installer.refresh {
-      if let reason = installer.installBlocker {
-        blocked = Blocked(title: "Can't install yet", message: reason)
-      } else if let reason = busyReason {
-        blocked = Blocked(title: "Can't install now", message: reason)
-      } else if installer.route == .existing, let game = installer.chosenGame {
-        confirmCopy = game
-      } else {
-        installer.start(.install)
-      }
-    }
-  }
-
-  private func askRepair() {
-    installer.refresh {
-      if let reason = busyReason {
-        blocked = Blocked(title: "Can't repair now", message: reason)
-      } else {
-        installer.start(.repair)
-      }
-    }
-  }
-
-  private func askUninstall() {
-    installer.refresh {
-      if let reason = busyReason {
-        blocked = Blocked(title: "Can't uninstall now", message: reason)
-      } else if installer.status["move_game"] == "here" {
-        // (gw2om.sh uninstall refuses too: the game moved from 0.1 is its only copy)
-        blocked = Blocked(title: "Can't uninstall yet",
-                          message: "This is your only copy of Guild Wars 2, moved from GW2 on Mac 0.1. "
-                            + "Use Rollback to \(installer.rollbackVersion) in Settings › Troubleshooting first, then uninstall.")
-      } else {
-        confirmUninstall = true
-      }
-    }
-  }
-
-  // Install, Repair and Uninstall wait for the game, Steam and the bottle's Wine to quit
-  private var busyReason: String? {
-    let detail = installer.status["busy_detail"].map { $0.isEmpty ? "" : " (\($0))" } ?? ""
-    switch installer.busy {
-    case "game": return "Guild Wars 2 is running. Quit it first."
-    case "steam": return "Steam is running. Quit Steam first (Steam › Exit)."
-    case "installer": return "ArenaNet's installer is running. Let it finish or quit it first."
-    case "blishhud": return "Blish HUD is running. Quit it first."
-    case "session": return "The game engine is still shutting down\(detail). Wait a few seconds and try again."
-    default: return nil
-    }
-  }
-
-  private func play() {
-    installer.play { message, started in
-      if let message {
-        blocked = Blocked(title: started ? "Starting Guild Wars 2" : "Can't start Guild Wars 2", message: message)
-      }
-    }
+      showLog: { flow.showLog = true },
+      downloadRollback: { flow.showRollback = true })
   }
 }
 
@@ -834,7 +749,7 @@ struct ExistingGames: View {
         }
       }
       HStack(spacing: 10) {
-        Button(action: chooseFolder) {
+        Button(action: installer.chooseGameFolder) {
           HStack(spacing: 5) {
             LucideIcon(name: "folder-open", size: 14)
             Text("Choose folder…").font(.body(12.5, .bold)).bodyBox(12.5)
@@ -947,8 +862,11 @@ struct ExistingGames: View {
     let home = NSHomeDirectory()
     return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
   }
+}
 
-  private func chooseFolder() {
+extension Installer {
+  // Choose folder…, and a click on the drop zone
+  func chooseGameFolder() {
     let panel = NSOpenPanel()
     panel.canChooseDirectories = true
     panel.canChooseFiles = true
@@ -956,7 +874,14 @@ struct ExistingGames: View {
     panel.allowsMultipleSelection = false
     panel.message = "Choose your Guild Wars 2 folder (containing Gw2-64.exe), or an app wrapper"
     panel.prompt = "Use"
-    if panel.runModal() == .OK, let url = panel.url { installer.choose(gameFolder: url) }
+    if panel.runModal() == .OK, let url = panel.url { choose(gameFolder: url) }
+  }
+
+  func chooseSetupFile() {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [UTType(filenameExtension: "exe") ?? .data]
+    panel.message = "Choose Gw2Setup-64.exe downloaded from ArenaNet's site"
+    if panel.runModal() == .OK, let url = panel.url { choose(setup: url) }
   }
 }
 
@@ -1020,7 +945,7 @@ struct DropZone: View {
         Text("Checking Gw2Setup-64.exe…").font(.body(12.5)).bodyBox(12.5).foregroundStyle(Brand.fg3)
       case nil:
         LucideIcon(name: "file-down", size: 15).foregroundStyle(Brand.fg3)
-        Button("Drop Gw2Setup-64.exe here") { chooseFile() }
+        Button("Drop Gw2Setup-64.exe here") { installer.chooseSetupFile() }
           .buttonStyle(QuietButtonStyle(color: Brand.fg3))
           .font(.body(12.5)).bodyBox(12.5)
       }
@@ -1040,13 +965,6 @@ struct DropZone: View {
       installer.choose(setup: url)
       return true
     } isTargeted: { targeted = $0 }
-  }
-
-  private func chooseFile() {
-    let panel = NSOpenPanel()
-    panel.allowedContentTypes = [UTType(filenameExtension: "exe") ?? .data]
-    panel.message = "Choose Gw2Setup-64.exe downloaded from ArenaNet's site"
-    if panel.runModal() == .OK, let url = panel.url { installer.choose(setup: url) }
   }
 }
 
@@ -1091,7 +1009,7 @@ struct InstallingPanel: View {
       let steps = installer.steps
       ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
         GW2StepRow(step: step, state: state(index), last: index == steps.count - 1,
-                   detail: detail(index, step), progress: index == installer.stepIndex ? installer.progress : nil)
+                   detail: installer.detail(of: step, at: index), progress: index == installer.stepIndex ? installer.progress : nil)
       }
       if installer.moving {
         MoveNote(installer: installer, startFresh: {
@@ -1099,11 +1017,7 @@ struct InstallingPanel: View {
           actions.settings()
         })
       } else if installer.phase == .waitingForGame {
-        Text(installer.imported
-             ? "Sign in to Steam to update Guild Wars 2. This window tracks progress automatically."
-             : installer.installedRoute == .arenanet
-             ? "Choose an install folder in ArenaNet's installer and let it download. This window tracks progress automatically."
-             : "Sign in to Steam and install Guild Wars 2. This window tracks the download automatically.")
+        Text(installer.waitingNote)
           .font(.body(12)).bodyBox(12).foregroundStyle(Brand.fg3).fixedSize(horizontal: false, vertical: true)
           .padding(.top, 2)
         ResumeSteamButton(installer: installer)
@@ -1139,16 +1053,6 @@ struct InstallingPanel: View {
     guard let i = installer.stepIndex else { return .todo }
     return index < i ? .done : index == i ? .current : .todo
   }
-
-  // The current step's detail shows what it downloads ("SteamSetup.exe · 2.1 of 3.4 MB")
-  private func detail(_ index: Int, _ step: Installer.Step) -> String {
-    guard index == installer.stepIndex, let p = installer.progress else { return step.detail }
-    if p.total <= 0 { return p.done > 0 ? "\(p.label) · \(Installer.gigabytes(p.done)) so far" : step.detail }
-    if p.total > 2_000_000_000 {
-      return "\(p.label) · \(Installer.gigabytes(p.done)) of \(Installer.gigabytes(p.total))"
-    }
-    return "\(p.label) · \(Installer.megabytes(p.done)) of \(Installer.megabytes(p.total)) MB"
-  }
 }
 
 // Under the move's steps: what it waits for, or what happens to 0.1, and the way to Start fresh
@@ -1168,7 +1072,7 @@ struct MoveNote: View {
       }
       switch installer.phase {
       case .waitingForGame:
-        note("Steam is updating Guild Wars 2 and may ask you to sign in once. This window tracks progress.")
+        note(installer.waitingNote)
         ResumeSteamButton(installer: installer)
       case .working:
         note("Moves the game without using extra disk space. You can switch back anytime with "
@@ -1200,7 +1104,7 @@ struct ResumeSteamButton: View {
   let installer: Installer
 
   var body: some View {
-    if installer.installedRoute != .arenanet && installer.busy != "steam" {
+    if installer.downloadNeedsSteam {
       Button { installer.resumeDownload() } label: {
         HStack(spacing: 10) {
           LucideIcon(name: "play", size: 18)
@@ -1282,22 +1186,10 @@ struct ReadyPanel: View {
   let installer: Installer
   let actions: PanelActions
 
-  // after an update of the app: an engine with the DXMT Settings asks for is this version's (Play
-  // only brings the manifest along); anything else, an earlier build of my DXMT fork too, takes
-  // Repair (or the next Play) to update. An engine of another release takes Repair (docs/adr/0016).
-  private var versionChip: (warn: Bool, text: String) {
-    if installer.status["engine_installed"] == "old" || installer.status["engine_installed"] == "other" {
-      return (true, "\(installer.installedVersion) · Repair to update")
-    }
-    guard installer.installedOtherVersion else { return (false, "Installed · \(installer.installedVersion)") }
-    return installer.status["graphics"] == "yes"
-      ? (false, "Installed · \(installer.appVersion)") : (true, "\(installer.installedVersion) · Repair to update")
-  }
-
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       InkHeading(title: "Ready", size: 17, alignment: .center) {
-        PanelChip(pip: versionChip.warn ? Brand.warning : Brand.good, text: versionChip.text)
+        PanelChip(pip: installer.versionNote.warn ? Brand.warning : Brand.good, text: installer.versionNote.text)
       }
       Button(action: actions.play) {
         HStack(spacing: 12) {

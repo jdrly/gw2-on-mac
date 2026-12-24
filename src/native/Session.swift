@@ -67,6 +67,21 @@ extension Installer {
     var gameElapsed: Int { Int(values["game_elapsed"] ?? "") ?? 0 }
     var progress: Double? { Double(values["progress"] ?? "").map { min(1, max(0, $0 / 100)) } }
     var detail: String { values["detail"] ?? "" }
+
+    // No sign-in after 2 minutes with Steam in the background: it may be asking in its window
+    private var signInSlow: Bool {
+      stage == .signingIn && !steamWindow && Date().timeIntervalSince(stageSince) > 120
+    }
+    var tipWarns: Bool { signInSlow || showSteamProblem != nil }
+    var tip: String {
+      if let problem = showSteamProblem { return problem }
+      if arenanet { return "Log in and press Play in ArenaNet's launcher. Your login stays inside the launcher." }
+      if signInSlow { return "Steam is taking a while to sign in. Click Show Steam in case it needs your login." }
+      if steamWindow { return "Sign in to Steam if prompted. This window tracks the launch." }
+      return quitsSteam
+        ? "Steam runs in the background and closes when you quit the game."
+        : "Steam runs in the background while you play."
+    }
   }
 
   // "0:42", "1:12:05"
@@ -268,7 +283,7 @@ struct StartingPanel: View {
           .accessibilityLabel("Time so far")
           .accessibilityValue(Installer.clock(session.elapsed))
       }
-      PanelTip(icon: tipIcon, text: tip)
+      PanelTip(icon: session.tipWarns ? "triangle-alert" : "info", text: session.tip)
     }
     .padding(.top, 14)
     .padding(.horizontal, 16)
@@ -281,23 +296,6 @@ struct StartingPanel: View {
       return .todo
     }
     return j < i ? .done : j == i ? .current : .todo
-  }
-
-  // No sign-in after 2 minutes with Steam in the background: it may be asking in its window
-  private var signInSlow: Bool {
-    session.stage == .signingIn && !session.steamWindow && Date().timeIntervalSince(session.stageSince) > 120
-  }
-
-  private var tipIcon: String { signInSlow || session.showSteamProblem != nil ? "triangle-alert" : "info" }
-
-  private var tip: String {
-    if let problem = session.showSteamProblem { return problem }
-    if session.arenanet { return "Log in and press Play in ArenaNet's launcher. Your login stays inside the launcher." }
-    if signInSlow { return "Steam is taking a while to sign in. Click Show Steam in case it needs your login." }
-    if session.steamWindow { return "Sign in to Steam if prompted. This window tracks the launch." }
-    return session.quitsSteam
-      ? "Steam runs in the background and closes when you quit the game."
-      : "Steam runs in the background while you play."
   }
 }
 

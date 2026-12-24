@@ -102,6 +102,8 @@ extension LauncherReleasesModel {
   // The kit's history leaves out prereleases, so a development build's own tag is its link.
   static func gw2(installed: String, offered: String?, state: LauncherReleasesState = .idle) -> LauncherReleasesModel {
     let profile = LauncherProfile.gw2
+    let trimmed = offered?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let offered = trimmed.isEmpty ? nil : trimmed
     var url = profile.releasesFallbackURL
     if offered == nil, installed.contains("-") {
       url = url.appendingPathComponent("tag").appendingPathComponent(profile.releasePrefix + installed)

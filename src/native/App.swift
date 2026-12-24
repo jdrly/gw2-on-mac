@@ -183,9 +183,11 @@ final class Installer {
   var onFirstStatus: ((Bool) -> Void)?
 
   private var process: Process?
-  let script = Brand.resources.appendingPathComponent("gw2om.sh")
+  let script: URL
 
-  init() {
+  // (another script only in scripts/ui-render.swift's checks of the handlers)
+  init(script: URL = Brand.resources.appendingPathComponent("gw2om.sh")) {
+    self.script = script
     credits = Installer.readProperties(Brand.resources.appendingPathComponent("app.properties"))
   }
 
@@ -266,6 +268,39 @@ final class Installer {
     case .waitingForGame: return status["origin"] == "move"
     default: return false
     }
+  }
+
+  // While Steam or ArenaNet's installer downloads the game: what to do there
+  var waitingNote: String {
+    if moving { return "Steam is updating Guild Wars 2 and may ask you to sign in once. This window tracks progress." }
+    if imported { return "Sign in to Steam to update Guild Wars 2. This window tracks progress automatically." }
+    return installedRoute == .arenanet
+      ? "Choose an install folder in ArenaNet's installer and let it download. This window tracks progress automatically."
+      : "Sign in to Steam and install Guild Wars 2. This window tracks the download automatically."
+  }
+  // that download needs Steam, and no Steam runs: Play starts it (resumeDownload)
+  var downloadNeedsSteam: Bool { installedRoute != .arenanet && busy != "steam" }
+
+  // A step's detail; the current one's shows what it downloads ("SteamSetup.exe · 2.1 of 3.4 MB")
+  func detail(of step: Step, at index: Int) -> String {
+    guard index == stepIndex, let p = progress else { return step.detail }
+    if p.total <= 0 { return p.done > 0 ? "\(p.label) · \(Installer.gigabytes(p.done)) so far" : step.detail }
+    if p.total > 2_000_000_000 {
+      return "\(p.label) · \(Installer.gigabytes(p.done)) of \(Installer.gigabytes(p.total))"
+    }
+    return "\(p.label) · \(Installer.megabytes(p.done)) of \(Installer.megabytes(p.total)) MB"
+  }
+
+  // after an update of the app: an engine with the DXMT Settings asks for is this version's (Play
+  // only brings the manifest along); anything else, an earlier build of my DXMT fork too, takes
+  // Repair (or the next Play) to update. An engine of another release takes Repair (docs/adr/0016).
+  var versionNote: (warn: Bool, text: String) {
+    if status["engine_installed"] == "old" || status["engine_installed"] == "other" {
+      return (true, "\(installedVersion) · Repair to update")
+    }
+    guard installedOtherVersion else { return (false, "Installed · \(installedVersion)") }
+    return status["graphics"] == "yes"
+      ? (false, "Installed · \(appVersion)") : (true, "\(installedVersion) · Repair to update")
   }
 
   // The panel the right column shows (rolledBack: the game is in GW2 on Mac 0.1's folder after

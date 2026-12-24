@@ -3,8 +3,9 @@
 // app's own entry point) by scripts/ui-render.sh. No window is ever shown: each view is hosted
 // in an NSHostingView inside a borderless window that is never ordered on screen, and drawn with
 // cacheDisplay at 2x into a PNG, up to eight windows at once. The app never activates (activation
-// policy .prohibited). The installer state is made up here; nothing runs gw2om.sh (GW2OM_RENDER=1
-// keeps Settings from reloading).
+// policy .prohibited). The installer state is made up here; nothing runs gw2om.sh
+// (checkStage runs a script of its own in its place), and GW2OM_RENDER=1 keeps Settings from
+// reloading.
 //
 //   ui-render <out dir> [<design exports dir>]   PNGs of every state, light and dark; with the
 //                                                exports, compare-*.png: the design | the render
@@ -30,6 +31,8 @@ struct UIRender {
       Task { @MainActor in
         await renderAll(URL(fileURLWithPath: out), exports: args.count > 1 ? URL(fileURLWithPath: args[1]) : nil)
         await renderLauncher(URL(fileURLWithPath: out))
+        await checkStage()
+        await renderStage(URL(fileURLWithPath: out))
         exit(0)
       }
     }
@@ -1154,7 +1157,7 @@ func renderLauncher(_ dir: URL) async {
         cached.map(\.badge) == [.available, .installed] else { fail("the release notes offline: \(String(describing: withoutNetwork))") }
   let links: [(String, String?, String)] = [
     ("0.3.0-dev.12", nil, "releases/tag/v0.3.0-dev.12"), ("0.3.0-dev.12", "0.3.1", "releases/tag/v0.3.1"),
-    ("0.3.0", nil, "releases/tag/v0.3.0"), ("0.2.9", nil, "releases"),
+    ("0.3.0-dev.12", " \n", "releases/tag/v0.3.0-dev.12"), ("0.3.0", nil, "releases/tag/v0.3.0"), ("0.2.9", nil, "releases"),
   ]
   for (installed, offered, want) in links {
     let got = LauncherReleasesModel.gw2(installed: installed, offered: offered).link(for: notes).absoluteString
@@ -1237,6 +1240,358 @@ func renderLauncher(_ dir: URL) async {
       fail("\(variant.lastPathComponent) looks like \(plain.lastPathComponent)")
     }
   }
+}
+
+// MARK: - The stage's handlers
+
+func stageFail(_ message: String) -> Never {
+  print("FAIL the stage: \(message)")
+  exit(1)
+}
+
+@MainActor
+func gw2Stage(_ installer: Installer, place: AppPlace = .fine) -> GW2Stage {
+  GW2Stage(flow: PanelFlow(installer: installer), settings: GameSettings(), logs: LogCollector(),
+           navigation: LauncherNavigationState(), place: place)
+}
+
+extension GW2Stage {
+  // Its buttons as the action bar has them: the title, and what a press does (nil: greyed or busy)
+  var buttons: [(title: String, press: (@MainActor () -> Void)?)] {
+    let actions = screen.actions
+    var all: [(title: String, press: (@MainActor () -> Void)?)] = []
+    switch actions.primary.kind {
+    case .button(let title, _, _, let enabled, let action): all.append((title, enabled ? action : nil))
+    case .busy(let label): all.append((label, nil))
+    }
+    if let icon = actions.auxiliaryIcon { all.append((icon.accessibilityLabel, icon.enabled ? icon.action : nil)) }
+    if let second = actions.secondary { all.append((second.title, second.enabled ? second.action : nil)) }
+    return all
+  }
+
+  func button(_ title: String) -> @MainActor () -> Void {
+    guard let press = buttons.first(where: { $0.title == title })?.press else {
+      stageFail("no \(title) to press among \(buttons.map(\.title)), \(flow.installer.phase)")
+    }
+    return press
+  }
+}
+
+// A gw2om.sh of the test's own under the app's Installer: status prints a file, every other command
+// runs the script given for it, and each call is written down
+@MainActor
+final class FakeBackend {
+  let dir: URL
+  let installer: Installer
+  let stage: GW2Stage
+
+  init(_ status: [String: String], _ commands: [String: String] = [:]) {
+    dir = FileManager.default.temporaryDirectory.appendingPathComponent("gw2om-stage-\(UUID().uuidString)")
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let script = dir.appendingPathComponent("gw2om.sh")
+    try! """
+      d=$(dirname "$0")
+      echo "$*" >>"$d/calls"
+      hold() { until [ -e "$d/go" ]; do sleep 0.05; done; }
+      if [ "$1" = status ]; then cat "$d/status"; else . "$d/$1.sh"; fi
+      """.write(to: script, atomically: true, encoding: .utf8)
+    for (command, body) in commands {
+      try! body.write(to: dir.appendingPathComponent(command + ".sh"), atomically: true, encoding: .utf8)
+    }
+    installer = Installer(script: script)
+    installer.route = .steam
+    stage = gw2Stage(installer)
+    set(status)
+    installer.status = status
+  }
+
+  func set(_ status: [String: String], file: String = "status") {
+    let text = status.map { "\($0.key)=\($0.value)\n" }.joined()
+    try! text.write(to: dir.appendingPathComponent(file), atomically: true, encoding: .utf8)
+  }
+
+  func go() { _ = FileManager.default.createFile(atPath: dir.appendingPathComponent("go").path, contents: nil) }
+
+  func calls(_ command: String) -> [String] {
+    let text = (try? String(contentsOf: dir.appendingPathComponent("calls"), encoding: .utf8)) ?? ""
+    return text.split(separator: "\n").map(String.init).filter { $0 == command || $0.hasPrefix(command + " ") }
+  }
+
+  func until(_ what: String, _ done: () -> Bool) async {
+    for _ in 0..<1000 {
+      if done() { return }
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+    stageFail("waited for \(what): \(installer.phase), \(stage.buttons.map(\.title))")
+  }
+
+  func remove() { try? FileManager.default.removeItem(at: dir) }
+}
+
+@MainActor
+func checkStage() async {
+  let ready = installer("ready").status, empty = installer("fresh").status
+
+  // Lines in pieces: cut inside a word, inside a character and at the end of the stream
+  do {
+    let text = "@phase 2\n\n@progress Žluťoučký 1 2\n@done All set"
+    for size in [1, 2, 3, 7, 1000] {
+      var lines: [String] = []
+      let reader = GW2LineReader { lines.append($0) }
+      let bytes = Array(text.utf8)
+      for start in stride(from: 0, to: bytes.count, by: size) { reader.feed(Data(bytes[start..<min(start + size, bytes.count)])) }
+      reader.finish()
+      reader.finish()
+      guard lines == ["@phase 2", "", "@progress Žluťoučký 1 2", "@done All set"] else { stageFail("lines of \(size) bytes: \(lines)") }
+    }
+  }
+
+  // An install: its progress on the stage, then the last line without a newline
+  do {
+    let b = FakeBackend(empty, ["install": #"""
+      printf '@pha'; sleep 0.1; printf 'se 3\n@progress SteamSetup.exe 1700000 34'; sleep 0.1; printf '00000\n'
+      hold
+      printf 'plain \303'; sleep 0.1; printf '\251\n@done All set'
+      """#])
+    b.stage.button("Install")()
+    await b.until("the progress") { b.installer.progress?.total == 3_400_000 }
+    let shown = b.stage.screen.stage
+    guard shown.progress?.fraction == 0.5, shown.header == .heading("Installing", trailingMetric: "50%"),
+          shown.progress?.steps.map(\.state) == [.done, .done, .current, .pending, .pending],
+          b.stage.buttons.map(\.title) == ["Installing…", "Cancel"] else { stageFail("the install shows \(shown.header), \(String(describing: shown.progress))") }
+    b.go()
+    await b.until("the install's end") { b.installer.phase == .succeeded(.install, "All set") }
+    guard b.installer.log == ["plain é"], b.calls("install") == ["install steam"] else { stageFail("the install's log: \(b.installer.log)") }
+    b.remove()
+  }
+
+  // Cancel stops the script, which cleans up; Stop waiting only asks gw2om.sh to stop following
+  do {
+    let b = FakeBackend(empty, ["install": #"""
+      trap 'touch "$d/cleaned"; exit 143' TERM
+      echo "@phase 1"
+      hold
+      """#])
+    b.stage.button("Install")()
+    await b.until("the install") { b.installer.stepIndex == 0 }
+    b.stage.button("Cancel")()
+    await b.until("Cancel") { b.installer.phase == .failed(.install, "Cancelled. Partial files were removed.") }
+    guard FileManager.default.fileExists(atPath: b.dir.appendingPathComponent("cleaned").path), b.calls("stop-waiting").isEmpty,
+          b.stage.screen.stage.status.label == "Stopped", b.stage.buttons.map(\.title) == ["Install"] else {
+      stageFail("Cancel during an install: \(b.stage.buttons.map(\.title))")
+    }
+    b.remove()
+  }
+  do {
+    let waiting = ready.merging(["game": "no", "stage": "waiting_game", "busy": "steam"]) { $1 }
+    let b = FakeBackend(waiting, ["stop-waiting": #"cp "$d/after" "$d/status"; echo "@done Stopped.""#])
+    b.set(waiting.merging(["stage": "none"]) { $1 }, file: "after")
+    b.installer.refresh()
+    await b.until("the download") { b.installer.phase == .waitingForGame }
+    guard b.stage.buttons.map(\.title) == ["Downloading…", "Stop waiting"] else { stageFail("the download shows \(b.stage.buttons.map(\.title))") }
+    b.stage.button("Stop waiting")()
+    await b.until("Stop waiting") { b.installer.phase == .idle && b.installer.status["stage"] == "none" }
+    guard b.calls("stop-waiting").count == 1, b.stage.buttons.map(\.title) == ["Install"] else { stageFail("Stop waiting: \(b.stage.buttons.map(\.title))") }
+    b.remove()
+  }
+
+  // Play with an engine of another release: it waits for Steam, updates, and plays once, however
+  // often Play was pressed
+  do {
+    let old = ready.merging(["engine_installed": "old"]) { $1 }
+    let b = FakeBackend(old.merging(["busy": "steam"]) { $1 }, [
+      "repair": #"echo "@phase 1"; hold; cp "$d/after" "$d/status"; echo "@done Repaired.""#,
+      "play": #"echo "@done Starting Guild Wars 2.""#,
+    ])
+    b.set(ready, file: "after")
+    let play = b.stage.button("Play")
+    play()
+    play()
+    await b.until("Steam to quit") { b.installer.phase == .waitingForEngine }
+    guard b.stage.screen.stage.footnoteText != nil, b.stage.buttons.map(\.title) == ["Waiting…"] else {
+      stageFail("the wait for the engine: \(b.stage.buttons.map(\.title))")
+    }
+    play()
+    b.set(old)
+    b.installer.refresh()
+    await b.until("the engine's update") { b.installer.phase == .working(.repair) }
+    play()
+    b.go()
+    await b.until("Play after the update") { b.installer.session != nil && !b.installer.launching }
+    try? await Task.sleep(for: .milliseconds(500))
+    guard b.calls("repair").count == 1, b.calls("play").count == 1, b.stage.buttons.last?.title == "Show Steam" else {
+      stageFail("after the update: \(b.calls("repair")), \(b.calls("play")), \(b.stage.buttons.map(\.title))")
+    }
+    b.remove()
+  }
+
+  // Two presses of Play start the game once. A Play that fails says why and leaves no session
+  do {
+    let b = FakeBackend(ready, ["play": #"echo "@error Steam is updating."; exit 1"#])
+    let play = b.stage.button("Play")
+    play()
+    play()
+    await b.until("the reason") { b.stage.flow.blocked != nil }
+    guard b.calls("play").count == 1, b.installer.session == nil, let modal = b.stage.testModal, modal.title == "Can't start Guild Wars 2",
+          modal.body == .message("Steam is updating.") else {
+      stageFail("a failed Play: \(b.calls("play")), \(String(describing: b.stage.testModal?.body))")
+    }
+    modal.primaryAction.action()
+    guard b.stage.testModal == nil, b.stage.buttons.map(\.title) == ["Play", "Uninstall…", "Repair"] else { stageFail("OK keeps the dialog") }
+    b.remove()
+  }
+
+  // A copy and an uninstall only after a yes, and Cancel has the focus
+  do {
+    let b = FakeBackend(empty, ["install": "echo '@done Copied'", "uninstall": "echo '@done Removed'"])
+    let game = Installer.GameFolder(source: "Folder · Games", route: .steam, bytes: 5_000_000_000, sameDisk: false, hasSettings: false, path: "/Games/GW2")
+    b.installer.scanned = true
+    b.installer.route = .existing
+    b.installer.chosenGame = game
+    b.stage.button("Install")()
+    await b.until("the copy's question") { b.stage.flow.confirmCopy != nil }
+    guard let modal = b.stage.testModal, modal.primaryAction.title == "Cancel", b.calls("install").isEmpty else { stageFail("the copy's question") }
+    modal.secondaryAction?.action()
+    await b.until("the copy") { b.installer.phase == .succeeded(.install, "Copied") }
+    guard b.stage.testModal == nil, b.calls("install") == ["install import /Games/GW2 --copy --confirm-path /Games/GW2 --confirm-bytes 5000000000 --no-settings"] else {
+      stageFail("the copy ran as \(b.calls("install"))")
+    }
+    b.set(ready)
+    b.installer.refresh()
+    await b.until("Ready") { b.installer.panel == .ready }
+    b.stage.button("Uninstall…")()
+    await b.until("the uninstall's question") { b.stage.flow.confirmUninstall }
+    guard let question = b.stage.testModal, question.primaryAction.title == "Cancel", b.calls("uninstall").isEmpty else { stageFail("the uninstall's question") }
+    question.primaryAction.action()
+    guard b.stage.testModal == nil, b.calls("uninstall").isEmpty else { stageFail("Cancel uninstalls") }
+    b.remove()
+  }
+
+  // The app opened again while the game runs: it follows the session until Steam has closed
+  do {
+    let b = FakeBackend(ready.merging(["session": "live", "busy": "game"]) { $1 })
+    b.installer.refresh()
+    await b.until("the session") { b.installer.session != nil }
+    let steps: [([String: String], [String])] = [
+      (["stage": "loading", "game": "yes", "steam": "bg", "watching": "yes"], ["Loading…", "Show Steam"]),
+      (["stage": "playing", "game": "yes", "game_elapsed": "65", "watching": "yes"], ["Bring to front", "Uninstall…", "Repair"]),
+      (["stage": "none", "game": "no", "closing": "yes", "watching": "yes"], ["Steam is closing…", "Uninstall…", "Repair"]),
+    ]
+    for (values, want) in steps {
+      b.installer.applySession(values)
+      guard b.stage.buttons.map(\.title) == want else { stageFail("the session \(values) shows \(b.stage.buttons.map(\.title))") }
+      if values["stage"] == "playing", b.stage.screen.stage.session?.elapsedText != "1:05" { stageFail("the time played") }
+    }
+    b.installer.applySession(["stage": "none", "game": "no", "closing": "no", "watching": "no"])
+    guard b.installer.session == nil else { stageFail("the session goes on after Steam closed") }
+    b.remove()
+  }
+
+  // Every state's status and buttons
+  let quiet = ["Uninstall…", "Repair"]
+  let states: [(String, String, [String])] = [
+    ("fresh", "Not installed", ["Install"]), ("arenanet", "Not installed", ["Install"]), ("existing", "Not installed", ["Install"]),
+    ("failed", "Stopped", ["Install"]), ("fresh-old-macos-26-5", "Can't run here", ["Download 0.2.4", "Quit"]),
+    ("installing", "Working", ["Installing…", "Cancel"]), ("importing", "Working", ["Installing…", "Cancel"]),
+    ("waiting", "Downloading", ["Downloading…", "Stop waiting"]), ("waiting-no-steam", "Paused", ["Play", "Stop waiting"]),
+    ("uninstalling", "Working", ["Uninstalling…"]),
+    ("move-waiting", "Waiting", ["Waiting…", "Start fresh…"]), ("moving", "Working", ["Moving from 0.1…", "Cancel"]),
+    ("move-failed", "Stopped", ["Try again", "Start fresh…"]),
+    ("rolled-back", "Rolled back", ["Move it back"] + quiet), ("moving-in", "Moving in", ["Moving in…"] + quiet),
+    ("engine-waiting", "Waiting", ["Waiting…"]), ("engine-updating", "Working", ["Updating engine…", "Cancel"]),
+    ("engine-failed", "Ready to play", ["Play"] + quiet), ("ready", "Ready to play", ["Play"] + quiet),
+    ("session-signing-in", "Signing in", ["Signing in…", "Show Steam"]), ("session-updating", "Updating Steam", ["Updating Steam…", "Show Steam"]),
+    ("session-starting", "Checking game files", ["Checking game files…", "Show Steam"]),
+    ("session-arenanet", "Starting Guild Wars 2", ["Starting Guild Wars 2…"]), ("session-loading", "Loading", ["Loading…", "Show Steam"]),
+    ("session-playing", "Playing", ["Bring to front"] + quiet), ("session-closing", "Steam is closing", ["Steam is closing…"] + quiet),
+  ]
+  for (state, label, buttons) in states {
+    let s = gw2Stage(installer(state)), shown = s.screen.stage
+    guard shown.status.label == label, s.buttons.map(\.title) == buttons else {
+      stageFail("\(state) shows \(shown.status.label), \(s.buttons.map(\.title)), not \(label), \(buttons)")
+    }
+    let text = [shown.status.label, "\(shown.header)", shown.bodyText ?? "", shown.footnoteText ?? "", shown.progress?.detail ?? ""]
+      + shown.summaryChips.map(\.text) + (shown.progress?.steps.map(\.title) ?? [])
+    if let named = text.first(where: { $0.range(of: "DXMT|Mullion|Metal|Vsync", options: [.regularExpression, .caseInsensitive]) != nil }) {
+      stageFail("\(state) names the driver: \(named)")
+    }
+  }
+  let moved = gw2Stage(installer("ready"), place: .diskImage)
+  guard moved.buttons.map(\.title) == ["Quit"] else { stageFail("the app on its disk image shows \(moved.buttons.map(\.title))") }
+  let waiting = gw2Stage(installer("move-waiting"))
+  waiting.button("Start fresh…")()
+  guard waiting.navigation.activeDrawer == .settings, waiting.navigation.selectedSettingsTabID == GW2Stage.helpTab else {
+    stageFail("Start fresh doesn't open Settings")
+  }
+}
+
+extension GW2Stage {
+  var testModal: LauncherModal? { snapshot(legal: LauncherLegalModel(sectionTitle: "", notices: []), releases: .gw2(installed: "0.3.0", offered: nil)).modal }
+}
+
+// MARK: - The stage's pictures
+
+// The stage in every state, through the host the app's window will use
+@MainActor
+func renderStage(_ dir: URL) async {
+  let legal = LauncherLegalModel.gw2()
+  let large = CGSize(width: 1100, height: 700), small = CGSize(width: 760, height: 540)
+  let states: [(String, String, CGSize, @MainActor (GW2Stage) -> Void)] = [
+    ("checking", "ready", large, { $0.flow.installer.status = [:] }),
+    ("choose", "choose", large, { _ in }),
+    ("choose-small", "choose", small, { _ in }),
+    ("arenanet", "arenanet", large, { _ in }),
+    ("arenanet-drop", "arenanet", large, { $0.flow.installer.setupCheck = nil }),
+    ("existing", "existing", large, { _ in }),
+    ("existing-small", "existing", small, { _ in }),
+    ("existing-none", "existing-none", large, { _ in }),
+    ("failed", "failed", large, { _ in }),
+    ("old-macos", "fresh-old-macos-26-5", large, { _ in }),
+    ("installing", "installing", large, { _ in }),
+    ("installing-small", "installing", small, { _ in }),
+    ("importing", "importing", large, { _ in }),
+    ("waiting", "waiting", large, { _ in }),
+    ("waiting-no-steam", "waiting-no-steam-install", large, { _ in }),
+    ("uninstalling", "uninstalling", large, { _ in }),
+    ("move-waiting", "move-waiting", large, { _ in }),
+    ("moving", "moving", large, { _ in }),
+    ("move-failed", "move-failed", large, { _ in }),
+    ("moved", "moved", large, { _ in }),
+    ("rolled-back", "rolled-back", large, { _ in }),
+    ("moving-in", "moving-in", large, { _ in }),
+    ("engine-waiting", "engine-waiting", large, { _ in }),
+    ("engine-updating", "engine-updating", large, { _ in }),
+    ("engine-failed", "engine-failed", large, { _ in }),
+    ("ready", "ready", large, { _ in }),
+    ("ready-small", "ready", small, { _ in }),
+    ("ready-repair", "ready-repair", large, { _ in }),
+    ("closing", "session-closing", large, { _ in }),
+    ("starting", "session-starting", large, { _ in }),
+    ("starting-small", "session-starting", small, { _ in }),
+    ("starting-signing-in", "session-signing-in", large, { _ in }),
+    ("starting-arenanet", "session-arenanet", large, { _ in }),
+    ("starting-loading", "session-loading", large, { _ in }),
+    ("playing", "session-playing", large, { _ in }),
+    ("playing-small", "session-playing", small, { _ in }),
+    ("blocked", "choose", large, { $0.flow.blocked = .init(title: "Can't install now", message: "Steam is running. Quit Steam first (Steam › Exit).") }),
+    ("copy", "existing", large, { $0.flow.confirmCopy = $0.flow.installer.chosenGame }),
+    ("uninstall", "ready", large, { $0.flow.confirmUninstall = true }),
+    ("rollback", "rolled-back", large, { $0.flow.showRollback = true }),
+    ("log", "failed", large, { $0.flow.installer.log = ["▸ Checking your Mac", "▸ Downloading the engine", "✕ The download failed (curl status 6)."]; $0.flow.showLog = true }),
+    ("collecting-logs", "ready", large, { $0.logs.busy = true }),
+  ]
+  let queue = RenderQueue()
+  for (name, state, size, adjust) in states {
+    let shown = gw2Stage(installer(state))
+    adjust(shown)
+    // (.picture: the kit's spinners and bars stand still)
+    await queue.draw(LauncherHostGW2(stage: shown, offer: Updates.Offer(), legal: legal).environment(\.kitChrome, .picture),
+                     size: size, dark: true, chrome: false, to: dir.appendingPathComponent("stage-\(name).png"))
+  }
+  let blocked = gw2Stage(installer("ready"), place: .diskImage)
+  await queue.draw(LauncherHostGW2(stage: blocked, offer: Updates.Offer(), legal: legal).environment(\.kitChrome, .picture),
+                   size: large, dark: true, chrome: false, to: dir.appendingPathComponent("stage-disk-image.png"))
+  await queue.finish()
 }
 
 // MARK: - The About panel

@@ -34,6 +34,11 @@ final class Updates: NSObject, SPUUpdaterDelegate {
   static let isDevBuild = false
   #endif
 
+  // The version Sparkle's last check found, for the launcher's release notes (LauncherReleasesModel.gw2)
+  @MainActor @Observable
+  final class Offer { fileprivate(set) var version: String? }
+  let offer = Offer()
+
   private(set) var updater: SPUUpdater?
   private var userDriver: UserDriver?
   private var heldInstall: (() -> Void)?
@@ -110,6 +115,14 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     heldInstall = installHandler
     userDriver?.window.showHeld()
     return true
+  }
+
+  func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+    offer.version = item.displayVersionString
+  }
+
+  func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
+    offer.version = nil
   }
 
   func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
