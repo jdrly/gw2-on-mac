@@ -19,6 +19,7 @@ struct MainView: View {
   @Bindable var installer: Installer
   let settings: GameSettings
   var openSettings: () -> Void = {}
+  var getNextVersion: () -> Void = {}
   @State private var confirmUninstall = false
   @State private var showLogSheet = false
   @State private var blocked: Blocked?
@@ -36,7 +37,13 @@ struct MainView: View {
         VStack(alignment: .leading, spacing: 14) {
           ThisMac(installer: installer)
           Color.clear.frame(height: 4)
-          WhatItDoes()
+          // (in place of What it does, so the notice fits next to every panel)
+          if let next = installer.nextVersion {
+            NextVersionNotice(next: next, version: installer.appVersion, macOS: installer.status["macos"] ?? "?",
+                              get: getNextVersion)
+          } else {
+            WhatItDoes()
+          }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         RightColumn(installer: installer, actions: actions)
@@ -494,6 +501,33 @@ struct WhatItDoes: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .overlay(alignment: .top) { Rectangle().fill(Brand.border).frame(height: 1) }
     .accessibilityElement(children: .combine)
+  }
+}
+
+// On macOS 27 or later: 0.1.x is for macOS 26, and which GW2 on Mac is for this one (docs/adr/0048)
+struct NextVersionNotice: View {
+  let next: String
+  let version: String
+  let macOS: String
+  let get: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      InkHeading("Get \(next) for this macOS")
+      HStack(alignment: .top, spacing: 10) {
+        LucideIcon(name: "info", size: 18).foregroundStyle(Brand.accent)
+        VStack(alignment: .leading, spacing: 10) {
+          Text("GW2 on Mac \(version) is made for macOS 26, and this Mac has macOS \(macOS). GW2 on Mac \(next) "
+               + "is the supported version for macOS 27 and later. Version \(version) stays as it is until you update.")
+            .font(.body(13)).bodyBox(13, 1.3).foregroundStyle(Brand.fg2)
+            .fixedSize(horizontal: false, vertical: true)
+          SmallButton("Check for Updates…", icon: "download", action: get)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .padding(.top, 10)
+      .overlay(alignment: .top) { Rectangle().fill(Brand.border).frame(height: 1) }
+    }
   }
 }
 

@@ -123,6 +123,7 @@
 #   GW2_ON_MAC_ALLOW_WINE=1    let the real engine's Wine run in a sandbox (never in the tests)
 #   GW2_ON_MAC_IMPORT_COPY=1   install import copies even on the same disk (the other-disk path)
 #   GW2_ON_MAC_FREE_KB=<n>     the free space the app's disk reports (KB)
+#   GW2_ON_MAC_MACOS=<version> the macOS version status sees
 #   GW2_ON_MAC_WATCH_TIMEOUT, GW2_ON_MAC_WATCH_GRACE, GW2_ON_MAC_WATCH_QUITWAIT,
 #   GW2_ON_MAC_WATCH_POLL      watch-session's times in seconds (900, 30, 20, 2)
 #
@@ -176,6 +177,12 @@ FETCH_SECOND_TRIES=2
 # -shutdown before wineserver -k; how often it looks
 WATCH_TIMEOUT=900 WATCH_GRACE=30 WATCH_QUITWAIT=20 WATCH_POLL=2
 
+# 0.1.x is for macOS 26. From NEXT_MACOS on, status names NEXT_VERSION as next_version and the window
+# sends the player there. Nothing is refused: 0.3.0's Rollback leads to 0.1.x on macOS 27 too
+# (docs/adr/0048).
+NEXT_MACOS=27
+NEXT_VERSION=0.3.0
+
 # --- Paths
 ROOT="${GW2_ON_MAC_ROOT:-}"
 DRY="${GW2_ON_MAC_DRY_RUN:-}"
@@ -197,6 +204,7 @@ if [ -n "$ROOT" ]; then
   SYS_APPS="$ROOT/Applications"
   IMPORT_COPY="${GW2_ON_MAC_IMPORT_COPY:-}"
   FREE_KB="${GW2_ON_MAC_FREE_KB:-}"
+  MACOS="${GW2_ON_MAC_MACOS:-}"
   WATCH_TIMEOUT="${GW2_ON_MAC_WATCH_TIMEOUT:-$WATCH_TIMEOUT}" WATCH_GRACE="${GW2_ON_MAC_WATCH_GRACE:-$WATCH_GRACE}"
   WATCH_QUITWAIT="${GW2_ON_MAC_WATCH_QUITWAIT:-$WATCH_QUITWAIT}" WATCH_POLL="${GW2_ON_MAC_WATCH_POLL:-$WATCH_POLL}"
 else
@@ -205,7 +213,7 @@ else
   ENGINE_CHECKS=1
   SIGNER=ArenaNet
   SYS_APPS=/Applications
-  IMPORT_COPY="" FREE_KB=""
+  IMPORT_COPY="" FREE_KB="" MACOS=""
 fi
 APPDIR="$H/Library/Application Support/GW2 on Mac"
 LOGS="$H/Library/Logs/GW2 on Mac"
@@ -2728,7 +2736,7 @@ cmd_check_setup() {
 # --- Status
 
 status() {
-  local free b l installed=no
+  local free b l macos next="" installed=no
   echo "version=$VERSION"
   echo "engine=$ENGINE_NAME"
   echo "engine_title=$ENGINE_TITLE"
@@ -2737,7 +2745,10 @@ status() {
   echo "app_dir=$APPDIR"
   echo "rosetta=$(rosetta_ok && echo yes || echo no)"
   echo "arch=$(uname -m)"
-  echo "macos=$(sw_vers -productVersion 2>/dev/null || echo unknown)"
+  macos="${MACOS:-$(sw_vers -productVersion 2>/dev/null || echo unknown)}"
+  echo "macos=$macos"
+  if [ "${macos%%.*}" -ge "$NEXT_MACOS" ] 2>/dev/null; then next=$NEXT_VERSION; fi
+  echo "next_version=$next"
   [ -f "$MANIFEST" ] && engine_ok && [ -f "$BOTTLE/system.reg" ] && installed=yes
   echo "installed=$installed"
   echo "installed_version=$(json_get "$MANIFEST" version)"

@@ -174,6 +174,8 @@ final class Installer {
   var ready: Bool { installed && gameInstalled && status["stage"] == "finished" }
   var installedRoute: Route? { Route(rawValue: status["route"] ?? "") }
   var appVersion: String { credits["version"] ?? "?" }
+  // on macOS 27 or later: the GW2 on Mac made for it (gw2om.sh's NEXT_VERSION), else nil
+  var nextVersion: String? { status["next_version"].flatMap { $0.isEmpty ? nil : $0 } }
   var installedVersion: String { status["installed_version"] ?? appVersion }
   var installedOtherVersion: Bool { installed && installedVersion != appVersion }
   var diskFree: Int64 { Int64(status["disk_free"] ?? "") ?? 0 }
@@ -546,6 +548,7 @@ final class LineReader: @unchecked Sendable {
 enum Support {
   static let discord = URL(string: "https://discord.gg/AnV3fZWz2b")!
   static let issues = URL(string: "https://github.com/jdrly/gw2-on-mac/issues")!
+  static let releases = URL(string: "https://github.com/jdrly/gw2-on-mac/releases")!
 }
 
 // The design's disclaimer (the window's footer, the badge's popover, About)
@@ -759,6 +762,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     updates.isBusy = { [installer] in installer.isBusy }
     updates.sheetOpen = { [installer] in installer.sheetOpen }
     updates.closeSheets = { [installer] in installer.closeSheets += 1 }
+    updates.nextVersion = { [installer] in installer.nextVersion }
     installer.onIdle = { [updates] in updates.installerIdle() }
     // Settings › Troubleshooting's Collect…
     collectLogsObserver = NotificationCenter.default.addObserver(
@@ -771,6 +775,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       size: MainView.designSize,
       rootView: MainView(installer: installer, settings: settings, openSettings: { [weak self] in
         self?.showSettings()
+      }, getNextVersion: { [weak self] in
+        self?.getNextVersion()
       })
     )
     window.center()
@@ -807,6 +813,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       settings.reload()
     }
     settingsWindow?.makeKeyAndOrderFront(nil)
+  }
+
+  // The macOS 27 notice's button. (A build without a feed has no Sparkle.)
+  func getNextVersion() {
+    if updates.available {
+      updates.checkForUpdates()
+    } else {
+      NSWorkspace.shared.open(Support.releases)
+    }
   }
 
   func windowWillClose(_ notification: Notification) {

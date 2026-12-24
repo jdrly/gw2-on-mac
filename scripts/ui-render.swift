@@ -137,6 +137,13 @@ func installer(_ state: String) -> Installer {
   case "ready-update":
     // just updated from 0.1.0: the engine has 0.1.0's pieces, the next Play puts the new ones in
     st["graphics"] = "update"; st["installed_version"] = "0.1.0"
+  case "macos-27", "macos-27-existing":
+    // 0.1.x on macOS 27: the notice for 0.3.0 in place of What it does
+    if state == "macos-27-existing" {
+      let e = installer("existing")
+      st = e.status; i.route = e.route; i.scanned = true; i.gameFolders = e.gameFolders; i.chosenGame = e.chosenGame
+    }
+    st["macos"] = "27.2"; st["next_version"] = "0.3.0"
   case "fresh":
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "gamemode": "no", "game": "no",
                      "stage": "none", "steam": "no", "route": "", "installed_version": ""]) { $1 }
@@ -267,6 +274,9 @@ func renderAll(_ dir: URL, exports: URL?) async {
     ("main-ready-light", "ready", false, "3-ready-to-play.png"),
     ("main-ready-dark", "ready", true, "5-ready-to-play-dark.png"),
     ("main-ready-update-light", "ready-update", false, nil),
+    ("main-macos-27-light", "macos-27", false, nil),
+    ("main-macos-27-dark", "macos-27", true, nil),
+    ("main-macos-27-existing-light", "macos-27-existing", false, nil),
     ("main-choose-dark", "choose", true, nil),
     ("main-installing-dark", "installing", true, nil),
     ("main-fresh-light", "fresh", false, nil),
@@ -616,7 +626,7 @@ func renderAll(_ dir: URL, exports: URL?) async {
   }
   // The update window when Sparkle finds no update, on macOS 26.3: the usual line, and the one for
   // a newer version that needs macOS 26.4 (a model check: without the reason "system is too old",
-  // the feed's item or its minimum, the usual line stays)
+  // the feed's item or its minimum, the usual line stays), and on macOS 27 the one for 0.3.0
   let macOS = OperatingSystemVersion(majorVersion: 26, minorVersion: 3, patchVersion: 0)
   let usual = UserDriver.notFound(version: "0.1.5", reason: .onLatestVersion, latest: "0.1.5", minimum: "26.0", macOS: macOS)
   let tooOld = UserDriver.notFound(version: "0.1.5", reason: .systemIsTooOld, latest: "0.2.0", minimum: "26.4", macOS: macOS)
@@ -628,6 +638,21 @@ func renderAll(_ dir: URL, exports: URL?) async {
   ]
   let patch = UserDriver.notFound(version: "0.1.5", reason: .systemIsTooOld, latest: "0.2.0", minimum: "26.4",
                                   macOS: OperatingSystemVersion(majorVersion: 26, minorVersion: 3, patchVersion: 1))
+  // on macOS 27: whatever the reason, unless the feed has a version for a still newer macOS
+  let macOS27 = OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 0)
+  let next = UserDriver.notFound(version: "0.1.5", reason: .systemIsTooNew, latest: "0.1.6", minimum: "26.0",
+                                 macOS: macOS27, next: "0.3.0")
+  let nextLatest = UserDriver.notFound(version: "0.1.5", reason: .onLatestVersion, latest: "0.1.5", minimum: "26.0",
+                                       macOS: macOS27, next: "0.3.0")
+  let nextTooOld = UserDriver.notFound(version: "0.1.5", reason: .systemIsTooOld, latest: "0.3.1", minimum: "27.4",
+                                       macOS: macOS27, next: "0.3.0")
+  guard next.title == "This macOS needs GW2 on Mac 0.3.0",
+        next.message == "GW2 on Mac 0.1.5 is made for macOS 26, and this Mac has macOS 27.2. The update feed has no "
+          + "version for this Mac right now. Get 0.3.0 or later from github.com/jdrly/gw2-on-mac/releases.",
+        nextLatest == next, nextTooOld.message.hasPrefix("GW2 on Mac 0.3.1 needs macOS 27.4 or later") else {
+    print("FAIL the update window's line on macOS 27: \(next), \(nextLatest), \(nextTooOld)")
+    exit(1)
+  }
   guard usual.title == nil, usual.message == "GW2 on Mac 0.1.5 is the latest version.",
         fallbacks.allSatisfy({ $0 == usual }),
         tooOld.title == "The update needs a newer macOS",
@@ -641,7 +666,8 @@ func renderAll(_ dir: URL, exports: URL?) async {
   let icon = NSImage(contentsOf: Brand.resources.appendingPathComponent("AppIcon.icns"))
     ?? NSImage(named: NSImage.applicationIconName)!
   let updates: [(String, (title: String?, message: String), Bool)] = [
-    ("update-latest-light", usual, false), ("update-too-old-light", tooOld, false), ("update-too-old-dark", tooOld, true)]
+    ("update-latest-light", usual, false), ("update-too-old-light", tooOld, false), ("update-too-old-dark", tooOld, true),
+    ("update-macos-27-light", next, false)]
   for (name, shown, dark) in updates {
     let model = UpdateModel(currentVersion: "0.1.5", icon: icon)
     model.phase = .upToDate(shown.message)

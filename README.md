@@ -343,6 +343,10 @@ Some updates bring new pieces for the engine, such as 0.1.1's Mac driver for raw
 go in at your next Play, before Wine starts. You don't need Repair. If the app finds an engine file
 it doesn't recognise, it leaves the file alone and *This Mac* says *needs Repair*.
 
+0.1.x is made for macOS 26. On macOS 27 or later, 0.1.5 and newer say in the window that GW2 on Mac
+0.3.0 is the supported version there, with a button that checks for it. The installed version keeps
+working until you update.
+
 ## Logs and help
 
 **Collect Logs…** is in the menu and in Settings › Troubleshooting. It puts a zip on your Desktop
@@ -870,8 +874,9 @@ string in the bundled `version.dll`.
 downloads Sparkle at a pinned version and sha256, and compiles the Icon Composer icon
 `src/AppIcon.icon` with actool into `Assets.car` and a fallback `AppIcon.icns`.
 
-- `GW2_ON_MAC_VERSION` sets the version, 0.1.4.1 by default. `X.Y.Z-dev.N` makes a development build,
-  as in SWTOR on Mac.
+- `GW2_ON_MAC_VERSION` sets the version, 0.1.5 by default. `X.Y.Z-dev.N` makes a development build,
+  as in SWTOR on Mac. `CFBundleVersion`, the number Sparkle compares, comes from it through
+  [`scripts/bundle-version.sh`](scripts/bundle-version.sh): from 0.1.5 on, 0.1.Z has 0.2.Z.
 - `GW2_ON_MAC_FEED_URL` and `GW2_ON_MAC_ED_PUBLIC_KEY` turn updates on. Without them Sparkle stays
   off, which is normal for local builds.
 
@@ -913,6 +918,8 @@ ArenaNet's downloads itself, and uses a clone of the game's own ArenaNet-signed 
 installer to check. That's `SIGNED_PE`, by default the copy in my development workspace's bottle.
 Without one, those checks are skipped. It covers:
 
+- the bundle versions, what `release.sh` refuses and writes into a feed's item, and the 0.3.0 that
+  `status` names on macOS 27 (`GW2_ON_MAC_MACOS` sets the macOS it sees)
 - dry runs, both routes, finish, every setting and its effect, and the addon
 - raw mouse-look's registry values, which go to `Gw2-64.exe` only and never set `PhysicalKeyboard`,
   and registry writes waiting while a session holds the lock
@@ -993,12 +1000,16 @@ delta updates and checks it with `scripts/check-appcast.swift`.
   default mode creates a draft release, and publishing the draft makes the update live. Installed
   apps read `https://github.com/jdrly/gw2-on-mac/releases/latest/download/appcast.xml`.
 - The feed needs an app built with `GW2_ON_MAC_FEED_URL` and `GW2_ON_MAC_ED_PUBLIC_KEY`.
+- 0.1.x is for macOS 26 ([ADR 0048](docs/adr/0048-0.1.x-updates-0.2.4-on-macos-26-and-0.3.0-takes-macos-27.md)).
+  The feed's item says `sparkle:maximumSystemVersion` 26.99.99 (`MACOS_MAX` changes it), and the
+  script refuses a feed for an app whose `CFBundleVersion` isn't above 0.2.4 and below 0.3.0.
+- `release.sh` writes only 0.1.x's item. Once 0.3.0 is out, the live `appcast.xml` needs its item
+  too, so don't publish a 0.1.x draft as the latest release with this feed alone.
 - `--sign-only` and `--no-notarize` run locally without touching GitHub.
 - I haven't tested `wineserver` under the hardened runtime yet.
 
 Release notes live in [`release-notes/`](release-notes), one file per version, in SWTOR on Mac's
-format. Releases are `X.Y.Z`, development builds `X.Y.Z-dev.N`, with SWTOR on Mac's bundle-version
-scheme. Git ignores the `release/` output.
+format. Releases are `X.Y.Z`, development builds `X.Y.Z-dev.N`. Git ignores the `release/` output.
 
 ## Layout
 
@@ -1014,7 +1025,7 @@ src/fonts/, src/art/, src/icons/, src/AppIcon.icon, src/make-icon.swift, src/Inf
 addon/ui-scale/            the interface addon's source (version.dll) and its native test
 patches/                   the patches to Wine in the bundled ntdll.so, wineserver and Mac driver
 scripts/                   stage-components, build-addon, test-sandbox, ui-render, session-report,
-                           release, check-appcast, gen-icons
+                           release, bundle-version, check-appcast, gen-icons
 release-notes/             the notes of each release
 prebuilt/, dist/, release/, work/, .cache/   build and test output, ignored by git
 ```

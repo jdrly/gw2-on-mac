@@ -38,6 +38,13 @@
 #                                    the DMG only. No feed: releases/latest (the appcast every
 #                                    install reads) stays on the last release.
 #   scripts/release.sh --dev --no-release   the same without the pre-release
+#   scripts/release.sh --feed-max <appcast.xml>   only the feed's step that writes the newest macOS
+#                                    (MACOS_MAX) into the item
+#
+# This feed is 0.1.x's, for macOS 26 (docs/adr/0048): its item says sparkle:maximumSystemVersion
+# 26.99.99, and a feed needs an app whose CFBundleVersion is above 0.2.4 and below 0.3.0
+# (scripts/bundle-version.sh). It has only 0.1.x's item. Once 0.3.0 is out, publishing a 0.1.x draft
+# as the latest release would take 0.3.0 off the feed: the live appcast.xml needs both items.
 #
 # Releases from GitHub Actions (SWTOR on Mac's .github/workflows/release.yml; GW2 on Mac has no
 # workflow yet) come in two halves, so
@@ -54,9 +61,10 @@
 # Connect API key file instead of the keychain profile, as in CI); RELEASE_DIR (default
 # release), DOWNLOAD_URL_PREFIX (where the appcast points, default the version's GitHub
 # release), ED_KEY_FILE (a private EdDSA key file instead of the keychain, for test keys),
-# RELEASE_NOTES (the notes file).
+# RELEASE_NOTES (the notes file), MACOS_MAX (the newest macOS the feed offers this version to).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/bundle-version.sh
 MODE="${1:-}"
 # (see the header: these modes need GW2_ON_MAC_PUBLISH=1)
 case "$MODE:${2:-}" in
@@ -70,8 +78,36 @@ if [ "$MODE" = --dev ] && [ "${2:-}" = --no-release ]; then DEV_NO_RELEASE=1; fi
 case "$MODE" in
   ""|--sign-only|--no-notarize|--no-release|--ci|--ci-dry-run|--dev) ;;
   --feed) [ -n "${2:-}" ] || { echo "usage: $0 --feed <version>" >&2; exit 2; } ;;
+  --feed-max) [ -n "${2:-}" ] || { echo "usage: $0 --feed-max <appcast.xml>" >&2; exit 2; } ;;
   *) echo "unknown option: $MODE" >&2; exit 2 ;;
 esac
+MACOS_MAX="${MACOS_MAX:-26.99.99}"
+case "$MACOS_MAX" in ''|*[!0-9.]*) echo "MACOS_MAX is not a macOS version: $MACOS_MAX" >&2; exit 2 ;; esac
+feed_max() { # <appcast.xml>: its one item gets sparkle:maximumSystemVersion $MACOS_MAX after its
+  # minimumSystemVersion, or the release stops. (generate_appcast has no option for it, and the
+  # appcast is not signed.) Only above the item's description, so release notes that quote the
+  # elements stay as they are.
+  local f=$1 max="/rss/channel/item/*[local-name()='maximumSystemVersion' and namespace-uri()='http://www.andymatuschak.org/xml-namespaces/sparkle']"
+  [ "$(xmllint --xpath 'count(/rss/channel/item)' "$f")" = 1 ] || { echo "$f doesn't have exactly one item" >&2; exit 1; }
+  if [ "$(xmllint --xpath "count($max)" "$f")" = 0 ]; then
+    awk -v max="$MACOS_MAX" '
+      { print }
+      /<description/ { done = 1 }
+      !done && /<sparkle:minimumSystemVersion>/ {
+        match($0, /^ */)
+        printf "%s<sparkle:maximumSystemVersion>%s</sparkle:maximumSystemVersion>\n", substr($0, 1, RLENGTH), max
+        done = 1
+      }' "$f" >"$f.tmp"
+    mv "$f.tmp" "$f"
+  fi
+  [ "$(xmllint --xpath "count($max)" "$f")" = 1 ] && [ "$(xmllint --xpath "string($max)" "$f")" = "$MACOS_MAX" ] ||
+    { echo "$f's item doesn't say sparkle:maximumSystemVersion $MACOS_MAX" >&2; exit 1; }
+}
+if [ "$MODE" = --feed-max ]; then
+  feed_max "$2"
+  echo "[release] $2's item says sparkle:maximumSystemVersion $MACOS_MAX"
+  exit 0
+fi
 IDENTITY="${IDENTITY:-Developer ID Application: Jan Drly (3JT82CY6ZK)}"
 PROFILE="${NOTARY_PROFILE:-swgl-notary}"
 REPO=jdrly/gw2-on-mac
@@ -87,6 +123,12 @@ case "$VERSION:$MODE" in
   *-dev.*:--dev|*-dev.*:--sign-only) ;;
   *-*:*) echo "$VERSION is a development build: use --dev (or --sign-only)" >&2; exit 1 ;;
   *:--dev) echo "$VERSION is not a development build (X.Y.Z-dev.N)" >&2; exit 1 ;;
+esac
+# An app that goes into the feed, now or from a draft (--ci), has the bundle version Sparkle needs
+# (--feed checks the draft's app: fetch_draft)
+case "$MODE" in
+  ""|--no-notarize|--no-release|--ci)
+    check_bundle_version "$VERSION" "$(plutil -extract CFBundleVersion raw "$SRC/Contents/Info.plist")" || exit 1 ;;
 esac
 RELEASE_DIR="${RELEASE_DIR:-release}"
 OUT="$RELEASE_DIR/$VERSION"
@@ -223,6 +265,7 @@ fetch_draft() {
   spctl --assess --type execute --verbose=2 "$APP"
   [ "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" = "$VERSION" ] ||
     { echo "The DMG's app is not version $VERSION" >&2; exit 1; }
+  check_bundle_version "$VERSION" "$(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist")" || exit 1
 }
 
 if [ "$MODE" = --feed ]; then
@@ -258,8 +301,8 @@ case "$MODE" in
     exit 0 ;;
 esac
 
-# The update feed. release/updates keeps the DMGs of this and the 5 previous versions, the
-# bases of the delta updates. generate_appcast runs on a copy of them, so the feed starts
+# The update feed. release/updates keeps the DMGs of this and the 5 previous 0.1.x versions, the
+# bases of the delta updates (another line's DMGs there are left alone and get no delta). generate_appcast runs on a copy of them, so the feed starts
 # afresh every time and holds only this version (it would rewrite older entries' URLs to
 # this release's).
 echo "[release] building the update feed"
@@ -267,25 +310,36 @@ mkdir -p "$UPDATES"
 rm -f "$UPDATES/${DMG##*/}"
 cp -c "$DMG" "$UPDATES/"
 kept=()
-while IFS= read -r v; do kept+=("$v"); done < <(ls "$UPDATES" | sed -n 's/^GW2-on-Mac-\(.*\)\.dmg$/\1/p' | sort -V)
+while IFS= read -r v; do kept+=("$v"); done < <(ls "$UPDATES" | sed -n 's/^GW2-on-Mac-\(0\.1\..*\)\.dmg$/\1/p' | sort -V)
 for ((i = 0; i < ${#kept[@]} - 6; i++)); do rm -f "$UPDATES/GW2-on-Mac-${kept[i]}.dmg"; done
 feed="$OUT/feed"
 rm -rf "$feed"
 mkdir -p "$feed"
-cp -c "$UPDATES"/GW2-on-Mac-*.dmg "$feed/"
+cp -c "$UPDATES"/GW2-on-Mac-0.1.*.dmg "$feed/"
 [ -f "$NOTES" ] && cp "$NOTES" "$feed/GW2-on-Mac-$VERSION.md"
 "$SPARKLE_BIN/generate_appcast" ${ED_KEY_FILE:+--ed-key-file "$ED_KEY_FILE"} \
   --maximum-versions 1 --maximum-deltas 5 --embed-release-notes \
   --download-url-prefix "$URL_PREFIX" "$feed"
-# Deltas are named "GW2 on Mac<new>-<old>.delta"; GitHub replaces spaces in asset names, so
-# rename them and their URLs. (The appcast itself is not signed, so it may be edited.)
+# Deltas are named "GW2 on Mac<new>-<old>.delta", with the bundle versions; GitHub replaces spaces in
+# asset names, so rename them (with the versions players see, as the DMGs) and their URLs. (The
+# appcast itself is not signed, so it may be edited.)
+version_of() { # <bundle version>: the version of the DMG in release/updates that has it
+  local v
+  for v in "${kept[@]}"; do
+    if [ "$(bundle_version "$v" 2>/dev/null)" = "$1" ]; then echo "$v"; return; fi
+  done
+  echo "No DMG in $UPDATES has the bundle version $1" >&2
+  return 1
+}
 cp "$feed/appcast.xml" "$OUT/appcast.xml"
+feed_max "$OUT/appcast.xml"
 deltas=()
 for d in "$feed"/*.delta; do
   [ -e "$d" ] || continue
   pair="${d##*/GW2 on Mac}"; pair="${pair%.delta}"   # <new>-<old>
   new="${pair%%-*}"; old="${pair#*-}"
-  name="GW2-on-Mac-$new-from-$old.delta"
+  from="$(version_of "$old")"
+  name="GW2-on-Mac-$VERSION-from-$from.delta"
   mv "$d" "$OUT/$name"
   sed -i '' "s|GW2%20on%20Mac$new-$old\.delta\"|$name\"|" "$OUT/appcast.xml"
   deltas+=("$OUT/$name")
