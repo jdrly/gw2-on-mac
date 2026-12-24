@@ -12,7 +12,8 @@
 #                                                       app's name; <Name>: the same with dashes)
 #   release/<version>/<Name>-<version>.dmg             signed, notarized, stapled
 #   release/<version>/<Name>-<version>-from-<old>.delta delta updates from older versions
-#   release/<version>/appcast.xml                       the feed, with only this version
+#   release/<version>/appcast.xml                       the feed, with only this version (and
+#                                                       0.1.x's item with COMPANION)
 #   release/updates/                                    DMGs of this and the 5 previous versions
 # then creates a draft GitHub release v<version> with the DMG, the deltas and appcast.xml, its tag
 # on the commit the app was built from: HEAD, as build.sh recorded it in dist/<name>.commit, with no
@@ -67,6 +68,16 @@
 #   scripts/release.sh --feed-min <appcast.xml>  only what the feed's build does to its item's
 #                                    minimum macOS, on that file (the Checks workflow runs it on
 #                                    fixture feeds)
+#   scripts/release.sh --feed-pair <appcast.xml> <companion.xml>  only what COMPANION does to the
+#                                    feed, on these files: the first becomes its own first item and
+#                                    the one item of the second (scripts/test-appcast.sh runs it)
+#
+# COMPANION=<0.1.Z>, in every mode that builds a feed, adds that published 0.1.x release to it as a
+# second item, for macOS 26 (docs/adr/0052). The item and its EdDSA signatures are the ones main's
+# scripts/release.sh made for the release's own appcast.xml. The feed is checked before it goes
+# anywhere: the two macOS ranges, the versions, the URLs and the signatures. With COMPANION, --feed
+# also takes a published <ver>, if it is the latest release: it keeps that release's item as it is
+# and replaces appcast.xml alone, live at once.
 #
 # Every mode that signs with my Developer ID puts my loader into the app
 # (Contents/Resources/components/loader/wine.app, docs/adr/0033): the engine's loader binary and
@@ -91,7 +102,8 @@
 #                                    as a short-lived artifact)
 #   scripts/release.sh --feed <ver>  (Mac) download the notarized DMG from the draft release,
 #                                    build and check the feed, and upload appcast.xml and the
-#                                    deltas to the draft
+#                                    deltas to the draft (or, with COMPANION, put 0.1.x's item
+#                                    into the latest release's feed: see COMPANION)
 #
 # Overrides: RELEASE_BRANCH (default arm64), IDENTITY, NOTARY_PROFILE, or NOTARY_KEY/NOTARY_KEY_ID/NOTARY_ISSUER (an App Store
 # Connect API key file instead of the keychain profile, as in CI); RELEASE_DIR (default
@@ -113,6 +125,8 @@ case "$MODE" in
     fi ;;
   --feed) if [ $# != 2 ] || [ -z "$2" ]; then echo "usage: $0 --feed <version>" >&2; exit 2; fi ;;
   --feed-min) if [ $# != 2 ] || [ -z "$2" ]; then echo "usage: $0 --feed-min <appcast.xml>" >&2; exit 2; fi ;;
+  --feed-pair)
+    if [ $# != 3 ] || [ -z "$2" ] || [ -z "$3" ]; then echo "usage: $0 --feed-pair <appcast.xml> <companion.xml>" >&2; exit 2; fi ;;
   *) echo "unknown option: $MODE" >&2; exit 2 ;;
 esac
 # (see the header: these modes need GW2_ON_MAC_PUBLISH=1)
@@ -155,6 +169,24 @@ feed_min() { # <appcast.xml>: its one item gets sparkle:minimumSystemVersion $MA
 if [ "$MODE" = --feed-min ]; then
   feed_min "$2"
   echo "[release] $2's item says sparkle:minimumSystemVersion $MACOS_MIN"
+  exit 0
+fi
+feed_pair() { # <appcast.xml> <companion.xml>: the first gets the second's one item after its own first
+  # item, in place of a companion it already has. Minimums of two parts get a third (27.0 -> 27.0.0).
+  # scripts/check-appcast.swift decides whether the two may be in one feed.
+  local f=$1 pad='1,/<description/s|\(<sparkle:minimumSystemVersion>[0-9]*\.[0-9]*\)<|\1.0<|' n primary companion
+  n="$(xmllint --xpath 'count(/rss/channel/item)' "$f")"
+  [ "$n" = 1 ] || [ "$n" = 2 ] || { echo "$f doesn't have one or two items" >&2; exit 1; }
+  [ "$(xmllint --xpath 'count(/rss/channel/item)' "$2")" = 1 ] || { echo "$2 doesn't have exactly one item" >&2; exit 1; }
+  primary="$(xmllint --xpath '/rss/channel/item[1]' "$f" | sed "$pad")"
+  companion="$(xmllint --xpath '/rss/channel/item[1]' "$2" | sed "$pad")"
+  { sed '/<item>/,$d' "$f"; printf '        %s\n' "$primary" "$companion"; printf '    </channel>\n</rss>\n'; } >"$f.tmp"
+  xmllint --noout "$f.tmp"
+  mv "$f.tmp" "$f"
+}
+if [ "$MODE" = --feed-pair ]; then
+  feed_pair "$2" "$3"
+  echo "[release] $2 has the item of $3 as its second"
   exit 0
 fi
 DASHED="${APP_NAME// /-}"
@@ -202,8 +234,15 @@ else
   notary_auth=(--keychain-profile "$PROFILE")
 fi
 
+COMPANION="${COMPANION:-}"
+LIVE=""   # (--feed on the latest release, already published)
 case "$MODE" in
   ""|--no-notarize|--no-release|--feed)
+    if [ -n "$COMPANION" ]; then
+      [[ "$COMPANION" =~ ^0\.1\.[0-9]+(\.[0-9]+)?$ ]] || { echo "COMPANION=$COMPANION isn't a 0.1.x version" >&2; exit 1; }
+      [ "$(gh release view "v$COMPANION" --repo "$REPO" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease')" = false ] ||
+        { echo "v$COMPANION isn't a published release: the feed would send macOS 26 to a DMG nobody can download" >&2; exit 1; }
+    fi
     [ -x "$SPARKLE_BIN/generate_appcast" ] || { echo "Missing $SPARKLE_BIN; run ./build.sh" >&2; exit 1; }
     [ -n "$(plutil -extract SUPublicEDKey raw "$SRC/Contents/Info.plist" 2>/dev/null || true)" ] &&
       [ -n "$(plutil -extract SUFeedURL raw "$SRC/Contents/Info.plist" 2>/dev/null || true)" ] ||
@@ -239,8 +278,14 @@ case "$MODE$DEV_NO_RELEASE" in
       fi
     fi ;;
   --feed)
-    [ "$(gh release view "v$VERSION" --repo "$REPO" --json isDraft --jq .isDraft 2>/dev/null)" = true ] ||
-      { echo "No draft release v$VERSION (the CI workflow creates it)" >&2; exit 1; } ;;
+    draft="$(gh release view "v$VERSION" --repo "$REPO" --json isDraft --jq .isDraft 2>/dev/null || true)"
+    if [ "$draft" = false ] && [ -n "$COMPANION" ]; then
+      latest="$(gh api "repos/$REPO/releases/latest" --jq .tag_name)"
+      [ "$latest" = "v$VERSION" ] || { echo "v$VERSION is published but the latest release, whose feed the apps read, is $latest" >&2; exit 1; }
+      LIVE=1
+    elif [ "$draft" != true ]; then
+      echo "No draft release v$VERSION (the CI workflow creates it)" >&2; exit 1
+    fi ;;
 esac
 # macos_lt <a> <b>: macOS version a is strictly below b (major and minor compared as numbers)
 macos_lt() {
@@ -643,7 +688,7 @@ check_dmg() {
 
 # --feed: the notarized DMG from the draft release, checked, and the app inside it.
 fetch_draft() {
-  echo "[release] $VERSION: downloading the DMG from the draft release"
+  echo "[release] $VERSION: downloading the DMG from its release"
   rm -rf "$OUT"
   mkdir -p "$OUT"
   gh release download "v$VERSION" --repo "$REPO" --pattern "${DMG##*/}" --dir "$OUT"
@@ -658,6 +703,38 @@ fetch_draft() {
   spctl --assess --type execute --verbose=2 "$APP"
   [ "$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")" = "$VERSION" ] ||
     { echo "The DMG's app is not version $VERSION" >&2; exit 1; }
+}
+
+# COMPANION's item into $OUT/appcast.xml, from its own release's feed, with its files next to it for
+# check_feed
+add_companion() {
+  local c="$OUT/companion" dmg="$DASHED-$COMPANION.dmg" mnt has want
+  echo "[release] adding $COMPANION to the feed, for macOS 26"
+  rm -rf "$c"
+  mkdir -p "$c"
+  gh release download "v$COMPANION" --repo "$REPO" --pattern "$dmg" --pattern '*.delta' --pattern appcast.xml --dir "$c"
+  xcrun stapler validate "$c/$dmg"
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$c/$dmg"
+  # (the appcast isn't signed, so its versions are compared with the app's)
+  mnt="$(mktemp -d)"
+  attach "$c/$dmg" "$mnt"
+  has="$(for k in CFBundleShortVersionString CFBundleVersion; do plutil -extract "$k" raw "$mnt/$APP_NAME.app/Contents/Info.plist" || true; done)"
+  detach "$mnt"
+  rmdir "$mnt"
+  want="$COMPANION
+$(xmllint --xpath "string(/rss/channel/item/*[local-name()='version'])" "$c/appcast.xml")"
+  [ "$has" = "$want" ] || { echo "v$COMPANION's DMG has the app $has, and the feed needs $want" >&2; exit 1; }
+  feed_pair "$OUT/appcast.xml" "$c/appcast.xml"
+  rm "$c/appcast.xml"
+  mv "$c"/* "$OUT/"
+  rmdir "$c"
+}
+# The feed as Sparkle will see it: lengths and EdDSA signatures against the app's public key, URLs,
+# versions and macOS ranges.
+check_feed() {
+  echo "[release] checking the update feed"
+  swift scripts/check-appcast.swift "$OUT/appcast.xml" "$OUT" \
+    "$(plutil -extract SUPublicEDKey raw "$APP/Contents/Info.plist")" "$URL_PREFIX"
 }
 
 if [ "$MODE" = --feed ]; then
@@ -730,6 +807,18 @@ case "$MODE" in
     exit 0 ;;
 esac
 
+# The latest release's feed gets COMPANION's item. Its own item, DMG and deltas stay as published.
+if [ -n "$LIVE" ]; then
+  gh release download "v$VERSION" --repo "$REPO" --pattern '*.delta' --pattern appcast.xml --dir "$OUT"
+  add_companion
+  check_feed
+  echo "[release] replacing appcast.xml of the latest release v$VERSION"
+  gh release upload "v$VERSION" --repo "$REPO" --clobber "$OUT/appcast.xml" ||
+    { echo "The upload failed, and v$VERSION may have no appcast.xml now. The checked one is $OUT/appcast.xml: gh release upload v$VERSION --repo $REPO --clobber $OUT/appcast.xml" >&2; exit 1; }
+  echo "[release] the live feed has $VERSION and $COMPANION"
+  exit 0
+fi
+
 # The update feed. release/updates keeps the DMGs of this and the 5 previous versions, the
 # bases of the delta updates. generate_appcast runs on a copy of them, so the feed starts
 # afresh every time and holds only this version (it would rewrite older entries' URLs to
@@ -743,12 +832,16 @@ mkdir -p "$UPDATES"
 rm -f "$UPDATES/${DMG##*/}"
 cp -c "$DMG" "$UPDATES/"
 kept=()
-while IFS= read -r v; do kept+=("$v"); done < <(ls "$UPDATES" | sed -n "s/^$DASHED-\\(.*\\)\\.dmg\$/\\1/p" | sort -V)
+# (with COMPANION, 0.1.x's DMGs there are the other line's: no delta from them)
+while IFS= read -r v; do
+  case "${COMPANION:+other}$v" in other0.1.*) continue ;; esac
+  kept+=("$v")
+done < <(ls "$UPDATES" | sed -n "s/^$DASHED-\\(.*\\)\\.dmg\$/\\1/p" | sort -V)
 for ((i = 0; i < ${#kept[@]} - 6; i++)); do rm -f "$UPDATES/$DASHED-${kept[i]}.dmg"; done
 feed="$OUT/feed"
 rm -rf "$feed"
 mkdir -p "$feed"
-cp -c "$UPDATES/$DASHED"-*.dmg "$feed/"
+for v in "${kept[@]}"; do [ ! -f "$UPDATES/$DASHED-$v.dmg" ] || cp -c "$UPDATES/$DASHED-$v.dmg" "$feed/"; done
 [ -f "$NOTES" ] && cp "$NOTES" "$feed/$DASHED-$VERSION.md"
 # (--versions: an item for this version only. generate_appcast keeps the newest version of every
 # minimum macOS, so 0.1.x's DMGs, for 26.0, would get an item of their own beside 0.2's for 26.5.
@@ -784,10 +877,8 @@ for v in ${kept[@]+"${kept[@]}"}; do
   [ -e "$OUT/$DASHED-$VERSION-from-$v.delta" ] || echo "  no delta from $v: generate_appcast made none (too large, or it failed); $v downloads the DMG"
 done
 
-# Check the feed as Sparkle will: lengths and EdDSA signatures against the app's public key.
-echo "[release] checking the update feed"
-swift scripts/check-appcast.swift "$OUT/appcast.xml" "$OUT" \
-  "$(plutil -extract SUPublicEDKey raw "$APP/Contents/Info.plist")"
+[ -z "$COMPANION" ] || add_companion
+check_feed
 # Apply every delta to the app of its old version, which must give this version's app with
 # a valid signature (BinaryDelta checks the result against the hash in the delta).
 for d in ${deltas[@]+"${deltas[@]}"}; do
