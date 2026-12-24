@@ -22,17 +22,17 @@ over workarounds, one push per PR after review) live in
 - Run `scripts/verify.sh --scope auto` (against `--base origin/arm64` by default) to execute only
   the local gates touched by my diff (`lint`, `compatdb`, `swift`, `renders`, `sandbox:*`, `addon`).
   Use `--scope <area>...` for targeted re-runs or `--scope full` when a full sweep is warranted.
-- `.github/workflows/checks.yml` applies the same scoping in CI: pure Swift/UI PRs (`src/native/*`
-  other than `Updates.swift`, `src/art/*`, `src/fonts/*`, `scripts/ui-render.*`) skip all five
-  sandbox jobs (running `lint`, `compatdb`, `build`, and `renders`), `src/Info.plist` /
-  `src/native/Updates.swift` PRs run `sandbox (settings)`, `session-report.sh` /
-  `collect-logs.sh`-only PRs run `settings`, `sessions`, `addons`, and `rest` (skipping `move`),
-  and `gw2om.sh` / build / workflow changes run all five groups. `renders` runs for Swift/UI,
-  `build.sh` and any unlisted file, and skips when a PR changes only scripts, helpers, workflows,
-  `prebuilt.lock` or docs. `prebuilt.lock`-only PRs (docs allowed) skip every sandbox job and run
-  `addon` as a smoke test only when a `fex_` line changed. `packaging-checks` runs for `build.sh`,
-  `release.sh`, `stage-components.sh` and workflows. Keep both classifiers (`checks.yml` and
-  `scripts/verify.sh`) the same.
+- `scripts/classify-changes.py` decides what a change runs, for `checks.yml` and `scripts/verify.sh`
+  alike (`docs/adr/0047`). Its header says what each job needs. Pure Swift/UI PRs skip the sandbox,
+  `prebuilt.lock`-only PRs (docs allowed) skip it too and run `addon` as a smoke test only when a
+  `fex_` line changed, and `session-report.sh` / `collect-logs.sh`-only PRs run every group but `move`.
+- A `src/gw2om.sh` PR runs `core-smoke` and one or two areas as `sandbox-slice (...)` jobs when `OWN`
+  in that script names every changed function. Anything else runs all five `sandbox (<group>)` jobs.
+  A new area function gets its slices in `OWN`; a shared helper stays out of it. Never name a job
+  that runs less than a whole group `sandbox (<group>)`: `devbuild.yml` counts that as the group's pass.
+- A sandbox check goes into its area's file in `scripts/sandbox/`. Run it with
+  `scripts/test-sandbox.sh --slice <area>`; what it reads from an earlier area has to be in the area's
+  fixture too (`fixture_of`).
 - A new addon stress mode goes into `addon/ui-scale/test/run-stress.sh`, never into `checks.yml`.
 - A PR starts a Dev build dry run only when it changes `devbuild.yml` or `scripts/release.sh`. Fix a
   red PR with a push to the same PR (`docs/adr/0011`, `docs/adr/0046`).

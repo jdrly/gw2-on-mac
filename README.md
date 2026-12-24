@@ -2051,7 +2051,8 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
 ([ADR 0046](docs/adr/0046-checks-run-what-a-change-reaches-and-the-rest-at-night.md)).
 
 - `lint`: `shellcheck -S warning` on the bash scripts, `actionlint` on the workflows, and
-  `scripts/check-safe-rm.sh`: `gw2om.sh` has no recursive `rm` outside its `safe_rm`
+  `scripts/check-safe-rm.sh`: `gw2om.sh` has no recursive `rm` outside its `safe_rm`, and
+  `scripts/classify-changes.py --self-test`, the tests of what picks a pull request's jobs
 - `compatdb`: `scripts/compatdb-check`, a small Rust program, reads each rules text the sandbox
   suite pins with Mach9 0.8.1's `compatdb-core` (`Table::parse_strict`) and checks that it writes
   back byte for byte. It needs `cargo`, so it runs only there, never in the app's build.
@@ -2069,18 +2070,22 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
   `release.sh` refuses. It builds the app itself, and a pull request runs it only when it changes one
   of those three scripts or a workflow.
 - `sandbox (settings)`, `sandbox (sessions)`, `sandbox (addons)`, `sandbox (rest)` and
-  `sandbox (move)`: `test-sandbox.sh` on that build, its five groups (`GROUP`, below) as five jobs
+  `sandbox (move)`: `test-sandbox.sh` on that build, its five groups (below) as five jobs
   side by side. Without my workspace, the ArenaNet route and the real arcdps are skipped, and each
   skip shows as a notice on the run. `settings` also runs `gw2om.sh check-engine` on Mach9's
   pinned release, with and without a file of mine in it and inside my signed loader from my 0.2.4
   release, and it has to refuse a changed `Info.plist`. It starts nothing of either.
+  A pull request whose every changed line reaches one or two areas I know runs `sandbox-slice (...)`
+  in their place: `core-smoke` and those areas, on one or two jobs
+  ([ADR 0047](docs/adr/0047-a-narrow-change-runs-its-own-slices-of-the-sandbox.md)). Any other change
+  runs all five.
   Pull requests that change only docs or addon files unreachable
   by `build.sh` skip `build`, `sandbox` and `renders`, and one that changes only `prebuilt.lock` and
   docs skips `sandbox` and `renders` ([ADR 0013](docs/adr/0013-checks-skip-renders-and-addon-by-change.md)).
 - `renders`: `ui-render.sh`, next to `build` and without its app, with the PNGs as the run's
   `renders` artifact. A runner has no design exports, so there are no `compare-*.png`. A pull request that changes only scripts, helpers,
   workflows, `prebuilt.lock` or docs skips it, unless it changes a line of `src/gw2om.sh` the
-  pictures or the Swift model read. A file `checks.yml` doesn't list runs it.
+  pictures or the Swift model read. A file `scripts/classify-changes.py` doesn't list runs it.
 - `addon`: `scripts/build-addon.sh` with Homebrew's mingw-w64, so the addon compiles and its native
   test runs, then the import bodies' stress test under Mach9's release with my FEX from
   `prebuilt.lock`: eight threads on four critical sections and two SLists for 10 million rounds,
@@ -2247,17 +2252,29 @@ Without one, those checks are skipped. It covers:
   that stays off, a release that writes no file and reads none, and a release's install updated
   by a development build
 
-`GROUP=settings scripts/test-sandbox.sh` runs only the first part of one Steam install's life,
-from the dry runs to Collect Logs, then My loader and Metal's cache and the game's own bundle on that install.
-`GROUP=sessions` runs Steam in the background to Repair and Troubleshooting, on an install it makes
-itself first (`fixture_install`). `GROUP=addons` runs ReShade to Uninstall on its own
-`fixture_install`, then the ArenaNet route, a failed install and Stop waiting. `GROUP=rest` runs the
-`CALL_LIMIT` self-test, existing game files and a development build's switches. `GROUP=move` runs only the move of GW2 on Mac 0.1's install, which
-also starts from nothing. Without `GROUP` the suite runs all five in file order, with the move
-between existing game files and the switches, and `sessions` and `addons` go on from the install
-`settings` made. Checks runs the five groups as five jobs. On one Mac, run them one at a
-time: each ends every watch-session of this app. At its end the suite prints the seconds each
-section took, and on a runner it adds them to the job's summary.
+The checks are in `scripts/sandbox/`, one file per area, with what all of them need in `lib.sh`.
+`scripts/test-sandbox.sh --areas` lists the areas, and there are three ways to run them:
+
+- `scripts/test-sandbox.sh` runs all of them in file order, each going on from the install the one
+  before it left.
+- `scripts/test-sandbox.sh --group <group>` runs one of the five groups Checks has a job for (`GROUP`
+  in the environment does the same). `settings` is one Steam install's life from the dry runs to
+  Collect Logs, then My loader and Metal's cache and the game's own bundle. `sessions` is Steam in the
+  background to Repair and Troubleshooting, and `addons` ReShade to Uninstall, then the ArenaNet route,
+  a failed install and Stop waiting. Those two make an install of their own first (`fixture_install`).
+  `rest` is the `CALL_LIMIT` self-test, existing game files and a development build's switches. `move`
+  is the move of GW2 on Mac 0.1's install, which also starts from nothing.
+- `scripts/test-sandbox.sh --slice <area>[,<area>...]` runs an area alone, on an install its fixture
+  makes. `core-smoke` is one more slice: a dry run, an install through Steam and a Play, in well under a
+  minute. A slice that passes is not a pass of its group
+  ([ADR 0047](docs/adr/0047-a-narrow-change-runs-its-own-slices-of-the-sandbox.md)).
+
+On one Mac, run them one at a time: each ends every watch-session of this app. At its end the suite
+prints the seconds each section took, and on a runner it adds them to the job's summary.
+
+`scripts/classify-changes.py` says which of them a change needs, for Checks and for
+`scripts/verify.sh`. `scripts/classify-changes.py --base origin/arm64` prints the gates of my working
+tree, with the reason, and `--self-test` runs its unit tests.
 
 `scripts/ui-render.sh` renders every window state, light and dark, headlessly into
 `work/app-renders/`, eight windows at a time. It needs no built app. Nothing shows on screen and the
@@ -2414,8 +2431,9 @@ src/helpers/sessionlock.c  the kernel lock (flock) for the game session and the 
 src/fonts/, src/art/, src/icons/, src/AppIcon.icon, src/make-icon.swift, src/Info.plist
 addon/ui-scale/            the interface addon's source (version.dll) and its native test
 patches/                   the patches to Wine in the bundled ntdll.so, wineserver and Mac driver
-scripts/                   stage-components, build-addon, test-sandbox, ui-render, session-report,
-                           release, app-files, check-appcast, gen-icons
+scripts/                   stage-components, build-addon, test-sandbox, classify-changes, ui-render,
+                           session-report, release, app-files, check-appcast, gen-icons
+scripts/sandbox/           the sandbox suite's checks, one file per area
 release-notes/             the notes of each release
 prebuilt/, dist/, release/, work/, .cache/   build and test output, ignored by git
 ```
