@@ -28,14 +28,15 @@ in reverse: `gw2om.sh install move-back`, one click in the window.
   were, at once or at the next start. Both apps' install locks and session locks are held all along.
 - **It refuses rather than guesses.** Two complete games, a running session on either side, another
   install or repair, an unfinished move on either side, another Steam library, a link on the way,
-  another disk, a place that is taken, no Rosetta, a version there that isn't 0.2, or too little space
-  (3 GB, or 1 GB with this app's own bottle and engine). Each has its own sentence, and nothing changes.
+  another disk, a place that is taken, a bottle here without its registry, no Rosetta, a version there
+  that isn't 0.2, or too little space (3 GB, or 1 GB with this app's own bottle and engine).
+  Each has its own sentence, and nothing changes.
 - **After the commit 0.2's leftovers go.** Without its game, 0.2's folder would look installed, and
   0.3.0 only moves an install from here when its own folder has no manifest, bottle or move record.
   So those are renamed aside first, by the inodes the record names, and then removed. No removal takes
   a folder with a game in it. A bottle with files that may be the player's own stays in
   `left-by-move-<id>`, and the window says so. A cleanup that fails leaves the move done and runs again
-  at the next start.
+  at the next start, or in Uninstall, which removes nothing until it has run.
 - **macOS 27 isn't offered the move.** 0.3.0 takes over 0.2.4's folder there as it is, so moving the
   game out of it would be a detour. The command refuses and names 0.3.0. Everything else goes on
   working there, as ADR 0048 says.
@@ -59,7 +60,8 @@ in reverse: `gw2om.sh install move-back`, one click in the window.
 - #578, and the GW2 on Mac workspace's `docs/research/council-blish-hud-sunset-024-2026-12-24.md`.
 - `src/gw2om.sh`, "The move back", and `scripts/test-sandbox.sh`, "The move back from GW2 on Mac
   0.2", "what it refuses" and "stopped at every step": both routes, a new and a reused bottle, a
-  failure and a kill at each step, a kill during the undo and during the cleanup.
+  failure and a kill at each step, a kill during the undo and during the cleanup,
+  and Uninstall right after a kill.
 - They use a stand-in Wine and a stand-in game. Nobody has moved a real 0.2.4 install yet, and that has
   to happen on my Mac before 0.1.5 goes out.
 - On `arm64`: ADR 0019 (the move from 0.1.x) and 0020 (Rollback, the journal and the record).

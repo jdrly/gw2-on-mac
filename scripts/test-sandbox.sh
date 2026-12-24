@@ -2208,13 +2208,24 @@ check "part of a Guild Wars 2 in this app's bottle: refused, named" refused_mb "
 rm -rf "$BOTTLE/drive_c/Games"
 game_in "$MG"; acf_in "$STEAM" 4
 check "a complete game on both sides: not offered, refused" eval '[ "$(st move_back) $(st game)" = "no yes" ] && refused_mb "each have a complete Guild Wars 2"'
+sed -i '' 's/"installdir".*/"installdir"\t\t""/' "$AMS/steamapps/appmanifest_1284210.acf"
+check "  nor blocked when 0.2's Steam doesn't say where its game is" [ "$(st move_back) $(st game)" = "no yes" ]
 rm -rf "$STEAM"
+check "  which blocks the move when this app has no game" eval 'blocked_mb "doesn.t say where Guild Wars 2 is" && refused_mb "doesn.t say where Guild Wars 2 is"'
+acf_in "$AMS" 4
 rm "$AMG/Gw2.dat" && echo "not all" >"$AMG/Gw2.dat"
 check "0.2's game isn't complete: not offered, refused" eval '[ "$(st move_back)" = no ] && refused_mb "no GW2 on Mac 0.2 install with a complete"'
 rm -rf "$AD"; arm02 steam
 export GW2_ON_MAC_FREE_KB=2900000
 check "less than 3 GB free for a new engine and bottle: blocked, refused" eval 'blocked_mb "needs 3 GB" && refused_mb "needs 3 GB"'
 unset GW2_ON_MAC_FREE_KB
+mkdir -p "$STEAM/steamapps" "$BOTTLE/drive_c/windows"; echo bootstrap >"$STEAM/steam.exe"
+check "a bottle here without its registry: blocked, refused, left as it is" eval 'blocked_mb "own bottle is incomplete" && refused_mb "own bottle is incomplete"'
+echo x >"$BOTTLE/system.reg"
+check "  and one without user.reg" eval 'blocked_mb "own bottle is incomplete" && refused_mb "own bottle is incomplete"'
+rm -rf "$BOTTLE"; ln -s "$SANDBOX/nowhere" "$BOTTLE"
+check "  and one that is a link to nowhere" eval 'blocked_mb "own bottle is incomplete" && refused_mb "own bottle is incomplete"'
+rm -rf "$AD"
 arm02 arenanet; sed -i '' "s|^game_dir=.*|game_dir=$SANDBOX/elsewhere|" "$AM/state"
 check "ArenaNet's game folder outside 0.2's bottle: blocked, refused" eval 'blocked_mb "isn.t in its bottle" && refused_mb "isn.t in its bottle"'
 rm -rf "$AM"; mkdir -p "$AM"; VOL="$AM"
@@ -2275,6 +2286,20 @@ sleep 0.3
 check "killed after the rename, and 0.2's Steam runs: the undo waits for it" eval '[ "$(st move_back)" = blocked ] && has <(st move_back_why) "Steam is running in GW2 on Mac 0.2" && [ -f "$MG/Gw2.dat" ]'
 kill $p; wait $p 2>/dev/null; rm -f "$AM/engine/bin/steam.exe"
 check "  then undone" eval 'g recover | grep -q "^@done" && undone'
+mb_stop back-bottle KILL
+rm -rf "$BOTTLE/drive_c/Program Files (x86)"
+check "killed with the bottle's Steam folder set aside, and the folder around it gone: made again, undone" eval '[ -e "$AD/move-undo.saved/target" ] && [ "$(st move_back)" = yes ] && undone'
+mb_stop back-journal KILL
+VICTIM="$AD/../victim"; mkdir -p "$VICTIM" && echo keep >"$VICTIM/x"
+cp "$AD/move-undo.saved/list" "$SANDBOX/list.keep"; both
+for l in "none ../victim" "none bottle/../../victim" "none $VICTIM" "none ./state" "none" "none state/" "none bottle//user.reg" "none logs" "have gone" "have bottle/gone" "drop state"; do
+  { echo "$l"; cat "$SANDBOX/list.keep"; } >"$AD/move-undo.saved/list"
+  g recover >/dev/null 2>&1; echo "$? $l"
+done >"$SANDBOX/mb.txt"
+cp "$SANDBOX/list.keep" "$AD/move-undo.saved/list"
+check "a snapshot's list with a path outside this app's folder, or not one of the move's: nothing is removed" eval '! grep "^0 " "$SANDBOX/mb.txt" && [ "$(grep -c "^1 " "$SANDBOX/mb.txt")" = 11 ] && [ -f "$VICTIM/x" ] && unchanged'
+rm -rf "$VICTIM"
+check "  with its own list, undone" eval 'g recover | grep -q "^@done" && [ "$(st move_back)" = yes ] && [ ! -e "$AD/move-undo" ] && [ ! -e "$AD/move-undo.saved" ]'
 
 # after the commit nothing is undone: the next status finishes the cleanup
 mb_stop back-committed KILL
@@ -2289,7 +2314,17 @@ mv "$AM" "$SANDBOX/am.old"; arm02 steam   # (aside, not removed: its inodes stay
 check "  a new 0.2 installed there before the retry: not taken for the old one's leftovers" eval '[ "$(st game)" = yes ] && grep -qx cleanup=done "$AD/moved-from-0.2" && [ -f "$AMG/Gw2.dat" ] && [ -f "$AM/install-manifest.json" ] && [ -d "$AMC" ]'
 mb_out=$(g install move-back 2>&1)
 check "  and the two complete games stay apart" has <(echo "$mb_out") "each have a complete Guild Wars 2"
-g uninstall >/dev/null 2>&1
+g uninstall >/dev/null 2>&1; rm -rf "$AD"; arm02 steam
+# Uninstall as the first thing after the kill: no status has run in between
+mb_stop back-committed KILL
+cp "$SANDBOX/sleeper" "$AM/engine/bin/steam.exe"; "$AM/engine/bin/steam.exe" 60 & p=$!
+sleep 0.3
+check "killed right after the commit, 0.2's Steam runs, then Uninstall: refused, nothing removed" eval '! g uninstall >"$SANDBOX/mb.txt" 2>&1 && has "$SANDBOX/mb.txt" "^@error Steam is running in GW2 on Mac 0.2" && [ -f "$MG/Gw2.dat" ] && [ -d "$AMB" ] && [ -f "$AD/moved-from-0.2" ]'
+kill $p; wait $p 2>/dev/null; rm -f "$AM/engine/bin/steam.exe"
+check "  a cleanup that fails: refused, the game and the record stay" eval '! GW2_ON_MAC_BACK_FAIL=retired g uninstall >"$SANDBOX/mb.txt" 2>&1 && has "$SANDBOX/mb.txt" "^@error What GW2 on Mac 0.2 left in .* couldn.t be removed" && [ -f "$MG/Gw2.dat" ] && grep -qx cleanup=pending "$AD/moved-from-0.2" && [ ! -e "$AD/.lock" ] && [ ! -e "$AM/.lock" ]'
+g uninstall >/dev/null 2>&1; rm -rf "$AD" "$AM"; arm02 steam
+mb_stop back-committed KILL
+check "killed right after the commit, then Uninstall: 0.2's leftovers go too" eval 'g uninstall | grep -q "^@done GW2 on Mac is removed" && nothing_in "$AM" && [ ! -e "$AMC" ] && [ ! -e "$BOTTLE" ] && [ ! -e "$AD/moved-from-0.2" ] && [ ! -e "$AM/.lock" ]'
 rm -rf "$AD" "$AM" "$AMC" "$AML"
 unset GW2_ON_MAC_MACOS
 
