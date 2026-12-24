@@ -1,0 +1,211 @@
+# shellcheck shell=bash disable=SC2034,SC2154
+# The dry runs, the macOS and engine checks, an install through Steam and its downloads, from
+# nothing. Slice install, group settings.
+
+# --- Dry runs change nothing
+section "Dry runs"
+out=$(GW2_ON_MAC_DRY_RUN=1 g install steam 2>&1); rc=$?
+check "dry-run install steam exits 0" [ "$rc" = 0 ]
+check "dry-run install steam reaches phase 4" has <(echo "$out") "@phase 4"
+check "dry-run prints the game's environment" has <(echo "$out") "WINEPREFIX=$BOTTLE"
+check "  with my DXMT fork's variables (it goes into the engine)" eval 'echo "$out" | grep -qxF "[dry-run]   DXMT_CACHE_DIR=$CACHE/fork" && echo "$out" | grep -qxF "[dry-run]   DXMT_WARM=all" && echo "$out" | grep -q "^\[dry-run\] my DXMT fork (.*) as the engine.s DXMT tree"'
+if mine; then
+  check "  with my ntdll.so for the engine" has <(echo "$out") "^\[dry-run\] my ntdll.so (jdrly/wine ${MYWINE_COMMIT:0:11}) in the engine$"
+else
+  check "  with the engine's own ntdll.so (this app has none of mine)" has <(echo "$out") "^\[dry-run\] the engine's own ntdll.so (athei/wine $ENGINE_WINE) in the engine$"
+fi
+if mmb; then
+  check "  with my mmdevapi.dll for the engine" has <(echo "$out") "^\[dry-run\] my mmdevapi.dll (jdrly/wine ${MYMM_COMMIT:0:11}) in the engine$"
+else
+  check "  with the engine's own mmdevapi.dll (this app has none of mine)" has <(echo "$out") "^\[dry-run\] the engine's own mmdevapi.dll (athei/wine $ENGINE_WINE) in the engine$"
+fi
+if drv; then
+  check "  with my winemac.so for the engine" eval 'echo "$out" | grep -qxF "[dry-run] my winemac.so (jdrly/wine ${MYDRV_COMMIT:0:11}) in the engine"'
+else
+  check "  with the engine's own winemac.so (this app has none of mine)" has <(echo "$out") "^\[dry-run\] the engine's own winemac.so (athei/wine $ENGINE_WINE) in the engine$"
+fi
+if fexb; then
+  check "  with my FEX for the engine (fex=mine by default)" has <(echo "$out") "^\[dry-run\] my FEX (jdrly/FEX ${MYFEX_COMMIT:0:11}) in the engine$"
+else
+  check "  with the engine's own FEX (this app has none of mine)" has <(echo "$out") "^\[dry-run\] the engine's own FEX (athei/FEX $ENGINE_FEX) in the engine$"
+fi
+check "  with the rules file and no WINE_COMPATDB" eval 'echo "$out" | grep -qxF "[dry-run]   WINE_COMPATDB_FILE=$AD/compatdb.rules" && ! echo "$out" | grep -q "WINE_COMPATDB="'
+check "dry-run creates nothing" eval '[ -z "$(ad_list)" ] && [ ! -e "$CACHE" ]'
+check "fresh status: not installed" [ "$(st installed)" = no ]
+check "fresh status: no engine" [ "$(st engine_installed)" = no ]
+check "fresh status: the engine's pins (Mach9 0.8.1: Wine, FEX, DXMT commits)" \
+  [ "$(st engine engine_wine engine_fex engine_dxmt)" = mach9-v0.8.1/ba2c1c0c41e/a51beb137fe/1308b66e930 ]
+check "fresh status: gamemode=engine (the engine's loader)" [ "$(st gamemode)" = engine ]
+check "fresh status: disk_free is a number" [ "$(st disk_free)" -gt 0 ]
+out=$(env -u GW2_ON_MAC_ENGINE_URL -u GW2_ON_MAC_ENGINE_SHA256 -u GW2_ON_MAC_ENGINE_SIZE GW2_ON_MAC_DRY_RUN=1 "$G" install steam 2>&1)
+check "dry-run without the stand-in: the real engine, Mach9 0.8.1 from athei/mach9" \
+  has <(echo "$out") "^\[dry-run\] download https://github.com/athei/mach9/releases/download/v0.8.1/wine-v0.8.1-macos-arm64.tar.xz (114815804 bytes, sha256 8919bf14223fe977c82be975122d651f3c5d4e9508d28d2f9ad1a7598b933a25)"
+check "  no WINE_COMPATDB, no WINEDLLPATH" eval '! echo "$out" | grep -q -e WINE_COMPATDB= -e WINEDLLPATH'
+check "  and still nothing created" eval '[ -z "$(ad_list)" ] && [ ! -e "$CACHE" ]'
+
+section "macOS and the engine's checks (nothing is left behind)"
+FB01_DMG="https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg"
+FB02_DMG="https://github.com/jdrly/gw2-on-mac/releases/download/v0.2.4/GW2-on-Mac-0.2.4.dmg"
+out=$(GW2_ON_MAC_MACOS=27.0 GW2_ON_MAC_DRY_RUN=1 g install steam 2>&1) && rc=0 || rc=$?
+check "  a dry-run install on macOS 27.0 goes ahead (no gate)" eval '[ "$rc" = 0 ] && has <(echo "$out") "@phase 4" && [ -z "$(ad_list)" ]'
+check "status with MACOS_MIN=27.0: 26.0, 26.4 and 26.4.1 fall back to 0.1.4" \
+  eval 'fb_ok=1; for v in 26.0 26.4 26.4.1; do o=$(GW2_ON_MAC_MACOS=$v "$G" status); [ "$(kv "$o" macos_ok macos_min fallback_version fallback_dmg rollback_version rollback_dmg)" = "no/27.0/0.1.4/$FB01_DMG/0.1.4/$FB01_DMG" ] || fb_ok=0; done; [ "$fb_ok" = 1 ]'
+check "  26.5, 26.5.2, 26.7 and 26.10 fall back to 0.2.4 (Rollback stays 0.1.4)" \
+  eval 'fb_ok=1; for v in 26.5 26.5.2 26.7 26.10; do o=$(GW2_ON_MAC_MACOS=$v "$G" status); [ "$(kv "$o" macos_ok macos_min fallback_version fallback_dmg rollback_version rollback_dmg)" = "no/27.0/0.2.4/$FB02_DMG/0.1.4/$FB01_DMG" ] || fb_ok=0; done; [ "$fb_ok" = 1 ]'
+check "  27.0 and 27.2 pass with MACOS_MIN=27.0 (no fallback)" \
+  [ "$(for v in 27.0 27.2; do o=$(GW2_ON_MAC_MACOS=$v "$G" status); kv "$o" macos_ok macos_min fallback_version fallback_dmg; done | tr '\n' /)" = yes/27.0///yes/27.0/// ]
+out=$(GW2_ON_MAC_MACOS=26.5 g install steam 2>&1) && rc=0 || rc=$?
+check "install on macOS 26.5 with MACOS_MIN=27.0: refused, naming 27.0, 26.5 and 0.2.4" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error $APP_NAME needs macOS 27.0 or later for its Wine engine. This Mac has macOS 26.5. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.2.4 on this macOS." && [ ! -e "$ENG" ] && [ ! -e "$AD/state" ]'
+out=$(GW2_ON_MAC_MACOS=26.4.1 g install steam 2>&1) && rc=0 || rc=$?
+check "install on macOS 26.4.1 with MACOS_MIN=27.0: refused, naming 27.0, 26.4.1 and 0.1.4" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error $APP_NAME needs macOS 27.0 or later for its Wine engine. This Mac has macOS 26.4.1. Update macOS in System Settings › General › Software Update, then try again. Or use $APP_NAME 0.1.4 on this macOS." && [ ! -e "$ENG" ] && [ ! -e "$AD/state" ]'
+# With the checks on (as outside a sandbox), against the stand-in's own files: the real engine's
+# Wine never runs in a sandbox, and these installs stop at the engine
+LOADER_SHA=$(shasum -a 256 "$S/$LOADER" | cut -d' ' -f1)
+WINEREALLOC_SHA=$(shasum -a 256 "$S/$WINEREALLOC" | cut -d' ' -f1)
+NTDLL_SHA=$(shasum -a 256 "$S/lib/wine/aarch64-unix/ntdll.so" | cut -d' ' -f1)
+: >"$STANDIN_LOG"
+mkdir -p "$AD"
+echo keep >"$AD/notes.new"
+out=$(GW2_ON_MAC_ENGINE_CHECKS=1 GW2_ON_MAC_ENGINE_LOADER_SHA256=$(echo "another loader" | shasum -a 256 | cut -d' ' -f1) \
+  GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256="$WINEREALLOC_SHA" GW2_ON_MAC_ENGINE_NTDLL_SHA256="$NTDLL_SHA" "$G" install steam 2>&1) && rc=0 || rc=$?
+check "a loader that isn't the expected one: refused, no engine, no Wine started" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The unpacked Wine engine does not match the expected build." && [ ! -e "$ENG" ] && [ ! -e "$ENG.new" ] && [ ! -s "$STANDIN_LOG" ]'
+check "  rollback keeps my notes and removes its staging folder" eval 'has "$AD/notes.new" keep && [ ! -e "$AD/.engine-swap" ]'
+rm -f "$AD/notes.new"
+out=$(GW2_ON_MAC_ENGINE_CHECKS=1 GW2_ON_MAC_ENGINE_LOADER_SHA256="$LOADER_SHA" \
+  GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256=$(echo "another winerealloc" | shasum -a 256 | cut -d' ' -f1) \
+  GW2_ON_MAC_ENGINE_NTDLL_SHA256="$NTDLL_SHA" "$G" install steam 2>&1) && rc=0 || rc=$?
+check "a winerealloc.dylib that isn't the expected one: refused, no engine, no Wine started" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The unpacked Wine engine does not match the expected build." && [ ! -e "$ENG" ] && [ ! -s "$STANDIN_LOG" ]'
+out=$(GW2_ON_MAC_ENGINE_CHECKS=1 GW2_ON_MAC_ENGINE_LOADER_SHA256="$LOADER_SHA" GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256="$WINEREALLOC_SHA" GW2_ON_MAC_ENGINE_NTDLL_SHA256="$NTDLL_SHA" "$G" install steam 2>&1) && rc=0 || rc=$?
+check "the expected hashes, but wine.app isn't signed by Mach9's team: refused the same way" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The unpacked Wine engine does not match the expected build." && [ ! -e "$ENG" ] && [ ! -s "$STANDIN_LOG" ]'
+check "  nothing left of those installs but the verified download and the log" \
+  eval '[ -z "$(ad_list)" ] && [ "$(ls "$CACHE/downloads")" = engine.tar.xz ]'
+rm -rf "$CACHE"
+
+# --- Steam route
+section "Install through Steam"
+# (a file in the downloads folder under the engine's name that isn't the engine, as a player may
+# put there by hand: named in the window, moved aside, and the engine downloaded)
+mkdir -p "$CACHE/downloads" && echo "not the engine" >"$CACHE/downloads/engine.tar.xz"
+WRONG_SHA=$(shasum -a 256 "$CACHE/downloads/engine.tar.xz" | cut -d' ' -f1)
+ENGINE_BYTES=$(echo "$GW2_ON_MAC_ENGINE_SIZE" | sed -e :a -e 's/^\([0-9]\{1,\}\)\([0-9]\{3\}\)/\1,\2/;ta')   # (with thousands commas)
+# (and compatdb variables the app may have inherited, which the install's Wine calls drop)
+out=$(WINE_HEAT_NO_AVX=stale WINE_COMPATDB='exe=*;dxgi=wined3d' WINE_COMPATDB_FILE=/tmp/x WINE_LARGE_ADDRESS_AWARE=1 WINE_PROF_SERVICE=1 g install steam 2>&1) && rc=0 || rc=$?
+check "install steam exits 0" [ "$rc" = 0 ]
+check "the wrong file in the downloads: the window names it, its size and sha256 against the engine's" eval 'echo "$out" | grep -qxF "@warn engine.tar.xz in $CACHE/downloads is not the Wine engine. It has 15 bytes and a sha256 starting ${WRONG_SHA:0:12}, the Wine engine has $ENGINE_BYTES bytes and a sha256 starting ${GW2_ON_MAC_ENGINE_SHA256:0:12}. $APP_NAME renamed your file to engine.tar.xz.wrong and downloads the Wine engine itself."'
+check "  moved aside as engine.tar.xz.wrong, then the engine downloaded" eval 'has "$CACHE/downloads/engine.tar.xz.wrong" "not the engine" && echo "$out" | grep -q "^Downloading Wine engine from"'
+check "the phases 1-4 in order" [ "$(echo "$out" | grep '^@phase' | tr '\n' ' ')" = "@phase 1 @phase 2 @phase 3 @phase 4 " ]
+check "@progress lines for the engine" has <(echo "$out") "@progress Wine engine"
+check "installed=yes" [ "$(st installed)" = yes ]
+check "engine_installed=yes" [ "$(st engine_installed)" = yes ]
+check "graphics=yes: my DXMT fork, as Settings asks by default" [ "$(st graphics dxmt dxmt_tree)" = yes/fork/fork ]
+check "  status names the fork's build and its release" eval 'ST_OUT=$(g status); [ "$(kv "$ST_OUT" dxmt_version)" = "$(head -1 "$COMP/dxmt/VERSION")" ] && [ -n "$(kv "$ST_OUT" dxmt_commit)" ] && [ -n "$(kv "$ST_OUT" dxmt_release)" ] && head -1 "$COMP/dxmt/VERSION" | grep -qF "v$(kv "$ST_OUT" dxmt_release)-"'
+check "  the install says so" has <(echo "$out") "^DXMT: my DXMT fork ($(head -1 "$COMP/dxmt/VERSION")) draws the game"
+check "  the engine's DXMT tree is mine, the engine's own next to it as it ships" dxgi_is fork
+if mine; then
+  check "my ntdll.so in the engine, the engine's own next to it as ntdll.so.engine" ntdll_is mine
+  check "  status names it, its commit and its Wine release" [ "$(st wine wine_ready wine_file wine_commit wine_build wine_release)" = "mine/yes/mine/$MYWINE_COMMIT/$MYWINE_COMMIT/12.0-rc2" ]
+  check "  the install says so" has <(echo "$out") "^ntdll.so: my ntdll.so (jdrly/wine ${MYWINE_COMMIT:0:11}) is in the engine, the engine's own kept next to it as ntdll.so.engine$"
+else
+  check "no ntdll.so of mine in this app: the engine's own stays in place" ntdll_is engine
+  check "  status names it and the engine's Wine" [ "$(st wine_ready wine_file wine_commit wine_build wine_release)" = "yes/engine/$ENGINE_WINE//" ]
+fi
+if mmb; then
+  check "my mmdevapi.dll in the engine (mode 644, i386 untouched), the engine's own next to it as mmdevapi.dll.engine" mmdevapi_is mine
+  check "  status names it and its commit" [ "$(st mmdevapi_bundled mmdevapi_ready mmdevapi_file mmdevapi_commit mmdevapi_build)" = "yes/yes/mine/$MYMM_COMMIT/$MYMM_COMMIT" ]
+  check "  the install says so" has <(echo "$out") "^mmdevapi.dll: my mmdevapi.dll (jdrly/wine ${MYMM_COMMIT:0:11}) is in the engine, the engine's own kept next to it as mmdevapi.dll.engine$"
+else
+  check "no mmdevapi.dll of mine in this app: the engine's own stays in place" mmdevapi_is engine
+  check "  status names it and the engine's Wine" [ "$(st mmdevapi_bundled mmdevapi_ready mmdevapi_file mmdevapi_commit mmdevapi_build)" = "no/yes/engine/$ENGINE_WINE/" ]
+fi
+if drv; then
+  check "my winemac.so in the engine, the engine's own next to it as winemac.so.engine" winemac_is mine
+  check "  the engine's own win32u.so stays in place" eval 'win32u_is engine && [ "$(st win32u_file)" = engine ]'
+  check "  status names it, its commit and its Wine release" [ "$(st macdrv macdrv_ready macdrv_file macdrv_commit macdrv_build macdrv_release)" = "mine/yes/mine/$MYDRV_COMMIT/$MYDRV_COMMIT/12.0-rc2" ]
+  check "  the install says so" eval 'echo "$out" | grep -qxF "$(drvsays mine)"'
+else
+  check "no winemac.so of mine in this app: the engine's own stays in place" winemac_is engine
+  check "  status names it and the engine's Wine" [ "$(st macdrv_ready macdrv_file macdrv_commit macdrv_build macdrv_release)" = "yes/engine/$ENGINE_WINE//" ]
+fi
+if fexb; then
+  check "my FEX in place (fex=mine by default), the engine's own next to each of its three files as <file>.engine" fex_is mine
+  check "  status names it and its commit" [ "$(st fex fex_ready fex_file fex_commit fex_build)" = "mine/yes/mine/$MYFEX_COMMIT/$MYFEX_COMMIT" ]
+  check "  the install says so" has <(echo "$out") "^FEX: my FEX (jdrly/FEX ${MYFEX_COMMIT:0:11}) is in the engine, the engine's own kept next to each of its three files as <file>.engine$"
+else
+  check "no FEX of mine in this app: the engine's own stays in place, nothing next to it" fex_is engine
+  check "  status names it and the engine's FEX commit" [ "$(st fex fex_ready fex_file fex_commit fex_build)" = "mine/yes/engine/$ENGINE_FEX/" ]
+  check "  the install says nothing of FEX (nothing switched)" eval '! echo "$out" | grep -q "^FEX:"'
+fi
+if kkb; then
+  check "my KosmicKrisp in the engine, the engine's own next to it as libvulkan_kosmickrisp.dylib.engine" kk_is mine
+  check "  status names it and its commit" [ "$(st kosmickrisp_ready kosmickrisp_file kosmickrisp_commit kosmickrisp_build)" = "yes/mine/$MYKK_COMMIT/$MYKK_COMMIT" ]
+  check "  the install says so" has <(echo "$out") "^KosmicKrisp: my KosmicKrisp (jdrly/mesa ${MYKK_COMMIT:0:11}) is in the engine, the engine's own kept next to it as libvulkan_kosmickrisp.dylib.engine$"
+else
+  check "no KosmicKrisp of mine in this app: the engine's own stays in place" kk_is engine
+  check "  status names it and the engine's Mesa" [ "$(st kosmickrisp_ready kosmickrisp_file kosmickrisp_commit kosmickrisp_build)" = "yes/engine/$ENGINE_MESA/" ]
+fi
+check "gamemode=engine" [ "$(st gamemode)" = engine ]
+check "steam=yes" [ "$(st steam)" = yes ]
+check "stage=waiting_game" [ "$(st stage)" = waiting_game ]
+check "route=steam" [ "$(st route)" = steam ]
+check "game=no yet" [ "$(st game)" = no ]
+check "the engine is the stand-in as it ships (no files removed inside wine.app)" [ "$(engine_diff)" = "$SDK_DIFF" ]
+check "  and its KosmicKrisp is $(kkb && echo mine || echo "the engine's own")" kk_is "$(kkb && echo mine || echo engine)"
+check "  wine.app's loader files have the stand-in's hashes and SharedSupport is a real directory" \
+  eval '[ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ] && [ -d "$ENG/wine.app/Contents/SharedSupport/wine" ] && [ ! -L "$ENG/wine.app/Contents/SharedSupport" ]'
+check "  bin, lib, share and bin/wine still link into wine.app" \
+  eval '[ "$(readlink "$ENG/bin")" = wine.app/Contents/SharedSupport/wine/bin ] && [ "$(readlink "$ENG/lib")" = wine.app/Contents/SharedSupport/wine/lib ] && [ "$(readlink "$ENG/share")" = wine.app/Contents/SharedSupport/wine/share ] && [ "$(readlink "$ENG/bin/wine")" = ../../../MacOS/wine ] && [ "$(readlink "$ENG/lib/wine/aarch64-unix/wine")" = ../../../../../MacOS/wine ]'
+check "  no Game Mode bundle (the engine's loader is the Game Mode app)" [ ! -e "$AD/gamemode" ]
+check "RetinaMode=y in the bottle" reg "$ALL_MAC" RetinaMode y
+check "MonitorBelowHousing=n in the bottle, Native fullscreen off (docs/adr/0042)" reg "$ALL_MAC" MonitorBelowHousing n
+check "EmulateModeset=N (0.1.x's behaviour, not Mach9's launcher's Y: #90)" reg "$ALL_X11" EmulateModeset N
+check "ShowCrashDialog=dword:0" eval 'regsec "Software\\\\\\\\Wine\\\\\\\\WineDbg" | grep -qx "\"ShowCrashDialog\"=dword:00000000"'
+check "  for Gw2-64.exe (AppDefaults) only NativeFullscreen=n, Native fullscreen off (docs/adr/0032), and no raw mouse-look values" \
+  eval 'reg "$GW2_MAC" NativeFullscreen n && [ "$(grep -c AppDefaults "$BOTTLE/user.reg")" = 1 ] && [ "$(grep -c "^\"NativeFullscreen\"=" "$BOTTLE/user.reg")" = 1 ] && ! grep -q RawMouse "$BOTTLE/user.reg"'
+avx_env=""
+if mine && fexb && grep '^switches:' "$COMP/ntdll/VERSION" | grep -qw WINE_HEAT_NO_AVX &&
+    grep '^switches:' "$COMP/fex/VERSION" | grep -qw FEX_HOSTFEATURES=disableavx; then
+  avx_env="WINE_HEAT_NO_AVX=1|"
+  check "Wine hides AVX from wineboot through Steam and records it in session.env" \
+    eval '[ "$(grep -cx "  WINE_HEAT_NO_AVX=1" "$STANDIN_LOG")" = "$(grep -c "^wine " "$STANDIN_LOG")" ] && grep -qx WINE_HEAT_NO_AVX=1 "$LOGS/session.env"'
+fi
+check "wineboot gets only the bottle settings and the active AVX switch" \
+  eval '[ "$(awk "/^wine wineboot/ { f = 1; next } /^[^ ]/ { f = 0 } f" "$STANDIN_LOG" | sed "s/^  //" | tr "\n" "|")" = "USER=crossover|WINEDEBUG=-all|WINEDLLOVERRIDES=winemenubuilder.exe=d|WINEMSYNC=1|WINEPREFIX=$BOTTLE|${avx_env}" ]'
+check "  every Wine start of the install as the bottle's user, crossover (its folder in users/)" \
+  eval 'every_wine_as crossover && [ -d "$BOTTLE/drive_c/users/crossover" ] && [ -d "$BOTTLE/drive_c/users/Default" ]'
+check "  no inherited compatdb variable reached any of the install's Wine starts (Steam's has the app's rules file)" \
+  sh -c "! grep -q -e WINE_COMPATDB= -e WINE_LARGE_ADDRESS_AWARE -e WINE_PROF_SERVICE '$STANDIN_LOG' && [ \"\$(grep WINE_COMPATDB_FILE '$STANDIN_LOG')\" = '  WINE_COMPATDB_FILE=$AD/compatdb.rules' ]"
+check "Steam started with the install page" has "$STANDIN_LOG" 'wine C:\\Program Files (x86)\\Steam\\steam.exe steam://install/1284210'
+check "  without WINEDLLPATH" sh -c "! grep -q WINEDLLPATH '$STANDIN_LOG'"
+check "logs/session.env written" has "$LOGS/session.env" "SETTING_warm=on"
+check "the manifest" has "$AD/install-manifest.json" '"route": "steam"'
+check "install.log" has "$LOGS/install.log" "install steam"
+# (0.1.x's file name and bundle id, so a 0.1.x install takes 0.2 as its update, and the id the
+# app starts Sparkle for: with another one updates stay off, silently; ADR 0018)
+check "the app is $APP_NAME.app with id cz.jandrly.gw2onmac, the one Updates.swift starts Sparkle for" \
+  eval '[ "${APP##*/}" = "$APP_NAME.app" ] && [ "$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")" = cz.jandrly.gw2onmac ] && grep -qE "^ *static let appBundleID *= *\"cz\\.jandrly\\.gw2onmac\"" "$ROOT/src/native/Updates.swift"'
+# (the app's own three folders and nothing else in Library, so it never shares one with another
+# build of the app, such as 0.1.x)
+check "only the app's folders in Library: $APP_FOLDER" eval '[ "$(cd "$H/Library" && ls -d */* | tr "\n" "|")" = "Application Support/$APP_FOLDER|Caches/$APP_FOLDER|Logs/$APP_FOLDER|" ]'
+check "  status reads the install from there, the folder of every install before" [ "$(st app_dir)" = "$AD" ]
+
+section "Steam downloads the game (played by the test)"
+m="$STEAM/steamapps/appmanifest_1284210.acf"
+printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"1026"\n\t"BytesToDownload"\t\t"58900000000"\n\t"BytesDownloaded"\t\t"21400000000"\n}\n' >"$m"
+check "game=no while downloading" [ "$(st game)" = no ]
+check "game_bytes/game_total from the appmanifest" [ "$(st game_bytes game_total)" = 21400000000/58900000000 ]
+mkdir -p "$STEAM/steamapps/common/Guild Wars 2"
+echo "stand-in game" >"$STEAM/steamapps/common/Guild Wars 2/Gw2-64.exe"
+sed -i '' 's/"1026"/"4"/' "$m"
+check "game=yes once StateFlags is 4" [ "$(st game)" = yes ]
+out=$(g play 2>&1) && rc=0 || rc=$?
+check "play refuses before the finishing touches" [ "$rc" != 0 ]
+out=$(g finish 2>&1) && rc=0 || rc=$?
+check "finish exits 0" [ "$rc" = 0 ]
+check "  phase 5" has <(echo "$out") "@phase 5"
+check "stage=finished" [ "$(st stage)" = finished ]
+check "DXMT's cache folder" [ -d "$DXMT_CACHE" ]

@@ -66,12 +66,16 @@ jobs:
         with:
           persist-credentials: false
 
-      # (scripts/build-addon.sh is zsh, which shellcheck can't read)
+      # (scripts/build-addon.sh is zsh, which shellcheck can't read. scripts/sandbox/'s parts are read
+      # by test-sandbox.sh, so they have no #! line and say their shell to shellcheck)
       - name: shellcheck
-        run: git ls-files -z '*.sh' | xargs -0 grep -l --null -m1 '^#!/bin/bash' | xargs -0 shellcheck -S warning
+        run: git ls-files -z '*.sh' | xargs -0 grep -lE --null -m1 '^#(!/bin/bash| shellcheck shell=bash)' | xargs -0 shellcheck -S warning
 
       - name: gw2om.sh has no recursive rm outside safe_rm
         run: scripts/check-safe-rm.sh
+
+      - name: classify-changes.py's unit tests
+        run: scripts/classify-changes.py --self-test
 
       - name: actionlint
         run: |
@@ -97,36 +101,16 @@ jobs:
         run: cargo run --locked --manifest-path scripts/compatdb-check/Cargo.toml -- scripts/compatdb-check/rules/*.rules
 
   # What this run's change can reach, so macOS jobs don't run for nothing
-  # (docs/adr/0013-checks-skip-renders-and-addon-by-change.md).
-  # app: controls build and sandbox; skipped when every file of the pull request is unreachable by
-  #   build.sh and test-sandbox.sh (docs/*, release-notes/*, *.md except THIRD_PARTY_NOTICES.md,
-  #   addon/* except addon/ui-scale/gw2-ui-scale.ini, and scripts/build-addon.sh).
-  # renders: skipped when app is 0 or when every file of the pull request is one the pictures and
-  #   the Swift model can't depend on (the list below: scripts, helpers, workflows, prebuilt.lock and
-  #   docs). A file that isn't on the list runs it. scripts/ui-render.swift starts no gw2om.sh, but
-  #   it reads four of its lines, so a change to one of those runs it too: APP_NAME, ENGINE_NAME,
-  #   LAST_01 and MACOS_FALLBACKS.
-  # sandbox_groups: JSON array of sandbox groups to run. Pure Swift/UI pull requests
-  #   (src/native/* other than Updates.swift, scripts/ui-render.*, src/art/*, src/fonts/*) output
-  #   []; src/Info.plist and src/native/Updates.swift output ["settings"] (ADR 0018 bundle-id check);
-  #   session-report.sh and collect-logs.sh output ["settings","sessions","addons","rest"] (every
-  #   group that calls them); prebuilt.lock with nothing but docs outputs [] (docs/adr/0046): build
-  #   fetches the pinned files, checks each sha256 and VERSION and builds the app from them. Anything
-  #   else, prebuilt.lock with any other file, pushes, or an unreadable file list outputs all five.
-  #   A caller's inputs.groups overrides it.
-  # addon: run only when the pull request touches addon/, scripts/build-addon.sh or this file, or
-  #   changes what its stress test runs on: my FEX (prebuilt.lock) or a line of src/gw2om.sh that
-  #   pins the engine (ENGINE_URL, ENGINE_SHA256). prebuilt.lock with nothing but docs runs it only
-  #   when a fex_ line changed, and then as smoke, the short stress test. In a dev build the
-  #   components job has run build-addon.sh on the same commit.
-  # packaging: controls packaging-checks; run only when the pull request touches build.sh,
-  #   scripts/release.sh, scripts/stage-components.sh or a workflow. A pull request's dry run leaves
-  #   it to Checks, which runs it on the same commit.
-  # Anything else (a push, the nightly run, a list that can't be read) runs all jobs.
-  # scripts/verify.sh has the same lists: change both.
-  # A caller's renders false skips renders whatever changed (a pull request's dry run, ADR 0022).
-  # The token has only contents: read. devbuild.yml calls this file with no more, and a called
-  # job can't ask for more than its caller. The repository is public, so that reads the list.
+  # (docs/adr/0013-checks-skip-renders-and-addon-by-change.md, docs/adr/0047).
+  # scripts/classify-changes.py decides it for a pull request, from the diff of GitHub's merge commit,
+  # and scripts/verify.sh asks the same script on my machine. Its header says what each output is. A
+  # push, the nightly run, a run I start by hand, a diff it can't read and a pull request that changes
+  # that script run everything, the sandbox as its five whole groups (ALL_JOBS, which the script's
+  # self-test compares with its own).
+  # A caller's groups picks from the five (devbuild.yml), and its renders false skips renders whatever
+  # changed (a pull request's dry run, ADR 0022). In a dev build the components job has run
+  # build-addon.sh on the same commit, so addon is 0, and a pull request's dry run leaves
+  # packaging-checks to Checks.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -135,94 +119,58 @@ jobs:
       renders: ${{ steps.look.outputs.renders }}
       addon: ${{ steps.look.outputs.addon }}
       packaging: ${{ steps.look.outputs.packaging }}
-      sandbox_groups: ${{ steps.look.outputs.sandbox_groups }}
+      sandbox_jobs: ${{ steps.look.outputs.sandbox_jobs }}
     env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       DEV_BUILD: ${{ inputs.components != '' }}
       INPUT_GROUPS: ${{ inputs.groups }}
       # (empty when Checks isn't called; compared as text, since null == false in an expression)
       RENDERS: ${{ inputs.renders }}
     steps:
+      # (2: a pull request's merge commit and its two parents, the base and the pull request's head)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
       - name: Which jobs this change can reach
         id: look
         run: |
-          ALL_GROUPS='["settings","sessions","addons","rest","move"]'
-          app=1 renders=1 addon=1 packaging=1 sandbox_groups="$ALL_GROUPS" read="no list"
+          ALL_JOBS='[{"name":"sandbox (settings)","id":"settings","args":"--group settings","minutes":19,"signatures":true},{"name":"sandbox (sessions)","id":"sessions","args":"--group sessions","minutes":24,"signatures":false},{"name":"sandbox (addons)","id":"addons","args":"--group addons","minutes":24,"signatures":false},{"name":"sandbox (rest)","id":"rest","args":"--group rest","minutes":28,"signatures":false},{"name":"sandbox (move)","id":"move","args":"--group move","minutes":20,"signatures":false}]'
+          app=1 renders=1 addon=1 packaging=1 sandbox_jobs="$ALL_JOBS" read="everything"
           if [[ $DEV_BUILD == true ]]; then
             addon=0 read="a dev build"
             if [[ $GITHUB_EVENT_NAME == pull_request ]]; then packaging=0; fi
-          elif [[ $GITHUB_EVENT_NAME == pull_request && -n $PR ]]; then
-            # (a rename counts with both names)
-            if files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | .filename, (.previous_filename // empty)') && [[ -n $files ]] &&
-              backend=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | select(.filename == "src/gw2om.sh") | (.patch // "PATCH MISSING")') &&
-              pins=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" -q '.[] | select(.filename == "prebuilt.lock") | (.patch // "PATCH MISSING")'); then
-              app=0 renders=0 addon=0 packaging=0 need_all_sandbox=0 need_report_sandbox=0 need_settings_sandbox=0 lock=0 more_than_lock=0
-              read="$(wc -l <<<"$files") file names"
-              while IFS= read -r f; do
-                case "$f" in
-                  addon/*|scripts/build-addon.sh|.github/workflows/checks.yml) addon=1 ;;
+          elif [[ $GITHUB_EVENT_NAME == pull_request && -n $HEAD_SHA ]]; then
+            # (a pull request can't narrow its own run by changing what narrows it)
+            if ! git diff --quiet HEAD^1 HEAD -- scripts/classify-changes.py; then
+              read="everything: scripts/classify-changes.py changed, or its diff can't be read"
+            elif out=$(scripts/classify-changes.py --merge-of "$HEAD_SHA" 2>"$RUNNER_TEMP/why.txt") &&
+              [[ $(cut -d= -f1 <<<"$out" | tr '\n' ' ') == "app renders addon packaging sandbox_jobs " ]]; then
+              while IFS='=' read -r k v; do
+                case "$k" in
+                  app) app=$v ;;
+                  renders) renders=$v ;;
+                  addon) addon=$v ;;
+                  packaging) packaging=$v ;;
+                  sandbox_jobs) sandbox_jobs=$v ;;
                 esac
-                case "$f" in
-                  build.sh|scripts/release.sh|scripts/stage-components.sh|.github/workflows/*) packaging=1 ;;
-                esac
-                case "$f" in
-                  prebuilt.lock) lock=1 ;;
-                  THIRD_PARTY_NOTICES.md) more_than_lock=1 ;;
-                  docs/*|release-notes/*|*.md) ;;
-                  *) more_than_lock=1 ;;
-                esac
-                case "$f" in
-                  THIRD_PARTY_NOTICES.md|addon/ui-scale/gw2-ui-scale.ini) app=1 ;;
-                  docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
-                  *) app=1 ;;
-                esac
-                case "$f" in
-                  src/gw2om.sh|src/collect-logs.sh|src/helpers/*|prebuilt.lock) ;;
-                  scripts/test-sandbox.sh|scripts/pgrun.c|scripts/session-report.sh|scripts/verify.sh|scripts/check-safe-rm.sh) ;;
-                  scripts/release.sh|scripts/restage-mac.sh|scripts/stage-components.sh|scripts/app-files.sh|scripts/check-appcast.swift) ;;
-                  .github/workflows/*|.github/actionlint.yaml) ;;
-                  scripts/compatdb-check/*|docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh) ;;
-                  *) renders=1 ;;
-                esac
-                case "$f" in
-                  THIRD_PARTY_NOTICES.md|addon/ui-scale/gw2-ui-scale.ini) need_all_sandbox=1 ;;
-                  docs/*|release-notes/*|*.md|addon/*|scripts/build-addon.sh|prebuilt.lock) ;;
-                  src/native/Updates.swift|src/Info.plist) need_settings_sandbox=1 ;;
-                  src/native/*|scripts/ui-render.*|src/art/*|src/Art/*|src/fonts/*|src/Fonts/*) ;;
-                  scripts/session-report.sh|src/collect-logs.sh) need_report_sandbox=1 ;;
-                  *) need_all_sandbox=1 ;;
-                esac
-              done <<<"$files"
-              # The pins alone, or with docs: build checks them, and the short stress test my FEX.
-              # With any other file, everything they reach
-              if [ "$lock$more_than_lock" = 11 ]; then
-                need_all_sandbox=1 addon=1
-              elif [ "$lock" = 1 ]; then
-                if grep -qE '^PATCH MISSING$' <<<"$pins"; then addon=1
-                elif grep -qE '^[-+]fex_' <<<"$pins"; then addon=smoke; fi
-              fi
-              if [ "$need_all_sandbox" = 1 ]; then
-                sandbox_groups="$ALL_GROUPS"
-              elif [ "$need_report_sandbox" = 1 ]; then
-                sandbox_groups='["settings","sessions","addons","rest"]'
-              elif [ "$need_settings_sandbox" = 1 ]; then
-                sandbox_groups='["settings"]'
-              else
-                sandbox_groups='[]'
-              fi
-              # (GitHub leaves out the patch of a very large diff: then both run)
-              if grep -qE '^[-+]ENGINE_(URL|SHA256)=|^PATCH MISSING$' <<<"$backend"; then addon=1; fi
-              if grep -qE '^[-+](APP_NAME|ENGINE_NAME|LAST_01|MACOS_FALLBACKS)=|^PATCH MISSING$' <<<"$backend"; then renders=1; fi
+              done <<<"$out"
+              read=$(cat "$RUNNER_TEMP/why.txt")
             else
-              echo "::warning::Couldn't read pull request #$PR's files, so every job runs"
+              cat "$RUNNER_TEMP/why.txt"
+              echo "::warning::Couldn't read what this pull request changes, so every job runs"
             fi
           fi
-          if [[ -n $INPUT_GROUPS ]]; then sandbox_groups="$INPUT_GROUPS" read="$read, groups input"; fi
+          # (whole groups only, and each one asked for: a name that isn't one of the five stops here)
+          if [[ -n $INPUT_GROUPS ]]; then
+            sandbox_jobs=$(jq -ce --argjson want "$INPUT_GROUPS" \
+              '[.[] | select(.id as $id | $want | index($id))] | if length == ($want | length) then . else error("unknown group") end' <<<"$ALL_JOBS")
+            read="$read, groups input"
+          fi
           if [[ $RENDERS == false ]]; then renders=0 read="$read, renders false"; fi
-          echo "app=$app renders=$renders addon=$addon packaging=$packaging sandbox_groups=$sandbox_groups ($read)" | tee -a "$GITHUB_STEP_SUMMARY"
-          { echo "app=$app"; echo "renders=$renders"; echo "addon=$addon"; echo "packaging=$packaging"; echo "sandbox_groups=$sandbox_groups"; } >>"$GITHUB_OUTPUT"
+          { echo "app=$app"; echo "renders=$renders"; echo "addon=$addon"; echo "packaging=$packaging"; echo "sandbox_jobs=$sandbox_jobs"; } >>"$GITHUB_OUTPUT"
+          echo "app=$app renders=$renders addon=$addon packaging=$packaging sandbox: $(jq -r 'map(.name) | join(", ")' <<<"$sandbox_jobs") ($read)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   build:
     # build.sh needs the macOS 27 SDK. GitHub has no macos-27 label; its macOS 27 image with
@@ -243,7 +191,7 @@ jobs:
       # The scripts run under macOS's /bin/bash 3.2, so check their syntax with that one.
       - name: Syntax (bash 3.2, zsh)
         run: |
-          git ls-files -z '*.sh' | xargs -0 grep -l --null -m1 '^#!/bin/bash' | xargs -0 -n 1 /bin/bash -n
+          git ls-files -z '*.sh' | xargs -0 grep -lE --null -m1 '^#(!/bin/bash| shellcheck shell=bash)' | xargs -0 -n 1 /bin/bash -n
           git ls-files -z '*.sh' | xargs -0 grep -l --null -m1 '^#!/bin/zsh' | xargs -0 -n 1 /bin/zsh -n
 
       - name: Fetch the components
@@ -671,26 +619,21 @@ jobs:
           mv -f "$RUNNER_TEMP/archive.orig" "$archive"
           grep 'does not match the sha256 in prebuilt.lock' "$RUNNER_TEMP/stage.txt"
 
-  # The suite as five groups side by side (scripts/test-sandbox.sh, GROUP): settings is the dry
-  # runs to Collect Logs, then My loader and Metal's cache, on one Steam install, sessions is Steam
-  # in the background to Repair and Troubleshooting on an install it makes itself, addons is ReShade
-  # to Uninstall on an install it makes itself plus the ArenaNet route, failed first install and
-  # Stop waiting, rest is CALL_LIMIT, existing game files and dev-switches.conf, and move is the
-  # move of 0.1's install.
-  # Keep the earlier conservative limits (from slow dev-build runners, runs 44464935469 and
-  # 44448554814) until the five-group split has measured dev-build timings: 19 for settings, 24 for
-  # sessions and addons, 21 for rest, and 20 for move.
+  # The suite (scripts/test-sandbox.sh), as the changes job picked it: its five groups side by side,
+  # each named sandbox (<group>), or for a narrow change core-smoke and one or two areas on at most two
+  # jobs, named sandbox-slice (<areas>). devbuild.yml's plan takes a job named sandbox (<group>) for a
+  # pass of that whole group, so a slice never has that name (docs/adr/0047).
   # A caller's groups names fewer: a pull request's dry run runs none (ADR 0022).
   sandbox:
     needs: [build, changes]
-    if: needs.changes.outputs.app != '0' && needs.changes.outputs.sandbox_groups != '[]'
+    if: needs.changes.outputs.app != '0' && needs.changes.outputs.sandbox_jobs != '[]'
     runs-on: xcode-27
-    name: sandbox (${{ matrix.group }})
-    timeout-minutes: ${{ fromJSON('{"settings":19,"sessions":24,"addons":24,"rest":28,"move":20}')[matrix.group] }}
+    name: ${{ matrix.job.name }}
+    timeout-minutes: ${{ matrix.job.minutes }}
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(needs.changes.outputs.sandbox_groups) }}
+        job: ${{ fromJSON(needs.changes.outputs.sandbox_jobs) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -709,10 +652,11 @@ jobs:
       # each skip is a notice on the run.
       - name: test-sandbox.sh
         env:
-          GROUP: ${{ matrix.group }}
+          ARGS: ${{ matrix.job.args }}
         run: |
           rc=0
-          scripts/test-sandbox.sh 2>&1 | tee "$RUNNER_TEMP/sandbox.txt" || rc=$?
+          read -r mode what <<<"$ARGS"
+          scripts/test-sandbox.sh "$mode" "$what" 2>&1 | tee "$RUNNER_TEMP/sandbox.txt" || rc=$?
           grep -E '^ +skip' "$RUNNER_TEMP/sandbox.txt" | sed 's/^ *skip */::notice title=sandbox skip::/' || true
           exit "$rc"
 
@@ -720,10 +664,11 @@ jobs:
       # release as gw2om.sh pins it, fresh and as Repair sees it with a file of mine in it, then the
       # same engine in my loader, whose signed bundle comes from my 0.2.4 release. A changed
       # Info.plist fails each. Nothing of either archive starts: tar, shasum and codesign only. It
-      # runs here and not in build, which every sandbox job waits for.
+      # runs here and not in build, which every sandbox job waits for: with the group settings, and
+      # on one slice job when my loader's code or bundle changed.
       - name: The engine check's pins
         id: pins
-        if: matrix.group == 'settings'
+        if: matrix.job.signatures
         run: |
           url=$(sed -n 's/^ENGINE_URL=//p' src/gw2om.sh | head -1)
           sha=$(sed -n 's/^ENGINE_SHA256=//p' src/gw2om.sh | head -1)
@@ -786,13 +731,16 @@ jobs:
       # stand-in's log, which hold no secret: the sandbox has none)
       - name: The first failed check
         if: failure()
-        run: if [ -f work/app-sandbox/test.failed/summary.md ]; then cat work/app-sandbox/test.failed/summary.md >>"$GITHUB_STEP_SUMMARY"; fi
+        run: |
+          for f in work/app-sandbox/*.failed/summary.md; do
+            if [ -f "$f" ]; then cat "$f" >>"$GITHUB_STEP_SUMMARY"; fi
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: sandbox-checks-${{ matrix.group }}
-          path: work/app-sandbox/test.failed
+          name: sandbox-checks-${{ matrix.job.id }}
+          path: work/app-sandbox/*.failed
           if-no-files-found: ignore
           retention-days: 14
 

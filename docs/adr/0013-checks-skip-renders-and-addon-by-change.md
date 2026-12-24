@@ -64,6 +64,11 @@ a contents-only token reads its pull requests' files. Giving `devbuild.yml`'s `c
   skips `sandbox`, and runs `addon` only when a `fex_` line changed. `packaging-checks` is a job of
   its own with its own list, `renders` no longer waits for `build`, and the stress test's modes are in
   `addon/`, so a new one doesn't change `checks.yml`.
+- Amended 2026-12-24 (#571, ADR 0047): the lists are in `scripts/classify-changes.py`, which
+  `checks.yml` and `scripts/verify.sh` both run. It reads the diff of the pull request's merge commit,
+  not GitHub's list of files, and picks the sandbox's slices as well. `src/Info.plist` and
+  `src/native/Updates.swift` run `core-smoke`, which has the check of the bundle id, in place of
+  `settings`.
 
 Source: `advisor-plans/2026-11-17-ci/005-app-renders-addon-only-when-reached.md` in my
 workspace, for #236.

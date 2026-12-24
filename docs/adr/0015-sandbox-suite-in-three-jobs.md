@@ -70,6 +70,10 @@ build dry run of the same commit the three groups took 254, 270 and 411 s.
   check of that check, moved from `move` to `lint` (`scripts/check-safe-rm.sh`), so the suite has two
   passes fewer. `renders` runs next to `build` now, so it no longer holds a runner for all of the time
   the groups need theirs.
+- Amended 2026-12-24 (#571, ADR 0047): the sections are files, one per area, in `scripts/sandbox/`, and
+  the five groups run them in the same order. An area can also run alone as a slice, from a fixture of
+  its own (`fixture_of` in `scripts/test-sandbox.sh`), so what an area reads from the one before it has
+  to be in that fixture too.
 
 ## Alternatives I rejected
 

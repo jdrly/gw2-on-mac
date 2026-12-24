@@ -204,8 +204,10 @@ set -euo pipefail
 # folder's name. build.sh and the scripts in scripts/ read both from here.
 APP_NAME="GW2 on Mac"
 APP_FOLDER="GW2 on Mac arm64"
-RES="$(cd "$(dirname "$0")" && pwd)"
+case "$0" in /*) RES=${0%/*}/ ;; */*) RES=./${0%/*} ;; *) RES=. ;; esac
+RES="$(cd "$RES" && pwd)"
 COMP="$RES/components"
+NL=$'\n'
 VERSION="" CHANNEL=""
 while IFS= read -r property || [ -n "$property" ]; do
   case "$property" in version=*) VERSION=${property#*=} ;; channel=*) CHANNEL=${property#*=} ;; esac
@@ -448,6 +450,26 @@ put() {
 sha256() {
   "$RES/helpers/callsites" sha256 "$1" 2>/dev/null || shasum -a 256 "$1" | cut -d' ' -f1
 }
+# A $(...) is a fork, which costs about as much as the rest of a small helper together, and a status
+# or a settings call used to make hundreds of them. So what those and the rules read most has a form
+# that leaves its answer in a variable of the caller's, in this process: <name>_into <variable>
+# <arguments>. The plain <name>, where there is one, prints the same answer. The locals of an _into
+# function start with _ and its own name, since one that had the caller's variable's name would take
+# the answer (docs/adr/0047).
+# read_file_into <variable> <file>: what $(<file) gives (no newlines at the end), or nothing for a
+# file that can't be read
+read_file_into() {
+  local _read_file="" _read_file_line
+  while IFS= read -r _read_file_line || [ -n "$_read_file_line" ]; do _read_file=$_read_file$_read_file_line$NL; done 2>/dev/null <"$2" || true
+  while [ "${_read_file%"$NL"}" != "$_read_file" ]; do _read_file=${_read_file%"$NL"}; done
+  printf -v "$1" %s "$_read_file"
+}
+# first_line_into <variable> <file>: its first line, or nothing
+first_line_into() {
+  local _first_line=""
+  IFS= read -r _first_line 2>/dev/null <"$2" || true
+  printf -v "$1" %s "$_first_line"
+}
 json_get() { plutil -extract "$2" raw -o - "$1" 2>/dev/null || true; }   # <file> <keypath>
 mb() { echo $((($1 + 524288) / 1048576)); }
 thousands() { echo "$1" | sed -e :a -e 's/^\([0-9]\{1,\}\)\([0-9]\{3\}\)/\1,\2/;ta'; }   # 234978748 -> 234,978,748
@@ -465,7 +487,11 @@ macos_at_least() {
   [ "$a" -gt "$x" ] || { [ "$a" -eq "$x" ] && [ "${b:-0}" -ge "${y:-0}" ]; }
 }
 # macos_ok: this Mac's macOS is MACOS_MIN or later (major and minor compared as numbers)
-macos_ok() { macos_at_least "$(macos_version)" "$MACOS_MIN"; }
+macos_ok() {
+  local v=$MACOS
+  [ -n "$v" ] || v=$(macos_version)
+  macos_at_least "$v" "$MACOS_MIN"
+}
 # macos_fallback: the fallback release for this Mac's macOS below MACOS_MIN (from MACOS_FALLBACKS,
 # highest floor first), or empty when macos_ok is true
 macos_fallback() {
@@ -486,20 +512,25 @@ macos_fallback() {
 }
 # free_kb: free space (KB) on the volume the app's folder is (or will be) on
 free_kb() {
-  local d="$APPDIR"
+  local d="$APPDIR" kb
   if [ -n "$FREE_KB" ]; then echo "$FREE_KB"; return; fi
   while [ ! -d "$d" ] && [ "$d" != / ]; do d=$(dirname "$d"); done
-  { df -k "$d" 2>/dev/null || true; } | awk 'NR == 2 { print $4 }'
+  # (the second line's fourth field)
+  { read -r _ && read -r _ _ _ kb _ && echo "$kb"; } <<<"$(df -k "$d" 2>/dev/null || true)" || true
 }
 
 # state <key>: a value of the state file; set_state <key> <value>
-state() {
-  local text value
-  [ -f "$STATE" ] && [ -r "$STATE" ] || return 0
-  text="$NL$(<"$STATE")"
-  value=${text##*"$NL$1="}
-  [ "$value" = "$text" ] || printf '%s\n' "${value%%"$NL"*}"
+state_into() { # <variable> <key>
+  local _state_text="" _state_value=""
+  if [ -f "$STATE" ] && [ -r "$STATE" ]; then
+    read_file_into _state_text "$STATE"
+    _state_text=$NL$_state_text
+    _state_value=${_state_text##*"$NL$2="}
+    if [ "$_state_value" = "$_state_text" ]; then _state_value=""; else _state_value=${_state_value%%"$NL"*}; fi
+  fi
+  printf -v "$1" %s "$_state_value"
 }
+state() { local v; state_into v "$1"; printf '%s\n' "$v"; }
 set_state() {
   local k
   { for k in route stage game_dir game_exe origin; do
@@ -996,7 +1027,7 @@ DEV_ON=""
 read_settings() {
   local word version=0 saved
   SETTINGS_TEXT=""
-  if [ -f "$SETTINGS" ] && [ -r "$SETTINGS" ]; then SETTINGS_TEXT="$NL$(<"$SETTINGS")"; fi
+  if [ -f "$SETTINGS" ] && [ -r "$SETTINGS" ]; then read_file_into SETTINGS_TEXT "$SETTINGS"; SETTINGS_TEXT=$NL$SETTINGS_TEXT; fi
   DEV_VERSION=${SETTINGS_TEXT##*"$NL"dev_version=}
   DEV_VERSION=${DEV_VERSION%%"$NL"*}
   case "$DEV_VERSION" in ''|*[!0-9]*) DEV_VERSION=0 ;; esac
@@ -1029,26 +1060,29 @@ FPS_CAPS="off 30 40 60 120"
 # the macOS pointer's speed (SWTOR on Mac's MOUSE_SPEEDS); here a factor on GameController's counts
 MOUSE_SPEEDS="0.5 0.75 1 1.25 1.5 1.75 2 2.5 3"
 # CPUs the game sees (ncpu): 2 up to this Mac's logical CPUs, or all
-CPU_MAX="$(sysctl -n hw.logicalcpu 2>/dev/null || echo 8)"
+CPU_MAX=$(sysctl -n hw.logicalcpu 2>/dev/null) || CPU_MAX=8
 UI_SCALES="1.5 1.75 1.8 2.0"
 # Launcher size (launcher): the scale the interface addon gives the launcher, or off
 LAUNCHER_SCALES="off 1.5 1.75 2"
-setting_default() {
-  case "$1" in
-    retina|vsync|warm|uiscale_sans|imports|rawmouse|updates|steambg|quitsteam|jobwakes|eventpool|fastlocks) echo on ;;
-    metalfx|hud|uiscale|uiscale_cinema|launcher|reshade|nativefs) echo off ;;
-    mousespeed) echo 1 ;;
-    debug) if [ "$CHANNEL" = dev ]; then echo on; else echo off; fi ;;
-    fpscap) echo off ;;
-    ncpu) echo 8 ;;
-    uiscale_size) echo 1.75 ;;
-    launchopts) echo "" ;;
-    dxmt) echo fork ;;
-    wine|macdrv) echo mine ;;
-    fex) echo mine ;;
-    metal) echo 4 ;;
+setting_default_into() { # <variable> <key>
+  local _setting_default=""
+  case "$2" in
+    retina|vsync|warm|uiscale_sans|imports|rawmouse|updates|steambg|quitsteam|jobwakes|eventpool|fastlocks) _setting_default=on ;;
+    metalfx|hud|uiscale|uiscale_cinema|launcher|reshade|nativefs) _setting_default=off ;;
+    mousespeed) _setting_default=1 ;;
+    debug) if [ "$CHANNEL" = dev ]; then _setting_default=on; else _setting_default=off; fi ;;
+    fpscap) _setting_default=off ;;
+    ncpu) _setting_default=8 ;;
+    uiscale_size) _setting_default=1.75 ;;
+    launchopts) ;;
+    dxmt) _setting_default=fork ;;
+    wine|macdrv) _setting_default=mine ;;
+    fex) _setting_default=mine ;;
+    metal) _setting_default=4 ;;
   esac
+  printf -v "$1" %s "$_setting_default"
 }
+setting_default() { local v; setting_default_into v "$1"; printf '%s\n' "$v"; }
 setting_valid() { # <key> <value>
   case "$1" in
     retina|vsync|metalfx|hud|warm|fastlocks|uiscale|uiscale_sans|uiscale_cinema|imports|rawmouse|updates|debug|steambg|quitsteam|jobwakes|eventpool|reshade|nativefs)
@@ -1067,57 +1101,71 @@ setting_valid() { # <key> <value>
     *) false ;;
   esac
 }
-setting() {
-  local v
-  v=${SETTINGS_TEXT##*"$NL$1="}
-  if [ "$v" != "$SETTINGS_TEXT" ] && ! in_list "$1" "$RESET_KEYS"; then
-    v=${v%%"$NL"*}
-    if setting_valid "$1" "$v"; then echo "$v"; return; fi
+setting_into() { # <variable> <key>
+  local _setting_value
+  _setting_value=${SETTINGS_TEXT##*"$NL$2="}
+  if [ "$_setting_value" != "$SETTINGS_TEXT" ] && ! in_list "$2" "$RESET_KEYS"; then
+    _setting_value=${_setting_value%%"$NL"*}
+    if setting_valid "$2" "$_setting_value"; then printf -v "$1" %s "$_setting_value"; return; fi
   fi
-  setting_default "$1"
+  setting_default_into "$1" "$2"
 }
+setting() { local v; setting_into v "$1"; printf '%s\n' "$v"; }
+# setting_is <key> <value>: it has that value
+setting_is() { local v; setting_into v "$1"; [ "$v" = "$2" ]; }
 # setting_state <key>: ok, or off:<reason> for a setting this engine can't do yet (the one table of
 # them; settings prints it, the window greys the row and shows the reason, set refuses the key)
-setting_state() {
-  local e l n
-  if [ "$1" = mousespeed ] && [ "$(setting rawmouse)" != on ]; then echo "off:Needs Raw mouse-look, which is off."; return; fi
-  # (an addon from before launcher= ignores it; with Retina off the launcher already shows at its
-  # Windows size)
-  if [ "$1" = launcher ]; then
-    if ! LC_ALL=C grep -aqF "$UI_LAUNCHER_MARK" "$COMP/ui-scale/version.dll" 2>/dev/null; then echo "off:This build's interface addon can't set the launcher's size."; return; fi
-    if [ "$(setting retina)" != on ]; then echo "off:Needs Retina, which is off."; return; fi
-  fi
-  case "$1" in
-    metal|metalfx|warm|vsync) if [ "$(setting dxmt)" = fork ]; then echo ok; else echo "off:Needs my DXMT fork, and the engine's own DXMT is chosen."; fi ;;
-    wine) if lib_bundled wine || mmdevapi_bundled; then echo ok; else echo "off:This build of the app has no Wine build of mine."; fi ;;
-    macdrv) if lib_bundled macdrv; then echo ok; else echo "off:This build of the app has no Mac driver of mine."; fi ;;
-    fex) if fex_bundled; then echo ok; else echo "off:This build carries no FEX of mine."; fi ;;
-    *)
-      e=$(fex_switch_row "$1")
-      if [ -n "$e" ]; then fex_switch_state "${e% *}" "${e##* }"; return; fi
-      e=$(switch_entry "$1") l=$(switch_lib "$e")
-      if [ -z "$l" ]; then echo ok
-      elif [ "$(lib_want "$l")" != mine ]; then
-        if [ "$l" = macdrv ]; then n="my Mac driver"; else n="my Wine build"; fi
-        if lib_bundled "$l"; then echo "off:Needs $n, and the engine's own $LIB is chosen."
-        else echo "off:Needs $n, which this build of the app doesn't have."
-        fi
-      elif switch_in_file "$e"; then
-        if dev_sets "$e"; then echo "off:Set in dev-switches.conf (${e%%=*}). Take its line out there to use this row."
-        else echo ok
-        fi
-      elif [ "$l" = macdrv ]; then echo "off:My Mac driver in this app (jdrly/wine $(lib_commit macdrv | cut -c1-11)) doesn't have this switch."
-      else echo "off:My Wine build in this app (jdrly/wine $(lib_commit wine | cut -c1-11)) doesn't have this switch."
+setting_state_into() { # <variable> <key>
+  local _setting_state=ok _setting_state_e _setting_state_l _setting_state_n
+  case "$2" in
+    mousespeed) setting_is rawmouse on || _setting_state="off:Needs Raw mouse-look, which is off." ;;
+    # (an addon from before launcher= ignores it; with Retina off the launcher already shows at its
+    # Windows size)
+    launcher)
+      if ! LC_ALL=C grep -aqF "$UI_LAUNCHER_MARK" "$COMP/ui-scale/version.dll" 2>/dev/null; then _setting_state="off:This build's interface addon can't set the launcher's size."
+      elif ! setting_is retina on; then _setting_state="off:Needs Retina, which is off."
       fi ;;
   esac
+  if [ "$_setting_state" != ok ]; then printf -v "$1" %s "$_setting_state"; return; fi
+  case "$2" in
+    metal|metalfx|warm|vsync) setting_is dxmt fork || _setting_state="off:Needs my DXMT fork, and the engine's own DXMT is chosen." ;;
+    wine) lib_bundled wine || mmdevapi_bundled || _setting_state="off:This build of the app has no Wine build of mine." ;;
+    macdrv) lib_bundled macdrv || _setting_state="off:This build of the app has no Mac driver of mine." ;;
+    fex) fex_bundled || _setting_state="off:This build carries no FEX of mine." ;;
+    *)
+      fex_switch_row_into _setting_state_e "$2"
+      if [ -n "$_setting_state_e" ]; then
+        _setting_state=$(fex_switch_state "${_setting_state_e% *}" "${_setting_state_e##* }")
+      else
+        switch_entry_into _setting_state_e "$2"
+        switch_lib_into _setting_state_l "$_setting_state_e"
+        [ -z "$_setting_state_l" ] || lib_want_into _setting_state_n "$_setting_state_l"
+        if [ -z "$_setting_state_l" ]; then :
+        elif [ "$_setting_state_n" != mine ]; then
+          if [ "$_setting_state_l" = macdrv ]; then _setting_state_n="my Mac driver"; else _setting_state_n="my Wine build"; fi
+          if lib_bundled "$_setting_state_l"; then _setting_state="off:Needs $_setting_state_n, and the engine's own $LIB is chosen."
+          else _setting_state="off:Needs $_setting_state_n, which this build of the app doesn't have."
+          fi
+        elif switch_in_file "$_setting_state_e"; then
+          ! dev_sets "$_setting_state_e" || _setting_state="off:Set in dev-switches.conf (${_setting_state_e%%=*}). Take its line out there to use this row."
+        else
+          lib_commit_into _setting_state_n "$_setting_state_l"
+          if [ "$_setting_state_l" = macdrv ]; then _setting_state="off:My Mac driver in this app (jdrly/wine ${_setting_state_n:0:11}) doesn't have this switch."
+          else _setting_state="off:My Wine build in this app (jdrly/wine ${_setting_state_n:0:11}) doesn't have this switch."
+          fi
+        fi
+      fi ;;
+  esac
+  printf -v "$1" %s "$_setting_state"
 }
+setting_state() { local v; setting_state_into v "$1"; printf '%s\n' "$v"; }
 write_settings() { # [<key> <value>]: settings.conf with every key, one of them changed
   local k v d
   d=$DEV_VERSION
   [ -z "$DEV_ON" ] || d=$DEV_ROWS_VERSION
   [ "$CHANNEL" = dev ] || d=0
   for k in $SETTING_KEYS; do
-    v=$(setting "$k")
+    setting_into v "$k"
     if [ "$k" = "${1:-}" ]; then v=$2; fi
     echo "$k=$v"
   done | {
@@ -1260,20 +1308,22 @@ game_env() {
 
 # cdb_value <text>: <text> as a value of a compatdb rule (the crate's wire.rs, encode_into): %, ;
 # and every ASCII control character as %XX, everything else as it is
-cdb_value() {
-  local v=$1 out="" c i LC_ALL=C
-  v=${v//%/%25}
-  v=${v//;/%3B}
-  case "$v" in
+cdb_value_into() { # <variable> <value>
+  local _cdb_value=$2 _cdb_value_out="" _cdb_value_c _cdb_value_i LC_ALL=C
+  _cdb_value=${_cdb_value//%/%25}
+  _cdb_value=${_cdb_value//;/%3B}
+  case "$_cdb_value" in
     *[[:cntrl:]]*)
-      for ((i = 0; i < ${#v}; i++)); do
-        c=${v:i:1}
-        case "$c" in [[:cntrl:]]) out="$out$(printf '%%%02X' "'$c")" ;; *) out="$out$c" ;; esac
+      for ((_cdb_value_i = 0; _cdb_value_i < ${#_cdb_value}; _cdb_value_i++)); do
+        _cdb_value_c=${_cdb_value:_cdb_value_i:1}
+        case "$_cdb_value_c" in [[:cntrl:]]) printf -v _cdb_value_c '%%%02X' "'$_cdb_value_c" ;; esac
+        _cdb_value_out=$_cdb_value_out$_cdb_value_c
       done
-      v=$out ;;
+      _cdb_value=$_cdb_value_out ;;
   esac
-  printf '%s' "$v"
+  printf -v "$1" %s "$_cdb_value"
 }
+cdb_value() { local v; cdb_value_into v "$1"; printf '%s' "$v"; }
 
 # rules_text: the game's compatdb rules, one line each, in the canonical text of Mach9's compatdb
 # 0.8.1 (Table's Display: the fields in the order of Key::ALL, words in lowercase), which CI's
@@ -1321,9 +1371,9 @@ cdb_value() {
 # over the row's.
 rules_text() {
   preload_rules
-  local game="exe=Gw2-64.exe" cef="exe=CefHost.exe" rundll="" entries="" removed="" e metal="" present="" fences="" rfence="" sync="" dnames="" dxdef=""
-  [ "$(setting rawmouse)" = on ] || game="$game;gcmouse=false"
-  if [ "$(setting hud)" = on ]; then game="$game;metal_hud=true" cef="$cef;metal_hud=false"; fi
+  local game="exe=Gw2-64.exe" cef="exe=CefHost.exe" rundll="" entries="" removed="" e metal="" present="" fences="" rfence="" sync="" dnames="" dxdef="" dxmt="" v
+  setting_is rawmouse on || game="$game;gcmouse=false"
+  if setting_is hud on; then game="$game;metal_hud=true" cef="$cef;metal_hud=false"; fi
   arcdps_state
   reshade_state
   case "$ARC $RSH" in
@@ -1336,9 +1386,11 @@ rules_text() {
     full) game="$game;dll_overrides=version=n,b" ;;
     imports|launcher) [ "$(uiscale_state)" = foreign ] || game="$game;dll_overrides=version=n,b" ;;
   esac
-  if [ "$(dxmt_in_use)" = fork ]; then
-    if [ "$(setting metal)" = 4 ]; then metal=DXMT_METAL4=1; else metal=DXMT_METAL4=0; fi
-    present=$(metal_present | sed -n 's/^in //p')
+  dxmt_in_use_into dxmt
+  if [ "$dxmt" = fork ]; then
+    if setting_is metal 4; then metal=DXMT_METAL4=1; else metal=DXMT_METAL4=0; fi
+    present=$(metal_present)
+    case "$present" in "in "*) present=${present#in } ;; *) present="" ;; esac
     dnames=$_DXMT_NAMES
     if [ -n "$present" ]; then
       case "$NL$dnames$NL" in *"${NL}DXMT_MTL4_PRESENT_FENCES$NL"*) fences=DXMT_MTL4_PRESENT_FENCES=1 ;; esac
@@ -1346,7 +1398,7 @@ rules_text() {
     if [ "$metal" = DXMT_METAL4=1 ]; then
       case "$NL$dnames$NL" in *"${NL}DXMT_MTL4_RENDER_FENCE_ALL_STAGES$NL"*) rfence=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 ;; esac
     fi
-    [ "$(setting vsync)" = on ] || sync=DXMT_DISPLAY_SYNC=0
+    setting_is vsync on || sync=DXMT_DISPLAY_SYNC=0
     for e in $DXMT_DEFAULTS; do
       case "$NL$dnames$NL" in *"$NL${e%%=*}$NL"*) dxdef="$dxdef$NL$e" ;; esac
     done
@@ -1360,7 +1412,9 @@ rules_text() {
     cat <(heat_entries) <(fex_entries) <(addon_imports) <(dev_entries) \
       <(bisect_lines | sed -n 's/^in //p') <(bisect_mark) <(sampler_fex)
   )
-  echo "$game;env=DXMT_SHADER_CACHE_PATH=$(cdb_value "$(dxmt_cache)")$entries"
+  if [ "$dxmt" = engine ]; then v=$DXMT_CACHE; else v=$DXMT_CACHE_FORK; fi
+  cdb_value_into v "$v"
+  echo "$game;env=DXMT_SHADER_CACHE_PATH=$v$entries"
   echo "$cef;env=DXMT_SHADER_CACHE_PATH=$removed"
   echo "exe=*;emulate_modeset=false"
   [ -z "$rundll" ] || echo "$rundll"
@@ -1376,7 +1430,8 @@ app_icon() {
   if { [ -f "$r/Assets.car" ] || [ -f "$r/AppIcon.icns" ]; } && [ "$(loader_id "$LOADER_APP")" = "$LOADER_ID" ]; then
     echo WINE_MAC_APP_ICON=bundle
   elif [ -f "$RES/AppIcon.icns" ]; then
-    echo "WINE_MAC_APP_ICON=$(cdb_value "$RES/AppIcon.icns")"
+    cdb_value_into r "$RES/AppIcon.icns"
+    echo "WINE_MAC_APP_ICON=$r"
   fi
 }
 # app_identity: who the game is to macOS, for my Mac driver (docs/adr/0045): WINE_MAC_APP_NAME always,
@@ -1384,10 +1439,13 @@ app_icon() {
 # driver gives them to LaunchServices before the game comes to the foreground; without them the Dock
 # says "wine". In the rule, as app_icon's, so Steam stays Steam.
 app_identity() {
-  echo "WINE_MAC_APP_NAME=$(cdb_value "$IDENTITY_NAME")"
+  local v
+  cdb_value_into v "$IDENTITY_NAME"
+  echo "WINE_MAC_APP_NAME=$v"
   if [ -f "$IDENTITY_APP/Contents/Info.plist" ] &&
     { [ -s "$IDENTITY_APP/Contents/Resources/Assets.car" ] || [ -s "$IDENTITY_APP/Contents/Resources/AppIcon.icns" ]; }; then
-    echo "WINE_MAC_APP_BUNDLE=$(cdb_value "$IDENTITY_APP")"
+    cdb_value_into v "$IDENTITY_APP"
+    echo "WINE_MAC_APP_BUNDLE=$v"
     echo "WINE_MAC_APP_BUNDLE_ID=$IDENTITY_ID"
   fi
 }
@@ -1400,9 +1458,10 @@ app_identity() {
 # (dxmt_names, as for the DXMT lines of dev-switches.conf). A line of dev-switches.conf with the same
 # variable comes later in the rule and wins.
 metal_present() {
-  local e=DXMT_MTL4_PRESENT=mtl3 why=""
-  if [ "$(dxmt_in_use)" != fork ]; then why="$(dev_piece_label dxmt) isn't in the engine"
-  elif [ "$(setting metal)" != 4 ]; then why="the Metal row is at Metal 3"
+  local e=DXMT_MTL4_PRESENT=mtl3 why="" dxmt
+  dxmt_in_use_into dxmt
+  if [ "$dxmt" != fork ]; then why="$(dev_piece_label dxmt) isn't in the engine"
+  elif ! setting_is metal 4; then why="the Metal row is at Metal 3"
   else
     case "$NL$_DXMT_NAMES$NL" in *"${NL}DXMT_MTL4_PRESENT$NL"*) ;; *) why="$(dev_piece_label dxmt) doesn't have it" ;; esac
   fi
@@ -1456,10 +1515,20 @@ fex WINE_HEAT_PROF_FEX=
 - WINE_MACDRV_SURFACE=copy,skip
 mousespeed WINE_MACDRV_MOUSE_SCALE=
 "
-# switch_entry <setting>: its row's entry, or nothing; switch_lib <entry>: the unix_lib key whose
+# switch_entry_into: its row's entry, or nothing; switch_lib_into: the unix_lib key whose
 # file reads it, or nothing for no entry
-switch_entry() { printf '%s\n' "$HEAT_SWITCHES" | awk -v k="$1" '$1 == k { print $2 }'; }
-switch_lib() { case "$1" in '') ;; WINE_MACDRV_*) echo macdrv ;; *) echo wine ;; esac; }
+switch_entry_into() { # <variable> <setting>
+  local _switch_entry=${HEAT_SWITCHES#*"$NL$2 "}
+  if [ "$_switch_entry" = "$HEAT_SWITCHES" ]; then _switch_entry=""; fi
+  printf -v "$1" %s "${_switch_entry%%"$NL"*}"
+}
+switch_lib_into() { # <variable> <entry>
+  case "$2" in
+    '') printf -v "$1" %s "" ;;
+    WINE_MACDRV_*) printf -v "$1" %s macdrv ;;
+    *) printf -v "$1" %s wine ;;
+  esac
+}
 # switch_in_file <entry>: the file of mine in this app that reads the entry (switch_lib: my ntdll.so
 # or my winemac.so) reads its variable. Its VERSION names the commit, not the switches, and a
 # commit can't tell which of them it has. So the answer comes from a line "switches: <variable> …"
@@ -1481,7 +1550,7 @@ switch_named() {
 }
 # wine_apflg_active: my ntdll.so is in the engine and its VERSION's switches: line names
 # WINE_HEAT_APFLG, so the game's rule emits WINE_HEAT_APFLG=1 (heat_entries)
-wine_apflg_active() { [ "$(lib_in_use wine)" = mine ] && switch_named WINE_HEAT_APFLG; }
+wine_apflg_active() { local lib; lib_in_use_into lib wine; [ "$lib" = mine ] && switch_named WINE_HEAT_APFLG; }
 # heat_entries: the entries for the game's rule, one a line and already through cdb_value (a
 # newline in the logs folder's path can't split one): the switches that are on and whose file is
 # mine and, with Debug logging and my ntdll.so, its counters (WINE_HEAT_COUNT), which it writes to
@@ -1493,26 +1562,30 @@ wine_apflg_active() { [ "$(lib_in_use wine)" = mine ] && switch_named WINE_HEAT_
 # Debug logging, whichever ntdll.so, FEX_SILENTLOG=0 too: FEX's messages go to wine.log, where the
 # session report looks for "FEX: Using hardware TSO".
 heat_entries() {
-  local k e v wine macdrv fex
-  wine=$(lib_in_use wine) macdrv=$(lib_in_use macdrv) fex=$(fex_in_use)
-  printf '%s\n' "$HEAT_SWITCHES" | while read -r k e; do
+  local k e v l wine macdrv fex
+  lib_in_use_into wine wine
+  lib_in_use_into macdrv macdrv
+  fex_in_use_into fex
+  while read -r k e; do
     [ -n "$k" ] || continue
-    if [ "$k" = - ]; then v=on; else v=$(setting "$k") && [ "$v" != off ] || continue; fi
+    if [ "$k" = - ]; then v=on; else setting_into v "$k"; [ "$v" != off ] || continue; fi
     if [ "$k" = fex ]; then
       [ "$fex" = mine ] && v=$(fex_prof_id) && [ -n "$v" ] || continue
       grep -q '^switches:' "$COMP/ntdll/VERSION" 2>/dev/null || continue
       e=$e$v
     else
-      case "$e" in *=) [ "$v" != "$(setting_default "$k")" ] || continue; e=$e$v ;; esac
+      case "$e" in *=) setting_default_into l "$k"; [ "$v" != "$l" ] || continue; e=$e$v ;; esac
     fi
-    [ "$k" != mousespeed ] || [ "$(setting rawmouse)" = on ] || continue
-    if [ "$(switch_lib "$e")" = macdrv ]; then [ "$macdrv" = mine ] || continue; else [ "$wine" = mine ] || continue; fi
+    [ "$k" != mousespeed ] || setting_is rawmouse on || continue
+    switch_lib_into l "$e"
+    if [ "$l" = macdrv ]; then [ "$macdrv" = mine ] || continue; else [ "$wine" = mine ] || continue; fi
     if [ "$e" = WINE_HEAT_APFLG=1 ]; then switch_named "$e" || continue; else switch_in_file "$e" || continue; fi
-    cdb_value "$e"; echo
-  done
-  [ "$(setting debug)" = on ] || return 0
+    cdb_value_into e "$e"
+    echo "$e"
+  done <<<"$HEAT_SWITCHES"
+  setting_is debug on || return 0
   if [ "$wine" = mine ]; then
-    echo WINE_HEAT_COUNT=1; echo "WINE_HEAT_LOG=$(cdb_value "$LOGS")"
+    echo WINE_HEAT_COUNT=1; cdb_value_into v "$LOGS"; echo "WINE_HEAT_LOG=$v"
     if [ "$fex" = mine ] && fex_fixed profilestats-slots; then echo FEX_PROFILESTATS=1; fi
   fi
   echo FEX_SILENTLOG=0
@@ -1550,8 +1623,17 @@ FEX_SWITCHES="
 # cache (#394), and polling-free suspend via SIGUSR1 out-of-line step (#410: if the game hangs in
 # SuspendThread, FEX_SUSPENDWITHOUTPOLL=0 in compatdb.local).
 FEX_DEFAULTS="FEX_INITIALCODEBUFFERMB=128 FEX_HARDWARETSOSYSCALLS=keep FEX_DYNAMICL1CACHE=0 FEX_HOSTFEATURES=disableavx FEX_RETURNLOOKUPOUTOFLINE=1 FEX_GUESTADDRESSLITERALS=1 FEX_EXITFPCRCHECK=afp FEX_FOLDBRANCHPASTMARKERS=1 FEX_SKIPRETURNSITESUSPENDCHECK=1 FEX_ABIFLAGS=both FEX_LOOKUPCACHEUNMARKFIRST=1 FEX_EXITDOORBELLFROMFRAME=1 FEX_INLINECALLS=256 FEX_MEMCPYTAIL=1 FEX_BITTESTFOLD=1 FEX_COPYPROP=1 FEX_INLINERETELIDE=1 FEX_INDIRECTCALLCACHE=1 FEX_SUSPENDWITHOUTPOLL=1"
-# fex_switch_row <setting>: its row's entry and needs, or nothing
-fex_switch_row() { printf '%s\n' "$FEX_SWITCHES" | awk -v k="$1" '$1 == k { print $2, $3 }'; }
+# fex_switch_row_into: its row's entry and needs, or nothing
+fex_switch_row_into() { # <variable> <setting>
+  local _fex_switch_row="" _fex_switch_row_k _fex_switch_row_e _fex_switch_row_n
+  case "$FEX_SWITCHES" in
+    *"$2"*)
+      while read -r _fex_switch_row_k _fex_switch_row_e _fex_switch_row_n _; do
+        if [ "$_fex_switch_row_k" = "$2" ]; then _fex_switch_row="$_fex_switch_row_e $_fex_switch_row_n"; break; fi
+      done <<<"$FEX_SWITCHES" ;;
+  esac
+  printf -v "$1" %s "$_fex_switch_row"
+}
 # fex_in_version <entry>: my FEX's VERSION names the entry's variable on its switches: line. A
 # word there can carry a value, such as FEX_HOSTFEATURES=disableavx (jdrly/FEX#12) or
 # FEX_HOSTFEATURES=enableapflg (#397: upstream's variable, values only mine honours). With no =
@@ -1593,7 +1675,7 @@ fex_in_version() {
 fex_switch_state() {
   if [ "$2" != fork ]; then echo ok
   elif ! fex_bundled; then echo "off:Needs my FEX, which this build of the app doesn't have."
-  elif [ "$(fex_want)" != mine ]; then echo "off:Needs my FEX, and the engine's own is chosen."
+  elif ! setting_is fex mine; then echo "off:Needs my FEX, and the engine's own is chosen."
   elif fex_in_version "$1"; then echo ok
   else echo "off:My FEX in this app (jdrly/FEX $(fex_commit | cut -c1-11)) doesn't have this switch."
   fi
@@ -1604,8 +1686,9 @@ fex_switch_state() {
 # so FEX never enables Apple hardware PF/AF without Wine preserving AF across signals and thread
 # context switches.
 rule_hostfeatures() {
-  local hf=""
-  [ "$(fex_in_use)" = mine ] || return 0
+  local hf="" fex
+  fex_in_use_into fex
+  [ "$fex" = mine ] || return 0
   if fex_in_version FEX_HOSTFEATURES=disableavx; then hf=disableavx; fi
   if fex_in_version FEX_HOSTFEATURES=enableapflg && wine_apflg_active; then
     hf=$(hf_join ${hf:+"$hf"} enableapflg)
@@ -1652,13 +1735,16 @@ wine_cpu_env() {
 # callee whatever the list says.
 fex_entries() {
   local k e n v fex sites hf
-  fex=$(fex_in_use)
-  printf '%s\n' "$FEX_SWITCHES" | while read -r k e n; do
-    [ -n "$k" ] && v=$(setting "$k") && [ "$v" != off ] || continue
-    case "$e" in *=) [ "$v" != "$(setting_default "$k")" ] || continue; e=$e$v ;; esac
+  fex_in_use_into fex
+  while read -r k e n; do
+    [ -n "$k" ] || continue
+    setting_into v "$k"
+    [ "$v" != off ] || continue
+    case "$e" in *=) setting_default_into hf "$k"; [ "$v" != "$hf" ] || continue; e=$e$v ;; esac
     [ "$n" != fork ] || { [ "$fex" = mine ] && fex_in_version "$e"; } || continue
-    cdb_value "$e"; echo
-  done
+    cdb_value_into e "$e"
+    echo "$e"
+  done <<<"$FEX_SWITCHES"
   [ "$fex" = mine ] || return 0
   for e in $FEX_DEFAULTS; do
     if [ "${e%%=*}" = FEX_HOSTFEATURES ]; then
@@ -1671,7 +1757,8 @@ fex_entries() {
       fex_in_version FEX_INLINECALLSITES || continue
       sites=$(inline_sites)
       [ -n "$sites" ] || continue
-      echo "$e"; cdb_value "FEX_INLINECALLSITES=$sites"; echo
+      cdb_value_into sites "FEX_INLINECALLSITES=$sites"
+      echo "$e"; echo "$sites"
     else echo "$e"
     fi
   done
@@ -1873,7 +1960,10 @@ DEV_GONE="
 29 jdrly/dxmt#384 DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 0
 33 #551 GW2_UI_SCALE_QUEUE_PROBE=1 -
 "
-DEV_SWITCHES_VERSION=$(printf '%s\n' "$DEV_SWITCHES" "$DEV_GONE" | awk 'NF && $1 > v { v = $1 } END { print v + 0 }')
+DEV_SWITCHES_VERSION=0
+while read -r DEV_ROW _; do
+  [ -z "$DEV_ROW" ] || [ "$DEV_ROW" -le "$DEV_SWITCHES_VERSION" ] || DEV_SWITCHES_VERSION=$DEV_ROW
+done <<<"$DEV_SWITCHES$DEV_GONE"
 # dev_piece_label <piece>: what the file and the log call it
 dev_piece_label() {
   case "$1" in
@@ -2047,7 +2137,8 @@ preload_rules() {
   } < <(cat <(fex_in_place) <(lib_file wine) <(lib_file macdrv) <(dxmt_tree "$DXGI/dxmt"))
   DXMT_SEEN="$NL$DXGI/dxmt=$tree"
   _DXMT_NAMES=""
-  if [ "$(dxmt_in_use)" = fork ]; then _DXMT_NAMES=$(dxmt_names); fi
+  dxmt_in_use_into tree
+  if [ "$tree" = fork ]; then _DXMT_NAMES=$(dxmt_names); fi
   RULE_INPUTS=yes
 }
 preload_callsites() {
@@ -2079,7 +2170,9 @@ heat_prof_on() {
 # (jdrly/FEX's GW2Contract.h), and my FEX has it on by default (#266). It comes after the file's
 # lines in the rule, so it wins over them. A release too: compatdb.local can start the sampler there.
 sampler_fex() {
-  heat_prof_on && [ "$(fex_in_use)" = mine ] && fex_in_version FEX_ENTRYHEADERLOOKUP || return 0
+  local fex
+  fex_in_use_into fex
+  [ "$fex" = mine ] && fex_in_version FEX_ENTRYHEADERLOOKUP && heat_prof_on || return 0
   echo FEX_ENTRYHEADERLOOKUP=0
 }
 # callsite_list: the call-site list for the installed Gw2-64.exe (#408, jdrly/FEX's ADR 0019), one
@@ -2160,8 +2253,9 @@ inline_sites() {
 # (fewer than half), or none: no game, no list or patterns for its build, or a rule without
 # FEX_INLINECALLS (the engine's own FEX, or mine without the switch; fex_entries)
 callsite_state() {
-  local cs n m
-  if [ "$(fex_in_use)" != mine ] || ! fex_in_version FEX_INLINECALLS || ! fex_in_version FEX_INLINECALLSITES; then
+  local cs n m fex
+  fex_in_use_into fex
+  if [ "$fex" != mine ] || ! fex_in_version FEX_INLINECALLS || ! fex_in_version FEX_INLINECALLSITES; then
     echo none; return 0
   fi
   cs=${CALLSITE_RESULT:-$(callsite_list)}
@@ -2176,12 +2270,14 @@ callsite_state() {
     *) echo none ;;
   esac
 }
-version_line() {
-  local line
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in "$2"*) printf '%s' "${line#"$2"}"; break ;; esac
-  done 2>/dev/null <"$1/VERSION" || true
+version_line_into() { # <variable> <component's folder> <how the line starts>
+  local _version_line _version_line_rest=""
+  while IFS= read -r _version_line || [ -n "$_version_line" ]; do
+    case "$_version_line" in "$3"*) _version_line_rest=${_version_line#"$3"}; break ;; esac
+  done 2>/dev/null <"$2/VERSION" || true
+  printf -v "$1" %s "$_version_line_rest"
 }
+version_line() { local v; version_line_into v "$1" "$2"; printf '%s' "$v"; }
 # dev_lines: dev-switches.conf's switch lines in a development build, one a line: "in NAME=value"
 # for one that goes into the game's rule, "out NAME=value <why>" for one that stays out. The
 # FEX_HOSTFEATURES lines that go in are one "in" line, at the first one's place, the rule's own
@@ -2190,7 +2286,10 @@ dev_lines() {
   [ -n "$DEV_ON" ] && [ -f "$DEV_FILE" ] || return 0
   local l piece name wine macdrv fex dxmt why sampler hf lhf hfdone="" addon_dll="" addon_checked=""
   local lib names metal=""
-  wine=$(lib_in_use wine) macdrv=$(lib_in_use macdrv) fex=$(fex_in_use) dxmt=$(dxmt_in_use)
+  lib_in_use_into wine wine
+  lib_in_use_into macdrv macdrv
+  fex_in_use_into fex
+  dxmt_in_use_into dxmt
   sampler=$(sampler_fex)
   # (the file's accepted FEX_HOSTFEATURES lines joined after the rule's own value, and
   # compatdb.local's for the game, which replaces them; lines that my FEX doesn't have stay out
@@ -2236,7 +2335,7 @@ dev_lines() {
         if [ "$dxmt" != fork ]; then why="$(dev_piece_label dxmt) isn't in the engine"
         elif ! in_list "$name" "$_DXMT_NAMES"; then why="$(dev_piece_label dxmt) doesn't have it"
         elif in_list "$name" "DXMT_ELIDE_UNUSED_DS DXMT_MTL4_BLIT_RESIDENT_SKIP DXMT_ELIDE_UNUSED_STENCIL"; then
-          [ -n "$metal" ] || metal=$(setting metal)
+          [ -n "$metal" ] || setting_into metal metal
           [ "$metal" = 4 ] || why="the Metal row is at Metal 3"
         fi ;;
       addon)
@@ -2261,7 +2360,10 @@ dev_lines() {
 # dev_entries: the lines of dev_lines that go in, for the game's rule, one a line, through cdb_value
 dev_entries() {
   local l
-  dev_lines | sed -n 's/^in //p' | while IFS= read -r l; do cdb_value "$l"; echo; done
+  [ -n "$DEV_ON" ] || return 0
+  dev_lines | while IFS= read -r l; do
+    case "$l" in "in "*) cdb_value_into l "${l#in }"; echo "$l" ;; esac
+  done
 }
 # dev_session_line <dev_lines' output>: session.env's DEV_SWITCHES= (what went in) and
 # DEV_SWITCHES_OUT= (what stayed out, each with why, joined by "; "), which the session report's
@@ -2369,10 +2471,11 @@ bisect_render_fence_source() {
 # (jdrly/dxmt#384, #475, #479). Nothing in a release.
 bisect_lines() {
   [ -n "$DEV_ON" ] || return 0
-  local e n why="" dnames rf_src=""
+  local e n why="" dnames rf_src="" dxmt
   e=$(bisect_entry "${1:-}") && n=${e%%=*}
-  if [ "$(dxmt_in_use)" != fork ]; then why="$(dev_piece_label dxmt) isn't in the engine"
-  elif [ "$(setting metal)" != 4 ]; then why="the Metal row is at Metal 3"
+  dxmt_in_use_into dxmt
+  if [ "$dxmt" != fork ]; then why="$(dev_piece_label dxmt) isn't in the engine"
+  elif ! setting_is metal 4; then why="the Metal row is at Metal 3"
   else
     dnames=$_DXMT_NAMES
     case "$NL$dnames$NL" in
@@ -2524,14 +2627,21 @@ write_rules() {
 
 # --- Engine
 
-engine_ok() { [ -x "$ENG/bin/wine" ] && [ "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)" = "$ENGINE_SHA256" ]; }
+engine_ok() {
+  local source
+  [ -x "$ENG/bin/wine" ] || return 1
+  read_file_into source "$ENG/.gw2om-source"
+  [ "$source" = "$ENGINE_SHA256" ]
+}
 # engine_old: an engine is there, but not this app's: one of another release that an earlier
 # version of the app installed (docs/adr/0016). It still counts as installed; Play refuses and
 # Repair replaces it.
 engine_old() { [ -x "$ENG/bin/wine" ] && ! engine_ok; }
 engine_known_old() {
   [ -x "$ENG/bin/wine" ] && ! engine_ok || return 1
-  case "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)" in
+  local source
+  read_file_into source "$ENG/.gw2om-source"
+  case "$source" in
     "$ENGINE_0_7_0_SHA256" | "$ENGINE_0_4_0_SHA256" | "$ENGINE_0_3_1_SHA256") return 0 ;;
     *) return 1 ;;
   esac
@@ -2680,14 +2790,25 @@ DXGI="$ENG/lib/wine/dxgi"
 DXMT_MARK=.gw2om-dxmt
 # my fork's build: its VERSION's first line (git describe: v0.80-…-g<commit>), the release and
 # the commit in it
-DXMT_VERSION="$(head -1 "$COMP/dxmt/VERSION" 2>/dev/null || true)"
-DXMT_RELEASE="$(printf '%s\n' "$DXMT_VERSION" | grep -oE 'v[0-9]+(\.[0-9]+)+' | head -1 | cut -c2- || true)"
-DXMT_COMMIT="$(printf '%s\n' "$DXMT_VERSION" | grep -oE '[0-9a-f]{7,40}' | tail -1 || true)"
+first_line_into DXMT_VERSION "$COMP/dxmt/VERSION"
+DXMT_RELEASE="" DXMT_COMMIT=""
+DXMT_PART='v([0-9]+(\.[0-9]+)+)'
+if [[ "$DXMT_VERSION" =~ $DXMT_PART ]]; then DXMT_RELEASE=${BASH_REMATCH[1]}; fi
+# (the last run of 7 to 40 hex digits)
+DXMT_PART='[0-9a-f]{7,40}' DXMT_REST=$DXMT_VERSION
+while [[ "$DXMT_REST" =~ $DXMT_PART ]]; do
+  DXMT_COMMIT=${BASH_REMATCH[0]} DXMT_REST=${DXMT_REST#*"${BASH_REMATCH[0]}"}
+done
 # dxmt_files: the component's files, relative to components/dxmt
 dxmt_files() { (cd "$COMP/dxmt" 2>/dev/null && find . -type f | sed 's|^\./||' | LC_ALL=C sort); }
 # dxmt_tree <dir>: engine (the engine's own DXMT: its d3d11.dll and winemetal.so), fork (mine, this
 # app's build), oldfork (mine, another build: an earlier version of the app), other, none. An
 # answer dxmt_look has remembered in this run comes from DXMT_SEEN, without reading the files again.
+dxmt_tree_into() { # <variable> <dir>
+  local _dxmt_tree=${DXMT_SEEN#*"$NL$2="}
+  if [ "$_dxmt_tree" != "$DXMT_SEEN" ]; then _dxmt_tree=${_dxmt_tree%%"$NL"*}; else _dxmt_tree=$(dxmt_tree "$2"); fi
+  printf -v "$1" %s "$_dxmt_tree"
+}
 dxmt_tree() {
   local t=$1 f s=${DXMT_SEEN#*"$NL$1="}
   if [ "$s" != "$DXMT_SEEN" ]; then echo "${s%%"$NL"*}"; return; fi
@@ -2697,23 +2818,26 @@ dxmt_tree() {
     echo engine; return
   fi
   [ -f "$t/$DXMT_MARK" ] || { echo other; return; }
-  for f in $(dxmt_files); do cmp -s "$COMP/dxmt/$f" "$t/$f" || { echo oldfork; return; }; done
+  for f in $(cd "$COMP/dxmt" 2>/dev/null && find . -type f); do cmp -s "$COMP/dxmt/$f" "$t/$f" || { echo oldfork; return; }; done
   echo fork
 }
 # dxmt_look <dir>: dxmt_tree's answer for <dir>, remembered for the rest of this run. My fork's build
 # is tens of MB, and Play and status ask for the active tree up to five times, mostly from $(…),
 # whose variables die with it: so the command's own shell calls this first, and the $(…) after it
 # inherit DXMT_SEEN. dxmt_switch forgets the answers when it changes a tree.
-NL=$'\n'
 DXMT_SEEN=""
 dxmt_look() {
   case "$DXMT_SEEN" in *"$NL$1="*) return ;; esac
   DXMT_SEEN="$DXMT_SEEN$NL$1=$(dxmt_tree "$1")"
 }
 # dxmt_in_use: the DXMT the next process loads (fork or engine; without an engine, the setting's)
-dxmt_in_use() {
-  case "$(dxmt_tree "$DXGI/dxmt")" in engine) echo engine ;; none) setting dxmt ;; *) echo fork ;; esac
+dxmt_in_use_into() { # <variable>
+  local _dxmt_in_use
+  dxmt_tree_into _dxmt_in_use "$DXGI/dxmt"
+  case "$_dxmt_in_use" in engine) ;; none) setting_into _dxmt_in_use dxmt ;; *) _dxmt_in_use=fork ;; esac
+  printf -v "$1" %s "$_dxmt_in_use"
 }
+dxmt_in_use() { local v; dxmt_in_use_into v; printf '%s\n' "$v"; }
 # dxmt_cache: the game's shader cache for that DXMT
 dxmt_cache() { if [ "$(dxmt_in_use)" = engine ]; then echo "$DXMT_CACHE"; else echo "$DXMT_CACHE_FORK"; fi; }
 # dxmt_label <fork|engine>: what the window and the log call it
@@ -2727,8 +2851,8 @@ dxmt_label() {
 graphics_state() {
   local cur
   [ -x "$ENG/bin/wine" ] || { echo no; return; }
-  cur=$(dxmt_tree "$DXGI/dxmt")
-  if [ "$cur" = "$(setting dxmt)" ]; then
+  dxmt_tree_into cur "$DXGI/dxmt"
+  if setting_is dxmt "$cur"; then
     echo yes
   elif [ "$cur" != other ] && { [ "$cur" = engine ] || [ "$(dxmt_tree "$DXGI/dxmt.engine")" = engine ]; }; then
     echo switch
@@ -2802,34 +2926,48 @@ unix_lib() {
     *) return 1 ;;
   esac
 }
-# lib_pin <file>: the engine's own file's sha256
-lib_pin() {
-  case "$1" in
-    ntdll.so) echo "$ENGINE_NTDLL_SHA256" ;;
-    winemac.so) echo "$ENGINE_WINEMAC_SHA256" ;;
-    win32u.so) echo "$ENGINE_WIN32U_SHA256" ;;
+# lib_pin_into: the engine's own file's sha256
+lib_pin_into() { # <variable> <file>
+  case "$2" in
+    ntdll.so) printf -v "$1" %s "$ENGINE_NTDLL_SHA256" ;;
+    winemac.so) printf -v "$1" %s "$ENGINE_WINEMAC_SHA256" ;;
+    win32u.so) printf -v "$1" %s "$ENGINE_WIN32U_SHA256" ;;
+    *) printf -v "$1" %s "" ;;
   esac
 }
+lib_pin() { local v; lib_pin_into v "$1"; printf '%s\n' "$v"; }
 # lib_bundled <key>: this app carries my build of it
 lib_bundled() { unix_lib "$1" && [ -f "$LIB_COMP/$LIB" ]; }
 # lib_commit <key>: the commit of my build in this app (its VERSION's "commit:" line)
+lib_commit_into() { unix_lib "$2"; version_line_into "$1" "$LIB_COMP" "commit: "; }   # <variable> <key>
 lib_commit() { unix_lib "$1"; version_line "$LIB_COMP" "commit: "; }
 # lib_one <file> <path>: what <path> is, for one file of the set unix_lib last named: mine (this
 # app's build of <file>), engine (the engine's own, by the pin), other (another build of mine, from
 # an earlier version of the app, or anything else), none
-lib_one() {
-  if [ ! -f "$2" ]; then echo none
-  elif [ "$1" = "$LIB" ] && [ -f "$LIB_COMP/$1" ] && cmp -s "$LIB_COMP/$1" "$2"; then echo mine
-  elif [ "$(sha256 "$2")" = "$(lib_pin "$1")" ]; then echo engine
-  else echo other
+lib_one_into() { # <variable> <file> <path>
+  local _lib_one _lib_one_pin
+  if [ ! -f "$3" ]; then _lib_one=none
+  elif [ "$2" = "$LIB" ] && [ -f "$LIB_COMP/$2" ] && cmp -s "$LIB_COMP/$2" "$3"; then _lib_one=mine
+  else
+    lib_pin_into _lib_one_pin "$2"
+    if [ "$(sha256 "$3")" = "$_lib_one_pin" ]; then _lib_one=engine; else _lib_one=other; fi
   fi
+  printf -v "$1" %s "$_lib_one"
 }
+lib_one() { local v; lib_one_into v "$1" "$2"; printf '%s\n' "$v"; }
 lib_target() { if [ "$2" = mine ] && [ "$1" = "$LIB" ]; then echo mine; else echo engine; fi; }
 # lib_file <key>: the set in the engine: mine or engine when every file is, none when none is there
 # (between the renames of a single file), other when its main file is another build of mine and
 # the rest are that build's or the engine's own (an earlier version of the app), mix otherwise (a
 # switch cut short, or my file next to the engine's own other half). A file this app has no build
 # of counts only when it isn't the engine's own.
+lib_file_into() { # <variable> <key>
+  if [ -n "$RULE_INPUTS" ]; then
+    if [ "$2" = wine ]; then printf -v "$1" %s "$WINE_FILE"; else printf -v "$1" %s "$MACDRV_FILE"; fi
+  else
+    printf -v "$1" %s "$(lib_file "$2")"
+  fi
+}
 lib_file() {
   if [ -n "$RULE_INPUTS" ]; then
     if [ "$1" = wine ]; then echo "$WINE_FILE"; else echo "$MACDRV_FILE"; fi
@@ -2838,8 +2976,8 @@ lib_file() {
   local f t first=yes m=yes e=yes n=yes o=yes
   unix_lib "$1"
   for f in $LIB_FILES; do
-    t=$(lib_one "$f" "$UNIX_DIR/$f")
-    [ "$t" = "$(lib_target "$f" mine)" ] || m=no
+    lib_one_into t "$f" "$UNIX_DIR/$f"
+    if [ "$f" = "$LIB" ]; then [ "$t" = mine ] || m=no; else [ "$t" = engine ] || m=no; fi
     [ "$t" = engine ] || e=no
     if [ "$t" != engine ] || [ "$f" = "$LIB" ]; then [ "$t" = none ] || n=no; fi
     if [ -n "$first" ]; then [ "$t" = other ] || o=no; first=""
@@ -2854,22 +2992,32 @@ lib_file() {
   fi
 }
 # lib_want <key>: the set the setting asks for (engine without my build in the app)
-lib_want() { if lib_bundled "$1" && [ "$(setting "$1")" = mine ]; then echo mine; else echo engine; fi; }
+lib_want_into() { # <variable> <key>
+  if lib_bundled "$2" && setting_is "$2" mine; then printf -v "$1" %s mine; else printf -v "$1" %s engine; fi
+}
+lib_want() { local v; lib_want_into v "$1"; printf '%s\n' "$v"; }
 # lib_in_use <key>: the set the next process loads (lib_file; without an engine, or between a
 # single file's renames, the one it will be)
-lib_in_use() {
-  local f
-  f=$(lib_file "$1")
-  if [ "$f" = none ]; then lib_want "$1"; else echo "$f"; fi
+lib_in_use_into() { # <variable> <key>
+  local _lib_in_use
+  lib_file_into _lib_in_use "$2"
+  [ "$_lib_in_use" != none ] || lib_want_into _lib_in_use "$2"
+  printf -v "$1" %s "$_lib_in_use"
 }
+lib_in_use() { local v; lib_in_use_into v "$1"; printf '%s\n' "$v"; }
 # lib_commit_of <key> <mine|engine|other|mix|none>: that set's commit (mine: my build's; engine: the
 # engine's Wine)
 lib_commit_of() { case "$2" in mine) lib_commit "$1" ;; engine) echo "$ENGINE_WINE" ;; esac; }
-# lib_release_of <key> <mine|engine|other|mix|none>: the Wine release my build is on (12.0-rc2 from the
+# lib_release_of_into: <key> <mine|engine|other|mix|none>: the Wine release my build is on (12.0-rc2 from the
 # first line of its VERSION, git describe: wine-12.0-rc2-…-g<commit>); empty for the others
-lib_release_of() {
-  unix_lib "$1"
-  [ "$2" != mine ] || head -1 "$LIB_COMP/VERSION" 2>/dev/null | grep -oE 'wine-[0-9]+(\.[0-9]+)+(-rc[0-9]+)?' | head -1 | cut -c6- || true
+lib_release_of_into() { # <variable> <key> <set>
+  local _lib_release_of="" _lib_release_of_re='wine-([0-9]+(\.[0-9]+)+(-rc[0-9]+)?)'
+  if [ "$3" = mine ]; then
+    unix_lib "$2"
+    first_line_into _lib_release_of "$LIB_COMP/VERSION"
+    if [[ "$_lib_release_of" =~ $_lib_release_of_re ]]; then _lib_release_of=${BASH_REMATCH[1]}; else _lib_release_of=""; fi
+  fi
+  printf -v "$1" %s "$_lib_release_of"
 }
 # lib_label <key> <mine|engine|mix|other>: what the window and the log call it
 lib_label() {
@@ -2895,7 +3043,10 @@ lib_kept() {
 # other (one of the engine's own is nowhere: Repair unpacks the engine again), no (no engine)
 lib_state() {
   [ -x "$ENG/bin/wine" ] || { echo no; return; }
-  if [ "$(lib_file "$1")" = "$(lib_want "$1")" ]; then echo yes
+  local file want
+  lib_file_into file "$1"
+  lib_want_into want "$1"
+  if [ "$file" = "$want" ]; then echo yes
   elif lib_kept "$1"; then echo switch
   else echo other
   fi
@@ -2971,7 +3122,7 @@ mmdevapi_file() {
   fi
 }
 # mmdevapi_want: mine when this app carries it and wine=mine, else the engine's own
-mmdevapi_want() { if mmdevapi_bundled && [ "$(setting wine)" = mine ]; then echo mine; else echo engine; fi; }
+mmdevapi_want() { if mmdevapi_bundled && setting_is wine mine; then echo mine; else echo engine; fi; }
 # mmdevapi_label <mine|engine|other>: what the log and notices call it
 mmdevapi_label() {
   case "$1" in
@@ -3037,19 +3188,25 @@ mmdevapi_switch() {
 # Cut short, it leaves a mix, which the next switch finishes and Play never starts on.
 FEX_FILES="aarch64-windows/xtajit64.dll aarch64-windows/libarm64ecfex.dll aarch64-unix/libarm64ecfex.so"
 FEX_COMP="$COMP/fex"
-WINE_SWITCHES=$(version_line "$COMP/ntdll" switches:)
-MACDRV_SWITCHES=$(version_line "$COMP/macdrv" switches:)
-FEX_NAMES=$(version_line "$FEX_COMP" switches:)
-FEX_GATED=$(printf '%s\n' "$FEX_DEFAULTS" "$DEV_SWITCHES" | awk '
-  function gate(word, n, a, j) {
-    if (!sub(/^FEX_HOSTFEATURES=/, "", word)) return
-    n = split(word, a, ",")
-    for (j = 1; j <= n; j++) { sub(/^(enable|disable)/, "", a[j]); printf "%s ", a[j] }
-  }
-  BEGIN { printf "apflg " }
-  NR == 1 { for (i = 1; i <= NF; i++) gate($i); next }
-  NF >= 5 { gate($5) }')
-FEX_KEYS=$(printf '%s\n' "$FEX_NAMES" | sed 's/=[^ ]*//g')
+version_line_into WINE_SWITCHES "$COMP/ntdll" switches:
+version_line_into MACDRV_SWITCHES "$COMP/macdrv" switches:
+version_line_into FEX_NAMES "$FEX_COMP" switches:
+# FEX_GATED: the features (without enable or disable) of every FEX_HOSTFEATURES value that is a
+# switch of my fork: enableapflg, FEX_DEFAULTS' and DEV_SWITCHES' own
+FEX_GATED="apflg "
+fex_gate() { # <NAME=value>
+  local f
+  case "$1" in FEX_HOSTFEATURES=*) ;; *) return 0 ;; esac
+  f=${1#*=},
+  while [ -n "$f" ]; do
+    case "$f" in enable*) f=${f#enable} ;; disable*) f=${f#disable} ;; esac
+    FEX_GATED="$FEX_GATED${f%%,*} " f=${f#*,}
+  done
+}
+for DEV_ROW in $FEX_DEFAULTS; do fex_gate "$DEV_ROW"; done
+while read -r _ _ _ _ DEV_ROW _; do fex_gate "$DEV_ROW"; done <<<"$DEV_SWITCHES"
+FEX_KEYS=""
+for DEV_ROW in $FEX_NAMES; do FEX_KEYS="$FEX_KEYS ${DEV_ROW%%=*}"; done
 FEX_DIR="$ENG/lib/wine"
 # fex_src <file>: my build's file for one of FEX_FILES
 fex_src() { case "$1" in *.dll) echo "$FEX_COMP/aarch64-windows/libarm64ecfex.dll" ;; *) echo "$FEX_COMP/$1" ;; esac; }
@@ -3063,11 +3220,14 @@ fex_commit() { version_line "$FEX_COMP" "commit: "; }
 # engine's own, by the pin), other (another build of mine, from an earlier version of the app, or
 # anything else), none
 fex_file() {
-  local src
-  src=$(fex_src "$1")
+  local src pin
+  case "$1" in
+    *.dll) src=$FEX_COMP/aarch64-windows/libarm64ecfex.dll pin=$ENGINE_FEX_DLL_SHA256 ;;
+    *) src=$FEX_COMP/$1 pin=$ENGINE_FEX_SO_SHA256 ;;
+  esac
   if [ ! -f "$2" ]; then echo none
   elif [ -f "$src" ] && cmp -s "$src" "$2"; then echo mine
-  elif [ "$(sha256 "$2")" = "$(fex_pin "$1")" ]; then echo engine
+  elif [ "$(sha256 "$2")" = "$pin" ]; then echo engine
   else echo other
   fi
 }
@@ -3079,7 +3239,8 @@ fex_prof_id() {
 # fex_fixed <id>: my FEX's VERSION names the fix on its fixes: line (jdrly/FEX ADR 0011)
 fex_fixed() { in_list "$1" "$(sed -n 's/^fixes://p' "$FEX_COMP/VERSION" 2>/dev/null | head -1)"; }
 # fex_want: the FEX the setting asks for (engine without my build in the app)
-fex_want() { if fex_bundled && [ "$(setting fex)" = mine ]; then echo mine; else echo engine; fi; }
+fex_want_into() { if fex_bundled && setting_is fex mine; then printf -v "$1" %s mine; else printf -v "$1" %s engine; fi; }   # <variable>
+fex_want() { local v; fex_want_into v; printf '%s\n' "$v"; }
 # fex_in_place: the FEX in the engine: mine or engine when all three files are, other when one is
 # neither (an earlier build of mine, or something else), mix otherwise (some mine, some the
 # engine's own or missing: a switch cut short)
@@ -3095,7 +3256,13 @@ fex_in_place() {
   case "$all" in mine|engine) echo "$all" ;; *) echo mix ;; esac
 }
 # fex_in_use: the FEX the next process loads (fex_in_place; without an engine, the one it will be)
-fex_in_use() { if [ -x "$ENG/bin/wine" ]; then fex_in_place; else fex_want; fi; }
+fex_in_use_into() { # <variable>
+  if [ ! -x "$ENG/bin/wine" ]; then fex_want_into "$1"
+  elif [ -n "$RULE_INPUTS" ]; then printf -v "$1" %s "$FEX_INSTALLED"
+  else printf -v "$1" %s "$(fex_in_place)"
+  fi
+}
+fex_in_use() { local v; fex_in_use_into v; printf '%s\n' "$v"; }
 # fex_label <mine|engine|mix|other>: what the window and the log call it
 fex_label() {
   case "$1" in
@@ -3774,20 +3941,27 @@ install_engine() {
 
 # Steam's library folders in the bottle (the default one, and any added in Steam), as paths on
 # this Mac
-steam_libraries() {
-  echo "$STEAM_DIR/steamapps"
-  sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$STEAM_DIR/steamapps/libraryfolders.vdf" 2>/dev/null |
-    sed 's/\\\\/\\/g' | while IFS= read -r p; do
-      case "$p" in [Cc]:\\*) echo "$BOTTLE/drive_c/$(echo "${p#??}" | sed 's/^\\//; s/\\/\//g')/steamapps" ;; esac
-    done | sort -u
+steam_libraries_into() { # <variable>: one a line
+  local _steam_libraries="" _steam_libraries_l _steam_libraries_n=0 _steam_libraries_re='^[[:space:]]*"path"[[:space:]]*"(.*)"[[:space:]]*$'
+  while IFS= read -r _steam_libraries_l || [ -n "$_steam_libraries_l" ]; do
+    [[ "$_steam_libraries_l" =~ $_steam_libraries_re ]] || continue
+    _steam_libraries_l=${BASH_REMATCH[1]//\\\\/\\}
+    case "$_steam_libraries_l" in [Cc]:\\*) ;; *) continue ;; esac
+    _steam_libraries_l=${_steam_libraries_l#???}
+    _steam_libraries="$_steam_libraries$NL$BOTTLE/drive_c/${_steam_libraries_l//\\//}/steamapps" _steam_libraries_n=$((_steam_libraries_n + 1))
+  done 2>/dev/null <"$STEAM_DIR/steamapps/libraryfolders.vdf" || true
+  [ $_steam_libraries_n -lt 2 ] || _steam_libraries=$NL$(printf '%s\n' "${_steam_libraries#"$NL"}" | sort -u)
+  printf -v "$1" %s "$STEAM_DIR/steamapps$_steam_libraries"
 }
 # acf <file> <key>: a top-level value of a Steam appmanifest
-acf() {
-  local line pattern="^[[:space:]]*\"$2\"[[:space:]]*\"(.*)\"[[:space:]]*$"
-  while IFS= read -r line || [ -n "$line" ]; do
-    if [[ "$line" =~ $pattern ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; break; fi
-  done 2>/dev/null <"$1" || true
+acf_into() { # <variable> <file> <key>
+  local _acf_line _acf="" _acf_re="^[[:space:]]*\"$3\"[[:space:]]*\"(.*)\"[[:space:]]*$"
+  while IFS= read -r _acf_line || [ -n "$_acf_line" ]; do
+    if [[ "$_acf_line" =~ $_acf_re ]]; then _acf=${BASH_REMATCH[1]}; break; fi
+  done 2>/dev/null <"$2" || true
+  printf -v "$1" %s "$_acf"
 }
+acf() { local v; acf_into v "$1" "$2"; printf '%s\n' "$v"; }
 # Steam remembers a login: a user in its config/loginusers.vdf with "RememberPassword" "1" (Steam
 # signs in by itself; without one, it asks in its window)
 steam_remembers_login() {
@@ -3797,25 +3971,27 @@ steam_remembers_login() {
 # game_state: sets GAME (yes|no), GAME_DIR, GAME_EXE (its Windows path), GAME_BYTES, GAME_TOTAL
 game_state() {
   [ -z "$RULE_INPUTS" ] || return 0
-  local lib m dir flags exe
+  local lib libs m dir flags exe route
   GAME=no GAME_DIR="" GAME_EXE="" GAME_BYTES="" GAME_TOTAL=""
-  case "$(state route)" in
+  state_into route route
+  case "$route" in
     steam)
-      for lib in $(steam_libraries | tr ' ' '\001'); do
-        lib=$(echo "$lib" | tr '\001' ' ')
+      steam_libraries_into libs
+      while IFS= read -r lib; do
         m="$lib/appmanifest_$GW2_APPID.acf"
         [ -f "$m" ] || continue
-        dir="$lib/common/$(acf "$m" installdir)"
-        flags=$(acf "$m" StateFlags)
+        acf_into dir "$m" installdir
+        dir="$lib/common/$dir"
+        acf_into flags "$m" StateFlags
         GAME_DIR=$dir
-        GAME_BYTES=$(acf "$m" BytesDownloaded)
-        GAME_TOTAL=$(acf "$m" BytesToDownload)
+        acf_into GAME_BYTES "$m" BytesDownloaded
+        acf_into GAME_TOTAL "$m" BytesToDownload
         # 4: fully installed (Steam's StateFlags)
         if [ "$flags" = 4 ] && [ -f "$dir/Gw2-64.exe" ]; then GAME=yes; fi
         break
-      done ;;
+      done <<<"$libs" ;;
     arenanet)
-      dir=$(state game_dir)
+      state_into dir game_dir
       if [ -z "$dir" ] || [ ! -f "$dir/Gw2-64.exe" ]; then
         dir="$BOTTLE/drive_c/Program Files/Guild Wars 2"
         if [ ! -f "$dir/Gw2-64.exe" ]; then
@@ -3834,7 +4010,8 @@ game_state() {
       fi ;;
   esac
   if [ -n "$GAME_DIR" ]; then
-    GAME_EXE="C:\\$(echo "${GAME_DIR#"$BOTTLE/drive_c/"}" | sed 's/\//\\/g')\\Gw2-64.exe"
+    dir=${GAME_DIR#"$BOTTLE/drive_c/"}
+    GAME_EXE="C:\\${dir//\//\\}\\Gw2-64.exe"
   fi
 }
 
@@ -3855,25 +4032,29 @@ UI_LAUNCHER_MARK='gw2-on-mac ui-scale launcher-size'
 # addon_want: what the game folder should have: full (the larger interface), imports (the import
 # bodies alone, and the launcher's size), launcher (the launcher's size alone) or none
 addon_want() {
-  if [ "$(setting uiscale)" = on ]; then echo full
-  elif [ "$(setting imports)" = on ] && LC_ALL=C grep -aqF "$UI_IMPORTS_MARK" "$COMP/ui-scale/version.dll" 2>/dev/null; then echo imports
-  elif [ "$(launcher_ini)" != 0 ] && LC_ALL=C grep -aqF "$UI_LAUNCHER_MARK" "$COMP/ui-scale/version.dll" 2>/dev/null; then echo launcher
+  local v
+  launcher_ini_into v
+  if setting_is uiscale on; then echo full
+  elif setting_is imports on && LC_ALL=C grep -aqF "$UI_IMPORTS_MARK" "$COMP/ui-scale/version.dll" 2>/dev/null; then echo imports
+  elif [ "$v" != 0 ] && LC_ALL=C grep -aqF "$UI_LAUNCHER_MARK" "$COMP/ui-scale/version.dll" 2>/dev/null; then echo launcher
   else echo none
   fi
 }
 # launcher_ini: the ini's launcher=, the Launcher size row while Retina is on, else 0
-launcher_ini() {
-  local v
-  v=$(setting launcher)
-  if [ "$v" = off ] || [ "$(setting retina)" != on ]; then echo 0; else echo "$v"; fi
+launcher_ini_into() { # <variable>
+  local _launcher_ini
+  setting_into _launcher_ini launcher
+  if [ "$_launcher_ini" = off ] || ! setting_is retina on; then _launcher_ini=0; fi
+  printf -v "$1" %s "$_launcher_ini"
 }
+launcher_ini() { local v; launcher_ini_into v; printf '%s\n' "$v"; }
 # addon_imports: GW2_UI_SCALE_IMPORTS=1, GW2_UI_SCALE_BARGE_CS=1 and GW2_UI_SCALE_FAST_QPC=1 for
 # the game's rule while imports is on and the game folder's version.dll is the addon and names each
 # variable (older addons omit the ones they predate), else nothing. The ini says imports=1 too: the
 # variable wins over it, and a line of dev-switches.conf over both.
 addon_imports() {
   local dll k
-  [ "$(setting imports)" = on ] || return 0
+  setting_is imports on || return 0
   # (game_state in a subshell: it sets the GAME variables)
   dll=$(game_state; [ -n "$GAME_DIR" ] && grep -aq "$UI_MARK" "$GAME_DIR/version.dll" 2>/dev/null && echo "$GAME_DIR/version.dll" || true)
   [ -n "$dll" ] || return 0
@@ -3884,10 +4065,10 @@ addon_imports() {
 uiscale_state() {
   local dll
   game_state
-  [ -n "$GAME_DIR" ] || { [ "$(setting uiscale)" = on ] && echo nogame || echo off; return; }
+  [ -n "$GAME_DIR" ] || { setting_is uiscale on && echo nogame || echo off; return; }
   dll="$GAME_DIR/version.dll"
   if [ -f "$dll" ] && ! grep -aq "$UI_MARK" "$dll"; then echo foreign; return; fi
-  if [ "$(setting uiscale)" != on ]; then echo off; return; fi
+  if ! setting_is uiscale on; then echo off; return; fi
   if [ -f "$dll" ]; then echo on; else echo missing; fi
 }
 # write_uiscale_ini <path> <full|imports|launcher>: the ini, enabled=0 for the import bodies or the
@@ -5781,7 +5962,8 @@ move_recover() {
 # folder: Rollback) or empty (no such move, or the game is gone)
 move_game() {
   local o n i
-  [ "$(head -1 "$MOVE_RECORD" 2>/dev/null || true)" = moved ] || return 0
+  first_line_into o "$MOVE_RECORD"
+  [ "$o" = moved ] || return 0
   o=$(record_key old) n=$(record_key new) i=$(record_key inode)
   [ -n "$i" ] && move_pair "$o" "$n" "$(record_key game)" || return 0
   # (the recorded inode at the place: another folder there isn't the moved game)
@@ -5828,7 +6010,7 @@ old_install() {
 # move_lines (status, settings): old_install, move (yes: the window starts the move), the record,
 # 0.1.x's route, and while move=yes what of 0.1.x runs and the sentence the window shows for it
 move_lines() {
-  local m=no
+  local m=no v
   if old_install; then
     echo "old_install=yes"
     [ -f "$MANIFEST" ] || [ -d "$BOTTLE" ] || [ -f "$MOVE_RECORD" ] || m=yes
@@ -5836,7 +6018,8 @@ move_lines() {
     echo "old_install=no"
   fi
   echo "move=$m"
-  echo "move_record=$(head -1 "$MOVE_RECORD" 2>/dev/null || true)"
+  first_line_into v "$MOVE_RECORD"
+  echo "move_record=$v"
   echo "move_route=$OLD_ROUTE"
   OLD_BUSY=none OLD_WAIT=""
   [ "$m" != yes ] || old_busy
@@ -6284,7 +6467,7 @@ status() {
     <(status_switches) <(status_game) <(status_busy) <(status_addons)
 }
 status_build() {
-  local f installed=no
+  local f installed=no ok=no
   MACOS=$(macos_version)
   echo "version=$VERSION"
   echo "engine=$ENGINE_NAME"
@@ -6295,9 +6478,10 @@ status_build() {
   echo "root=${ROOT:-/}"
   echo "app_dir=$APPDIR"
   echo "arch=$(uname -m)"
-  echo "macos=$(macos_version)"
+  echo "macos=$MACOS"
   echo "macos_min=$MACOS_MIN"
-  echo "macos_ok=$(macos_ok && echo yes || echo no)"
+  ! macos_ok || ok=yes
+  echo "macos_ok=$ok"
   f=$(macos_fallback)
   echo "fallback_version=$f"
   if [ -n "$f" ]; then echo "fallback_dmg=$(release_dmg "$f")"; else echo "fallback_dmg="; fi
@@ -6311,120 +6495,146 @@ status_build() {
   [ -f "$MANIFEST" ] && [ -x "$ENG/bin/wine" ] && [ "$loader_ok" = yes ] && [ -f "$BOTTLE/system.reg" ] && installed=yes
   echo "installed=$installed"
   echo "installed_version=$(json_get "$MANIFEST" version)"
-  echo "engine_installed=$(if [ "$loader_ok" != yes ]; then echo no; elif engine_ok; then echo yes; elif engine_known_old; then echo old; elif engine_old; then echo other; else echo no; fi)"
+  if [ "$loader_ok" != yes ]; then ok=no; elif engine_ok; then ok=yes; elif engine_known_old; then ok=old; elif engine_old; then ok=other; else ok=no; fi
+  echo "engine_installed=$ok"
 }
 status_graphics() {
   local b
   echo "graphics=$(graphics_state)"
   # (the DXMT Settings asks for, the one in the engine's tree now, and my fork's build)
-  echo "dxmt=$(setting dxmt)"
-  echo "dxmt_tree=$(dxmt_tree "$DXGI/dxmt")"
+  setting_into b dxmt
+  echo "dxmt=$b"
+  dxmt_tree_into b "$DXGI/dxmt"
+  echo "dxmt_tree=$b"
   echo "dxmt_version=$DXMT_VERSION"
   echo "dxmt_release=$DXMT_RELEASE"
   echo "dxmt_commit=$DXMT_COMMIT"
   # (the Metal my fork draws with at the next start: 3 or 4, the Metal row)
-  echo "metal=$(setting metal)"
+  setting_into b metal
+  echo "metal=$b"
   # (my fork's present on Metal 4, metal_present: the game's rule's entry, or the entry and why it
   # stays out)
   b=$(metal_present)
-  echo "metal_present=$(printf '%s\n' "$b" | sed -n 's/^in //p')"
-  echo "metal_present_out=$(printf '%s\n' "$b" | sed -n 's/^out //p')"
+  case "$b" in
+    "in "*) echo "metal_present=${b#in }"; echo "metal_present_out=" ;;
+    *) echo "metal_present="; echo "metal_present_out=${b#out }" ;;
+  esac
 }
 status_libs() {
-  local f k
+  local f k v
   # (each of my unix libraries: the setting, the set Settings asks for (lib_state), the one in the
   # engine now (mine, engine, other, mix, none) with its commit and, if mine, its Wine release, and
   # my build's commit in this app)
   for k in $UNIX_LIBS; do
-    f=$(lib_file "$k")
-    echo "$k=$(setting "$k")"
+    lib_file_into f "$k"
+    setting_into v "$k"
+    echo "$k=$v"
     echo "${k}_ready=$(lib_state "$k")"
     echo "${k}_file=$f"
-    echo "${k}_commit=$(lib_commit_of "$k" "$f")"
-    echo "${k}_release=$(lib_release_of "$k" "$f")"
-    echo "${k}_build=$(lib_commit "$k")"
+    lib_commit_into v "$k"
+    case "$f" in mine) echo "${k}_commit=$v" ;; engine) echo "${k}_commit=$ENGINE_WINE" ;; *) echo "${k}_commit=" ;; esac
+    lib_release_of_into f "$k" "$f"
+    echo "${k}_release=$f"
+    echo "${k}_build=$v"
   done
   unix_lib macdrv
-  echo "win32u_file=$(lib_one win32u.so "$UNIX_DIR/win32u.so")"
+  lib_one_into v win32u.so "$UNIX_DIR/win32u.so"
+  echo "win32u_file=$v"
 }
 status_windows() {
-  local f b kk
+  local f b kk v
   # (my Wine build's mmdevapi.dll: whether this app carries it, its state, the one in the engine
   # now (mine, engine, other, none) with its commit, and my build's commit in this app; switched by
   # the wine setting)
   f=$(mmdevapi_file "$MMDEVAPI_PATH")
-  echo "mmdevapi_bundled=$(mmdevapi_bundled && echo yes || echo no)"
+  if mmdevapi_bundled; then echo "mmdevapi_bundled=yes"; else echo "mmdevapi_bundled=no"; fi
   echo "mmdevapi_ready=$(mmdevapi_state "$f")"
   echo "mmdevapi_file=$f"
+  version_line_into v "$MMDEVAPI_COMP" "commit: "
   b=""
-  if [ "$f" = mine ]; then b=$(mmdevapi_commit); elif [ "$f" = engine ]; then b=$ENGINE_WINE; fi
+  if [ "$f" = mine ]; then b=$v; elif [ "$f" = engine ]; then b=$ENGINE_WINE; fi
   echo "mmdevapi_commit=$b"
-  echo "mmdevapi_build=$(mmdevapi_commit)"
+  echo "mmdevapi_build=$v"
   # (FEX the same way: the setting, its state, the FEX in the engine now (mine, engine, mix, other)
   # with its commit, and my build's commit in this app)
-  f=$(fex_in_use)
-  echo "fex=$(setting fex)"
+  fex_in_use_into f
+  setting_into v fex
+  echo "fex=$v"
   echo "fex_ready=$(fex_state)"
   echo "fex_file=$f"
+  version_line_into v "$FEX_COMP" "commit: "
   b=""
-  if [ "$f" = mine ]; then b=$(fex_commit); elif [ "$f" = engine ]; then b=$ENGINE_FEX; fi
+  if [ "$f" = mine ]; then b=$v; elif [ "$f" = engine ]; then b=$ENGINE_FEX; fi
   echo "fex_commit=$b"
-  echo "fex_build=$(fex_commit)"
+  echo "fex_build=$v"
   # (KosmicKrisp: its state, the one in the engine now (mine, engine, other) with its commit, and my
   # build's commit in this app; no setting)
   kk=$(kk_file "$KK_PATH")
   f=$(kk_in_use "$kk")
   echo "kosmickrisp_ready=$(kk_state "$kk")"
   echo "kosmickrisp_file=$f"
+  version_line_into v "$KK_COMP" "commit: "
   b=""
-  if [ "$f" = mine ]; then b=$(kk_commit); elif [ "$f" = engine ]; then b=$ENGINE_MESA; fi
+  if [ "$f" = mine ]; then b=$v; elif [ "$f" = engine ]; then b=$ENGINE_MESA; fi
   echo "kosmickrisp_commit=$b"
-  echo "kosmickrisp_build=$(kk_commit)"
+  echo "kosmickrisp_build=$v"
 }
 status_switches() {
-  local b
+  local b l in="" out=""
   # (a development build's switches from dev-switches.conf: those the game's rule has now, and
   # those it leaves out, each with why; both empty in a release build)
   b=$(dev_lines)
-  echo "dev_switches=$(printf '%s\n' "$b" | sed -n 's/^in //p' | tr '\n' ' ' | sed 's/ $//')"
-  echo "dev_switches_out=$(printf '%s\n' "$b" | sed -n 's/^out //p' | tr '\n' ';' | sed 's/;$//')"
+  while IFS= read -r l; do
+    case "$l" in "in "*) in="$in${l#in } " ;; "out "*) out="$out${l#out };" ;; esac
+  done <<<"$b"
+  echo "dev_switches=${in% }"
+  echo "dev_switches_out=${out%;}"
 }
 status_game() {
-  local free
+  local free v
   # (the game build's call-site list for FEX_INLINECALLS: callsite_state)
   echo "callsites=$(callsite_state)"
   # (the engine's loader is a Game Mode app: nothing for the app to set up or switch)
   echo "gamemode=engine"
-  echo "route=$(state route)"
-  echo "origin=$(state origin)"
-  echo "steam=$([ -f "$STEAM_DIR/steam.exe" ] && echo yes || echo no)"
+  state_into v route
+  echo "route=$v"
+  state_into v origin
+  echo "origin=$v"
+  if [ -f "$STEAM_DIR/steam.exe" ]; then echo "steam=yes"; else echo "steam=no"; fi
   game_state
   echo "game=$GAME"
   echo "game_dir=$GAME_DIR"
   echo "game_bytes=$GAME_BYTES"
   echo "game_total=$GAME_TOTAL"
-  echo "stage=$(state stage)"
+  state_into v stage
+  echo "stage=$v"
   free=$(free_kb)
   echo "disk_free=$(( ${free:-0} * 1024 ))"
   echo "disk_needed=$DISK_NEEDED"
 }
 status_busy() {
-  local l b
+  local l b kind pid game_pid=""
   l=$(proc_list)
   b=$(busy_of "$l")
   echo "busy=$b"
   case "$b" in none) echo "busy_detail=" ;; *) echo "busy_detail=$(proc_names "$l" "$b")" ;; esac
   # (every Wine process runs as the engine's loader, Steam's too: the window finds the game by pid)
-  echo "game_pid=$(printf '%s\n' "$l" | awk '$1 == "game" { print $2; exit }')"
+  while read -r kind pid _; do
+    if [ "$kind" = game ]; then game_pid=$pid; break; fi
+  done <<<"$l"
+  echo "game_pid=$game_pid"
 }
 status_addons() {
-  echo "uiscale=$(setting uiscale)"
+  local v
+  setting_into v uiscale
+  echo "uiscale=$v"
   arcdps_state
-  echo "arcdps=$([ "$ARC" = on ] && echo on || echo off)"
+  if [ "$ARC" = on ]; then echo "arcdps=on"; else echo "arcdps=off"; fi
   echo "arcdps_state=$ARC"
   echo "arcdps_foreign=$ARC_FOREIGN"
   echo "arcdps_dll=$ARC_DLL"
-  echo "reshade=$(setting reshade)"
+  setting_into v reshade
+  echo "reshade=$v"
   reshade_lines
   echo "session=$(session_live)"
   # (GW2 on Mac 0.1.x's install, which the window moves into this app at its first start: move=yes,
@@ -6433,29 +6643,35 @@ status_addons() {
 }
 
 settings() {
-  local k
-  echo "installed=$([ -f "$MANIFEST" ] && echo yes || echo no)"
+  local k v
+  if [ -f "$MANIFEST" ]; then echo "installed=yes"; else echo "installed=no"; fi
   if session_running; then echo "running=yes"; else echo "running=no"; fi
-  echo "route=$(state route)"
+  state_into v route
+  echo "route=$v"
   # (reshade_state is the addon's, as for arcdps: reshade_lines)
   for k in $SETTING_KEYS; do
-    echo "$k=$(setting "$k")"
-    [ "$k" = reshade ] || echo "${k}_state=$(setting_state "$k")"
+    setting_into v "$k"
+    echo "$k=$v"
+    [ "$k" != reshade ] || continue
+    setting_state_into v "$k"
+    echo "${k}_state=$v"
   done
   echo "uiscale_addon=$(uiscale_state)"
   arcdps_state
-  echo "arcdps=$([ "$ARC" = on ] && echo on || echo off)"
+  if [ "$ARC" = on ]; then echo "arcdps=on"; else echo "arcdps=off"; fi
   echo "arcdps_state=$ARC"
   echo "arcdps_foreign=$ARC_FOREIGN"
   echo "arcdps_dll=$ARC_DLL"
   reshade_lines
   echo "cpus=$CPU_MAX"
-  echo "steam_login=$(steam_remembers_login && echo yes || echo no)"
+  if steam_remembers_login; then echo "steam_login=yes"; else echo "steam_login=no"; fi
   # (Troubleshooting's Start fresh: shown over the moved install, origin move or moved, or before
   # the move while 0.1.x has an install)
-  echo "old_install=$(old_install && echo yes || echo no)"
-  echo "origin=$(state origin)"
-  echo "move_record=$(head -1 "$MOVE_RECORD" 2>/dev/null || true)"
+  if old_install; then echo "old_install=yes"; else echo "old_install=no"; fi
+  state_into v origin
+  echo "origin=$v"
+  first_line_into v "$MOVE_RECORD"
+  echo "move_record=$v"
   # (Troubleshooting's Rollback: shown while the game a move renamed is in this app's bottle)
   echo "move_game=$(move_game)"
   echo "rollback_version=$LAST_01"
