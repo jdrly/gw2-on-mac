@@ -11,3 +11,4 @@ holds the ones that bind it. The arm64 line's ADRs, the other numbers up to 0047
 | [0011](0011-the-project-rules-that-bind-the-app.md) | The project-wide rules in a sentence each, pointing to the workspace ADRs. Binds both lines. |
 | [0014](0014-cooler-job-workers-are-off-by-default-on-0.1.x.md) | *Cooler job workers* defaults to off from 0.1.5, and an untouched 3 from an older install reads as off. |
 | [0048](0048-0.1.x-updates-0.2.4-on-macos-26-and-0.3.0-takes-macos-27.md) | 0.1.x is for macOS 26 and 0.3.0 for macOS 27: from 0.1.5 on, 0.1.Z has the bundle version 0.2.Z, and its feed item stops at macOS 26. |
+| [0049](0049-reverse-move-from-0.2.4-to-0.1.5.md) | 0.1.5 takes over a 0.2.4 install: the game moves back by one journaled rename, and 0.2's hollow engine and bottle go once it is checked. |
