@@ -523,6 +523,8 @@ through GitHub's API. Then my pieces go into the engine:
 - Wine's Mac driver `winemac.so` with its `winemac.drv` PE sides for x86_64 and i386. It carries
   the launcher fix and raw mouse-look, and its PE sides start raw mouse-look's input thread
 - `win32u.so` built at -O2, which draws the launcher's layered window
+- `mmdevapi.dll` for x86_64 and i386, with the session notifications Blish HUD needs, once my
+  components have it. An app without it leaves the engine's own in place
 
 Before replacing an engine file, the script checks it against the engine's known sha256 and keeps
 it as `<name>.stock`.
@@ -780,13 +782,14 @@ tests.
 When an app update has new engine pieces, `status` says `graphics=update` and *This Mac* shows
 *DXMT · updates at Play*. The pieces are the 18 files `component_list` names: DXMT's PE DLLs for
 both architectures, `winemetal.so` and its records, `ntdll.so`, `wineserver`, `winemac.so`, both
-`winemac.drv` and `win32u.so`. Each live file must be one of these:
+`winemac.drv` and `win32u.so`. An app that bundles `mmdevapi.dll` adds its two files. Each live file must be one of these:
 
 - this version's file from the app, or its staged build before the release signs it. That's
   `components/INVENTORY`, which `build.sh` writes, so an engine set up from the same unsigned build
   also counts.
 - 0.1.0's, from pinned hashes in `OLD_COMPONENTS`. Each file has its staged hash and its hash in the
   notarized DMG. In 0.1.0 the Mac driver's PE sides were still the engine's own.
+- the engine's own `mmdevapi.dll`, which every version before it was bundled left in place.
 - from 0.1.1 on, a file named in the engine's own record of what the app put in,
   `engine/.gw2om-components`.
 
@@ -858,11 +861,13 @@ scripts aren't in this repository. `stage-components.sh` copies them from `GW2_O
 by default `../gw2-on-mac` next to this checkout. The builds the app ships are
 `work/dxmt-rollback/e02a4d6-install`, `work/heat/install-r7c`, `work/winemac/install-km` and
 `work/ui-scale/build`. `DXMT_INSTALL`, `HEAT_INSTALL`, `WINEMAC_INSTALL` and `UISCALE_BUILD`
-override them. The script changes nothing in the workspace. Git ignores `prebuilt/`. What it
+override them. `mmdevapi.dll` comes from `work/mmdevapi/install` (`MMDEVAPI_INSTALL`), with
+`x86_64-windows/`, `i386-windows/`, `VERSION`, `LICENSE` and `COPYING.LIB`. Without that folder the
+script says so and stages the rest. The script changes nothing in the workspace. Git ignores `prebuilt/`. What it
 checks differs per component:
 
 - The Wine binaries must match the sha256 in their build records, `VERSION` and
-  `WINESERVER.txt`. For ntdll and the Mac driver, the script also checks the records' patch hashes
+  `WINESERVER.txt`. For ntdll, the Mac driver and `mmdevapi.dll`, the script also checks the records' patch hashes
   against this repository's [`patches/`](patches). It compares existing workspace copies of
   `ntdll-heat.patch`, `wineserver-msync-unregister.patch` and the Mac driver patches with this
   repository's copies.

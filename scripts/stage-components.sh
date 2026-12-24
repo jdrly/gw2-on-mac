@@ -22,6 +22,9 @@
 #                       and its native fullscreen patch (winemac-native-fullscreen, ported onto them),
 #                       its PE sides x86_64-windows/ and i386-windows/winemac.drv (the same build),
 #                       and win32u.so with its layered-window drawing at -O2 (LGPL)
+#   prebuilt/mmdevapi/  the engine's mmdevapi.dll with patches/mmdevapi-session-notifications.patch
+#                       (LGPL): x86_64-windows/ and i386-windows/mmdevapi.dll, VERSION, LICENSE,
+#                       COPYING.LIB. Optional until I have built it: components-2026-11-30 has none
 #   prebuilt/ui-scale/  the interface-scale addon, version.dll and gw2-ui-scale.ini (GW2 on Mac's
 #                       own code, addon/ui-scale; scripts/build-addon.sh builds the same thing)
 #
@@ -30,6 +33,7 @@
 # the Mac driver: the workspace's scripts/build-winemac.zsh --km with the native fullscreen patch, 2026-11-30):
 #   DXMT_INSTALL=work/dxmt-rollback/e02a4d6-install   HEAT_INSTALL=work/heat/install-r7c
 #   WINEMAC_INSTALL=work/winemac/install-km           UISCALE_BUILD=work/ui-scale/build
+#   MMDEVAPI_INSTALL=work/mmdevapi/install            (left out when the folder isn't there)
 # (relative to the workspace, or absolute)
 #
 # Without the workspace (GitHub's runners), or with --fetch, it downloads the same files as one
@@ -95,6 +99,8 @@ in_ws() { case "$1" in /*) echo "$1" ;; *) echo "$WS/$1" ;; esac; }
 DXMT_INSTALL="$(in_ws "${DXMT_INSTALL:-work/dxmt-rollback/e02a4d6-install}")"
 HEAT_INSTALL="$(in_ws "${HEAT_INSTALL:-work/heat/install-r7c}")"
 WINEMAC_INSTALL="$(in_ws "${WINEMAC_INSTALL:-work/winemac/install-km}")"
+[ -z "${MMDEVAPI_INSTALL:-}" ] || [ -d "$(in_ws "$MMDEVAPI_INSTALL")" ] || die "no MMDEVAPI_INSTALL at $(in_ws "$MMDEVAPI_INSTALL")"
+MMDEVAPI_INSTALL="$(in_ws "${MMDEVAPI_INSTALL:-work/mmdevapi/install}")"
 UISCALE_BUILD="$(in_ws "${UISCALE_BUILD:-work/ui-scale/build}")"
 
 need() { for f in "$@"; do [ -f "$f" ] || die "missing $f"; done; }
@@ -127,8 +133,22 @@ for p in $WINEMAC_PATCHES; do
   grep -q "patches/$p sha256 $(sha "patches/$p")" "$WINEMAC_INSTALL/VERSION" ||
     die "$WINEMAC_INSTALL was not built from patches/$p as it is now"
 done
+# mmdevapi.dll, both architectures of one build; its VERSION names each as "<file> … sha256 <sha256>"
+MMDEVAPI_FILES="x86_64-windows/mmdevapi.dll i386-windows/mmdevapi.dll"
+MMDEVAPI_PATCH=""
+if [ -d "$MMDEVAPI_INSTALL" ]; then
+  MMDEVAPI_PATCH=mmdevapi-session-notifications.patch
+  for f in $MMDEVAPI_FILES VERSION LICENSE COPYING.LIB; do need "$MMDEVAPI_INSTALL/$f"; done
+  for f in $MMDEVAPI_FILES; do
+    grep -q "$f.* sha256 $(sha "$MMDEVAPI_INSTALL/$f")" "$MMDEVAPI_INSTALL/VERSION" || die "$MMDEVAPI_INSTALL/$f is not the file its VERSION names"
+  done
+  grep -q "patches/$MMDEVAPI_PATCH sha256 $(sha "patches/$MMDEVAPI_PATCH")" "$MMDEVAPI_INSTALL/VERSION" ||
+    die "$MMDEVAPI_INSTALL was not built from patches/$MMDEVAPI_PATCH as it is now"
+else
+  echo "stage-components: no $MMDEVAPI_INSTALL; staging without mmdevapi/ (Blish HUD needs it)" >&2
+fi
 # the workspace's patches must be this repository's (the same content)
-for p in ntdll-heat.patch wineserver-msync-unregister.patch $WINEMAC_PATCHES; do
+for p in ntdll-heat.patch wineserver-msync-unregister.patch $WINEMAC_PATCHES $MMDEVAPI_PATCH; do
   [ ! -f "$WS/patches/$p" ] || cmp -s "$WS/patches/$p" "patches/$p" || die "$WS/patches/$p differs from patches/$p"
 done
 need "$UISCALE_BUILD/version.dll" "$UISCALE_BUILD/gw2-ui-scale.ini"
@@ -140,6 +160,10 @@ mkdir -p "$P.new/dxmt" && cp -R "$DXMT_INSTALL/x86_64-windows" "$DXMT_INSTALL/i3
 mkdir -p "$P.new/heat" && cp "$HEAT_INSTALL"/{ntdll.so,wineserver,VERSION,WINESERVER.txt,LICENSE,COPYING.LIB} "$P.new/heat/"
 mkdir -p "$P.new/winemac/x86_64-windows" "$P.new/winemac/i386-windows"
 for f in $WINEMAC_FILES VERSION LICENSE COPYING.LIB; do cp "$WINEMAC_INSTALL/$f" "$P.new/winemac/$f"; done
+if [ -n "$MMDEVAPI_PATCH" ]; then
+  mkdir -p "$P.new/mmdevapi/x86_64-windows" "$P.new/mmdevapi/i386-windows"
+  for f in $MMDEVAPI_FILES VERSION LICENSE COPYING.LIB; do cp "$MMDEVAPI_INSTALL/$f" "$P.new/mmdevapi/$f"; done
+fi
 mkdir -p "$P.new/ui-scale" && cp "$UISCALE_BUILD"/{version.dll,gw2-ui-scale.ini} "$P.new/ui-scale/"
 # The record names the sources relative to the workspace (no home folder in it)
 rel() { echo "${1#"$WS"/}"; }
@@ -147,6 +171,7 @@ rel() { echo "${1#"$WS"/}"; }
   echo "dxmt $(cat "$DXMT_INSTALL/VERSION") from $(rel "$DXMT_INSTALL")"
   echo "heat $(sha "$HEAT_INSTALL/ntdll.so") wineserver $(sha "$HEAT_INSTALL/wineserver") from $(rel "$HEAT_INSTALL")"
   echo "winemac $(sha "$WINEMAC_INSTALL/winemac.so") pe64 $(sha "$WINEMAC_INSTALL/x86_64-windows/winemac.drv") pe32 $(sha "$WINEMAC_INSTALL/i386-windows/winemac.drv") win32u $(sha "$WINEMAC_INSTALL/win32u.so") from $(rel "$WINEMAC_INSTALL")"
+  [ -z "$MMDEVAPI_PATCH" ] || echo "mmdevapi pe64 $(sha "$MMDEVAPI_INSTALL/x86_64-windows/mmdevapi.dll") pe32 $(sha "$MMDEVAPI_INSTALL/i386-windows/mmdevapi.dll") from $(rel "$MMDEVAPI_INSTALL")"
   echo "ui-scale $(sha "$UISCALE_BUILD/version.dll") from $(rel "$UISCALE_BUILD")"; } >"$P.new/STAGED"
 rm -rf "$P" && mv "$P.new" "$P"
 cat "$P/STAGED"

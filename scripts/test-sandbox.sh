@@ -119,7 +119,10 @@ for a in x86_64-windows i386-windows x86_64-unix; do
 done
 rm -f "$S/lib/wine/dxgi/dxmt/x86_64-unix/"*.dll && echo "engine's winemetal.so" >"$S/lib/wine/dxgi/dxmt/x86_64-unix/winemetal.so"
 for f in ntdll.so winemac.so win32u.so; do echo "engine's $f" >"$S/lib/wine/x86_64-unix/$f"; done
-for a in x86_64-windows i386-windows; do mkdir -p "$S/lib/wine/$a" && echo "engine's $a winemac.drv" >"$S/lib/wine/$a/winemac.drv"; done
+for a in x86_64-windows i386-windows; do
+  mkdir -p "$S/lib/wine/$a"
+  for f in winemac.drv mmdevapi.dll; do echo "engine's $a $f" >"$S/lib/wine/$a/$f"; done
+done
 cp /usr/bin/true "$S/lib/wine/x86_64-unix/wine"
 cat >"$S/bin/wineserver" <<'EOF'
 #!/bin/bash
@@ -173,10 +176,12 @@ GW2_ON_MAC_ENGINE_SHA256="$(shasum -a 256 "$SANDBOX/engine.tar.xz" | cut -d' ' -
 GW2_ON_MAC_ENGINE_SIZE="$(stat -f %z "$SANDBOX/engine.tar.xz")"
 export GW2_ON_MAC_ENGINE_SHA256 GW2_ON_MAC_ENGINE_SIZE
 export GW2_ON_MAC_ENGINE_CHECKS=0
-# (the stand-in engine's own winemac.drv, below)
+# (the stand-in engine's own winemac.drv and mmdevapi.dll, above)
 GW2_ON_MAC_WINEMAC_PE64_STOCK="$(echo "engine's x86_64-windows winemac.drv" | shasum -a 256 | cut -d' ' -f1)"
 GW2_ON_MAC_WINEMAC_PE32_STOCK="$(echo "engine's i386-windows winemac.drv" | shasum -a 256 | cut -d' ' -f1)"
-export GW2_ON_MAC_WINEMAC_PE64_STOCK GW2_ON_MAC_WINEMAC_PE32_STOCK
+GW2_ON_MAC_MMDEVAPI_PE64_STOCK="$(echo "engine's x86_64-windows mmdevapi.dll" | shasum -a 256 | cut -d' ' -f1)"
+GW2_ON_MAC_MMDEVAPI_PE32_STOCK="$(echo "engine's i386-windows mmdevapi.dll" | shasum -a 256 | cut -d' ' -f1)"
+export GW2_ON_MAC_WINEMAC_PE64_STOCK GW2_ON_MAC_WINEMAC_PE32_STOCK GW2_ON_MAC_MMDEVAPI_PE64_STOCK GW2_ON_MAC_MMDEVAPI_PE32_STOCK
 # (stand-ins for an earlier version's files, see "An update of the app")
 export GW2_ON_MAC_OLD_COMPONENTS="$SANDBOX/old-components" OLDC="$SANDBOX/old-components"
 : >"$OLDC"
@@ -1191,7 +1196,7 @@ watch_done
 # a Play paused halfway through the replacement: the engine counts as an update under way, and a
 # second Play neither starts the game on the half-replaced set nor touches it
 inv() { ( eval "$(sed -n '/^component_list() {/,/^}/p' "$G")"; component_list ); }
-check "the update's inventory: 18 files, the Mac driver's PE sides 15th and 16th, winemac.so 17th" eval '[ "$(inv | wc -l | tr -d " ")" = 18 ] && [ "$(inv | sed -n 15,17p | cut -f2 | tr "\n" " ")" = "lib/wine/x86_64-windows/winemac.drv lib/wine/i386-windows/winemac.drv lib/wine/x86_64-unix/winemac.so " ]'
+check "the update's inventory: 18 files and any mmdevapi.dll, the Mac driver's PE sides 15th and 16th, winemac.so 17th" eval '[ "$(inv | sed "/mmdevapi/d" | wc -l | tr -d " ")" = 18 ] && [ "$(inv | sed -n 15,17p | cut -f2 | tr "\n" " ")" = "lib/wine/x86_64-windows/winemac.drv lib/wine/i386-windows/winemac.drv lib/wine/x86_64-unix/winemac.so " ]'
 as_010
 touch "$PAUSE"; rm -f "$PAUSE.at"; : >"$STANDIN_LOG"
 GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT=update-16 "$G" play >"$SANDBOX/playA.txt" 2>&1 & pa=$!
@@ -1292,6 +1297,45 @@ check "a second operation is refused while one runs (lock)" sh -c "'$G' repair 2
 rmdir "$AD/.lock"
 GW2_ON_MAC_ENGINE_CHECKS=1 "$G" play >"$SANDBOX/realwine.txt" 2>&1 || true
 check "the real engine's Wine never runs in a sandbox" has "$SANDBOX/realwine.txt" "Refusing to run the real Wine"
+
+section "mmdevapi.dll in the engine (components/mmdevapi, optional)"
+# a copy of the app, without the folder and then with stand-ins in it
+sessions_reset
+MMAPP="$SANDBOX/mmdevapi/GW2 on Mac.app"
+mkdir -p "$SANDBOX/mmdevapi" && cp -R "$APP" "$MMAPP"
+MMG="$MMAPP/Contents/Resources/gw2om.sh" MMC="$MMAPP/Contents/Resources/components/mmdevapi"
+mm_st() { "$MMG" status | sed -n "s/^graphics=//p"; }
+mm_is() {   # <what both files say>: in the engine
+  has "$ENG/lib/wine/x86_64-windows/mmdevapi.dll" "$1 x86_64" && has "$ENG/lib/wine/i386-windows/mmdevapi.dll" "$1 i386"
+}
+mm_put() { for a in x86_64-windows i386-windows; do mkdir -p "$MMC/$a" && echo "$1 $a mmdevapi.dll" >"$MMC/$a/mmdevapi.dll"; done; }
+mm_stock() { has "$ENG/lib/wine/x86_64-windows/mmdevapi.dll.stock" "engine's x86_64" && has "$ENG/lib/wine/i386-windows/mmdevapi.dll.stock" "engine's i386"; }
+mm_recorded() {
+  local a
+  for a in x86_64-windows i386-windows; do
+    grep -qx "$(shasum -a 256 "$MMC/$a/mmdevapi.dll" | cut -d' ' -f1) lib/wine/$a/mmdevapi.dll" "$ENG/.gw2om-components" || return 1
+  done
+}
+rm -rf "$MMC"
+"$MMG" reinstall-engine >/dev/null 2>&1; rc=$?
+check "an app without it: the engine installs with its own mmdevapi.dll, no .stock, not in the record; graphics=yes" eval '[ "$rc" = 0 ] && mm_is "engine.s" && [ ! -e "$ENG/lib/wine/x86_64-windows/mmdevapi.dll.stock" ] && has "$ENG/.gw2om-components" winemac.drv && ! has "$ENG/.gw2om-components" mmdevapi && [ "$(mm_st)" = yes ]'
+"$MMG" repair >/dev/null 2>&1; rc=$?
+check "  repair leaves it alone" eval '[ "$rc" = 0 ] && mm_is "engine.s" && [ "$(mm_st)" = yes ]'
+mm_put app
+check "an update of the app that brings it, the engine's own in place: graphics=update" [ "$(mm_st)" = update ]
+: >"$STANDIN_LOG"; "$MMG" play >/dev/null 2>&1; rc=$?; started
+check "  Play puts both in, keeps the engine's as .stock and records them: graphics=yes" eval '[ "$rc" = 0 ] && mm_is app && mm_stock && mm_recorded && [ "$(mm_st)" = yes ]'
+watch_done
+echo "something else" >"$ENG/lib/wine/i386-windows/mmdevapi.dll"
+check "another i386 mmdevapi.dll: graphics=other" [ "$(mm_st)" = other ]
+"$MMG" repair >/dev/null 2>&1; rc=$?
+check "  repair puts the app's back; the .stock is still the engine's" eval '[ "$rc" = 0 ] && mm_is app && mm_stock && [ "$(mm_st)" = yes ]'
+mm_put later
+check "a later version's: graphics=update (the engine's record)" [ "$(mm_st)" = update ]
+"$MMG" reinstall-engine >/dev/null 2>&1; rc=$?
+check "a new engine from an app with it: both in, .stock kept, recorded; graphics=yes" eval '[ "$rc" = 0 ] && mm_is later && mm_stock && mm_recorded && [ "$(mm_st)" = yes ]'
+g reinstall-engine >/dev/null 2>&1
+rm -rf "$SANDBOX/mmdevapi"
 
 section "ReShade (Settings › Interface)"
 WIN_RSF="Z:$(printf %s "$RSF" | tr / '\\')"

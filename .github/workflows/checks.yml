@@ -137,6 +137,39 @@ jobs:
           path: ${{ runner.temp }}/app.tar
           retention-days: 7
 
+      # prebuilt.lock's components have no mmdevapi/ yet, so this stages the fetched ones again with a
+      # stand-in for it, as from my workspace, and builds that. The app for the next jobs is packed.
+      - name: An mmdevapi.dll is staged and bundled, a changed one refused
+        run: |
+          from="$RUNNER_TEMP/staged" mm="$RUNNER_TEMP/staged/mmdevapi" patch=mmdevapi-session-notifications.patch
+          cp -R prebuilt "$from" && mkdir -p "$mm/x86_64-windows" "$mm/i386-windows" "$RUNNER_TEMP/ws"
+          cp prebuilt/winemac/LICENSE prebuilt/winemac/COPYING.LIB "$mm/"
+          echo "patches/$patch sha256 $(shasum -a 256 "patches/$patch" | cut -d' ' -f1)" >"$mm/VERSION"
+          for a in x86_64-windows i386-windows; do
+            echo "stand-in $a" >"$mm/$a/mmdevapi.dll"
+            echo "$a/mmdevapi.dll sha256 $(shasum -a 256 "$mm/$a/mmdevapi.dll" | cut -d' ' -f1)" >>"$mm/VERSION"
+          done
+          stage() {
+            GW2_ON_MAC_WORKSPACE="$RUNNER_TEMP/ws" DXMT_INSTALL="$from/dxmt" HEAT_INSTALL="$from/heat" \
+              WINEMAC_INSTALL="$from/winemac" UISCALE_BUILD="$from/ui-scale" MMDEVAPI_INSTALL="$mm" scripts/stage-components.sh
+          }
+          stage
+          ./build.sh
+          r="dist/GW2 on Mac.app/Contents/Resources"
+          for a in x86_64-windows i386-windows; do
+            cmp "$mm/$a/mmdevapi.dll" "$r/components/mmdevapi/$a/mmdevapi.dll"
+            grep "  mmdevapi/$a/mmdevapi.dll$" "$r/components/INVENTORY"
+          done
+          cmp "patches/$patch" "$r/Licenses/wine/$patch"
+          cmp "$mm/VERSION" "$r/Licenses/wine/mmdevapi-VERSION.txt"
+          printf x >>prebuilt/mmdevapi/i386-windows/mmdevapi.dll
+          if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a changed mmdevapi.dll"; exit 1; fi
+          grep 'mmdevapi.dll does not match its VERSION' "$RUNNER_TEMP/build.txt"
+          printf x >>"$mm/x86_64-windows/mmdevapi.dll"
+          if stage >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a changed mmdevapi.dll"; exit 1; fi
+          grep 'mmdevapi.dll is not the file its VERSION names' "$RUNNER_TEMP/stage.txt"
+          rm -rf prebuilt/mmdevapi
+
       # The refusals change the files this job has finished with.
       - name: build.sh refuses a changed component or an addon older than its source, stage-components.sh a changed archive
         run: |
