@@ -55,9 +55,14 @@ onmac_kit_prepare
 # The Resources the windows read, laid out as build.sh does
 R="$PWD/.cache/render-resources"
 rm -rf "$R"
-mkdir -p "$R/Fonts" "$R/Art" "$R/icon"
+mkdir -p "$R/Fonts" "$R/Art" "$R/icon" "$R/Licenses/fonts" "$R/Licenses/lucide" "$R/Licenses/sparkle"
 cp src/fonts/*.ttf "$R/Fonts/"
-cp src/art/* "$R/Art/"
+cp src/art/*.png src/art/*.webp "$R/Art/"
+cp LICENSE "$R/Licenses/GW2-on-Mac-LICENSE.txt"
+cp THIRD_PARTY_NOTICES.md "$R/Licenses/"
+cp src/fonts/*-OFL.txt "$R/Licenses/fonts/"
+cp src/icons/LICENSE.txt "$R/Licenses/lucide/"
+cp "$SPARKLE/LICENSE" "$R/Licenses/sparkle/"
 cp src/gw2om.sh "$R/"
 onmac_kit_stage "$R"
 xcrun actool "$PWD/src/AppIcon.icon" --compile "$R/icon" --platform macosx \
