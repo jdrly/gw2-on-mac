@@ -20,12 +20,6 @@
 #   prebuilt/macdrv/    my Mac driver's winemac.so (jdrly/wine, LGPL-2.1-or-later) built for this
 #                       line's engine (#57), from the same commit's run: the same files with
 #                       "winemac.so: sha256" in its VERSION. Optional, as ntdll/ is.
-#   prebuilt/mmdevapi/  my mmdevapi.dll (jdrly/wine, LGPL-2.1-or-later, ARM64X PE) built for this
-#                       line's engine (#388): mmdevapi.dll, VERSION ("commit:", "base:", "engine:"
-#                       and "mmdevapi.dll: sha256", no "switches:" line), LICENSE and COPYING.LIB,
-#                       and SHA256SUMS. gw2om.sh puts it into the engine's lib/wine/aarch64-windows
-#                       with the wine setting, the engine's own kept next to it. Optional, as
-#                       ntdll/ is.
 #   prebuilt/gw2steamclient/  my Steam adapter (jdrly/wine, LGPL-2.1-or-later) built for this line's
 #                       engine (#652): gw2steamclient.dll (ARM64X PE), gw2steamclient.so, VERSION
 #                       ("commit:", "engine:" and a "<sha256>  <file>" line for each, no "base:"
@@ -59,8 +53,7 @@
 # NTDLL_BUILD=work/ntdll-arm64/install (jdrly/wine's asset ntdll-arm64-<commit>.tar.xz, unpacked;
 # without it no ntdll/), MACDRV_BUILD=work/macdrv-arm64/install (its asset
 # macdrv-arm64-<commit>.tar.xz, unpacked; without it no macdrv/),
-# MMDEVAPI_BUILD=work/mmdevapi-arm64/install (its asset mmdevapi-arm64-<commit>.tar.xz, unpacked;
-# without it no mmdevapi/), GW2STEAMCLIENT_BUILD=work/gw2steamclient-arm64/install (its asset
+# GW2STEAMCLIENT_BUILD=work/gw2steamclient-arm64/install (its asset
 # gw2steamclient-arm64-<commit>.tar.xz, unpacked; without it no gw2steamclient/),
 # FEX_BUILD=work/fex-arm64/install (jdrly/FEX's asset fex-arm64-<commit>.tar.xz, unpacked; without
 # it no fex/), KK_BUILD=work/kosmickrisp-arm64/install (jdrly/mesa's asset
@@ -72,10 +65,10 @@
 # (its VERSION's engine: line; without one, Mach9 0.3.1), a Wine
 # build on another base than its ENGINE_WINE (gw2steamclient's VERSION names none), a FEX build on another base than its ENGINE_FEX, a
 # KosmicKrisp build on another base than its ENGINE_MESA,
-# a winemetal.so, ntdll.so, winemac.so, gw2steamclient.so, libarm64ecfex.so or libvulkan_kosmickrisp.dylib without a valid signature, an ntdll.so, winemac.so, mmdevapi.dll, gw2steamclient, FEX or KosmicKrisp file that isn't the file its VERSION
-# names, and, with MULLION_COMMIT, WINE_COMMIT (ntdll.so, and mmdevapi.dll and gw2steamclient
-# when present), MMDEVAPI_COMMIT (mmdevapi.dll), GW2STEAMCLIENT_COMMIT (gw2steamclient), MACDRV_COMMIT (winemac.so), FEX_COMMIT or
-# KK_COMMIT set, a build of another commit (or, for ntdll, macdrv, mmdevapi with MMDEVAPI_COMMIT,
+# a winemetal.so, ntdll.so, winemac.so, gw2steamclient.so, libarm64ecfex.so or libvulkan_kosmickrisp.dylib without a valid signature, an ntdll.so, winemac.so, gw2steamclient, FEX or KosmicKrisp file that isn't the file its VERSION
+# names, and, with MULLION_COMMIT, WINE_COMMIT (ntdll.so, and gw2steamclient
+# when present), GW2STEAMCLIENT_COMMIT (gw2steamclient), MACDRV_COMMIT (winemac.so), FEX_COMMIT or
+# KK_COMMIT set, a build of another commit (or, for ntdll, macdrv,
 # gw2steamclient with GW2STEAMCLIENT_COMMIT, FEX and KosmicKrisp, none). STAGED_FROM replaces "the development workspace" in the first line of
 # prebuilt/STAGED (the dev build workflow names the commits and where their files came from).
 #
@@ -84,16 +77,16 @@
 # pre-release of this repository pinned by tag, file name and sha256, of which only ui-scale/ is
 # kept (the archives up to 2026-12-23 have a dxmt/ too, which is dropped), Mullion's, pinned by
 # mullion_url and mullion_sha256, which prebuilt.lock has to have, and the archives of
-# my ntdll.so, my Mac driver, my mmdevapi.dll, my gw2steamclient, my FEX and my KosmicKrisp, pinned
-# by ntdll_url and ntdll_sha256, macdrv_url and macdrv_sha256, mmdevapi_url and mmdevapi_sha256,
+# my ntdll.so, my Mac driver, my gw2steamclient, my FEX and my KosmicKrisp, pinned
+# by ntdll_url and ntdll_sha256, macdrv_url and macdrv_sha256,
 # gw2steamclient_url and gw2steamclient_sha256, fex_url and
 # fex_sha256, kosmickrisp_url and kosmickrisp_sha256 when prebuilt.lock has them, checked as above.
 # --pack <tag> makes that one archive from prebuilt/ as staged, ui-scale/ and STAGED alone, into
-# release/<tag>/, and writes prebuilt.lock for it, keeping its mullion_, ntdll_, macdrv_, mmdevapi_,
+# release/<tag>/, and writes prebuilt.lock for it, keeping its mullion_, ntdll_, macdrv_,
 # gw2steamclient_, fex_ and kosmickrisp_ lines;
 # README.md (Building) says how I publish it.
 #
-# --standin adds a stand-in for each of ntdll/, macdrv/, mmdevapi/, gw2steamclient/, fex/ and kosmickrisp/ that prebuilt/ lacks (files
+# --standin adds a stand-in for each of ntdll/, macdrv/, gw2steamclient/, fex/ and kosmickrisp/ that prebuilt/ lacks (files
 # in the layout of the fork's build that only name themselves, and a VERSION whose engine: line
 # names src/gw2om.sh's engine, as gw2om.sh asks of my files before they go into it), for the
 # checks and the sandbox until prebuilt.lock pins the real ones. build.sh takes them;
@@ -115,19 +108,17 @@ MULLION_FILES="aarch64-windows/d3d11.dll aarch64-windows/dxgi.dll aarch64-window
 i386-windows/d3d11.dll i386-windows/dxgi.dll i386-windows/d3d10core.dll i386-windows/winemetal.dll
 aarch64-unix/winemetal.so VERSION LICENSE NOTICES"
 # My Wine builds, each an archive of jdrly/wine with its files at the root: ntdll (ntdll.so),
-# macdrv (my Mac driver, winemac.so), mmdevapi
-# (mmdevapi.dll, ARM64X PE) and gw2steamclient (my Steam adapter, an ARM64X PE and its .so)
-WINE_KINDS="ntdll macdrv mmdevapi gw2steamclient"
+# macdrv (my Mac driver, winemac.so) and gw2steamclient (my Steam adapter, an ARM64X PE and its .so)
+WINE_KINDS="ntdll macdrv gw2steamclient"
 # wine_kind <kind>: WK_FILES, the libraries; WK_COMMIT, the commit checked when the build is present;
-# WK_REQ, the commit that requires the build to exist (WINE_COMMIT allows mmdevapi and
-# gw2steamclient to be absent for older Wine commits without the asset, while MMDEVAPI_COMMIT and
-# GW2STEAMCLIENT_COMMIT require them); WK_BUILD, the unpacked
+# WK_REQ, the commit that requires the build to exist (WINE_COMMIT allows
+# gw2steamclient to be absent for older Wine commits without the asset, while
+# GW2STEAMCLIENT_COMMIT requires it); WK_BUILD, the unpacked
 # build in the workspace
 wine_kind() {
   case "$1" in
     ntdll) WK_FILES=ntdll.so WK_COMMIT="${WINE_COMMIT:-}" WK_REQ="${WINE_COMMIT:-}" WK_BUILD="${NTDLL_BUILD:-work/ntdll-arm64/install}" ;;
     macdrv) WK_FILES=winemac.so WK_COMMIT="${MACDRV_COMMIT:-}" WK_REQ="${MACDRV_COMMIT:-}" WK_BUILD="${MACDRV_BUILD:-work/macdrv-arm64/install}" ;;
-    mmdevapi) WK_FILES=mmdevapi.dll WK_COMMIT="${MMDEVAPI_COMMIT:-${WINE_COMMIT:-}}" WK_REQ="${MMDEVAPI_COMMIT:-}" WK_BUILD="${MMDEVAPI_BUILD:-work/mmdevapi-arm64/install}" ;;
     gw2steamclient) WK_FILES="gw2steamclient.dll gw2steamclient.so" WK_COMMIT="${GW2STEAMCLIENT_COMMIT:-${WINE_COMMIT:-}}" WK_REQ="${GW2STEAMCLIENT_COMMIT:-}" WK_BUILD="${GW2STEAMCLIENT_BUILD:-work/gw2steamclient-arm64/install}" ;;
   esac
 }
@@ -379,7 +370,7 @@ if [ "${1:-}" = --pack ]; then
   file="gw2-on-mac-$tag.tar.xz"
   mkdir -p "$ROOT/release/$tag"
   # (Mullion, my Wine builds, my FEX and my KosmicKrisp are downloads of their own: their lines stay)
-  pin_lines="$(grep -E '^(mullion|ntdll|macdrv|mmdevapi|gw2steamclient|fex|kosmickrisp)_' "$LOCK" 2>/dev/null || true)"
+  pin_lines="$(grep -E '^(mullion|ntdll|macdrv|gw2steamclient|fex|kosmickrisp)_' "$LOCK" 2>/dev/null || true)"
   COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --uid 0 --gid 0 --uname root --gname wheel \
     -cJf "$ROOT/release/$tag/$file" -C "$P" STAGED ui-scale
   { sed -n '/^#/p' "$LOCK" 2>/dev/null || true
@@ -551,8 +542,8 @@ KK_BUILD="$(in_ws "${KK_BUILD:-work/kosmickrisp-arm64/install}")"
 check_mullion "$MULLION_BUILD"
 need "$UISCALE_BUILD/version.dll" "$UISCALE_BUILD/gw2-ui-scale.ini"
 grep -aq 'gw2-on-mac ui-scale' "$UISCALE_BUILD/version.dll" || die "$UISCALE_BUILD/version.dll is not the ui-scale addon"
-# My Wine builds, each if there is a build of it (WINE_COMMIT, MACDRV_COMMIT, MMDEVAPI_COMMIT and
-# GW2STEAMCLIENT_COMMIT ask for one; WINE_COMMIT allows mmdevapi and gw2steamclient to be absent for
+# My Wine builds, each if there is a build of it (WINE_COMMIT, MACDRV_COMMIT and
+# GW2STEAMCLIENT_COMMIT ask for one; WINE_COMMIT allows gw2steamclient to be absent for
 # older Wine commits without the asset)
 for k in $WINE_KINDS; do
   wine_kind "$k"

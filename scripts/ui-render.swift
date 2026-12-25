@@ -248,8 +248,8 @@ func installer(_ state: String) -> Installer {
     i.phase = .working(.uninstall)
     i.stepIndex = 1
   case "move-waiting", "moving", "move-failed":
-    // the first start after the update from 0.1: the move waits for 0.1's Steam, runs (Steam's
-    // folder copied from another disk), or failed
+    // the first start after the update from 0.1: the move waits for 0.1's Steam, runs (the
+    // game's settings folder being cloned), or failed
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no", "stage": "none",
                      "route": "", "installed_version": "", "old_install": "yes", "move": "yes",
                      "move_route": "steam", "move_busy": "none", "move_wait": ""]) { $1 }
@@ -261,14 +261,14 @@ func installer(_ state: String) -> Installer {
     } else if state == "moving" {
       i.phase = .working(.move)
       i.stepIndex = 2
-      i.progress = .init(label: "Steam and Guild Wars 2", done: 31_200_000_000, total: 72_400_000_000)
+      i.progress = .init(label: "Guild Wars 2", done: 31_200_000_000, total: 72_400_000_000)
     } else {
       i.phase = .failed(.move, "The download of the Wine engine failed (curl status 6). Check your internet connection and try again.")
     }
   case "moved":
     // Ready after the move (the summary under the panel)
     st = st.merging(["origin": "move", "old_install": "no", "move": "no", "move_record": "moved", "move_game": "here"]) { $1 }
-    i.phase = .succeeded(.move, "Your install moved from GW2 on Mac 0.1: The Windows Steam folder with Guild Wars 2 (moved on this disk, no extra space), "
+    i.phase = .succeeded(.move, "Your install moved from GW2 on Mac 0.1: Guild Wars 2 (moved on this disk, no extra space), "
                          + "your game settings, your addons as they were (arcdps, ReShade with your presets) and your settings. "
                          + "Changed from GW2 on Mac 0.1: Faster locks is on, this version's default. "
                          + "To play on GW2 on Mac 0.1 again, choose Go back to 0.1.4 in Settings › Help. Press Play.")
@@ -340,7 +340,6 @@ func settings(_ extra: [String: String] = [:]) -> GameSettings {
              "route": "steam", "account": "steam", "updates": "off", "debug": "off", "cpus": "12",
              "rawmouse": "on", "mousespeed": "1", "wine": "mine", "jobwakes": "on",
              "eventpool": "on", "macdrv": "mine", "launcher": "off", "nativefs": "off",
-             "blishhud": "off", "blishhud_state": "off", "blishhud_version": "1.3.2",
              "arcdps": "off", "arcdps_state": "off",
              "arcdps_foreign": "", "reshade": "off", "reshade_state": "off", "reshade_version": "6.8.0",
              "reshade_dll": "", "reshade_blocker": "", "reshade_folder": "", "addons_layout": "together"].merging(engineStates) { $1 }.merging(extra) { $1 })
@@ -353,11 +352,6 @@ let engineStates: [String: String] = [
   "mousespeed_state": "off:My Mac driver in this app (jdrly/wine d831f808236) doesn't have this switch.",
 ]
 
-// Blish HUD as gw2om.sh settings prints it: on, with the fullscreen Space it holds off
-let blishhudOn = [
-  "blishhud": "on", "blishhud_state": "on",
-  "nativefs_state": "off:Blish HUD can't show over the game in a Space of its own. Turn Blish HUD off first.",
-]
 // MARK: - The installer's model
 
 @MainActor
@@ -395,7 +389,6 @@ func checkInstaller() {
       (["busy": "steam"], .idle, false, false, .wait),
       (["busy": "game"], .waitingForEngine, false, false, .wait),
       (["busy": "installer"], .idle, false, false, .wait),
-      (["busy": "blishhud"], .idle, false, false, .wait),
       (["busy": "session"], .idle, false, false, .wait),
       (["session": "live"], .idle, false, false, .wait),
       (["busy": "leftovers"], .idle, false, false, .start),
@@ -1220,14 +1213,14 @@ func checkSettings() async {
   // Which rows each tab has, and when
   let game = ["route", "account", "launchopts", "quitAfterLaunch", "rawmouse", "mousespeed"]
   let display = ["retina", "fpscap", "metalfx", "nativefs", "launcher", "uiscale", "ncpu", "jobwakes", "eventpool", "fastlocks"]
-  let addons = ["arcdps", "reshade", "blishhud", "reshade-import"]
+  let addons = ["arcdps", "reshade", "reshade-import"]
   let help = ["hud", "debug", "collect-logs", "reset-shaders", "reinstall-engine"]
   let moved = ["origin": "moved", "move_game": "here", "rollback_version": "0.1.4"]
   let tabs: [(SettingsTab, [String: String], [String])] = [
     (.game, [:], game), (.game, ["rawmouse": "off"], game.filter { $0 != "mousespeed" }),
     (.display, [:], display),
     (.display, ["uiscale": "on"], display.prefix(6) + ["uiscale_size", "uiscale_sans", "uiscale_cinema"] + display.suffix(4)),
-    (.addons, [:], addons), (.addons, ["reshade_folder": NSTemporaryDirectory()], addons.prefix(3) + ["reshade-folder", "reshade-import"]),
+    (.addons, [:], addons), (.addons, ["reshade_folder": NSTemporaryDirectory()], addons.prefix(2) + ["reshade-folder", "reshade-import"]),
     (.help, [:], help), (.help, moved, help + ["rollback", "start-fresh"]),
     (.help, moved.merging(["move_game": "01"]) { $1 }, help + ["start-fresh"]),
     (.help, ["installed": "no", "old_install": "yes", "move_record": ""], help + ["start-fresh"]),
@@ -1253,9 +1246,8 @@ func checkSettings() async {
         choices("launcher") == ["off Off", "1.5 1.5×", "1.75 1.75×", "2 2×"] else { fail("a menu's choices") }
 
   // What can't change now, and the reason under it
-  let blish = ["blishhud": "on", "blishhud_state": "on", "nativefs_state": "off:Blish HUD can't show over the game in a Space of its own. Turn Blish HUD off first."]
   let blocked: [(String, [String: String], String?)] = [
-    ("nativefs", blish, "Turn off Blish HUD first."), ("nativefs", ["running": "yes"], nil), ("arcdps", ["running": "yes"], nil),
+    ("nativefs", ["running": "yes"], nil), ("arcdps", ["running": "yes"], nil),
     ("reset-shaders", ["running": "yes"], nil), ("retina", ["installed": "no"], nil),
     ("launcher", ["retina": "off", "launcher_state": "off:Needs Retina, which is off."], "Turn on Retina resolution first."),
     ("jobwakes", ["jobwakes_state": "off:My Wine build in this app (jdrly/wine d831f808236) doesn't have this switch."], "Not in this build."),
@@ -1263,7 +1255,6 @@ func checkSettings() async {
     ("arcdps", ["addons_layout": "exclusive", "arcdps_state": "foreign", "reshade": "on", "reshade_state": "on"], "Turn off ReShade first."),
     ("reshade", ["reshade_state": "blocked", "reshade_blocker": "d3d11.dll dxgi.dll"],
      "Another addon's d3d11.dll and dxgi.dll are in the game folder. Remove them first."),
-    ("blishhud", ["blishhud_state": "foreign"], "Your own Blish HUD is in C:\\Blish HUD. Remove it first."),
   ]
   for (id, extra, why) in blocked {
     let s = drawer(extra)
@@ -1289,7 +1280,7 @@ func checkSettings() async {
 
   // Every change through a script that, as gw2om.sh, refuses one that comes while another runs
   let conf = ["installed": "yes", "running": "no", "route": "steam", "retina": "on", "hud": "off", "fpscap": "off", "launchopts": "",
-              "arcdps": "off", "arcdps_state": "off", "nativefs": "on", "blishhud": "off", "blishhud_state": "off"]
+              "arcdps": "off", "arcdps_state": "off", "reshade": "off", "reshade_state": "off"]
   let locked = #"mkdir "$d/lock" 2>/dev/null || { echo "@error Another install is running."; exit 1; }; sleep 0.2; "#
   func backend() async -> FakeBackend {
     let b = FakeBackend(installer("ready").status, [
@@ -1337,18 +1328,18 @@ func checkSettings() async {
     b.remove()
   }
 
-  // An addon goes in only after a yes, which names the fullscreen Space it takes away. Without its
-  // @done the switch goes back
+  // An addon goes in only after a yes, which names where it downloads from. Without its @done the
+  // switch goes back
   do {
     let b = await backend(), s = b.stage.settings
-    guard b.stage.press("blishhud"), let ask = b.stage.testModal, ask.primaryAction.title == "Cancel", case .message(let text) = ask.body,
-          text.contains("turns off Fullscreen in its own Space") else { fail("Blish HUD's question") }
+    guard b.stage.press("reshade"), let ask = b.stage.testModal, ask.primaryAction.title == "Cancel", case .message(let text) = ask.body,
+          text.contains("It downloads from reshade.me") else { fail("ReShade's question") }
     ask.primaryAction.action()
-    guard b.stage.testModal == nil, b.calls("set").isEmpty, s.values["blishhud"] == "off", b.stage.press("blishhud") else { fail("Cancel turns Blish HUD on") }
+    guard b.stage.testModal == nil, b.calls("set").isEmpty, s.values["reshade"] == "off", b.stage.press("reshade") else { fail("Cancel turns ReShade on") }
     b.stage.testModal?.secondaryAction?.action()
-    guard s.blishhud.working, !b.stage.press("arcdps"), !b.stage.press("retina") else { fail("rows next to an addon at work") }
-    await b.until("Blish HUD") { !s.addonWorking }
-    guard s.values["blishhud"] == "on", b.calls("set") == ["set blishhud on"] else { fail("Blish HUD: \(b.calls("set"))") }
+    guard s.reshade.working, !b.stage.press("arcdps"), !b.stage.press("retina") else { fail("rows next to an addon at work") }
+    await b.until("ReShade") { !s.addonWorking }
+    guard s.values["reshade"] == "on", b.calls("set") == ["set reshade on"] else { fail("ReShade: \(b.calls("set"))") }
     _ = FileManager.default.createFile(atPath: b.dir.appendingPathComponent("refuse-arcdps").path, contents: nil)
     guard b.stage.press("arcdps") else { fail("arcdps") }
     b.stage.testModal?.secondaryAction?.action()
@@ -1493,21 +1484,19 @@ func renderSettings(_ dir: URL) async {
     ("game-refused", .game, [:], { $0.settings.fail("launchopts", "Use up to 200 letters, digits, spaces and - _ . : = , / + only.") }),
     ("display", .display, ["fpscap": "60"], plain),
     ("display-larger", .display, ["uiscale": "on", "uiscale_addon": "on", "launcher": "1.75"], plain),
-    ("display-blocked", .display, blishhudOn.merging(["retina": "off", "launcher_state": "off:Needs Retina, which is off.",
-                                                      "uiscale_addon": "foreign"]) { $1 }, plain),
+    ("display-blocked", .display, ["retina": "off", "launcher_state": "off:Needs Retina, which is off.", "uiscale_addon": "foreign"], plain),
     ("display-running", .display, ["running": "yes"], plain),
     ("display-ask-larger", .display, [:], { _ = $0.press("uiscale") }),
     ("addons", .addons, folder, plain),
-    ("addons-on", .addons, blishhudOn.merging(folder) { $1 }.merging(["arcdps": "on", "arcdps_state": "on", "reshade": "on", "reshade_state": "on"]) { $1 }, plain),
+    ("addons-on", .addons, folder.merging(["arcdps": "on", "arcdps_state": "on", "reshade": "on", "reshade_state": "on"]) { $1 }, plain),
     ("addons-downloading", .addons, ["reshade": "on"], { s in
       s.settings.reshade.working = true
       s.settings.reshade.progress = .init(label: "ReShade", done: 1_650_000, total: 4_075_064)
     }),
     ("addons-blocked", .addons, ["arcdps_state": "foreign", "arcdps_foreign": "d3d11.dll", "reshade_state": "blocked",
-                                 "reshade_blocker": "d3d11.dll dxgi.dll", "blishhud_state": "foreign"], plain),
+                                 "reshade_blocker": "d3d11.dll dxgi.dll"], plain),
     ("addons-ask-arcdps", .addons, [:], { _ = $0.press("arcdps") }),
     ("addons-ask-reshade", .addons, [:], { _ = $0.press("reshade") }),
-    ("addons-ask-blishhud", .addons, ["nativefs": "on"], { _ = $0.press("blishhud") }),
     ("addons-ask-preset", .addons, folder, { $0.settings.reshadeReport = report; $0.settings.importedPreset = "Golden Hour.ini" }),
     ("addons-report", .addons, folder, { $0.settings.reshadeReport = report }),
     ("help", .help, ["updates": "on"], plain),

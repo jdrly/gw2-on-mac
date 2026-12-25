@@ -13,13 +13,12 @@ They're changes to Wine, so they're under Wine's LGPL-2.1-or-later. Three are mi
 carries them.
 
 The app bundles a few components and downloads the Wine engine at install time. On this line it
-bundles Mullion built for the engine and, in builds that have them, three files of Wine, my
-`ntdll.so`, my Mac driver's `winemac.so` and my `mmdevapi.dll`, my Steam adapter `gw2steamclient`,
+bundles Mullion built for the engine and, in builds that have them, two files of Wine, my
+`ntdll.so` and my Mac driver's `winemac.so`, my Steam adapter `gw2steamclient`,
 my build of FEX's x86_64 half and
 my build of KosmicKrisp, the engine's Vulkan driver, all built for the engine. ReShade and its
 effects, and Microsoft's shader compiler when the game has none, are
-downloaded only when you turn ReShade on (below), and Blish HUD and Wine Mono only when you turn
-Blish HUD on. The app never bundles
+downloaded only when you turn ReShade on (below). The app never bundles
 Guild Wars 2, its installer, its launcher, its files or Steam, and never downloads them from
 anywhere but their publishers. Steam's installer comes from Valve's CDN. The game comes from Steam,
 or from ArenaNet's own installer, which you download from ArenaNet's site.
@@ -31,7 +30,6 @@ or from ArenaNet's own installer, which you download from ArenaNet's site.
 | **Mullion**, the Direct3D 11 driver, [jdrly/mullion](https://github.com/jdrly/mullion), my fork of [3Shain/dxmt](https://github.com/3Shain/dxmt), built for Mach9 0.8.1's engine (`aarch64-windows`, `i386-windows`, `aarch64-unix/winemetal.so`); `VERSION` names the commit, whose source is the complete corresponding source. `NOTICES` has the licences of the code it includes. `gw2om.sh` puts it into the engine's `lib/wine/dxgi/dxmt`, the engine's own tree kept next to it | `Contents/Resources/components/mullion` | LGPL-2.1-or-later, with the licences in `NOTICES` | `Resources/Licenses/mullion/LICENSE`, `NOTICES`, `VERSION` |
 | **Wine's `ntdll.so`**, my build from my fork [jdrly/wine](https://github.com/jdrly/wine) of [athei/wine](https://github.com/athei/wine), the Wine Mach9 0.8.1's engine is built from, for that engine; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/wine/aarch64-unix`, the engine's own kept next to it | `Contents/Resources/components/ntdll` | LGPL-2.1-or-later | `Resources/Licenses/wine/COPYING.LIB`, `LICENSE`, `VERSION` |
 | **Wine's Mac driver, `winemac.so`**, my build from the same fork for the same engine; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/wine/aarch64-unix`, the original kept next to it | `Contents/Resources/components/macdrv` | LGPL-2.1-or-later | `Resources/Licenses/macdrv/COPYING.LIB`, `LICENSE`, `VERSION` |
-| **Wine's `mmdevapi.dll`**, my ARM64X PE build from the same fork for the same engine; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/wine/aarch64-windows` with the `wine` setting, the engine's own kept next to it | `Contents/Resources/components/mmdevapi` | LGPL-2.1-or-later | `Resources/Licenses/mmdevapi/COPYING.LIB`, `LICENSE`, `VERSION` |
 | **`gw2steamclient`**, my Steam adapter for Wine, `gw2steamclient.dll` (ARM64X PE) and `gw2steamclient.so`, built from the same fork for the same engine; only in builds that have it. It contains no file or header of Valve's. `VERSION` names the commit, whose source is the complete corresponding source. The app doesn't use it yet | `Contents/Resources/components/gw2steamclient` | LGPL-2.1-or-later | `Resources/Licenses/gw2steamclient/COPYING.LIB`, `LICENSE`, `VERSION` |
 | **FEX**, my build from my fork [jdrly/FEX](https://github.com/jdrly/FEX) of [athei/FEX](https://github.com/athei/FEX), the FEX Mach9 0.8.1's engine is built from, for that engine: its x86_64 half, `libarm64ecfex.dll` and `libarm64ecfex.so`; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/wine` after `set fex mine` from Terminal, the engine's own kept next to it. It includes or links statically the code listed below this table | `Contents/Resources/components/fex` | MIT, with the licences below | `Resources/Licenses/fex/LICENSE`, `NOTICES`, `VERSION` |
 | **KosmicKrisp**, Mesa's Vulkan driver on Metal, my build from my fork [jdrly/mesa](https://github.com/jdrly/mesa) of [athei/mesa](https://github.com/athei/mesa), the Mesa Mach9 0.8.1's engine is built from, for that engine: `libvulkan_kosmickrisp.dylib`; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/external`, the engine's own kept next to it | `Contents/Resources/components/kosmickrisp` | MIT, and the other licences Mesa's `LICENSE.rst` lists | `Resources/Licenses/kosmickrisp/LICENSE.rst`, `VERSION` |
@@ -50,7 +48,7 @@ The artwork is my design's own, made for GW2 on Mac. That's the launcher's backg
 is set in [Cinzel](https://github.com/NDISCOVER/Cinzel) (SIL Open Font License 1.1,
 [`src/fonts`](src/fonts)), a font the app doesn't include. The app has no ArenaNet or NCSOFT logo, font or art in it.
 
-Mullion's, `ntdll.so`'s, `winemac.so`'s, `mmdevapi.dll`'s, `gw2steamclient`'s, FEX's, KosmicKrisp's and the addon's binaries aren't in this repository.
+Mullion's, `ntdll.so`'s, `winemac.so`'s, `gw2steamclient`'s, FEX's, KosmicKrisp's and the addon's binaries aren't in this repository.
 `scripts/stage-components.sh` copies them from my development workspace's `work/` folder into the
 ignored `prebuilt/`, or takes them from the downloads that `prebuilt.lock` pins. The workspace is
 `GW2_ON_MAC_WORKSPACE`, by default `../gw2-on-mac`. Mullion is its CI build for this
@@ -58,7 +56,7 @@ engine, the release asset `mullion-gw2-<commit>.tar.xz` of jdrly/mullion's `gw2-
 source is the commit its `VERSION` names. `ntdll.so` is my Wine fork's CI build,
 the release asset `ntdll-arm64-<commit>.tar.xz` of jdrly/wine's `arm64-builds`, and its source is
 the commit its `VERSION` names. `winemac.so` is the same, from the asset
-`macdrv-arm64-<commit>.tar.xz`, `mmdevapi.dll` from `mmdevapi-arm64-<commit>.tar.xz`, and `gw2steamclient` from
+`macdrv-arm64-<commit>.tar.xz`, and `gw2steamclient` from
 `gw2steamclient-arm64-<commit>.tar.xz`. FEX is my FEX fork's CI build, the release asset
 `fex-arm64-<commit>.tar.xz` of jdrly/FEX's `arm64-builds`, and its source is the commit its
 `VERSION` names. KosmicKrisp is my Mesa fork's CI build, the release asset
@@ -82,9 +80,8 @@ installer takes the quarantine attribute off what it unpacks and verifies `wine.
 changing anything. Then it moves the
 engine's DXMT tree, `lib/wine/dxgi/dxmt`, aside unchanged as `dxmt.engine` and puts a copy with
 Mullion's files in its place, with no setting, moves the engine's `lib/wine/aarch64-unix/ntdll.so` and `winemac.so` aside
-unchanged as `ntdll.so.engine` and `winemac.so.engine` and puts mine in their place, and moves
-`lib/wine/aarch64-windows/mmdevapi.dll` aside as `mmdevapi.dll.engine` and puts mine in its place;
-settings switch back to these three. After `set fex mine` it does the same with FEX's
+unchanged as `ntdll.so.engine` and `winemac.so.engine` and puts mine in their place;
+settings switch back to these two. After `set fex mine` it does the same with FEX's
 `lib/wine/aarch64-windows/xtajit64.dll`, `libarm64ecfex.dll` and
 `lib/wine/aarch64-unix/libarm64ecfex.so`. In a build that carries my KosmicKrisp it moves the
 engine's `lib/external/libvulkan_kosmickrisp.dylib` aside unchanged as
@@ -107,19 +104,6 @@ downloads them onto your Mac, from their publishers, only after you turn it on a
 GW2 on Mac doesn't change these files. ReShade's settings, presets and shaders live in
 `~/Library/Application Support/GW2 on Mac arm64/ReShade`, and presets or shaders you add there keep
 their own licenses.
-
-## Blish HUD, downloaded only when you turn it on
-
-The app doesn't contain or redistribute these. The *Blish HUD* switch in Settings › Addons
-downloads them onto your Mac, from their publishers, only after you turn it on and confirm, and after
-a move from GW2 on Mac 0.1 that had it on:
-
-| Component | Source | License |
-|---|---|---|
-| **Blish HUD** 1.3.2 by Dade Lamkins and contributors, `Blish.HUD.zip`, checked by size and sha256. It updates itself after that | `https://github.com/blish-hud/Blish-HUD/releases/download/v1.3.2/Blish.HUD.zip`, built from [blish-hud/Blish-HUD](https://github.com/blish-hud/Blish-HUD) `v1.3.2` | MIT, copyright 2022 Dade Lamkins |
-| **Wine Mono** 11.3.0, the x86 installer, checked by size and sha256 | `https://dl.winehq.org/wine/wine-mono/11.3.0/wine-mono-11.3.0-x86.msi`, built from [wine-mono/wine-mono](https://github.com/wine-mono/wine-mono) | several, listed in its `COPYING`: MIT for Mono, LGPL and others for the libraries it includes |
-
-GW2 on Mac doesn't change these files. Modules you add to Blish HUD keep their own licenses.
 
 ## Trademarks
 

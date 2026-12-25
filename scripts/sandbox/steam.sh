@@ -49,31 +49,16 @@ if mine; then
   "$ENG/bin/wineserver" 60 & sp=$!
   sleep 0.3
   check "set wine engine while a session runs: saved, and my ntdll.so stays (every process of the session has it loaded)" \
-    eval '"$G" set wine engine | grep -q "after this session has ended" && [ "$(sett wine)" = engine ] && ntdll_is mine && [ "$(st wine_ready)" = switch ] && { ! mmb || { mmdevapi_is mine && [ "$(st mmdevapi_ready)" = switch ]; }; }'
+    eval '"$G" set wine engine | grep -q "after this session has ended" && [ "$(sett wine)" = engine ] && ntdll_is mine && [ "$(st wine_ready)" = switch ]'
   kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
   mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
   : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
   check "  once it has ended, the next Play puts the engine's own in before Wine starts" \
-    eval 'ntdll_is engine && mmdevapi_is engine && has "$LOGS/session.env" "^LIB_wine=ntdll.so engine $ENGINE_WINE " && has "$LOGS/session.env" "^LIB_mmdevapi=mmdevapi.dll engine $ENGINE_WINE $GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256$"'
+    eval 'ntdll_is engine && has "$LOGS/session.env" "^LIB_wine=ntdll.so engine $ENGINE_WINE "'
   watch_done
   g set wine mine >/dev/null
 else
   skip "set wine engine while a session runs"
-fi
-if mmb; then
-  mv "$MMDEVF" "$MMDEVF.new"
-  mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
-  "$ENG/bin/wineserver" 60 & sp=$!
-  sleep 0.3
-  : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?
-  check "Play while the last session runs with a missing mmdevapi.dll (switch cut short): refused, no Wine started" \
-    eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine'\''s mmdevapi.dll is missing, a switch cut short. Wait a few seconds for the last session to end, then click Play again to finish it." && ! has "$STANDIN_LOG" "^wine " && [ "$(st mmdevapi_ready mmdevapi_file)" = switch/none ]'
-  kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
-  mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
-  : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?; started
-  check "  once it has ended, Play puts my mmdevapi.dll back before Wine starts" \
-    eval '[ "$rc" = 0 ] && has "$STANDIN_LOG" "^wine " && mmdevapi_is mine && has "$LOGS/session.env" "^LIB_mmdevapi=mmdevapi.dll mine $MYMM_COMMIT "'
-  watch_done
 fi
 if drv; then
   mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"

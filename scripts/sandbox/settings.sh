@@ -180,34 +180,6 @@ if mine; then
 else
   skip "set wine engine and mine, and the switches cut short"
 fi
-# My mmdevapi.dll: controlled by the wine setting, its switches cut short, and a build without the
-# asset leaving (or restoring) the engine's own (#388)
-if mmb; then
-  out=$(g set wine engine 2>&1) && rc=0 || rc=$?
-  check "set wine engine: the engine's own mmdevapi.dll back in place (i386 untouched), nothing next to it" \
-    eval '[ "$rc" = 0 ] && mmdevapi_is engine && [ "$(st mmdevapi_ready mmdevapi_file mmdevapi_commit)" = "yes/engine/$ENGINE_WINE" ] && echo "$out" | grep -qxF "mmdevapi.dll: the engine'"'"'s own mmdevapi.dll (athei/wine $ENGINE_WINE) is in the engine"'
-  out=$(g set wine mine 2>&1) && rc=0 || rc=$?
-  check "set wine mine: my mmdevapi.dll back in place (mode 644), the engine's own next to it" \
-    eval '[ "$rc" = 0 ] && mmdevapi_is mine && [ "$(st mmdevapi_ready mmdevapi_file mmdevapi_commit)" = "yes/mine/$MYMM_COMMIT" ] && echo "$out" | grep -qxF "mmdevapi.dll: my mmdevapi.dll (jdrly/wine ${MYMM_COMMIT:0:11}) is in the engine, the engine'"'"'s own kept next to it as mmdevapi.dll.engine"'
-  mv "$MMDEVF" "$MMDEVF.new"
-  check "cut short between the renames (no mmdevapi.dll): mmdevapi_ready=switch, mmdevapi_file=none" [ "$(st mmdevapi_ready mmdevapi_file)" = switch/none ]
-  check "  the next set wine mine puts it in" eval 'g set wine mine >/dev/null && mmdevapi_is mine && [ "$(st mmdevapi_ready)" = yes ]'
-  echo "an earlier mmdevapi.dll of mine" >"$MMDEVF"
-  check "an earlier build of my mmdevapi.dll in place: mmdevapi_ready=switch, mmdevapi_file=other" [ "$(st mmdevapi_ready mmdevapi_file mmdevapi_commit)" = switch/other/ ]
-  check "  set wine engine puts the engine's own back, set wine mine this build's" \
-    eval 'g set wine engine >/dev/null && mmdevapi_is engine && g set wine mine >/dev/null && mmdevapi_is mine'
-  # A build without the mmdevapi.dll asset: leaves (or puts back) the engine's own mmdevapi.dll
-  mv "$COMP/mmdevapi" "$SANDBOX/mmdevapi.keep"
-  check "a build without mmdevapi.dll over one with it: mmdevapi_bundled=no, mmdevapi_ready=switch, mmdevapi_file=other" \
-    [ "$(st mmdevapi_bundled mmdevapi_ready mmdevapi_file)" = no/switch/other ]
-  check "  applying engine files puts the engine's own mmdevapi.dll back while ntdll.so stays $MYWINE" \
-    eval 'g set wine mine >/dev/null && mmdevapi_is engine && ntdll_is $MYWINE && [ "$(st mmdevapi_bundled mmdevapi_ready mmdevapi_file mmdevapi_commit)" = "no/yes/engine/$ENGINE_WINE" ]'
-  mv "$SANDBOX/mmdevapi.keep" "$COMP/mmdevapi"
-  g set wine mine >/dev/null
-  check "  back to this app's build with mmdevapi.dll: mine in place again" eval 'mmdevapi_is mine && [ "$(st mmdevapi_ready)" = yes ]'
-else
-  skipmm "set wine engine and mine for mmdevapi.dll, and a build without the asset"
-fi
 # My winemac.so and the engine's own, and back, apart from ntdll.so (nothing runs: it switches at
 # once)
 if drv; then
@@ -385,5 +357,5 @@ check "set launchopts -maploadinfo" g set launchopts "-maploadinfo"
 check "launchopts with a ; refused" sh -c "! '$G' set launchopts '-x; rm -rf /' >/dev/null"
 check "unknown value refused (exit 2)" sh -c "'$G' set fpscap 50 >/dev/null; [ \$? = 2 ]"
 check "unknown key refused" sh -c "! '$G' set colour red >/dev/null"
-check "settings.conf has every key and settings_version" [ "$(grep -c '=' "$AD/settings.conf")" = 29 ]
+check "settings.conf has every key and settings_version" [ "$(grep -c '=' "$AD/settings.conf")" = 28 ]
 

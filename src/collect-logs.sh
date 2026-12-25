@@ -25,10 +25,7 @@
 #                  GW2 account names, Name.1234, taken out) when they are recent (see RECENT), and
 #                  addon-files.txt (the names, sizes and times of d3d11.dll, dxgi.dll and the files
 #                  under addons/arcdps). Never anything of addons/Taimi or addons/arcdps/Taimi
-#                  (Taimi keeps GW2 API tokens there). While Blish HUD is on or in the bottle,
-#                  blishhud/: its newest 3 logs (what they say of API keys and the characters of an account taken
-#                  out) and modules.txt, the names of its module files. Never Blish HUD's
-#                  settings.json (GW2 API keys), Local.dat (the game's saved login), Steam's config
+#                  (Taimi keeps GW2 API tokens there), Local.dat (the game's saved login), Steam's config
 #                  or its login, connection or account logs, nor anything else of the bottle.
 #   reshade/       from the ReShade folder (gw2om.sh's reshade_folder): ReShade.log (its end),
 #                  ReShade.ini, the current preset as preset.ini (the file PresetPath names, only one
@@ -39,7 +36,7 @@
 #                  the leak check reads it with its NUL bytes taken out (UTF-16 text then reads as
 #                  ASCII) and also looks for the Mac's and the bottle's user in a Windows path
 #   system-info.txt  macOS, chip, memory, displays, versions, the state of the install and its
-#                  engine, ReShade, arcdps and Blish HUD (gw2om.sh's status), which crash reports and crash
+#                  engine, ReShade and arcdps (gw2om.sh's status), which crash reports and crash
 #                  dumps are in the zip, the GPU error count
 #   gpu-errors.txt  the GPU errors of the game and Wine in macOS's unified log of the last 2 hours
 #   crash-reports/  macOS's crash, hang and spin reports of the last 7 days for the app and the
@@ -224,7 +221,7 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       gsub(/[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]/, "MAC-ADDRESS", s)
       s = ipv4(s)
       s = ipv6(s)
-      # (Blish HUD logs an API key it switches to, and the characters a key belongs to)
+      # (what an addon says of an API key: the key, its name, the characters it belongs to)
       gsub(/API (key|token).*/, "API REDACTED", s)
       # (a token with .1234 in it is no account name: cut there, its end would stay)
       gsub(/(gh[pousr]|github_pat)_[A-Za-z0-9_-]*\.[0-9][0-9][0-9][0-9][A-Za-z0-9_.-]*/, "TOKEN", s)
@@ -570,33 +567,6 @@ if gd=$(in_bottle "$GAME_DIR"); then
     } | SOM_ANYWHERE=1 redact game >"$out/game-logs/addon-files.txt"
   fi
 fi
-# Blish HUD's newest logs and the names of its modules, only while it is on or in the bottle: Wine
-# links the bottle's Documents to the Mac's, and macOS asks the player before an app reads there.
-# blishhud_data: its folder in Documents, which is in the bottle or the Mac's own, with no link below
-# it. Its settings.json holds the player's GW2 API keys: nothing here names it or takes a whole folder,
-# and a log with a line break in its name, which would read as two paths, stays out.
-blishhud_data() {
-  local d b n
-  d=$(cd -P "$BOTTLE/drive_c/users/$BOTTLE_USER/Documents" 2>/dev/null && pwd) && b=$(cd -P "$BOTTLE" && pwd) || return 1
-  case "$d" in "$b"/*) ;; *) [ "$d" = "$(cd -P "$H/Documents" 2>/dev/null && pwd)" ] || return 1 ;; esac
-  for n in "Guild Wars 2" addons blishhud; do
-    d="$d/$n"
-    [ -d "$d" ] && [ ! -L "$d" ] || return 1
-  done
-  echo "$d"
-}
-case "$(key blishhud)/$(key blishhud_state)" in
-  on/*|*/on|*/foreign)
-    if bd=$(blishhud_data); then
-      [ -L "$bd/logs" ] || find "$bd/logs" -maxdepth 1 -type f -name 'blishhud.[0-9]*.log' ! -name $'*\n*' -exec stat -f '%m %N' {} + 2>/dev/null |
-        sort -rn | head -3 | while read -r _ f; do add_log "$f" 5000000 game-logs/blishhud game; done
-      if [ -d "$bd/modules" ] && [ ! -L "$bd/modules" ]; then
-        mkdir -p "$out/game-logs/blishhud"
-        ( cd "$bd/modules" && find . -maxdepth 1 -type f ) 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort | head -n 500 |
-          SOM_ANYWHERE=1 redact game >"$out/game-logs/blishhud/modules.txt"
-      fi
-    fi ;;
-esac
 # ReShade's folder: its log and ini, the current preset and the names of the files under Shaders.
 # No links: only the folder's own files.
 # reshade_preset: PRESET, the file ReShade.ini's [GENERAL] PresetPath names, if it is one inside the
@@ -709,12 +679,6 @@ pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$RES/gw2om.sh"; }
   if [ -f "$E/$f" ] || [ -f "$E/$f.engine" ]; then
     echo "  KosmicKrisp ${f##*/}: $(sha12 "$E/$f")$([ ! -f "$E/$f.engine" ] || echo ", ${f##*/}.engine next to it $(sha12 "$E/$f.engine")") (the engine's own $(pin ENGINE_KK_SHA256 | cut -c1-12), this app's $([ -f "$RES/components/kosmickrisp/libvulkan_kosmickrisp.dylib" ] && sha12 "$RES/components/kosmickrisp/libvulkan_kosmickrisp.dylib" || echo none))"
   fi
-  # (mmdevapi.dll, ARM64X PE, and the engine's own next to it while mine is in: gw2om.sh's
-  # MMDEVAPI_FILE; mine is the app's components/mmdevapi)
-  f=lib/wine/aarch64-windows/mmdevapi.dll
-  if [ -f "$E/$f" ] || [ -f "$E/$f.engine" ]; then
-    echo "  mmdevapi ${f##*/}: $(key mmdevapi_file)$([ -z "$(key mmdevapi_commit)" ] || echo " $(key mmdevapi_commit | cut -c1-12)"), $(sha12 "$E/$f")$([ ! -f "$E/$f.engine" ] || echo ", ${f##*/}.engine next to it $(sha12 "$E/$f.engine")") (the engine's own $(pin ENGINE_MMDEVAPI_SHA256 | cut -c1-12), this app's $([ -f "$RES/components/mmdevapi/mmdevapi.dll" ] && sha12 "$RES/components/mmdevapi/mmdevapi.dll" || echo none))"
-  fi
   # (my gw2steamclient, through which the game signs in with Steam for Mac: its unix side in the
   # engine, its DLL in the bottle, and this app's)
   s="$RES/components/gw2steamclient"
@@ -756,14 +720,6 @@ pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$RES/gw2om.sh"; }
   else
     echo "  ReShade folder: none"
   fi
-  s=$(key blishhud_state)
-  case "$s" in
-    # (no version: moved from 0.1 without the app's record)
-    on) s=$(key blishhud_version); s="in the bottle, ${s:+placed as version }${s:-version unknown}" ;;
-    foreign) s="foreign (a Blish HUD $APP_NAME didn't place, version unknown)" ;;
-    "") s="not known (gw2om.sh's status said nothing)" ;;
-  esac
-  echo "Blish HUD: setting $(key blishhud), $s; Wine Mono $([ -d "$BOTTLE/drive_c/windows/mono/mono-2.0" ] && echo "in the bottle" || echo none)"
   echo "Mullion's cache for the game: $([ -d "$MULLION_CACHE" ] && du -sk "$MULLION_CACHE" | awk '{ printf "%.1f MB", $1 / 1024 }' || echo none)"
   echo "Mac: $(sysctl -n hw.model), $(sysctl -n machdep.cpu.brand_string)" \
     "($(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null)+$(sysctl -n hw.perflevel1.physicalcpu 2>/dev/null) cores)," \

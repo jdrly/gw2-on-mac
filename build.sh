@@ -12,8 +12,7 @@
 #                                      the engine), which gw2om.sh puts into the engine's
 #                                      lib/wine/dxgi/dxmt, ntdll/ (my
 #                                      ntdll.so, jdrly/wine, built for the engine; only if staged),
-#                                      macdrv/ (my Mac driver's winemac.so; only if staged) and mmdevapi/
-#                                      (my mmdevapi.dll, jdrly/wine, ARM64X PE; only if staged),
+#                                      macdrv/ (my Mac driver's winemac.so; only if staged),
 #                                      which it puts into the engine next to the engine's own,
 #                                      gw2steamclient/ (my Steam adapter, jdrly/wine; only if staged),
 #                                      for a Steam account, fex/ (my FEX,
@@ -40,7 +39,7 @@
 #   Contents/Resources/Licenses/       licences of the app and everything bundled
 # The Wine engine is not bundled: gw2om.sh downloads athei's Mach9 release at install time (an arm64
 # Wine with FEX and his DXMT build; pinned URL, size and sha256 in src/gw2om.sh) and uses it as it
-# ships, but for its D3D11 driver, its ntdll.so, its winemac.so and its mmdevapi.dll (mine, the
+# ships, but for its D3D11 driver, its ntdll.so and its winemac.so (mine, the
 # engine's own kept next to each), its FEX unless `fex` is `engine`, and its KosmicKrisp. The game
 # comes from ArenaNet, and the login of a Steam account from the player's own Steam for Mac.
 #
@@ -151,10 +150,10 @@ sdk="$(xcrun --sdk macosx --show-sdk-version)"
 case "$sdk" in 2[7-9]*|[3-9]*) ;; *) echo "Needs the macOS 27 SDK (Xcode 27); found $sdk" >&2; exit 1 ;; esac
 
 # The bundled components (scripts/stage-components.sh): Mullion for the engine and, if staged,
-# my ntdll.so, my Mac driver's winemac.so, my mmdevapi.dll and my gw2steamclient, each checked against the record
+# my ntdll.so, my Mac driver's winemac.so and my gw2steamclient, each checked against the record
 # staging wrote (SHA256SUMS: every file, and nothing else), and the interface addon. 0.1.x's Wine
-# builds (prebuilt/heat, winemac) aren't used on this line. A build without prebuilt/ntdll,
-# prebuilt/macdrv or prebuilt/mmdevapi leaves the engine's own file in place.
+# builds (prebuilt/heat, winemac) aren't used on this line. A build without prebuilt/ntdll
+# or prebuilt/macdrv leaves the engine's own file in place.
 P=prebuilt
 # check_record <dir>: its files are the ones its SHA256SUMS names, with those hashes
 check_record() {
@@ -206,9 +205,8 @@ wine_build() {
 }
 NTDLL_BUILD="$(wine_build ntdll ntdll.so)"
 MACDRV_BUILD="$(wine_build macdrv winemac.so)"
-MMDEVAPI_BUILD="$(wine_build mmdevapi mmdevapi.dll)"
 STEAMCLIENT_BUILD="$(wine_build gw2steamclient gw2steamclient.dll gw2steamclient.so)"
-NTDLL_COMMIT="${NTDLL_BUILD%% *}" MACDRV_COMMIT="${MACDRV_BUILD%% *}" MMDEVAPI_COMMIT="${MMDEVAPI_BUILD%% *}" STEAMCLIENT_COMMIT="${STEAMCLIENT_BUILD%% *}"
+NTDLL_COMMIT="${NTDLL_BUILD%% *}" MACDRV_COMMIT="${MACDRV_BUILD%% *}" STEAMCLIENT_COMMIT="${STEAMCLIENT_BUILD%% *}"
 # My FEX, optional too (prebuilt/fex: its ARM64EC half, VERSION, LICENSE, NOTICES): FEX_BUILD is
 # "<commit> <libarm64ecfex.dll's sha256>", or nothing
 FEX_FILES="aarch64-windows/libarm64ecfex.dll aarch64-unix/libarm64ecfex.so VERSION LICENSE NOTICES"
@@ -406,11 +404,6 @@ if [ -n "$MACDRV_COMMIT" ]; then
   chmod 644 "$C/macdrv/VERSION" "$C/macdrv/LICENSE" "$C/macdrv/COPYING.LIB"
   chmod 755 "$C/macdrv/winemac.so"
 fi
-if [ -n "$MMDEVAPI_COMMIT" ]; then
-  mkdir -p "$C/mmdevapi"
-  cp "$P/mmdevapi/mmdevapi.dll" "$P/mmdevapi/VERSION" "$P/mmdevapi/LICENSE" "$P/mmdevapi/COPYING.LIB" "$C/mmdevapi/"
-  chmod 644 "$C/mmdevapi/mmdevapi.dll" "$C/mmdevapi/VERSION" "$C/mmdevapi/LICENSE" "$C/mmdevapi/COPYING.LIB"
-fi
 if [ -n "$STEAMCLIENT_COMMIT" ]; then
   mkdir -p "$C/gw2steamclient"
   for f in gw2steamclient.dll gw2steamclient.so VERSION LICENSE COPYING.LIB; do cp "$P/gw2steamclient/$f" "$C/gw2steamclient/$f" && chmod 644 "$C/gw2steamclient/$f"; done
@@ -429,7 +422,7 @@ fi
 # Licences: the app's own (zlib), the overview of what is bundled and what is downloaded
 # (THIRD_PARTY_NOTICES.md), and each component's
 L="$R/Licenses"
-rm -rf "$L/dxmt" "$L/mullion" "$L/wine" "$L/macdrv" "$L/mmdevapi" "$L/gw2steamclient" "$L/fex" "$L/kosmickrisp"
+rm -rf "$L/dxmt" "$L/mullion" "$L/wine" "$L/macdrv" "$L/gw2steamclient" "$L/fex" "$L/kosmickrisp"
 mkdir -p "$L/mullion"
 cp LICENSE "$L/GW2-on-Mac-LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$L/THIRD_PARTY_NOTICES.md"
@@ -450,15 +443,6 @@ if [ -n "$MACDRV_COMMIT" ]; then
 of athei/wine) for the engine below, https://github.com/jdrly/wine/tree/$MACDRV_COMMIT:
 LGPL-2.1-or-later (macdrv/COPYING.LIB, macdrv/LICENSE). Its complete source is that commit of the
 fork."
-fi
-MMDEVAPI_NOTE="This build has no mmdevapi.dll of mine: the engine's own stays in place."
-if [ -n "$MMDEVAPI_COMMIT" ]; then
-  mkdir -p "$L/mmdevapi"
-  cp "$P/mmdevapi/LICENSE" "$P/mmdevapi/COPYING.LIB" "$P/mmdevapi/VERSION" "$L/mmdevapi/"
-  MMDEVAPI_NOTE="components/mmdevapi: mmdevapi.dll (ARM64X PE), built from my Wine fork jdrly/wine (a fork
-of athei/wine) for the engine below, https://github.com/jdrly/wine/tree/$MMDEVAPI_COMMIT:
-LGPL-2.1-or-later (mmdevapi/COPYING.LIB, mmdevapi/LICENSE). Its complete source is that commit of
-the fork."
 fi
 STEAMCLIENT_NOTE="This build has no gw2steamclient."
 if [ -n "$STEAMCLIENT_COMMIT" ]; then
@@ -504,8 +488,6 @@ $NTDLL_NOTE
 
 $MACDRV_NOTE
 
-$MMDEVAPI_NOTE
-
 $STEAMCLIENT_NOTE
 
 $FEX_NOTE
@@ -524,8 +506,8 @@ https://github.com/jdrly/onmac-io/tree/$ONMAC_KIT_COMMIT: MIT licence, see onmac
 Not included in this app: the Wine engine, athei's Mach9 ($ENGINE_NAME: Wine with his patches,
 FEX, DXMT, Mesa, vkd3d-proton, GStreamer and the rest its release page lists, each under its own
 licence), is downloaded at install time from $ENGINE_URL
-and used as it ships, but for its D3D11 driver, its ntdll.so, its winemac.so, its mmdevapi.dll, its
-FEX and its KosmicKrisp: components/mullion, components/ntdll, components/macdrv, components/mmdevapi,
+and used as it ships, but for its D3D11 driver, its ntdll.so, its winemac.so, its
+FEX and its KosmicKrisp: components/mullion, components/ntdll, components/macdrv,
 components/fex and components/kosmickrisp go there, the engine's own next to each. Its sources and
 that list: https://github.com/athei/mach9/releases.
 Steam comes from Valve, Guild Wars 2 from Valve (Steam) or ArenaNet.
@@ -537,11 +519,11 @@ EOF
 # channel: release, or dev (development build; gw2om.sh and the app read it)
 printf 'version=%s\nbuild=%s\nchannel=%s\nauthor=%s\ngithub=%s\nrepo=%s\nfeed=%s\n' "$APP_VERSION" "$BUNDLE_VERSION" \
   "$CHANNEL" "$APP_AUTHOR" "$GITHUB_URL" "$REPO_URL" "$(plutil -extract SUFeedURL raw "$APP/Contents/Info.plist" 2>/dev/null || true)" >"$R/app.properties"
-# (ntdll, macdrv, mmdevapi, fex and kosmickrisp: my ntdll.so's, my winemac.so's, my mmdevapi.dll's,
+# (ntdll, macdrv, fex and kosmickrisp: my ntdll.so's, my winemac.so's,
 # my libarm64ecfex.dll's and my libvulkan_kosmickrisp.dylib's commit and sha256 as built, or none;
 # gw2steamclient: its commit, its .dll's sha256 and its .so's)
-printf 'app %s\nmullion %s %s\nntdll %s\nmacdrv %s\nmmdevapi %s\ngw2steamclient %s\nfex %s\nkosmickrisp %s\nengine %s wine %s fex %s dxmt %s mesa %s\nui-scale %s\nsparkle %s\nonmac-kit %s %s\nsdk %s\n' \
-  "$APP_VERSION" "$MULLION_COMMIT" "$MULLION_VERSION" "${NTDLL_BUILD:-none}" "${MACDRV_BUILD:-none}" "${MMDEVAPI_BUILD:-none}" "${STEAMCLIENT_BUILD:-none}" "${FEX_BUILD:-none}" "${KK_BUILD:-none}" \
+printf 'app %s\nmullion %s %s\nntdll %s\nmacdrv %s\ngw2steamclient %s\nfex %s\nkosmickrisp %s\nengine %s wine %s fex %s dxmt %s mesa %s\nui-scale %s\nsparkle %s\nonmac-kit %s %s\nsdk %s\n' \
+  "$APP_VERSION" "$MULLION_COMMIT" "$MULLION_VERSION" "${NTDLL_BUILD:-none}" "${MACDRV_BUILD:-none}" "${STEAMCLIENT_BUILD:-none}" "${FEX_BUILD:-none}" "${KK_BUILD:-none}" \
   "$ENGINE_NAME" "$(engine_pin ENGINE_WINE)" "$(engine_pin ENGINE_FEX)" "$(engine_pin ENGINE_DXMT)" "$(engine_pin ENGINE_MESA)" \
   "$(sha "$P/ui-scale/version.dll" | cut -c1-12)" "$SPARKLE_VERSION" "$ONMAC_KIT_VERSION" "$ONMAC_KIT_COMMIT" "$sdk" >"$R/VERSIONS"
 

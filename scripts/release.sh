@@ -60,9 +60,6 @@
 #                                    WINE_COMMIT and MACDRV_COMMIT, if set, the commit the
 #                                    bundled ntdll.so's and winemac.so's VERSION names, with the
 #                                    file's sha256,
-#                                    MMDEVAPI_COMMIT, if set, the commit my bundled mmdevapi.dll's
-#                                    VERSION names, with its sha256 (and with WINE_COMMIT, any
-#                                    bundled mmdevapi.dll must match WINE_COMMIT),
 #                                    GW2STEAMCLIENT_COMMIT, if set, the commit my bundled
 #                                    gw2steamclient's VERSION names, with its files' sha256,
 #                                    FEX_COMMIT, if set, the commit my bundled
@@ -554,8 +551,6 @@ package() {
     { echo "The app bundles the stand-in ntdll.so (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/macdrv/VERSION" 2>/dev/null ||
     { echo "The app bundles the stand-in winemac.so (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
-  ! grep -q '^stand-in' "$APP/Contents/Resources/components/mmdevapi/VERSION" 2>/dev/null ||
-    { echo "The app bundles the stand-in mmdevapi.dll (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/gw2steamclient/VERSION" 2>/dev/null ||
     { echo "The app bundles the stand-in gw2steamclient (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/fex/VERSION" 2>/dev/null ||
@@ -647,8 +642,8 @@ package() {
 
 # --adhoc: the app in the finished DMG is the one build.sh made, file for file, with a valid
 # signature, and it is a dev build of this app: its bundle id, the dev channel, no feed. With
-# MULLION_COMMIT, WINE_COMMIT, MACDRV_COMMIT, MMDEVAPI_COMMIT, GW2STEAMCLIENT_COMMIT,
-# FEX_COMMIT and KK_COMMIT, it bundles those commits' Mullion, ntdll.so, winemac.so, mmdevapi.dll,
+# MULLION_COMMIT, WINE_COMMIT, MACDRV_COMMIT, GW2STEAMCLIENT_COMMIT,
+# FEX_COMMIT and KK_COMMIT, it bundles those commits' Mullion, ntdll.so, winemac.so,
 # gw2steamclient, FEX and KosmicKrisp.
 check_dmg() {
   local mnt a n err=""
@@ -675,15 +670,6 @@ check_dmg() {
     { grep -qx "commit: $MACDRV_COMMIT" "$n/VERSION" 2>/dev/null && [ -f "$n/winemac.so" ] &&
       grep -qx "winemac.so: sha256 $(shasum -a 256 "$n/winemac.so" | cut -d' ' -f1)" "$n/VERSION"; } ||
     err="The DMG's app bundles no winemac.so of commit $MACDRV_COMMIT with the sha256 its VERSION names"
-  n="$a/Contents/Resources/components/mmdevapi"
-  [ -n "$err" ] || [ -z "${MMDEVAPI_COMMIT:-}" ] ||
-    { grep -qx "commit: $MMDEVAPI_COMMIT" "$n/VERSION" 2>/dev/null && [ -f "$n/mmdevapi.dll" ] &&
-      grep -qx "mmdevapi.dll: sha256 $(shasum -a 256 "$n/mmdevapi.dll" | cut -d' ' -f1)" "$n/VERSION"; } ||
-    err="The DMG's app bundles no mmdevapi.dll of commit $MMDEVAPI_COMMIT with the sha256 its VERSION names"
-  [ -n "$err" ] || [ -z "${WINE_COMMIT:-}" ] || [ ! -d "$n" ] ||
-    { grep -qx "commit: $WINE_COMMIT" "$n/VERSION" 2>/dev/null && [ -f "$n/mmdevapi.dll" ] &&
-      grep -qx "mmdevapi.dll: sha256 $(shasum -a 256 "$n/mmdevapi.dll" | cut -d' ' -f1)" "$n/VERSION"; } ||
-    err="The DMG's app bundles an mmdevapi.dll that is not commit $WINE_COMMIT with the sha256 its VERSION names"
   n="$a/Contents/Resources/components/gw2steamclient"
   [ -n "$err" ] || [ -z "${GW2STEAMCLIENT_COMMIT:-}" ] ||
     { grep -qx "commit: $GW2STEAMCLIENT_COMMIT" "$n/VERSION" 2>/dev/null && [ -f "$n/gw2steamclient.dll" ] && [ -f "$n/gw2steamclient.so" ] &&
