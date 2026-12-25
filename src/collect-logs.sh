@@ -42,9 +42,9 @@
 #                  engine, ReShade, arcdps and Blish HUD (gw2om.sh's status), which crash reports and crash
 #                  dumps are in the zip, the GPU error count
 #   gpu-errors.txt  the GPU errors of the game and Wine in macOS's unified log of the last 2 hours
-#   crash-reports/  macOS's crash, hang and spin reports of the last 7 days for the game, Wine,
-#                  Steam's Windows processes (an .ips when this app started the process, the newest
-#                  10; the other kinds by the file's name) and the app
+#   crash-reports/  macOS's crash, hang and spin reports of the last 7 days for the app and the
+#                  processes it started (the game, Wine, Steam's Windows processes: the newest 10
+#                  .ips; Metal's shader compiler working for them)
 # Every file is redacted on the way in, as SWTOR on Mac's: home folder (also as Wine writes it,
 # Z:\Users\...) → ~, user and full name →
 # USER and NAME, Steam account and persona names (read from the bottle's Steam loginusers.vdf, only
@@ -333,12 +333,11 @@ add_log() {  # file max-bytes [folder in the zip [game]]: the end of a log
 }
 
 # Crash reports: macOS's reports in ~/Library/Logs/DiagnosticReports (crashes .ips/.crash, hangs
-# .hang, spins .spin, .diag) of the last 7 days: this app's, the .ips of the processes it started
-# (own_report: the game, Steam, Wine; the newest OWN_MAX of them), the other kinds of the game and
-# Wine (wine, wineserver, Gw2-64.exe) and Steam's Windows processes by their names, and Metal's
-# shader compiler's when it worked for the game or Wine. The newest first, at most CRASH_MAX of
-# them, CRASH_MAX_BYTES together and CRASH_FILE_MAX each. Prints "add <path>" or
-# "skip <name> (<why>)" per report.
+# .hang, spins .spin, .diag) of the last 7 days: this app's, and those of the processes it started
+# (own_report: the game, Steam, Wine, and Metal's shader compiler working for them; of the .ips but
+# the shader compiler's the newest OWN_MAX). The newest first, at most CRASH_MAX of them,
+# CRASH_MAX_BYTES together and CRASH_FILE_MAX each. Prints "add <path>" or "skip <name> (<why>)"
+# per report.
 CRASH_MAX=20
 CRASH_MAX_BYTES=10000000
 CRASH_FILE_MAX=3000000
@@ -359,12 +358,27 @@ cap() {
     fi
   done
 }
-# own_report <file.ips>: the report of a process this app started. An .ips is a line of JSON, then
+# own_report <file>: the report of a process this app started. An .ips is a line of JSON, then
 # the report's JSON; plutil reads its coalitionName, the bundle ID of the app whose processes it
 # ran with (the game, Steam and Wine run in this app's), or its procPath in the engine's folder.
+# The other kinds are text, with both in the header's lines from Command: to the first empty one
+# (Resource Coalition: "<bundle ID>"(<n>)); below it are the other processes sampled, anyone's. A
+# report without that header can't prove it is ours.
 # (Never the names: another Wine's game has the same ones. Nor the path alone: macOS writes a path
 # in the home folder as /Users/USER/*/<name>.)
 own_report() {
+  case "$1" in
+    *.ips) ;;
+    *)
+      OWN_ID="$APP_ID" OWN_DIR="$APPDIR/engine/" LC_ALL=C awk '
+        /^Command:/ { header = 1 }
+        !header { next }
+        /^$/ { exit }
+        index($0, "Resource Coalition: \"" ENVIRON["OWN_ID"] "\"(") == 1 { own = 1; exit }
+        /^Path:/ { sub(/^Path:[ \t]*/, ""); if (index($0, ENVIRON["OWN_DIR"]) == 1) { own = 1; exit } }
+        END { exit !own }' "$1" 2>/dev/null
+      return ;;
+  esac
   sed 1d "$1" >"$work/report.json" 2>/dev/null || return 1
   [ "$(plutil -extract coalitionName raw -o - "$work/report.json" 2>/dev/null)" != "$APP_ID" ] || return 0
   case "$(plutil -extract procPath raw -o - "$work/report.json" 2>/dev/null)" in
@@ -379,13 +393,12 @@ crash_reports() {
     -mtime -7 -exec stat -f '%m %z %N' {} + 2>/dev/null | sort -rn | while read -r m size f; do
       case "${f##*/}" in
         "$APP_FOLDER"*|GW2onMac*) ;;
-        MTLCompilerService*) LC_ALL=C grep -q -i -E '"responsibleProc" : "(gw2|wine)' "$f" || continue ;;
+        MTLCompilerService*) own_report "$f" || continue ;;
         *.ips)
           own_report "$f" || continue
           n=$((n + 1))
           [ "$n" -le "$OWN_MAX" ] || { echo "skip ${f##*/} (more than $OWN_MAX of the game, Steam and Wine)"; continue; } ;;
-        *)
-          case "$(printf '%s' "${f##*/}" | tr '[:upper:]' '[:lower:]')" in *wine*|gw2*|steam*) ;; *) continue ;; esac ;;
+        *) own_report "$f" || continue ;;
       esac
       echo "$m $size $f"
     done | cap "$CRASH_MAX" "$CRASH_MAX_BYTES" "$CRASH_FILE_MAX" reports
