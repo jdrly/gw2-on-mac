@@ -3,6 +3,12 @@
 
   arenanet-fixture.py sign <pe> <certificate> <key> <out> [<more certificates>...]
       <pe> with an Authenticode signature (sha256) by <certificate>, the others next to it in there
+  arenanet-fixture.py digest <pe>
+      the digest such a signature carries
+  arenanet-fixture.py graft content|attributes <pe> <certificate> <key> <other pe> <out> <carrier> [<more>...]
+      <other pe> with the signature made for <pe>, its signed content or its signed attributes hidden
+      in a primitive tag, and <other pe>'s digest where a reader that takes the first match finds it:
+      in the certificate <carrier>, or in the attributes no one signed
   arenanet-fixture.py serve <folder> <certificate> <key>
       https on a free port of localhost, http on another; both go to <folder>/ports once they
       listen, and each request of the http one to <folder>/http.log. /to/<x> leads to /<x>, /plain/<x>
@@ -53,31 +59,61 @@ def inside(der):
     return out
 
 
-def sign(pe, cert, key, out, *more):
+SHA256 = tlv(48, oid("2.16.840.1.101.3.4.2.1"), tlv(5))
+
+
+def load(pe):
+    """The file, padded for a signature, where its certificate table's entry is, and its digest"""
     data = bytearray(open(pe, "rb").read())
     data += bytes(-len(data) % 8)
     opt = struct.unpack_from("<I", data, 60)[0] + 24
     checksum, entry = opt + 64, opt + 112 + 32
-    digest = hashlib.sha256(data[:checksum] + data[checksum + 4:entry] + data[entry + 8:]).digest()
-    sha256 = tlv(48, oid("2.16.840.1.101.3.4.2.1"), tlv(5))
-    # SpcIndirectDataContent: SpcPeImageData, then the PE's digest
-    spc = (tlv(48, oid("1.3.6.1.4.1.311.2.1.15"), tlv(48, tlv(3, b"\0"))) + tlv(48, sha256, tlv(4, digest)))
-    attrs = (tlv(48, oid("1.2.840.113549.1.9.3"), tlv(49, oid("1.3.6.1.4.1.311.2.1.4")))
-             + tlv(48, oid("1.2.840.113549.1.9.4"), tlv(49, tlv(4, hashlib.sha256(spc).digest()))))
+    return data, entry, hashlib.sha256(data[:checksum] + data[checksum + 4:entry] + data[entry + 8:]).digest()
+
+
+def spc(digest):
+    """SpcIndirectDataContent, without its header: SpcPeImageData, then the PE's digest"""
+    return tlv(48, oid("1.3.6.1.4.1.311.2.1.15"), tlv(48, tlv(3, b"\0"))) + tlv(48, SHA256, tlv(4, digest))
+
+
+def message_digest(content):
+    return tlv(48, oid("1.2.840.113549.1.9.4"), tlv(49, tlv(4, hashlib.sha256(content).digest())))
+
+
+def write(pe, out, key, certs, content, attrs, content_tag=48, attrs_tag=160, unsigned=b""):
+    data, entry, _ = load(pe)
+    certs = [openssl("x509", "-in", c, "-outform", "DER") for c in certs]
     signature = openssl("dgst", "-sha256", "-sign", key, data=tlv(49, attrs))
-    certs = [openssl("x509", "-in", c, "-outform", "DER") for c in (cert, *more)]
     # (a certificate's fields: version, serial number, algorithm, issuer)
     fields = inside(inside(certs[0])[0])
-    signer = tlv(48, tlv(2, b"\1"), tlv(48, fields[3], fields[1]), sha256, tlv(160, attrs),
-                 tlv(48, oid("1.2.840.113549.1.1.1"), tlv(5)), tlv(4, signature))
-    signed = tlv(48, tlv(2, b"\1"), tlv(49, sha256),
-                 tlv(48, oid("1.3.6.1.4.1.311.2.1.4"), tlv(160, tlv(48, spc))),
+    signer = tlv(48, tlv(2, b"\1"), tlv(48, fields[3], fields[1]), SHA256, tlv(attrs_tag, attrs),
+                 tlv(48, oid("1.2.840.113549.1.1.1"), tlv(5)), tlv(4, signature), unsigned)
+    signed = tlv(48, tlv(2, b"\1"), tlv(49, SHA256),
+                 tlv(48, oid("1.3.6.1.4.1.311.2.1.4"), tlv(160, tlv(content_tag, content))),
                  tlv(160, *certs), tlv(49, signer))
     table = tlv(48, oid("1.2.840.113549.1.7.2"), tlv(160, signed))
     table += bytes(-len(table) % 8)
     struct.pack_into("<II", data, entry, len(data), len(table) + 8)
     with open(out, "wb") as f:
         f.write(bytes(data) + struct.pack("<IHH", len(table) + 8, 0x200, 2) + table)
+
+
+def attributes(content):
+    return tlv(48, oid("1.2.840.113549.1.9.3"), tlv(49, oid("1.3.6.1.4.1.311.2.1.4"))) + message_digest(content)
+
+
+def sign(pe, cert, key, out, *more):
+    content = spc(load(pe)[2])
+    write(pe, out, key, (cert, *more), content, attributes(content))
+
+
+def graft(kind, pe, cert, key, other, out, carrier, *more):
+    real, fake = spc(load(pe)[2]), spc(load(other)[2])
+    if kind == "content":
+        write(other, out, key, (carrier, cert, *more), real, attributes(real), content_tag=128)
+    else:
+        write(other, out, key, (cert, *more), fake, attributes(real), attrs_tag=128,
+              unsigned=tlv(161, message_digest(fake), tlv(48, oid("1.2.3.4"), tlv(49, tlv(5)))))
 
 
 def serve(folder, cert, key):
@@ -122,4 +158,4 @@ def serve(folder, cert, key):
     tls.serve_forever()
 
 
-{"sign": sign, "serve": serve}[sys.argv[1]](*sys.argv[2:])
+{"sign": sign, "graft": graft, "digest": lambda pe: print(load(pe)[2].hex()), "serve": serve}[sys.argv[1]](*sys.argv[2:])

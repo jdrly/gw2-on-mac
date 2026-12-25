@@ -3731,7 +3731,7 @@ steam_remembers_login() {
 # game_state: sets GAME (yes|no), GAME_DIR, GAME_EXE (its Windows path), GAME_BYTES, GAME_TOTAL
 game_state() {
   [ -z "$RULE_INPUTS" ] || return 0
-  local lib libs m dir flags exe route
+  local lib libs m dir flags exe route stage
   GAME=no GAME_DIR="" GAME_EXE="" GAME_BYTES="" GAME_TOTAL=""
   state_into route route
   case "$route" in
@@ -3763,8 +3763,10 @@ game_state() {
         GAME_DIR=$dir
         GAME_BYTES=$(stat -f %z "$dir/Gw2.dat" 2>/dev/null || echo 0)
         # ArenaNet's installer gives no completion record: the game is there once Gw2.dat has
-        # data and neither the installer nor the game's own launcher still runs
-        if [ "$GAME_BYTES" -gt 1000000000 ] && ! printf '%s\n' "$(proc_list)" | grep -q -e '^installer ' -e '^game '; then
+        # data and neither the installer nor the game's own launcher still runs. -image has a rule of
+        # its own (install_image)
+        state_into stage stage
+        if [ "$stage" != image ] && [ "$GAME_BYTES" -gt 1000000000 ] && ! printf '%s\n' "$(proc_list)" | grep -q -e '^installer ' -e '^game '; then
           GAME=yes
         fi
       fi ;;
@@ -6359,22 +6361,99 @@ le32() { od -An -tu4 -j "$2" -N4 "$1" | tr -d ' '; }   # <file> <offset>
 le16() { od -An -tu2 -j "$2" -N2 "$1" | tr -d ' '; }
 bytes() { dd if="$1" bs=1 skip="$2" count="$3" 2>/dev/null; }   # <file> <offset> <count>
 setup_bad() { echo "@error $*"; exit 1; }
-# der_pos <asn1parse line>: its "<offset> <header length> <length>"
-der_pos() { echo "$1" | sed -n 's/^ *\([0-9]*\):d=[0-9]* *hl=\([0-9]*\) *l= *\([0-9]*\).*/\1 \2 \3/p'; }
+# A signature's DER is read by position, from its bytes: asn1parse prints whatever is in there, so a
+# search of its text also finds what no one signed.
+# der_at <file> <offset> <end>: the element there, which must end by <end>: DER_AT, DER_TAG, DER_BODY
+# (where its content starts) and DER_END
+der_at() {
+  local file=$1 end=$3 n b
+  DER_AT=$2
+  [ "$DER_AT" -lt "$end" ] || return 1
+  # shellcheck disable=SC2046 # (one number a byte, split on purpose)
+  set -- $(od -An -v -tu1 -j "$DER_AT" -N5 "$file")
+  [ $# -ge 2 ] || return 1
+  DER_TAG=$1
+  case "$2:$#" in
+    129:[345]) n=$3 b=3 ;;
+    130:[45]) n=$(($3 * 256 + $4)) b=4 ;;
+    131:5) n=$((($3 * 256 + $4) * 256 + $5)) b=5 ;;
+    *) [ "$2" -lt 128 ] || return 1; n=$2 b=2 ;;
+  esac
+  DER_BODY=$((DER_AT + b)) DER_END=$((DER_AT + b + n))
+  [ "$DER_END" -le "$end" ]
+}
+# der_child <file> <start> <end> <n> <tag>: the <n>th element from <start> on, and it has that tag
+der_child() {
+  local at=$2 i=1
+  while der_at "$1" "$at" "$3"; do
+    if [ $i = "$4" ]; then [ "$DER_TAG" = "$5" ]; return; fi
+    at=$DER_END i=$((i + 1))
+  done
+  return 1
+}
+# der_hex <file>: the content of the element der_at or der_child found
+der_hex() { od -An -v -tx1 -j "$DER_BODY" -N $((DER_END - DER_BODY)) "$1" | tr -d ' \n'; }
+# sig_read <folder>: takes Authenticode's parts out of its sig.der, each from its one place there. SIG_ALG
+# (sha256) and SIG_HASH: the PE hash; SIG_MD: the signed messageDigest; spc.bin: the content it is of;
+# attrs.der: the signed attributes as they were signed (a SET); sig.bin: the signature over them
+sig_read() {
+  local t=$1 f="$1/sig.der" b e sb se n
+  # ContentInfo { signedData, [0] { SignedData } }
+  der_child "$f" 0 "$(stat -f %z "$f")" 1 48 && b=$DER_BODY e=$DER_END &&
+    der_child "$f" "$b" "$e" 1 6 && [ "$(der_hex "$f")" = 2a864886f70d010702 ] &&
+    der_child "$f" "$b" "$e" 2 160 && der_child "$f" "$DER_BODY" "$DER_END" 1 48 || return 1
+  sb=$DER_BODY se=$DER_END
+  # its third: { SPC_INDIRECT_DATA, [0] { SpcIndirectDataContent { data, { { algorithm }, hash } } } }
+  der_child "$f" "$sb" "$se" 3 48 && b=$DER_BODY e=$DER_END &&
+    der_child "$f" "$b" "$e" 1 6 && [ "$(der_hex "$f")" = 2b060104018237020104 ] &&
+    der_child "$f" "$b" "$e" 2 160 && der_child "$f" "$DER_BODY" "$DER_END" 1 48 || return 1
+  b=$DER_BODY e=$DER_END
+  bytes "$f" "$b" $((e - b)) >"$t/spc.bin"
+  der_child "$f" "$b" "$e" 2 48 && b=$DER_BODY e=$DER_END &&
+    der_child "$f" "$b" "$e" 2 4 && SIG_HASH=$(der_hex "$f") &&
+    der_child "$f" "$b" "$e" 1 48 && der_child "$f" "$DER_BODY" "$DER_END" 1 6 || return 1
+  case "$(der_hex "$f")" in
+    2b0e03021a) SIG_ALG=sha1 ;;
+    608648016503040201) SIG_ALG=sha256 ;;
+    608648016503040202) SIG_ALG=sha384 ;;
+    608648016503040203) SIG_ALG=sha512 ;;
+    *) return 1 ;;
+  esac
+  # the signers, after the certificates and the revocation lists if there are any; the first one's
+  # fourth is the signed attributes, its sixth the signature
+  n=4
+  until der_child "$f" "$sb" "$se" $n 49; do n=$((n + 1)); [ $n -le 6 ] || return 1; done
+  der_child "$f" "$DER_BODY" "$DER_END" 1 48 && sb=$DER_BODY se=$DER_END &&
+    der_child "$f" "$sb" "$se" 6 4 || return 1
+  bytes "$f" "$DER_BODY" $((DER_END - DER_BODY)) >"$t/sig.bin"
+  der_child "$f" "$sb" "$se" 4 160 || return 1
+  sb=$DER_BODY se=$DER_END
+  { printf '\061'; bytes "$f" $((DER_AT + 1)) $((DER_END - DER_AT - 1)); } >"$t/attrs.der"
+  # (messageDigest, there once)
+  SIG_MD=""
+  while [ "$sb" -lt "$se" ]; do
+    der_child "$f" "$sb" "$se" 1 48 || return 1
+    b=$DER_BODY e=$DER_END sb=$DER_END
+    der_child "$f" "$b" "$e" 1 6 || return 1
+    [ "$(der_hex "$f")" = 2a864886f70d010904 ] || continue
+    [ -z "$SIG_MD" ] && der_child "$f" "$b" "$e" 2 49 && der_child "$f" "$DER_BODY" "$DER_END" 1 4 || return 1
+    SIG_MD=$(der_hex "$f")
+  done
+  [ -n "$SIG_MD" ] && [ -n "$SIG_HASH" ]
+}
 # issued_by_ca <certificate> <folder with cert*.pem>: one of those certificates is in SIGNER_CAS, and
 # its key signed this one
 issued_by_ca() {
-  local t=$2 ca sum alg
+  local t=$2 b e ca sum alg
   /usr/bin/openssl x509 -in "$1" -outform DER -out "$t/leaf.der" 2>/dev/null || return 1
-  /usr/bin/openssl asn1parse -inform DER -in "$t/leaf.der" >"$t/leaf.txt" 2>/dev/null || return 1
   # (a certificate: what is signed, the algorithm, and the signature, a BIT STRING whose first byte
   # counts its unused bits)
-  # shellcheck disable=SC2046 # (three numbers, split on purpose)
-  set -- $(der_pos "$(sed -n 2p "$t/leaf.txt")"); [ $# = 3 ] || return 1
-  bytes "$t/leaf.der" "$1" $(($2 + $3)) >"$t/tbs.der"
-  # shellcheck disable=SC2046
-  set -- $(der_pos "$(grep 'd=1 .*BIT STRING' "$t/leaf.txt" | tail -1)"); [ $# = 3 ] || return 1
-  bytes "$t/leaf.der" $(($1 + $2 + 1)) $(($3 - 1)) >"$t/leaf.sig"
+  der_child "$t/leaf.der" 0 "$(stat -f %z "$t/leaf.der")" 1 48 || return 1
+  b=$DER_BODY e=$DER_END
+  der_child "$t/leaf.der" "$b" "$e" 1 48 || return 1
+  bytes "$t/leaf.der" "$DER_AT" $((DER_END - DER_AT)) >"$t/tbs.der"
+  der_child "$t/leaf.der" "$b" "$e" 3 3 || return 1
+  bytes "$t/leaf.der" $((DER_BODY + 1)) $((DER_END - DER_BODY - 1)) >"$t/leaf.sig"
   for ca in "$t"/cert*.pem; do
     sum=$(/usr/bin/openssl x509 -in "$ca" -outform DER 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
     in_list "$sum" "$SIGNER_CAS" || continue
@@ -6386,7 +6465,7 @@ issued_by_ca() {
   return 1
 }
 cmd_check_setup() {
-  local f=${1:-} pe opt cs dd certoff certlen size t line o hl l alg want got md attrs sigline ok="" cert subject
+  local f=${1:-} pe opt cs dd certoff certlen size t got ok="" cert subject
   # (its pipes stop reading early on purpose: grep -m1, head -c)
   set +o pipefail
   [ ! -L "$f" ] || setup_bad "That is a link to a file. Use Gw2Setup-64.exe itself."
@@ -6402,7 +6481,7 @@ cmd_check_setup() {
   dd=$((opt + 112 + 4 * 8))           # the data directory's Certificate Table entry (PE32+)
   certoff=$(le32 "$f" "$dd")
   certlen=$(le32 "$f" $((dd + 4)))
-  [ "$certoff" -gt 0 ] && [ "$certlen" -gt 8 ] && [ $((certoff + certlen)) -le "$size" ] ||
+  [ "$certoff" -ge $((dd + 8)) ] && [ "$certlen" -gt 8 ] && [ $((certoff + certlen)) -le "$size" ] ||
     setup_bad "This program is not signed. Download Gw2Setup-64.exe again from ArenaNet's site."
   # (nothing after the signature, which the PE hash below doesn't cover)
   [ $((certoff + certlen)) = "$size" ] || setup_bad "This file was changed after it was signed. Download Gw2Setup-64.exe again from ArenaNet's site."
@@ -6410,44 +6489,20 @@ cmd_check_setup() {
   trap 'safe_rm --quiet "$CHECK_TMP" || true' EXIT
   # WIN_CERTIFICATE: dwLength, wRevision, wCertificateType, then the PKCS#7 SignedData (DER)
   bytes "$f" $((certoff + 8)) $((certlen - 8)) >"$t/sig.der"
-  /usr/bin/openssl asn1parse -inform DER -in "$t/sig.der" >"$t/asn1.txt" 2>/dev/null ||
-    setup_bad "The signature of this file can't be read. Download Gw2Setup-64.exe again from ArenaNet's site."
-  # the SpcIndirectDataContent: its digest algorithm and the PE hash it carries
-  line=$(grep -n ':1.3.6.1.4.1.311.2.1.4$' "$t/asn1.txt" | head -1 | cut -d: -f1)
-  [ -n "$line" ] || setup_bad "This is not an Authenticode signature."
-  # shellcheck disable=SC2046 # (der_pos prints three numbers, split on purpose)
-  set -- $(der_pos "$(sed -n "$((line + 2))p" "$t/asn1.txt")"); o=$1 hl=$2 l=$3
-  bytes "$t/sig.der" $((o + hl)) "$l" >"$t/spc.bin"
-  alg=$(sed -n "$((line + 2)),\$p" "$t/asn1.txt" | grep -m1 -oE ':(sha1|sha256|sha384|sha512)$' | tr -d :)
-  want=$(sed -n "$((line + 2)),\$p" "$t/asn1.txt" | grep -m1 'OCTET STRING' | sed 's/.*\[HEX DUMP\]://' | tr 'A-F' 'a-f')
-  [ -n "$alg" ] && [ -n "$want" ] || setup_bad "This is not an Authenticode signature."
+  sig_read "$t" || setup_bad "The signature of this file can't be read. Download Gw2Setup-64.exe again from ArenaNet's site."
   # this file's PE hash: all of it but the checksum, the certificate table entry and the table
   got=$( { head -c "$cs" "$f"; bytes "$f" $((cs + 4)) $((dd - cs - 4))
-           tail -c +$((dd + 8 + 1)) "$f" | head -c $((certoff - dd - 8)); } | shasum -a "${alg#sha}" | cut -d' ' -f1)
-  [ "$want" = "$got" ] || setup_bad "This file was changed after it was signed. Download Gw2Setup-64.exe again from ArenaNet's site."
-  # the signer's signed attributes (the first SignerInfo's [0], the one around the first
-  # messageDigest): their messageDigest must be the digest of the SpcIndirectData content, and the
-  # signature is over them (as a SET)
-  attrs=$(awk '{ d = $1; sub(/^.*d=/, "", d); d += 0 }
-    /cont \[ 0 \]/ { c[d] = $0 }
-    /:messageDigest$/ { print c[d - 2]; exit }' "$t/asn1.txt")
-  [ -n "$attrs" ] || setup_bad "The signature has no signed attributes."
-  # shellcheck disable=SC2046
-  set -- $(der_pos "$attrs"); o=$1 hl=$2 l=$3
-  { printf '\061'; bytes "$t/sig.der" $((o + 1)) $((hl + l - 1)); } >"$t/attrs.der"
-  md=$(grep -A2 ':messageDigest$' "$t/asn1.txt" | grep -m1 'OCTET STRING' | sed 's/.*\[HEX DUMP\]://' | tr 'A-F' 'a-f')
-  [ "$md" = "$(shasum -a "${alg#sha}" "$t/spc.bin" | cut -d' ' -f1)" ] || setup_bad "The signature of this file is not valid."
-  # the signature: the OCTET STRING after the signed attributes' end
-  sigline=$(awk -v end=$((o + hl + l)) '{ split($1, a, ":"); if (a[1] + 0 >= end && /OCTET STRING/) { print; exit } }' "$t/asn1.txt")
-  # shellcheck disable=SC2046
-  set -- $(der_pos "$sigline"); bytes "$t/sig.der" $(($1 + $2)) "$3" >"$t/sig.bin"
+           tail -c +$((dd + 8 + 1)) "$f" | head -c $((certoff - dd - 8)); } | shasum -a "${SIG_ALG#sha}" | cut -d' ' -f1)
+  [ "$SIG_HASH" = "$got" ] || setup_bad "This file was changed after it was signed. Download Gw2Setup-64.exe again from ArenaNet's site."
+  # the signed attributes hold the digest of the content that hash is in, and the signature is over them
+  [ "$SIG_MD" = "$(shasum -a "${SIG_ALG#sha}" "$t/spc.bin" | cut -d' ' -f1)" ] || setup_bad "The signature of this file is not valid."
   # the certificate whose key made it, and its organisation
   /usr/bin/openssl pkcs7 -inform DER -in "$t/sig.der" -print_certs >"$t/certs.pem" 2>/dev/null || true
   awk -v d="$t" '/-----BEGIN CERTIFICATE-----/ { n++ } n { print > (d "/cert" n ".pem") }' "$t/certs.pem"
   for cert in "$t"/cert*.pem; do
     [ -f "$cert" ] || continue
     /usr/bin/openssl x509 -in "$cert" -pubkey -noout >"$t/key.pem" 2>/dev/null || continue
-    if /usr/bin/openssl dgst -"$alg" -verify "$t/key.pem" -signature "$t/sig.bin" "$t/attrs.der" >/dev/null 2>&1; then
+    if /usr/bin/openssl dgst -"$SIG_ALG" -verify "$t/key.pem" -signature "$t/sig.bin" "$t/attrs.der" >/dev/null 2>&1; then
       ok=$cert; break
     fi
   done
@@ -6889,7 +6944,11 @@ on_install_exit() {
   local st=$? c kept="" w
   if [ $st -ne 0 ] && [ -z "$DRY" ]; then
     if [ -n "${FETCH_PID:-}" ]; then kill "$FETCH_PID" 2>/dev/null || true; fi
-    if [ -n "${SETUP_TMP:-}" ]; then safe_rm --quiet "$SETUP_TMP" || true; fi
+    if [ -n "${SETUP_TMP:-}" ]; then
+      # (its curl may still write there)
+      if [ -n "${FETCH_PID:-}" ]; then wait "$FETCH_PID" 2>/dev/null || true; fi
+      safe_rm --quiet "$SETUP_TMP" || true
+    fi
     if there "$SWAP"; then
       settle_engine || log "The engine change needs recovery ($SWAP)"
     elif [ "${1:-}" != busy ]; then
@@ -7657,7 +7716,7 @@ image_client() {
   exe=${dir#"$BOTTLE/drive_c/"}
   GAME_DIR=$dir GAME_EXE="C:\\${exe//\//\\}\\Gw2-64.exe"
   if [ -n "$DRY" ]; then echo "[dry-run] $CACHE/downloads/Gw2Setup-64.exe as $dir/Gw2-64.exe"; return; fi
-  mkdir -p "$dir"
+  [ ! -L "${dir%/*}" ] && [ ! -L "$dir" ] && mkdir -p "$dir" || die "$APP_NAME can't make the game's folder ($dir)."
   # (a folder really in the bottle, with no link on the way)
   [ "$(cd "$dir" && pwd -P)" = "$(cd "$BOTTLE/drive_c" && pwd -P)/$exe" ] ||
     die "The game's folder ($dir) is a link or outside the bottle, so $APP_NAME doesn't download the game there."
@@ -7702,15 +7761,19 @@ image_pass() {
 install_image() {
   local n=0 before after
   step "ArenaNet's client"
-  [ -n "$DRY" ] || { set_state route arenanet; set_state origin download; set_state stage image; }
-  write_manifest
+  # (the folder of a game on another route isn't this one's)
+  [ -n "$DRY" ] || [ "$(state route)" = arenanet ] || set_state game_dir ""
+  [ -n "$DRY" ] || { set_state route arenanet; set_state origin download; }
+  image_client
   own_rules
+  [ -n "$DRY" ] || set_state stage image
+  write_manifest
   CREATED="" IMAGING=yes
   phase 4
   step "ArenaNet's client downloads the game"
   while :; do
     n=$((n + 1))
-    image_client
+    [ $n = 1 ] || image_client
     before=$(image_bytes)
     image_pass
     [ -z "$DRY" ] || break

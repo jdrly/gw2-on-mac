@@ -188,11 +188,10 @@ func installer(_ state: String) -> Installer {
                         + "or drop a Gw2Setup-64.exe you downloaded yourself.")
     }
   case "arenanet-downloading", "arenanet-paused":
-    st["route"] = "arenanet"; st["steam"] = "no"; st["stage"] = "image"; st["game_bytes"] = "21400000000"
+    st["route"] = "arenanet"; st["steam"] = "no"; st["stage"] = "image"; st["game"] = "no"; st["game_bytes"] = "21400000000"
     i.route = .arenanet
     i.operation = .install
     if state == "arenanet-downloading" {
-      st["game"] = "no"
       i.phase = .working(.install)
       i.stepIndex = 3
       i.progress = .init(label: "Guild Wars 2", done: 21_400_000_000, total: 0)
@@ -928,7 +927,7 @@ func checkStage() async {
   // ArenaNet's download: Pause keeps what is there and Resume runs the same install, a failure of it
   // offers the same, and a dropped installer goes in its place
   do {
-    let paused = ready.merging(["route": "arenanet", "stage": "image", "steam": "no", "game_bytes": "21400000000"]) { $1 }
+    let paused = ready.merging(["route": "arenanet", "stage": "image", "game": "no", "steam": "no", "game_bytes": "21400000000"]) { $1 }
     let b = FakeBackend(empty, ["install": #"""
       trap 'cp "$d/after" "$d/status"; echo "@done The download is paused."; exit 143' TERM
       echo "@phase 4"

@@ -20,8 +20,10 @@ of its own, `-image`, that downloads the whole game and quits.
 - **`check-setup` pins the authorities.** It used to accept any certificate that named ArenaNet, a
   self-made one too. The certificate must now be issued by one of the two authorities ArenaNet has
   used (`SIGNER_CAS`), with that authority's signature checked. It also refuses a link and anything
-  after the signature. A dropped installer goes through the same check, and the checked copy is what
-  runs.
+  after the signature. It reads the signature by position from its bytes. It used to search `openssl
+  asn1parse`'s text, and there ArenaNet's own signature passed on another program, with the real
+  parts hidden and other values where the search found them first. A dropped installer goes through
+  the same check, and the checked copy is what runs.
 - **The script supervises the download.** `install arenanet --download` stays running through `-image`
   and the finishing touches. A stop there, a failure or a quit keeps everything and leaves
   `stage=image`. The same command resumes, Repair keeps it, and Play and `finish` refuse it. A stop

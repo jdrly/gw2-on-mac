@@ -98,8 +98,8 @@ for _slices, _functions in (
     ("repair steam", "libs_other"),
     ("repair watch", "cmd_reinstall_engine"),
     ("uninstall", "cmd_stop_waiting"),
-    ("arenanet", """der_pos issued_by_ca cmd_check_setup setup_checked setup_place setup_fetch image_client
-        image_bytes image_pass install_image"""),
+    ("arenanet uninstall", "der_at der_child der_hex sig_read issued_by_ca cmd_check_setup setup_checked setup_place"),
+    ("arenanet", "setup_fetch image_client image_bytes image_pass install_image"),
     ("uninstall move", "uninstall_files"),
     ("import", """wine_places source_label game_route_of settings_source game_at game_line
         cmd_scan cmd_check_game import_game import_settings install_imported"""),

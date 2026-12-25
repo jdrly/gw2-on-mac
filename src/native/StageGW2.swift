@@ -103,7 +103,7 @@ struct GW2Stage {
                 : paused ? .init(indicator: .dash, label: "Paused", tone: .warning, badge: "ArenaNet")
                 : .init(indicator: .dash, label: "Not installed", tone: .muted),
               header: .heading("Install from"),
-              bodyText: failed ? result?.text : paused ? soFar : result?.text ?? hint,
+              bodyText: failed ? result?.text : paused ? soFar : installer.downloadPaused ? hint : result?.text ?? hint,
               bodyTone: failed ? .danger : .muted,
               summaryChips: [.init(id: "macos", symbolName: "checkmark", text: "macOS \(installer.status["macos"] ?? "?")"), disk],
               sourceCards: cards.map { route, title, symbol in
