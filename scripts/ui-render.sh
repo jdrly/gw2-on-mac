@@ -1,9 +1,7 @@
 #!/bin/bash
-# Renders the app's windows headlessly (scripts/ui-render.swift: no window is shown, the app
-# never activates) into work/app-renders/, with compare-*.png next to the approved design's
-# exports when there are any (DESIGN_EXPORTS, default the development workspace's
-# docs/design/exports; the design file is not in this repository).
-# Needs no built app: the fonts, the art, the icon and what the About panel names come from the
+# Renders the app's window headlessly (scripts/ui-render.swift: no window is shown, the app never
+# activates) into work/app-renders/.
+# Needs no built app: the art, the icon and what the About panel names come from the
 # checkout, and Sparkle and the launcher kit (onmac-kit.lock) from the shared cache or their
 # pinned downloads. GW2_ON_MAC_VERSION is the version the pictures show, as for build.sh.
 #
@@ -12,7 +10,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 OUT="${1:-$PWD/work/app-renders}"
-DESIGN_EXPORTS="${DESIGN_EXPORTS:-${GW2_ON_MAC_WORKSPACE:-$PWD/../gw2-on-mac}/docs/design/exports}"
 CACHE="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
 # shellcheck source=scripts/shared-cache.sh
 . scripts/shared-cache.sh
@@ -52,16 +49,13 @@ fi
 
 onmac_kit_prepare
 
-# The Resources the windows read, laid out as build.sh does
+# The Resources the window reads, laid out as build.sh does
 R="$PWD/.cache/render-resources"
 rm -rf "$R"
-mkdir -p "$R/Fonts" "$R/Art" "$R/icon" "$R/Licenses/fonts" "$R/Licenses/lucide" "$R/Licenses/sparkle"
-cp src/fonts/*.ttf "$R/Fonts/"
+mkdir -p "$R/Art" "$R/icon" "$R/Licenses/sparkle"
 cp src/art/*.png src/art/*.webp "$R/Art/"
 cp LICENSE "$R/Licenses/GW2-on-Mac-LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$R/Licenses/"
-cp src/fonts/*-OFL.txt "$R/Licenses/fonts/"
-cp src/icons/LICENSE.txt "$R/Licenses/lucide/"
 cp "$SPARKLE/LICENSE" "$R/Licenses/sparkle/"
 cp src/gw2om.sh "$R/"
 onmac_kit_stage "$R"
@@ -81,5 +75,4 @@ printf 'version=%s\nauthor=%s\ngithub=%s\nrepo=%s\n' "$VERSION" "$AUTHOR" "$GITH
 swiftc -parse-as-library -D GW2_RENDER -O -target arm64-apple-macos26.0 -F "$SPARKLE" -framework Sparkle \
   -Xlinker -rpath -Xlinker "$SPARKLE" -o "$BIN" "${ONMAC_KIT_SOURCES[@]}" src/native/*.swift scripts/ui-render.swift
 mkdir -p "$OUT"
-exports=(); [ ! -d "$DESIGN_EXPORTS" ] || exports=("$DESIGN_EXPORTS")
-GW2OM_RESOURCES="$R" ONMAC_KIT_RESOURCES="$R" GW2OM_RENDER=1 "$BIN" "$OUT" ${exports[@]+"${exports[@]}"}
+ONMAC_KIT_RESOURCES="$R" GW2OM_RENDER=1 "$BIN" "$OUT"

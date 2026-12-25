@@ -1,5 +1,5 @@
-// What a launch panel's buttons ask before they act: why not now, and yes to a copy or an uninstall.
-// Both windows' panels use it: MainWindow's, and the launcher kit's stage (StageGW2.swift).
+// What the stage's buttons (StageGW2.swift) ask before they act: why not now, and yes to a copy or an
+// uninstall.
 
 import SwiftUI
 
@@ -11,7 +11,7 @@ final class PanelFlow {
     let message: String
   }
 
-  // One of Settings' own, before it changes something
+  // One of the Settings drawer's own, before it changes something
   struct Question {
     let id: String
     let title: String
@@ -24,17 +24,15 @@ final class PanelFlow {
   let installer: Installer
   var confirmUninstall = false
   // Game files I already have: the copy only after a yes to this folder at this size (gw2om.sh
-  // install import --copy --confirm-path --confirm-bytes, with the folder the alert showed)
+  // install import --copy --confirm-path --confirm-bytes, with the folder the question showed)
   var confirmCopy: Installer.GameFolder?
   var showLog = false
-  // after Rollback: how to install GW2 on Mac 0.1.x (RolledBackPanel)
+  // after Rollback: how to install GW2 on Mac 0.1.x
   var showRollback = false
   var blocked: Blocked?
   var question: Question?
 
   init(installer: Installer) { self.installer = installer }
-
-  var isOpen: Bool { showLog || showRollback || confirmUninstall || confirmCopy != nil || blocked != nil || question != nil }
 
   func close() {
     showLog = false
@@ -77,7 +75,7 @@ final class PanelFlow {
         // (gw2om.sh uninstall refuses too: the game moved from 0.1 is its only copy)
         blocked = Blocked(title: "Can't uninstall yet",
                           message: "This is your only copy of Guild Wars 2, moved from GW2 on Mac 0.1. "
-                            + "Use Rollback to \(installer.rollbackVersion) in Settings › Troubleshooting first, then uninstall.")
+                            + "Go back to \(installer.rollbackVersion) in Settings › Help first, then uninstall.")
       } else {
         confirmUninstall = true
       }
@@ -117,18 +115,14 @@ final class PanelFlow {
 }
 
 extension View {
-  // The window around the panel: an app update waits for its open questions and closes them
-  // (Updates), and a saved setting or one of Settings' actions reads the status again
+  // A saved setting or one of Settings' actions (Start fresh changes what the stage shows) reads the
+  // status again
   func follows(_ flow: PanelFlow, settings: GameSettings) -> some View {
     let installer = flow.installer
     return self
-      .onChange(of: installer.closeSheets) { _, _ in flow.close() }
-      .onChange(of: flow.isOpen) { _, open in installer.sheetOpen = open }
-      // (a setting saved in the Settings window: the checks read it again, the Metal row's in Graphics)
       .onChange(of: settings.saving) { _, saving in
         if !saving { installer.refresh() }
       }
-      // (after Troubleshooting's actions: Start fresh changes what this window shows)
       .onChange(of: settings.action) { _, action in
         if action == nil { installer.refresh() }
       }

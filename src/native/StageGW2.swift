@@ -1,6 +1,6 @@
 // The launcher kit's stage for GW2 on Mac: what its status, texts and buttons are for the state of
 // Installer, its session, GameSettings and LogCollector. Every button is one of their own actions or
-// PanelFlow's question before it, as in MainWindow's panels. LauncherHostGW2.swift shows it.
+// PanelFlow's question before it. LauncherHostGW2.swift shows it.
 
 import AppKit
 import SwiftUI
@@ -154,7 +154,9 @@ struct GW2Stage {
               state: current.map { index < $0 ? .done : index == $0 ? .current : .pending } ?? .pending)
       })
 
-    let startFresh = LauncherSecondaryAction(title: "Start fresh…") { navigation.openSettings(tabID: SettingsTab.help.rawValue) }
+    let startFresh = LauncherSecondaryAction(title: "Start fresh…") {
+      navigation.openSettings(tabID: SettingsTab.help.rawValue, from: .topSettings)
+    }
     let actions: LauncherActionBar
     switch phase {
     case .failed:
@@ -302,7 +304,7 @@ struct GW2Stage {
 
   // PanelFlow's open question or sheet. The kit gives a dialog's first action the focus: Cancel,
   // where a yes copies or deletes the game.
-  private var modal: LauncherModal? {
+  var modal: LauncherModal? {
     func close() {
       flow.close()
       settings.rolledBack = false

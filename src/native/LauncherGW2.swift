@@ -1,14 +1,11 @@
 // What GW2 on Mac gives the launcher kit (onmac-kit.lock): its profile with the palette and the
-// artwork (src/art/ART.md), the licences of the Legal drawer and the release notes. Only
-// scripts/ui-render.swift draws the kit's shell so far; the app's windows are still MainWindow's
-// and Settings'.
+// artwork (src/art/ART.md), the licences of the Legal drawer and the release notes.
 
 import Foundation
 import SwiftUI
 
 extension LauncherPalette {
-  // Brand's dark tokens: the kit's shell is dark only. The buttons are CrimsonButtonStyle's crimson
-  // with a gold rim.
+  // The design's dark tokens: the kit's shell is dark only. The buttons are crimson with a gold rim.
   static let gw2 = LauncherPalette(
     baseRGB: LauncherRGB(hex: 0x14110E),
     drawerTopRGB: LauncherRGB(hex: 0x1C1814),
@@ -72,12 +69,6 @@ extension LauncherLegalModel {
       LauncherLicenseSpec(id: "sparkle", title: "Sparkle", subtitle: "MIT License", filenames: ["sparkle/LICENSE"]),
       LauncherLicenseSpec(id: "barlow-condensed", title: "Barlow Condensed", subtitle: "SIL Open Font License 1.1",
                           filenames: ["fonts/BarlowCondensed-OFL.txt"]),
-      LauncherLicenseSpec(id: "cinzel", title: "Cinzel", subtitle: "SIL Open Font License 1.1", filenames: ["fonts/Cinzel-OFL.txt"]),
-      LauncherLicenseSpec(id: "marcellus", title: "Marcellus", subtitle: "SIL Open Font License 1.1",
-                          filenames: ["fonts/Marcellus-OFL.txt"]),
-      LauncherLicenseSpec(id: "alegreya-sans", title: "Alegreya Sans", subtitle: "SIL Open Font License 1.1",
-                          filenames: ["fonts/AlegreyaSans-OFL.txt"]),
-      LauncherLicenseSpec(id: "lucide", title: "Lucide", subtitle: "ISC License", filenames: ["lucide/LICENSE.txt"]),
     ]
     // (listed when the build has them: prebuilt/'s components)
     let licenses = Kit.resources.appendingPathComponent("Licenses")

@@ -34,12 +34,8 @@ or from ArenaNet's own installer, which you download from ArenaNet's site.
 | **FEX**, my build from my fork [jdrly/FEX](https://github.com/jdrly/FEX) of [athei/FEX](https://github.com/athei/FEX), the FEX Mach9 0.8.1's engine is built from, for that engine: its x86_64 half, `libarm64ecfex.dll` and `libarm64ecfex.so`; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/wine` after `set fex mine` from Terminal, the engine's own kept next to it. It includes or links statically the code listed below this table | `Contents/Resources/components/fex` | MIT, with the licences below | `Resources/Licenses/fex/LICENSE`, `NOTICES`, `VERSION` |
 | **KosmicKrisp**, Mesa's Vulkan driver on Metal, my build from my fork [jdrly/mesa](https://github.com/jdrly/mesa) of [athei/mesa](https://github.com/athei/mesa), the Mesa Mach9 0.8.1's engine is built from, for that engine: `libvulkan_kosmickrisp.dylib`; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/external`, the engine's own kept next to it | `Contents/Resources/components/kosmickrisp` | MIT, and the other licences Mesa's `LICENSE.rst` lists | `Resources/Licenses/kosmickrisp/LICENSE.rst`, `VERSION` |
 | **Sparkle** 2.10.0, <https://sparkle-project.org> (app updates, off in builds without a feed; with bsdiff, sais, and other notices) | `Contents/Frameworks/Sparkle.framework` | MIT | `Resources/Licenses/sparkle/LICENSE` |
-| **Cinzel** (variable, `wght` 400 to 900), copyright 2020 The Cinzel Project Authors, <https://github.com/NDISCOVER/Cinzel>, from [google/fonts `ofl/cinzel`](https://github.com/google/fonts/tree/main/ofl/cinzel) (`Cinzel[wght].ttf`, sha256 `f4d83d34…2a4e0f34`), unmodified | `Contents/Resources/Fonts/Cinzel-Variable.ttf` | SIL Open Font License 1.1 | `Resources/Licenses/fonts/Cinzel-OFL.txt` |
-| **Marcellus**, copyright 2012 Brian J. Bonislawsky DBA Astigmatic (AOETI), from [google/fonts `ofl/marcellus`](https://github.com/google/fonts/tree/main/ofl/marcellus) (`Marcellus-Regular.ttf`, sha256 `1cf0cd10…4abb2f81`), unmodified | `Contents/Resources/Fonts/Marcellus-Regular.ttf` | SIL Open Font License 1.1 | `Resources/Licenses/fonts/Marcellus-OFL.txt` |
-| **Alegreya Sans** (Regular, Medium, Bold), copyright 2013 The Alegreya Sans Project Authors, <https://github.com/huertatipografica/Alegreya-Sans>, from [google/fonts `ofl/alegreyasans`](https://github.com/google/fonts/tree/main/ofl/alegreyasans) (sha256 `8fab6341…1b14ea10`, `4b89fe78…44815b43`, `a3055a18…92c9fb8e`), unmodified | `Contents/Resources/Fonts/AlegreyaSans-*.ttf` | SIL Open Font License 1.1 | `Resources/Licenses/fonts/AlegreyaSans-OFL.txt` |
 | **Barlow Condensed** (Bold), copyright 2017 The Barlow Project Authors, <https://github.com/jpt/barlow>, from the launcher kit below (sha256 `e476562e…0eeb5b65`), unmodified | `Contents/Resources/Fonts/BarlowCondensed-Bold.ttf` | SIL Open Font License 1.1 | `Resources/Licenses/fonts/BarlowCondensed-OFL.txt` |
 | **The launcher kit** 1.0.0, my own SwiftUI sources from [jdrly/onmac-io `kit-v1.0.0`](https://github.com/jdrly/onmac-io/releases/tag/kit-v1.0.0), copyright 2026 Jan Drlý | in the app's binary | MIT | `Resources/Licenses/onmac-kit/LICENSE` |
-| **Lucide** icons (lucide-static 0.460.0), <https://lucide.dev>, drawn from their SVG path data (`src/icons`, `src/native/LucideData.swift`) | in the app's binary | ISC (portions from Feather, MIT) | `Resources/Licenses/lucide/LICENSE.txt` |
 
 FEX's files include or link statically, each under its own licence, whose text is in
 `Resources/Licenses/fex/NOTICES` as it is in FEX's tree at the commit `VERSION` names: SoftFloat
@@ -47,9 +43,10 @@ FEX's files include or link statically, each under its own licence, whose text i
 libc++'s, Stepanov and McJones' and the SGI STL's licences), rpmalloc (a permission notice with no
 conditions), tiny-json (MIT), unordered_dense (MIT) and xxHash (BSD-2-Clause).
 
-The artwork is my design's own, made for GW2 on Mac. That's the ink strokes behind the header,
-the painting, the launcher's background and logo made from them and Cinzel
-([`src/art/ART.md`](src/art/ART.md)), and the app icon's ensō. The app has no ArenaNet or NCSOFT logo, font or art in it.
+The artwork is my design's own, made for GW2 on Mac. That's the launcher's background and logo
+([`src/art/ART.md`](src/art/ART.md)) and the app icon's ensō. The lettering of the logo and the icon
+is set in [Cinzel](https://github.com/NDISCOVER/Cinzel) (SIL Open Font License 1.1,
+[`src/fonts`](src/fonts)), a font the app doesn't include. The app has no ArenaNet or NCSOFT logo, font or art in it.
 
 Mullion's, `ntdll.so`'s, `winemac.so`'s, `mmdevapi.dll`'s, FEX's, KosmicKrisp's and the addon's binaries aren't in this repository.
 `scripts/stage-components.sh` copies them from my development workspace's `work/` folder into the
@@ -94,7 +91,7 @@ nothing else in the engine, and the loader's own bundle files (`MacOS/wine`,
 
 ## ReShade, downloaded only when you turn it on
 
-The app doesn't contain or redistribute these either. The *ReShade* switch in Settings › Interface
+The app doesn't contain or redistribute these either. The *ReShade* switch in Settings › Addons
 downloads them onto your Mac, from their publishers, only after you turn it on and confirm:
 
 | Component | Source | License |
@@ -110,7 +107,7 @@ their own licenses.
 
 ## Blish HUD, downloaded only when you turn it on
 
-The app doesn't contain or redistribute these. The *Blish HUD* switch in Settings › Interface
+The app doesn't contain or redistribute these. The *Blish HUD* switch in Settings › Addons
 downloads them onto your Mac, from their publishers, only after you turn it on and confirm, and after
 a move from GW2 on Mac 0.1 that had it on:
 

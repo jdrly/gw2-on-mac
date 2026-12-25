@@ -31,7 +31,7 @@ Website: [gw2onmac.com](https://gw2onmac.com). Download: the
 > exception. It is in the game folder for every player and points eight of the game's imports of
 > kernel32 at its own code, so those calls stay in the translated code (`gw2om.sh set imports off`
 > takes it out). *Larger interface* also lets it change the game's memory for a sharper interface
-> at 4K. That part is off by default and asks before it goes on. *Launcher size*, also off by
+> at 4K. That part is off by default and asks before it goes on. *Game launcher size*, also off by
 > default, has it patch one function of the launcher so the launcher shows larger with Retina on. The *arcdps* switch downloads deltaconnected's arcdps from
 > deltaconnected.com. It is also off by default and asks first, and I don't host or change arcdps.
 > The *ReShade* switch works the same way with crosire's ReShade from reshade.me, and the *Blish HUD*
@@ -69,10 +69,10 @@ open it.
 
 ## Installing the game
 
-The window offers three ways in. Pick one and its card opens. The *This Mac* panel checks macOS,
-the engine, the graphics, Game Mode, the game and the free space. A check whose text is too long
-for one line, such as the engine's while a switch waits for the next Play, goes on to the next
-line, between two of its parts where it can, and its row grows with it.
+The window opens on the launcher: a dark stage with one main button, and drawers for Settings,
+Community, Legal and Release notes, which work offline too. *Install from* offers three ways in, with
+this Mac's macOS and free space under them. If you open the app from its disk image or a temporary
+folder, it only asks you to move it to Applications first.
 
 **Steam.** The app downloads the engine, creates the bottle, installs Steam from Valve's CDN and
 opens Steam's install page for Guild Wars 2. You sign in to Steam and the download starts. Your
@@ -85,7 +85,7 @@ signature over this exact file. Then the engine and bottle go in and the install
 installer leaves no record of when it's done, so the app treats the game as installed once
 `Gw2.dat` is larger than 1 GB and neither the installer nor `Gw2-64.exe` is running.
 
-**Game files I already have.** If you already play in CrossOver, Whisky or an app wrapper, the
+**My files.** If you already play in CrossOver, Whisky or an app wrapper, the
 app can copy that game instead of downloading 75 GB again. It looks in these places:
 
 - CrossOver's bottles in `~/Library/Application Support/CrossOver/Bottles`
@@ -100,17 +100,17 @@ app can copy that game instead of downloading 75 GB again. It looks in these pla
 Inside each bottle it checks Steam's library and ArenaNet's default folder. A folder counts when it
 has `Gw2-64.exe` and a `Gw2.dat` larger than 1 GB. The list shows the source app, the path, the
 size, and the route. That's Steam if Steam's `appmanifest_1284210.acf` sits next to the game, and
-ArenaNet otherwise. If your copy is somewhere else, use *Choose folder…* or drop the folder on the card. A
+ArenaNet otherwise. If your copy is somewhere else, use *Choose folder…* or drop the folder on the list. A
 game folder works, and so does a bottle or wrapper app with the game in it.
 
 GW2 on Mac 0.1's game isn't listed, and *Choose folder…* refuses it and anything else in 0.1's
 folders, by its own path or through a link: the first start moves it into this app by a rename
-(see [Moving from GW2 on Mac 0.1](#moving-from-gw2-on-mac-01)), and after a Rollback *Move it in
-again* does. After *Start fresh*, install the game with Steam or ArenaNet's installer. A folder
+(see [Moving from GW2 on Mac 0.1](#moving-from-gw2-on-mac-01)), and after a Rollback *Move it
+back* does. After *Start fresh*, install the game with Steam or ArenaNet's installer. A folder
 that is a link, sits behind one, or has any link in it is refused too: the copy would keep the
 link, which can lead back to the original's files.
 
-Whichever way it goes, the game ends up taking its space twice, so *Install* first asks. The alert
+Whichever way it goes, the game ends up taking its space twice, so *Install* first asks. The question
 names the folder and says "This may take up to N GB on this disk", with the disk's free space,
 and copies only on a yes. That yes holds for that folder at that size: if the folder changed since
 the window measured it, even during the install's first steps, the install refuses and you choose
@@ -122,7 +122,7 @@ arcdps, as `d3d11.dll` or `dxgi.dll`, because addons aren't cleared for this eng
 other program's `d3d11.dll`, and a ReShade and the `ReShade.ini` next to `Gw2-64.exe`: turn ReShade
 on in Settings instead. The summary says what stayed behind. Any other addon, such as an
 `addons` folder, comes along as it is, and the summary names it. The other app's shader caches stay behind too:
-they live in the other app's cache folder, never in the game's. *Also bring my game settings* is on by default and brings `GFXSettings.Gw2-64.exe.xml`
+they live in the other app's cache folder, never in the game's. *Bring game settings* is on by default and brings `GFXSettings.Gw2-64.exe.xml`
 and `Local.dat`, which holds your options and remembered login. If the new bottle already had
 those files, the old ones move to a `GW2 on Mac backup <date>` folder next to them. The import
 refuses to run while Guild Wars 2 runs anywhere on the Mac, since its files could change during the
@@ -161,14 +161,14 @@ its ReShade folder.
 - The addons come as they were in the game folder: arcdps as `d3d11.dll`, or at ReShade's chain
   path, with its settings; ReShade's `d3d11.dll`, `ReShade.ini` and compiler. Before the rename the
   app keeps a copy of these few files as 0.1 had them in `0.1-addons`, for a failed move and for
-  *Rollback*. The ReShade folder with your presets and shaders is cloned into this app's folder,
+  *Go back*. The ReShade folder with your presets and shaders is cloned into this app's folder,
   with the record of the compiler 0.1 placed. Both `ReShade.ini` files then name this app's folders instead of 0.1's: `BasePath`,
   the compiled effects' cache and any path you set by hand. The interface addon's files are
   written again from your settings, and the finishing touches put the addons in order, as at every
   Play.
 - Blish HUD comes along if 0.1 has it: its folder, and its settings and modules when they aren't in
   the Mac's own Documents, which both use. With *Blish HUD* on, the app then installs Wine Mono for
-  it, and *Native fullscreen* goes off.
+  it, and *Fullscreen in its own Space* goes off.
 - Your settings come over as the *From 0.1* column under [Settings](#settings) says.
 
 A rename and a clone keep a link as a link, so every link in what the move brings must lead to a
@@ -199,44 +199,44 @@ through macOS's `perl`, which fails rather than copy to another volume or move i
 holds the install lock, and from the rename's checks to the record the session's lock too, so no
 Play starts in between.
 
-The first Play after the move shows Steam's window, even with *Start Steam in the background* on.
+The first Play after the move shows Steam's window, even with *Open Steam in background* on.
 If Steam asks you to sign in, sign in once. If Steam ever shows "steamwebhelper is not
 responding", try *Restart Steam with GPU Acceleration disabled*. The deadlock in my Wine build that
 caused it at the first start is fixed ([#304](https://github.com/jdrly/gw2-on-mac/issues/304)), so please tell me on Discord or in
 [#264](https://github.com/jdrly/gw2-on-mac/issues/264) if you see it.
 
-*Start fresh* in Settings › Troubleshooting installs anew instead. While the move waits or after it
-failed, it stops the move. After a move it first gives the game back to 0.1, as *Rollback* does,
+*Start fresh* in Settings › Help installs anew instead. While the move waits or after it
+failed, it stops the move. After a move it first gives the game back to 0.1, as *Go back* does,
 then removes the moved install as Uninstall does, and never another install. If the move's record
 is missing, so it can't give the game back, it changes nothing. Either
-way the move no longer starts by itself, and *Game files I already have* doesn't take 0.1's game. The app keeps that in `moved-from-0.1` in its folder (`moved` or `skipped`), which
+way the move no longer starts by itself, and *My files* doesn't take 0.1's game. The app keeps that in `moved-from-0.1` in its folder (`moved` or `skipped`), which
 Uninstall leaves, so uninstalling a moved install doesn't move 0.1's again.
 
 The app moves an install when 0.1's folder has its manifest, a bottle and a complete game where
 0.1's state says: in Steam's own library, or in the folder ArenaNet's route used. A game in
-another Steam library isn't moved, and *Game files I already have* doesn't take it from 0.1's
+another Steam library isn't moved, and *My files* doesn't take it from 0.1's
 folder either.
 
 ## Going back to 0.1.x
 
 The game lives in this app's bottle after the move, so 0.1.x has none until it gets it back.
-*Rollback to 0.1.4* in Settings › Troubleshooting does that. It refuses while the game or Steam
+*Go back to 0.1.4* in Settings › Help does that. It refuses while the game or Steam
 runs. It renames the Steam or game folder back to where 0.1.x had it, again with no copy, and puts
 back the addon files 0.1.x had in the game folder: its `version.dll`, its `ReShade.ini` naming its
-own ReShade folder, arcdps where it had it. Then a window offers 0.1.4's DMG, which the browser
+own ReShade folder, arcdps where it had it. Then the app offers 0.1.4's DMG, which the browser
 downloads from the release. Quit this app, open the DMG and drag its GW2 on Mac to Applications over
 this one. 0.1.4 finds its engine, bottle, settings and ReShade folder as they were on the day of the
 move, with the game as 0.2 left it. The version and the link come from one line in `gw2om.sh`
 (`LAST_01`), the last 0.1.x release.
 
 This app keeps its engine and bottle without the game. Its main window says the game is in 0.1's
-folder, and *Move it in again* renames it back in, as the move did. If you update from 0.1.4 to
+folder, and *Move it back* renames it back in, as the move did. If you update from 0.1.4 to
 this version again, that is the button to press.
 
 - What you changed in the game's settings on 0.2 stays on 0.2: graphics settings, key binds, new
   ReShade presets. The game folder goes back as it is, so arcdps's settings in `addons\arcdps` go
   with it. Your characters and everything else on ArenaNet's servers are the same on both. The
-  app's own preferences, such as *Quit GW2 on Mac after launching*, are shared by both, since both
+  app's own preferences, such as *Quit GW2 on Mac after launch*, are shared by both, since both
   are the same app to macOS.
 - The game goes back with every patch 0.2 got, so 0.1.x has nothing to download.
 - On Steam's route, Steam's login in 0.1.x's bottle is as it was. Steam may still ask for it, if
@@ -247,7 +247,7 @@ this version again, that is the button to press.
   under [Uninstall](#uninstall) if you don't come back.
 
 Uninstall in this app removes the bottle with the game in it, except after a move: the game there is
-the only copy, so Uninstall refuses until *Rollback* has given it back.
+the only copy, so Uninstall refuses until *Go back* has given it back.
 
 0.1.x's folders are `GW2 on Mac` in `~/Library/Application Support`, `~/Library/Caches` and
 `~/Library/Logs`, without "arm64". They stay until you delete them, and then the way back is gone:
@@ -261,7 +261,7 @@ and its caches.
 
 ## Playing
 
-Once the game is installed, the window shows *Play*, *Repair*, *Settings* and *Uninstall…*.
+Once the game is installed, the window shows *Play*, *Repair* and *Uninstall…* (the bin).
 
 The first time, Steam shows its window so you can sign in. After Steam remembers your login, Play
 starts it in the background without a window, and Steam signs in and starts the game.
@@ -278,12 +278,12 @@ While the game starts, the window shows the stages as they happen, with the time
 On ArenaNet's route the stages begin at *Starting Guild Wars 2*, and the game's launcher takes over
 from there. If Steam waits for you to sign in, *Show Steam* brings its window up, and after 2
 minutes the window suggests it. Once the game is up, the window shows how long you've played and a
-*Bring to Front* button. If you open the app while the game starts or runs, it picks the session up.
+*Bring to front* button. If you open the app while the game starts or runs, it picks the session up.
 
 When the game quits, Steam quits too, after 30 seconds in case the patcher or a restart starts the
 game again. It only does this for a Steam that Play started in the background. Steam stays open if
 it was already running before Play, if its window showed, or if you brought it up with *Show Steam*.
-*Quit Steam when the game quits* in Settings › Game turns this off.
+*Quit Steam with game* in Settings › Game turns this off.
 
 Some details:
 
@@ -298,11 +298,12 @@ window says so.
 
 ## Settings
 
-Open Settings with ⌘, or from the window. Each pane covers one area. The defaults are the mix I
-play with. The settings with a key in the table also exist as `gw2om.sh set <key> <value>` for
-scripting.
+Open Settings with ⌘, or from the window's top bar. It is a drawer with four tabs: Game, Display,
+Addons and Help. A row is a name and one control. Text shows under it only when it can't change now,
+or when its last change failed. The defaults are the mix I play with. The settings with a key in the
+table also exist as `gw2om.sh set <key> <value>` for scripting.
 
-On this line some settings need pieces of mine that come in later steps. Settings greys them and
+On this line some settings need pieces of mine that come in later steps. Settings dims them and
 says why under each, `gw2om.sh set` refuses them with the same reason, and `settings.conf` keeps
 their values, which do nothing here. `gw2om.sh settings` prints `<key>_state=ok` or
 `<key>_state=off:<reason>` for every key.
@@ -329,7 +330,7 @@ at the next write.
 A development build starts with every switch on, since I debug from everything on backwards. Once,
 by a line `dev_version=` in `settings.conf` (`DEV_ROWS` in `gw2om.sh`, read the way
 `SETTINGS_RESETS` is), it turns on *Job wakes*, *Event pool*, *Faster locks*,
-*MetalFX for Subsample* and *Raw mouse-look*. Row 1 had `fex=mine` too until
+*Sharpen Subsample mode* and *Direct mouse input*. Row 1 had `fex=mine` too until
 `mine` became the default, so a release now keeps a `fex=engine` I set in a development build. Version 2 turns on *Debug logging*, also over a `settings.conf` that
 says off; a release from before that row, such as 0.2.0, keeps it on. A row I turn off afterwards
 stays off. The switches without a row are in
@@ -344,50 +345,54 @@ default) or the engine's own (`engine`), and `fex` picks my FEX
 with `gw2om.sh set`. The fourth, `imports` (on by default), is for a player with a problem:
 `gw2om.sh set imports off` takes out the interface addon's import bodies ([Larger
 interface](#larger-interface)). The rows that need one of my files are greyed while the engine's own is
-chosen, and the main window's *Engine* and *Graphics* checks name the files in place.
+chosen. `gw2om.sh status` names the files in place.
 
-| Pane | Setting | Key | Default | From 0.1 | What it does |
+| Tab | Setting | Key | Default | From 0.1 | What it does |
 |---|---|---|---|---|---|
-| Graphics | Retina | `retina` | on | kept | draws at your display's full resolution, at some cost in frame rate |
-| | Frame cap | `fpscap` | off | kept, a 40 becomes 45 | caps the frame rate at 30, 45, 60, 90 or 120 (`d3d11.preferredMaxFrameRate` in `mullion.conf`) |
-| | MetalFX for Subsample | `metalfx` | off | kept | MetalFX upscales the 3D scene and the interface stays sharp. It works only with the game's Render Sampling set to Subsample, and does nothing at Native. |
-| | Metal HUD | `hud` | off | kept | Apple's overlay with frame rate and frame times, over the game only and not over Steam's windows |
-| Performance | CPUs the game sees | `ncpu` | 8 | kept | from 2 up to your Mac's logical CPUs, or all. The game starts one job worker per CPU, minus one |
+| Game | Open Steam in background | `steambg` | on | kept | Steam starts without a window once it remembers your login |
+| | Quit Steam with game | `quitsteam` | on | kept | shown while *Open Steam in background* is on |
+| | Launch options | `launchopts` | none | kept | arguments for `Gw2-64.exe`, using letters, digits and `-_.:=,/+` |
+| | Quit GW2 on Mac after launch | | off | kept | the app quits once Play has started Steam or the game |
+| | Direct mouse input | `rawmouse` | on | kept | on, the game's raw input is the mouse's own counts from GameController; off, it is the pointer's movement, see below |
+| | Camera speed | `mousespeed` | 1× | kept | a factor on the mouse's own counts, from 0.5× to 3×, which my `winemac.so` applies before the game gets them (`WINE_MACDRV_MOUSE_SCALE`). The game's own camera settings apply on top. Greyed while *Direct mouse input* is off, while the engine's own `winemac.so` is chosen, or while my file in this app doesn't have the switch |
+| Display | Retina resolution | `retina` | on | kept | draws at your display's full resolution, at some cost in frame rate |
+| | Frame limit | `fpscap` | off | kept, a 40 becomes 45 | caps the frame rate at 30, 45, 60, 90 or 120 (`d3d11.preferredMaxFrameRate` in `mullion.conf`) |
+| | Sharpen Subsample mode | `metalfx` | off | kept | MetalFX upscales the 3D scene and the interface stays sharp. It works only with the game's Render Sampling set to Subsample, and does nothing at Native. |
+| | Fullscreen in its own Space | `nativefs` | off | kept, off with *Blish HUD* on | in fullscreen the game gets its own Space, like native Mac games: Cmd-Tab and swipes slide to it and back. While another app is in front the game isn't drawn, so a recording or stream of it from the same Mac freezes. `NativeFullscreen=y` for `Gw2-64.exe` in the bottle's registry, which my `winemac.so` reads (`n` while off), with `MonitorBelowHousing` the same for the whole bottle, so that on a MacBook with a camera housing the game's monitor starts below it, as the Space does ([ADR 0042](docs/adr/0042-native-fullscreen-starts-the-monitor-below-the-camera-housing.md)), and my driver's `nativefs` channel for `Gw2-64.exe` in the game's `WINEDEBUG`, with or without *Debug logging*: its `NATIVEFS:` lines in `wine.log`, which the session report sums up. Changes only while the game and Steam are closed, and greyed while *Blish HUD* is on. The engine's own `winemac.so` ignores the option ([ADR 0032](docs/adr/0032-native-fullscreen-is-off-by-default.md)) |
+| | Game launcher size | `launcher` | off | new | Off, 1.5×, 1.75× or 2×: the addon makes the launcher's own DPI function return that scale, at most what fits the screen, so the launcher shows larger and sharp with Retina on. Greyed while *Retina resolution* is off, see [Larger interface](#larger-interface) |
+| | Larger interface | `uiscale` | off | kept | my interface addon, see below |
+| | Interface size | `uiscale_size` | 1.75 | kept | the addon's scale: 1.5, 1.75, 1.8 or 2.0 |
+| | Cronos for small text | `uiscale_sans` | on | kept | chat, the tracker and labels have no larger font, so the addon draws them in Cronos at the larger size |
+| | Scale story dialogue | `uiscale_cinema` | off | kept | story cinematics size their dialogue apart from the interface. This draws it at the same size, with a small code patch |
+| | CPUs the game sees | `ncpu` | 8 | kept | from 2 up to your Mac's logical CPUs, or all. The game starts one job worker per CPU, minus one |
 | | Job wakes | `jobwakes` | on | new | a job the game hands out wakes one sleeping worker, and none when no worker sleeps (`WINE_HEAT_WAKE=one,skip`). Greyed while the engine's own `ntdll.so` is chosen |
 | | Event pool | `eventpool` | on | new | closed events are kept and handed out again, without a request to the Wine server (`WINE_HEAT_EVPOOL=1`). Greyed while the engine's own `ntdll.so` is chosen |
 | | Faster locks | `fastlocks` | on | reset to on | short spins before the game thread sleeps on a busy lock, a job group or an event (`WINE_HEAT_SPIN=lock=20:game,event=30:game`). On since every session of mine from dev.13 on showed more lock-spin hits than misses on the game thread (#105, [ADR 0027](docs/adr/0027-faster-locks-is-on-by-default.md)). Greyed while the engine's own `ntdll.so` is chosen |
-| Interface | Larger interface | `uiscale` | off | kept | my interface addon, see below |
-| | Interface Size "Larger" | `uiscale_size` | 1.75 | kept | the addon's scale: 1.5, 1.75, 1.8 or 2.0 |
-| | Small text in Cronos | `uiscale_sans` | on | kept | chat, the tracker and labels have no larger font, so the addon draws them in Cronos at the larger size |
-| | Cinematic dialogue | `uiscale_cinema` | off | kept | story cinematics size their dialogue apart from the interface. This draws it at the same size, with a small code patch |
-| | Launcher size | `launcher` | off | new | Off, 1.5×, 1.75× or 2×: the addon makes the launcher's own DPI function return that scale, at most what fits the screen, so the launcher shows larger and sharp with Retina on. Greyed while *Retina* is off, see [Larger interface](#larger-interface) |
-| | arcdps | `arcdps` | off | as it was | downloads or removes arcdps, see below |
+| Addons | arcdps | `arcdps` | off | as it was | downloads or removes arcdps, see below |
 | | ReShade | `reshade` | off | kept | downloads or removes ReShade, see below |
 | | Blish HUD | `blishhud` | off | kept | downloads or removes Blish HUD, see below |
-| Game | Start Steam in the background | `steambg` | on | kept | Steam starts without a window once it remembers your login |
-| | Quit Steam when the game quits | `quitsteam` | on | kept | shown while the previous setting is on |
-| | Launch options | `launchopts` | none | kept | arguments for `Gw2-64.exe`, using letters, digits and `-_.:=,/+` |
-| | Quit GW2 on Mac after launching | | off | kept | the app quits once Play has started Steam or the game |
-| | Native fullscreen (own Space) | `nativefs` | off | kept, off with *Blish HUD* on | in fullscreen the game gets its own Space, like native Mac games: Cmd-Tab and swipes slide to it and back. While another app is in front the game isn't drawn, so a recording or stream of it from the same Mac freezes. `NativeFullscreen=y` for `Gw2-64.exe` in the bottle's registry, which my `winemac.so` reads (`n` while off), with `MonitorBelowHousing` the same for the whole bottle, so that on a MacBook with a camera housing the game's monitor starts below it, as the Space does ([ADR 0042](docs/adr/0042-native-fullscreen-starts-the-monitor-below-the-camera-housing.md)), and my driver's `nativefs` channel for `Gw2-64.exe` in the game's `WINEDEBUG`, with or without *Debug logging*: its `NATIVEFS:` lines in `wine.log`, which the session report sums up. Changes only while the game and Steam are closed, and greyed while *Blish HUD* is on. The engine's own `winemac.so` ignores the option ([ADR 0032](docs/adr/0032-native-fullscreen-is-off-by-default.md)) |
-| Mouse | Raw mouse-look | `rawmouse` | on | kept | on, the game's raw input is the mouse's own counts from GameController; off, it is the pointer's movement, see below |
-| | Mouse-look speed | `mousespeed` | 1× | kept | a factor on the mouse's own counts, from 0.5× to 3×, which my `winemac.so` applies before the game gets them (`WINE_MACDRV_MOUSE_SCALE`). The game's own camera settings apply on top. Greyed while *Raw mouse-look* is off, while the engine's own `winemac.so` is chosen, or while my file in this app doesn't have the switch |
-| Updates | Check automatically | `updates` | on | kept | Sparkle checks for new versions. Off in development builds, which have no update feed |
-| Troubleshooting | Debug logging | `debug` | off | kept | Mullion's log at `debug` and Wine's errors, for a bug report, at some cost in performance. With my `winemac.so`, also its `macsurface` lines for `Gw2-64.exe`. FEX's messages too, and with my `ntdll.so` and a FEX of mine that names the slot fix, FEX's counters. On in development builds |
+| Help | Check automatically | `updates` | on | kept | Sparkle checks for new versions. Off in development builds, which have no update feed |
+| | Performance overlay | `hud` | off | kept | Apple's overlay with frame rate and frame times, over the game only and not over Steam's windows |
+| | Debug logging | `debug` | off | kept | Mullion's log at `debug` and Wine's errors, for a bug report, at some cost in performance. With my `winemac.so`, also its `macsurface` lines for `Gw2-64.exe`. FEX's messages too, and with my `ntdll.so` and a FEX of mine that names the slot fix, FEX's counters. On in development builds |
+
+Help also has *Collect Logs*, *Clear shader cache*, *Reinstall engine*, *Check for updates*, and after a
+move from 0.1 *Go back to 0.1.4* and *Start fresh*. Addons has *ReShade folder* and *Presets and
+shaders*.
 
 *From 0.1* is what a move from GW2 on Mac 0.1 does with each setting (`SETTINGS_FROM_01` in
 `gw2om.sh`). 0.1's `settings.conf` has no version line and writes every key, so a value there is
 what 0.1 ran with, chosen or not. A kept key means the same here and keeps 0.1's value. A key 0.1's
-file lacks, from a release older than the key, reads as 0.1's default: *Cinematic dialogue* was on
+file lacks, from a release older than the key, reads as 0.1's default: *Scale story dialogue* was on
 there and is off here. A value this version doesn't take, such as a CPU count above this Mac's,
 reads as this version's default. *Faster locks* starts at this version's default, on. On 0.1 it was
 a spin in CrossOver's msync, here it is another port with its own default. 0.1's *Game Mode* has no row here, since the
 engine's loader is a Game Mode app, and 0.1's *Cooler job workers* has none on this line
-([ADR 0006](docs/adr/0006-0.2-has-no-cooler-job-workers.md)), so both are dropped. *Mouse-look speed* keeps its value, though here it scales the mouse's own
+([ADR 0006](docs/adr/0006-0.2-has-no-cooler-job-workers.md)), so both are dropped. *Camera speed* keeps its value, though here it scales the mouse's own
 counts and on 0.1 the pointer's speed, so the camera may turn at another speed. Settings that are
 new on this line start at their defaults. The move's summary names the ones that changed from
 what 0.1 ran with.
 
-### Raw mouse-look
+### Direct mouse input
 
 On this engine the switch is Mach9's. Its Mac driver reads the mouse from GameController and
 gives the game's raw input the mouse's own counts, summed until the game next reads its input,
@@ -396,7 +401,7 @@ program by a built-in rule, so with the setting on the game's rule says nothing 
 With it off the rule gets `gcmouse=false`, and the game's raw input is the pointer's movement, as
 Wine does it. The pointer keeps moving under the hidden cursor either way, and the game moves it
 back. The rule is written at each game start, so the change needs no closed Steam, and the session
-report names which mouse the game had. *Mouse-look speed* multiplies those counts in my
+report names which mouse the game had. *Camera speed* multiplies those counts in my
 `winemac.so`, with 0.1.x's values. On 0.1.x it was a factor on the pointer's speed, so the same
 value can turn the camera at another speed here.
 
@@ -430,7 +435,7 @@ starts the pop again.
 Since 0.2.2 the import bodies are on for every player, with or without *Larger interface* (#415,
 [ADR 0030](docs/adr/0030-0.2.2-is-the-build-i-played-on-dev.8.md)). With *Larger interface* off the
 addon is in the game folder all the same, with `enabled=0` and `imports=1` in its ini. At
-`enabled=0` the eight import slots and the launcher's function (*Launcher size*, below) are the only
+`enabled=0` the eight import slots and the launcher's function (*Game launcher size*, below) are the only
 memory of the game it writes: no spin count, no font table, no cinema patch. It still writes `gw2-ui-scale.log`, adds the SList pop's fault guard
 with the bodies, and starts the counting thread for `imports=count`. The game's rule also has `GW2_UI_SCALE_IMPORTS=1` (and since 0.2.3 `GW2_UI_SCALE_BARGE_CS=1` and `GW2_UI_SCALE_FAST_QPC=1`, [ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)) while the addon in the game folder
 names each switch. `gw2om.sh set imports off`, a key with no row in Settings, takes the bodies out: with
@@ -443,7 +448,7 @@ leaves the addon and the manifest as they are, and the first one after Steam has
 addon in. A `version.dll` of mine that a player deletes comes back at the next
 Repair.
 
-*Launcher size* (Settings › Interface, Off by default, #446, [ADR
+*Game launcher size* (Settings › Display, Off by default, #446, [ADR
 0035](docs/adr/0035-the-addon-sets-the-launchers-scale.md)) is the addon's `launcher=`. With Retina
 on, Wine draws the launcher's 1120×976 window at 560×488 points, half its Windows size. GW2's own
 launcher function returns the display's DPI / 96, and the launcher sizes its window, its page and
@@ -454,16 +459,16 @@ DPI and *DPI Scaling* stays as you set it, so the game's interface, the in-game 
 window don't change. At its first call the addon caps the scale to 95% of the screen's work area
 (2× fits a 4K display, a 13" MacBook Air gets about 1.8×) and logs `launcher: scale` in
 `gw2-ui-scale.log`. It checks the function before it writes, and after a game update that changed
-it, it leaves the launcher alone and says why in that log. The row is greyed while *Retina* is off:
+it, it leaves the launcher alone and says why in that log. The row is greyed while *Retina resolution* is off:
 the launcher already shows at its Windows size then, and the ini says `launcher=0`. It is also
 greyed in a build whose addon predates `launcher=` (`release.sh` refuses such an addon from 0.2.3
 on). With *Larger interface* and `imports` both off, the addon is in the game folder for this alone,
-at `enabled=0`, and changing the row or *Retina* writes the game's rule again, so a game started
+at `enabled=0`, and changing the row or *Retina resolution* writes the game's rule again, so a game started
 from an open Steam loads it.
 
 ### arcdps
 
-Settings › Interface has an *arcdps* switch, off by default. arcdps is deltaconnected's
+Settings › Addons has an *arcdps* switch, off by default. arcdps is deltaconnected's
 third-party addon, and it reads the game's memory. ArenaNet, NCSOFT and I don't support it, so the
 switch asks first, and you use it at your own risk.
 
@@ -482,7 +487,7 @@ details.
 
 ### ReShade
 
-Settings › Interface has a *ReShade* switch under arcdps, off by default. ReShade is crosire's
+Settings › Addons has a *ReShade* switch under arcdps, off by default. ReShade is crosire's
 post-processing program. It draws effects such as sharpening, colour correction or anti-aliasing
 over the finished picture, and it has its own menu in the game. It isn't made or supported by
 ArenaNet, NCSOFT or me, so the switch asks first, and you use it at your own risk.
@@ -549,8 +554,8 @@ disabled to prevent exploitation." Guild Wars 2 is an online game, and I haven't
 often that happens in it. The app doesn't offer the other build. Its installer opens with "This
 build of ReShade is intended for singleplayer games only and may cause bans in multiplayer games."
 
-**Presets and shaders.** Drop a preset (`.ini`), a zip or a folder on the Settings window, or pick
-them with *Add preset or shaders…* in the ReShade row. That works with ReShade on or off, and while
+**Presets and shaders.** Drop a preset (`.ini`), a zip or a folder on the window while Settings is
+open, or pick them with *Presets and shaders* › *Add…* in Settings › Addons. That works with ReShade on or off, and while
 the game runs. The files go into the ReShade folder, never into the game folder:
 
 - A preset is an `.ini` with a `Techniques` line, which every ReShade preset has. It goes to
@@ -587,7 +592,7 @@ ReShade back from the app's cache.
 
 ### Blish HUD
 
-Settings › Interface has a *Blish HUD* switch under ReShade, off by default.
+Settings › Addons has a *Blish HUD* switch under ReShade, off by default.
 [Blish HUD](https://blishhud.com) is an overlay with maps, timers and modules from its own
 repository. It is a program of its own that draws over the game's window, and I don't host or change
 it ([ADR 0051](docs/adr/0051-blish-hud-overlay-addon.md)).
@@ -597,7 +602,7 @@ it ([ADR 0051](docs/adr/0051-blish-hud-overlay-addon.md)).
   size and sha256 I pinned.
 - It starts once the game runs and closes when the game quits. If it doesn't close within 5 seconds,
   the app ends it. Then Steam quits as usual.
-- It can't show over the game in a Space of its own, so turning it on turns *Native fullscreen* off,
+- It can't show over the game in a Space of its own, so turning it on turns *Fullscreen in its own Space* off,
   and that switch stays greyed until Blish HUD is off again. Set the game to Windowed Fullscreen.
 - Off removes `C:\Blish HUD`. Your settings and modules stay in
   `Documents/Guild Wars 2/addons/blishhud`. Wine Mono stays in the bottle.
@@ -615,11 +620,12 @@ automatically* on it looks on its own. Releases come from this repository's GitH
 
 Some updates bring new pieces for the engine, such as 0.1.1's Mac driver for raw mouse-look. Those
 go in at your next Play, before Wine starts. You don't need Repair. If the app finds an engine file
-it doesn't recognise, it leaves the file alone and *This Mac* says *needs Repair*.
+it doesn't recognise, it leaves the file alone, and the window or Play asks for
+Repair.
 
 ## Logs and help
 
-**Collect Logs…** is in the menu and in Settings › Troubleshooting. It puts a zip on your Desktop
+**Collect Logs…** is in the menu and in Settings › Help. It puts a zip on your Desktop
 with what I need for a bug report:
 
 - my logs: `wine.log` and Mullion's `Gw2-64_d3d11.log`, each with the 4 sessions before, plus the
@@ -679,27 +685,27 @@ nothing in `/Applications` besides itself.
 | `…/GW2 on Mac arm64/ReShade/` | ReShade's settings, log, presets, shaders, textures and screenshots | kept |
 | `…/GW2 on Mac arm64/.session.lock` | the game session's lock (a `flock`), which Play, Repair, Reinstall the engine, the move and Rollback take | kept: a lock file is never removed while anyone may hold it |
 | `…/GW2 on Mac arm64/moved-from-0.1` | `moved` once the move from GW2 on Mac 0.1 has run, with the renamed folder's two places, or `skipped` after *Start fresh*: either way the move doesn't start by itself again | kept |
-| `…/GW2 on Mac arm64/0.1-addons/` | the addon files GW2 on Mac 0.1 had in the game folder on the day of the move, which *Rollback* puts back | removed |
-| `…/GW2 on Mac arm64/move-undo` | only while the move, *Rollback* or *Move it in again* runs: what it made and renamed, so a run that is killed is undone at the next start | not there |
+| `…/GW2 on Mac arm64/0.1-addons/` | the addon files GW2 on Mac 0.1 had in the game folder on the day of the move, which *Go back* puts back | removed |
+| `…/GW2 on Mac arm64/move-undo` | only while the move, *Go back* or *Move it back* runs: what it made and renamed, so a run that is killed is undone at the next start | not there |
 | `…/GW2 on Mac arm64/metal-cache-moved` | `mine` once `cz.jandrly.gw2onmac.game/` is this app's, never 0.1.x's to rename aside, and `moved` once Metal's cache has moved into it | kept |
 | `~/Library/Caches/GW2 on Mac arm64/downloads/` | the engine archive, `SteamSetup.exe`, a copy of `Gw2Setup-64.exe`, and in `reshade/` the checked `ReShade64.dll` and fxc2's compiler | removed |
-| `~/Library/Caches/GW2 on Mac arm64/mullion/` | Mullion's shader caches, a folder for each program it draws for: `Gw2-64.exe/`, `CefHost.exe/`, `Blish HUD.exe/` and `steam/` | removed. *Reset the shader cache* in Settings empties it too |
-| `~/Library/Caches/GW2 on Mac arm64/dxmt/`, `~/Library/Caches/GW2 on Mac arm64/fork/` | the shader caches 0.2.x's two DXMTs left. Nothing reads them any more | removed, and by *Reset the shader cache* too |
-| `~/Library/Caches/GW2 on Mac arm64/reshade/` | ReShade's compiled effects | removed. *Reset the shader cache* empties it too |
+| `~/Library/Caches/GW2 on Mac arm64/mullion/` | Mullion's shader caches, a folder for each program it draws for: `Gw2-64.exe/`, `CefHost.exe/`, `Blish HUD.exe/` and `steam/` | removed. *Clear shader cache* in Settings empties it too |
+| `~/Library/Caches/GW2 on Mac arm64/dxmt/`, `~/Library/Caches/GW2 on Mac arm64/fork/` | the shader caches 0.2.x's two DXMTs left. Nothing reads them any more | removed, and by *Clear shader cache* too |
+| `~/Library/Caches/GW2 on Mac arm64/reshade/` | ReShade's compiled effects | removed. *Clear shader cache* empties it too |
 | `$(getconf DARWIN_USER_CACHE_DIR)cz.jandrly.gw2onmac.game/` | Metal's shader cache for every Wine process with my loader (`com.apple.metal`, `com.apple.metalfe`), renamed there from the engine's loader's `app.mach9.loader/` when my loader goes in. A folder of that name from 0.1.x's Game Mode is renamed aside to `cz.jandrly.gw2onmac.game.0.1` first. `app.mach9.loader/` stays, with Metal's old `com.apple.gpuarchiver` in it | kept, as Metal's caches always were |
 | `~/Library/Logs/GW2 on Mac arm64/` | `install.log`, `wine.log`, Mullion's `Gw2-64_d3d11.log`, its GPU flight dumps (`<exe>.flight`) and profiles (`mullion-<pid>.diag`), `session.env`, the heat logs, and `.lock-claim` and `.launch-lock` for the install and launch locks | kept |
-| `~/Library/Application Support/GW2 on Mac/`, `~/Library/Caches/GW2 on Mac/`, `~/Library/Logs/GW2 on Mac/` | GW2 on Mac 0.1.x's folders, not this app's. The move renames their Steam or game folder into this app's bottle and writes nothing else of them, and *Rollback* renames it back. They are the way back ([Going back to 0.1.x](#going-back-to-01x)) | kept |
+| `~/Library/Application Support/GW2 on Mac/`, `~/Library/Caches/GW2 on Mac/`, `~/Library/Logs/GW2 on Mac/` | GW2 on Mac 0.1.x's folders, not this app's. The move renames their Steam or game folder into this app's bottle and writes nothing else of them, and *Go back* renames it back. They are the way back ([Going back to 0.1.x](#going-back-to-01x)) | kept |
 
 In the game folder, `version.dll` and `gw2-ui-scale.ini` exist while *Larger interface* is on, or
-`imports` is on (the default) for the addon's import bodies alone, or *Launcher size* isn't Off with
-*Retina* on,
+`imports` is on (the default) for the addon's import bodies alone, or *Game launcher size* isn't Off with
+*Retina resolution* on,
 arcdps's `d3d11.dll`, or `addons\arcdps\chain\d3d11.dll` next to ReShade, only while *arcdps* is
 on, and ReShade's
 `d3d11.dll`, `ReShade.ini` and the `d3dcompiler_47.dll` the app put there only while *ReShade* is
 on. The app never touches another program's `version.dll`, `d3d11.dll`, `dxgi.dll`,
-`d3dcompiler_47.dll` or `ReShade.ini` there, with one exception: *Rollback* and a failed move put
+`d3dcompiler_47.dll` or `ReShade.ini` there, with one exception: *Go back* and a failed move put
 back the files GW2 on Mac 0.1 had at those names, and remove the ones it didn't have. The app's own preferences, such as the chosen
-route and the last Settings pane, live in the defaults domain `cz.jandrly.gw2onmac`, 0.1.x's. Other Wine
+route and the last Settings tab, live in the defaults domain `cz.jandrly.gw2onmac`, 0.1.x's. Other Wine
 apps' bottles are only ever read. Of GW2 on Mac 0.1's folders the move renames the Steam or game
 folder, and nothing else.
 
@@ -709,9 +715,9 @@ folder, and nothing else.
 game and Steam before you run it. It removes everything in the table above except the logs, the
 ReShade folder, the move's record and GW2 on Mac 0.1.x's folders, which it never touches. After a
 move the game in the bottle is the only copy, so Uninstall refuses while a game is in the bottle,
-until *Rollback* has given it back to 0.1.x. Every removal the app makes works the same way: a folder
+until *Go back* has given it back to 0.1.x. Every removal the app makes works the same way: a folder
 with a `Gw2.dat` or `Gw2-64.exe` in it stays, and the log says why, unless the install never came
-from a move and you asked to uninstall it. To do it by hand, after a move only once *Rollback* has
+from a move and you asked to uninstall it. To do it by hand, after a move only once *Go back* has
 given the game back (check that `~/Library/Application Support/GW2 on Mac arm64/bottle` has no
 `Gw2.dat` in it):
 
@@ -742,7 +748,7 @@ Storage, stays where it is, and so do Blish HUD's settings and modules in your M
   mozilla/fxc2 served when I checked them.
 - While Steam verifies the game's files, *Checking game files* shows no percentage, because Steam's
   logs don't give one. A game update shows its progress.
-- There's no Keyboard pane. SWTOR on Mac's game keys by keyboard position are in the Mac driver,
+- There are no keyboard settings. SWTOR on Mac's game keys by keyboard position are in the Mac driver,
   but nothing turns them on. On QWERTZ layouts they swap Z and Y, and I haven't checked how Guild
   Wars 2 names keys in its bindings.
 - Mullion's caches live in the app's own cache folder, so they aren't shared with a DXMT setup
@@ -750,7 +756,7 @@ Storage, stays where it is, and so do Blish HUD's settings and modules in your M
   `$(getconf DARWIN_USER_CACHE_DIR)dxmt/Gw2-64.exe/` stay where they are, since another setup may
   use them. Your first sessions build the app's cache from scratch.
 - Blish HUD isn't covered.
-- For *Game files I already have*, GameHub's location is a guess. *Choose folder…* always works.
+- For *My files*, GameHub's location is a guess. *Choose folder…* always works.
 
 # How it works
 
@@ -929,11 +935,7 @@ between the renames, and the next switch finishes it.
 in place), `wine_commit` (its commit), `wine_release` (the Wine release my file is on, `12.0-rc2` from
 its `VERSION`'s `wine-12.0-rc2-…`, empty for the others), `wine_build` (my build's commit in this app)
 and `wine_ready`: `yes`, `switch` when the next start puts the asked-for file in, and `other` when
-the engine's own is neither in place nor next to it. Repair then unpacks the engine again. The
-*This Mac* panel's Engine cell shows `Wine 12.0-rc2 · d831f80` when my `ntdll.so` and `winemac.so`
-from one build are in place, the engine's title with both of its own, and the engine's name with
-the other file, such as `Mach9 0.8.1 · ntdll d831f80` or `Mach9 0.8.1 · another winemac`, when
-only one is mine. A Mac driver set cut short shows as `winemac and win32u mixed`.
+the engine's own is neither in place nor next to it. Repair then unpacks the engine again.
 
 The app tells my file from the engine's by comparing it with `components/ntdll/ntdll.so`, not by
 the fork's hash, because a release signed with my Developer ID changes the file's bytes. The
@@ -968,13 +970,12 @@ commit line as my `ntdll.so` and is in the app as `components/macdrv`. The app i
 way, with its own setting, `macdrv`, so I can take my driver out and keep my `ntdll.so`, or the
 other way round. The engine's own goes aside as `winemac.so.engine`, and the pin is its sha256,
 `19c5ff04…`. `status` prints `macdrv`, `macdrv_ready`, `macdrv_file`, `macdrv_commit`,
-`macdrv_release` and `macdrv_build`, and the *This Mac* panel counts my driver in with my
-`ntdll.so`.
+`macdrv_release` and `macdrv_build`.
 
 Its switches are `WINE_MACDRV_*` entries of the game's rule. My driver reads them once in each
 process, and the engine's own ignores them. They reach `Gw2-64.exe` only, which is the launcher too,
 so Steam's windows run my file with every switch unset. With `macdrv` at `engine` the app writes
-none of them and greys the rows that need them. Today that is *Mouse-look speed*. Launcher frames
+none of them and greys the rows that need them. Today that is *Camera speed*. Launcher frames
 (`WINE_MACDRV_SURFACE=copy,skip`: the launcher's window gets a copy of each frame, and a frame equal
 to the last is skipped, against a launcher that flashes) have had no row since #446 ([ADR
 0035](docs/adr/0035-the-addon-sets-the-launchers-scale.md)). They are in the game's rule whenever my
@@ -982,7 +983,7 @@ driver is in place and has the switch. They touch only windows drawn through GDI
 launcher, and the game draws through Metal.
 
 A build of the app without my file has no `components/macdrv`. It leaves the engine's own in place,
-and greys *Mouse-look speed*.
+and greys *Camera speed*.
 
 Since jdrly/wine#60 I bundle only `winemac.so` for the Mac driver. If an earlier build of mine
 left a custom `win32u.so`, the app restores `win32u.so.engine` after checking its pinned SHA-256
@@ -1002,8 +1003,8 @@ processes use, stays the engine's.
 
 The setting `fex` starts at `mine`, so a build that carries my FEX puts it in at the install,
 and `gw2om.sh set fex engine` from Terminal takes it out again
-([ADR 0025](docs/adr/0025-releases-start-on-my-fex-from-0.2.2.md)). There is no row in the
-Settings window.
+([ADR 0025](docs/adr/0025-releases-start-on-my-fex-from-0.2.2.md)). Settings has no
+row for it.
 The swap works as for my `ntdll.so`, while no session runs or starts: each of the engine's own
 files goes aside as `<file>.engine` once, and only when its sha256 is the pin's, `cd6803d9…` for
 both DLL names and `0a3e7ea4…` for the `.so`. Three files in two folders can't change in one step,
@@ -1016,8 +1017,7 @@ next to mine.
 
 `status` prints `fex` (the setting), `fex_file` (`mine` or `engine` when all three files are,
 `mix`, or `other` when one is neither), `fex_commit`, `fex_build` (my build's commit in this app)
-and `fex_ready` (`yes`, `switch` or `other`, as for `wine_ready`). The *This Mac* panel's Engine
-cell adds `· FEX bff3f7c` while my FEX is in place. `session.env` gets `LIB_fex`: `mine <commit>
+and `fex_ready` (`yes`, `switch` or `other`, as for `wine_ready`). `session.env` gets `LIB_fex`: `mine <commit>
 <sha256 of xtajit64.dll>` or `engine`, and the session report prints which FEX ran.
 
 **KosmicKrisp.** The engine's Vulkan driver, `lib/external/libvulkan_kosmickrisp.dylib`, asks
@@ -1109,7 +1109,7 @@ before each folder it clones and after the last. A failed or cancelled move also
 `reshade-compiler` it brought and `mullion.conf`, so the app's folder is as empty as before, but for
 `.session.lock`, which no removal takes while anyone may hold it. `gw2om.sh status` prints `old_install`, `move` (yes when the window should start it),
 `move_record`, `move_route`, `move_busy` and `move_wait`. `gw2om.sh start-fresh` is
-Troubleshooting's *Start fresh*.
+Settings › Help's *Start fresh*.
 
 ## The game's environment
 
@@ -1134,12 +1134,12 @@ The environment is fixed while Steam runs, because Steam passes its own on to th
 CPU. The AVX switch follows the same rule as at install.
 Debug logging sets `MULLION_LOG_LEVEL=debug` and `WINEDEBUG=err+all,fixme-all`, with
 `,Gw2-64.exe:+macsurface` while my `winemac.so` is in place: my driver's channel, in the launcher
-and the game only. *Native fullscreen* adds `,Gw2-64.exe:warn+nativefs`, with or without Debug
+and the game only. *Fullscreen in its own Space* adds `,Gw2-64.exe:warn+nativefs`, with or without Debug
 logging: my driver's `NATIVEFS:` lines in `wine.log`.
 
 The app sets no other `MULLION_*` variable for Steam. `mullion.conf` in the app's folder has
 Mullion's options for the game, at most two lines: `d3d11.preferredMaxFrameRate = <cap>` with a frame
-cap and `d3d11.metalSpatialUpscale = True` with *MetalFX for Subsample* on. The app writes the file
+cap and `d3d11.metalSpatialUpscale = True` with *Sharpen Subsample mode* on. The app writes the file
 again when either setting changes, at Repair and at Play. It refuses while a folder or a link is in
 that place. A `dxmt.conf` an earlier version wrote is removed, and one I edited or a link stays.
 
@@ -1220,8 +1220,8 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
 - The `WINE_MACDRV_*` entries are my `winemac.so`'s, rows of the same table. Each goes in only
   while my driver is in place, whatever `wine` says, and `CefHost.exe`'s rule unsets it. Launcher
   frames, `WINE_MACDRV_SURFACE=copy,skip`, have no row and are always in, after the `WINE_HEAT_*`
-  switches and before the counters. The comma needs no escape. *Mouse-look speed* writes `WINE_MACDRV_MOUSE_SCALE` with
-  its value after that, and nothing at 1 or while *Raw mouse-look* is off. An entry whose variable
+  switches and before the counters. The comma needs no escape. *Camera speed* writes `WINE_MACDRV_MOUSE_SCALE` with
+  its value after that, and nothing at 1 or while *Direct mouse input* is off. An entry whose variable
   the driver's `VERSION` doesn't list on its `switches:` line stays out, as for my `ntdll.so`.
 - The `FEX_*` entries are rows of `FEX_SWITCHES` ([My FEX](#my-fex)), after all of the above, and
   `CefHost.exe`'s rule unsets each. The table is empty today. Then, while my FEX is in place and its
@@ -1391,7 +1391,7 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   sleeper tracking on `LockCount`) and
   `GW2_UI_SCALE_FAST_QPC=1` (#452: user-space `QueryPerformanceCounter` from `rdtsc` in
   `imports.S`). The addon's lines go in whenever the addon's `version.dll` is in the game folder
-  (whether for *Larger interface*, import bodies alone or *Launcher size*) and names the variable.
+  (whether for *Larger interface*, import bodies alone or *Game launcher size*) and names the variable.
   Version 26 adds the two switches of 0.2.3-dev.7 (#466): my `ntdll.so`'s `WINE_HEAT_APFLG=1`
   (#463: keeps Apple hardware AF, NZCV bit 27, in saved and restored ARM64 flags across signals,
   exceptions, APCs and thread context switches) and my FEX's `FEX_HOSTFEATURES=enableapflg` (#397:
@@ -1486,7 +1486,7 @@ The other settings:
 | `uiscale` | the addon files in the game folder, and its ini's `enabled=1`, or `enabled=0` while the addon is there for its import bodies or the launcher's size alone |
 | `uiscale_size`, `uiscale_sans`, `uiscale_cinema` | the addon's ini: `scale`, `sans=cronos` or `keep`, `cinema=1` |
 | `imports` | on (the default): the addon's ini says `imports=1`, and the addon is in the game folder with *Larger interface* off too. Off: `imports=0`, and with *Larger interface* off no addon. No row in Settings ([Larger interface](#larger-interface)) |
-| `launcher` | the addon's ini: `launcher=1.5`, `1.75` or `2` while *Retina* is on, else `launcher=0`, and the addon in the game folder for it alone with *Larger interface* and `imports` off. `set retina` writes it too |
+| `launcher` | the addon's ini: `launcher=1.5`, `1.75` or `2` while *Retina resolution* is on, else `launcher=0`, and the addon in the game folder for it alone with *Larger interface* and `imports` off. `set retina` writes it too |
 | `reshade` | ReShade's files in the game folder; the game's compatdb rule gives `d3dcompiler_47` as `n,b` while a ReShade is there |
 | `blishhud` | Blish HUD in `C:\Blish HUD` and Wine Mono in the bottle, `nativefs` off, and the session's watcher starts and ends Blish HUD with an environment and a compatdb rule of its own |
 
@@ -1548,7 +1548,7 @@ only.
 It leaves Steam alone when:
 
 - Steam was running before Play
-- Steam's window showed, before the first sign-in or with *Start Steam in the background* off
+- Steam's window showed, before the first sign-in or with *Open Steam in background* off
 - *Quit Steam when the game quits* is off
 - someone brought Steam's window up during the session
 - the game never started, by the timeout or because Steam closed first
@@ -1597,8 +1597,7 @@ stays shut.
 macOS turns Game Mode on only for a process whose executable sits in a bundle with
 `LSSupportsGameMode`. On this engine every Wine process runs as the loader in `wine.app`, whose
 `Info.plist` carries `LSSupportsGameMode`, `GCSupportsGameMode` and the games category, so the app
-has nothing to switch. The banner's icon comes from `Guild Wars 2.app` ([My loader](#my-loader)). `status` prints `gamemode=engine`, and the main window's
-*Game Mode* check says so. Settings has no row for it since #269. Whether the game gets Game Mode
+has nothing to switch. The banner's icon comes from `Guild Wars 2.app` ([My loader](#my-loader)). `status` prints `gamemode=engine`. Settings has no row for it since #269. Whether the game gets Game Mode
 when Steam starts it, rather than Launch Services, is still to be seen in play.
 
 ## Raw mouse-look in the driver
@@ -1670,7 +1669,7 @@ my sessions, because `system32\dxgi.dll` was already loaded when ReShade started
 Blish HUD is the app's when its folder holds the app's `.gw2om-blishhud`, with the version the app
 placed. `gw2om.sh set blishhud on|off` takes the same lock. `status` and `settings` print
 `blishhud_state` (`on`, `off`, `foreign` or `nogame`) and `blishhud_version`, and `nativefs_state`
-carries the reason *Native fullscreen* is greyed. Its environment has none of the game's switches:
+carries the reason *Fullscreen in its own Space* is greyed. Its environment has none of the game's switches:
 `blishhud_wine` sets Mullion's log folder and a shader cache of its own, without `mullion.conf`, and a
 `WINE_COMPATDB` with one rule for `Blish HUD.exe`, and `apply_registry` writes its
 `WindowsFloatWhenInactive`. The `GW2_ON_MAC_BLISHHUD_*` and `GW2_ON_MAC_MONO_*` variables point the
@@ -1760,7 +1759,7 @@ last session from its record, `session.env`, and the logs:
 - which `winemac.so` ran and its switches, and with Debug logging the last `macsurface` line of
   the launcher's window from `wine.log`. The launcher's is the window with the most flushes, about
   40 a second, since the game draws with Metal
-- with *Native fullscreen* on, or `NATIVEFS:` lines in `wine.log`, whether my driver read the
+- with *Fullscreen in its own Space* on, or `NATIVEFS:` lines in `wine.log`, whether my driver read the
   option (`NATIVEFS: on`), its entries into and exits from the game's own Space by reason, its
   failures and the longest transition, as SWTOR on Mac's report has them, with a warning for an
   enter that never finished, a window stuck in the Space, a fight over the window's size, or the
@@ -1950,11 +1949,10 @@ arm64 engine in the modes `addon/ui-scale/test/run-stress.sh` lists.
 
 **What build.sh does.** It checks `prebuilt/` again, compiles `src/native/*.swift` for arm64 and the
 `procpaths` and `sessionlock` helpers, and bundles Mullion, my `ntdll.so` and `winemac.so` if
-staged, the addon, fonts, art and licences. It
+staged, the addon, the window's art and licences. It
 downloads Sparkle at a pinned version and sha256, compiles in the launcher kit's sources from
 [jdrly/onmac-io](https://github.com/jdrly/onmac-io) (`scripts/onmac-kit.sh` fetches the release
-[`onmac-kit.lock`](onmac-kit.lock) pins and checks its every file on each build; no window uses it
-yet), and compiles the Icon Composer icon
+[`onmac-kit.lock`](onmac-kit.lock) pins and checks its every file on each build) with its font, and compiles the Icon Composer icon
 `src/AppIcon.icon` with actool into `Assets.car` and a fallback `AppIcon.icns`.
 
 - `GW2_ON_MAC_VERSION` sets the version, 0.3.0 by default. `X.Y.Z-dev.N` makes a development build,
@@ -1970,9 +1968,6 @@ yet), and compiles the Icon Composer icon
 **The icon.** `swift src/make-icon.swift layers src/AppIcon.icon` draws the wordmark layer. The ensō,
 `Assets/icon-ring.png`, is artwork from the design I approved. `… preview src/AppIcon.icon <sheet.png>`
 renders a review sheet of every appearance and size.
-
-**Window icons** are Lucide's, drawn from path data. After adding an SVG to `src/icons`, run
-`python3 -I scripts/gen-icons.py`.
 
 ## Testing
 
@@ -2022,7 +2017,7 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
   by `build.sh` skip `build`, `sandbox` and `renders`, and one that changes only `prebuilt.lock` and
   docs skips `sandbox` and `renders` ([ADR 0013](docs/adr/0013-checks-skip-renders-and-addon-by-change.md)).
 - `renders`: `ui-render.sh`, next to `build` and without its app, with the PNGs as the run's
-  `renders` artifact. A runner has no design exports, so there are no `compare-*.png`. A pull request that changes only scripts, helpers,
+  `renders` artifact. A pull request that changes only scripts, helpers,
   workflows, `prebuilt.lock` or docs skips it, unless it changes a line of `src/gw2om.sh` the
   pictures or the Swift model read. A file `scripts/classify-changes.py` doesn't list runs it.
 - `addon`: `scripts/build-addon.sh` with Homebrew's mingw-w64, so the addon compiles and its native
@@ -2063,7 +2058,7 @@ Without one, those checks are skipped. It covers:
 - my `winemac.so` the same way, switched apart from `ntdll.so`, with the `WINE_MACDRV_*` entry in
   the rules and none while the engine's own is chosen, `macsurface` in `WINEDEBUG`, and the
   report's `macsurface` line from a stand-in `wine.log`
-- *Native fullscreen*: off by default with `NativeFullscreen=n` for `Gw2-64.exe` and
+- *Fullscreen in its own Space*: off by default with `NativeFullscreen=n` for `Gw2-64.exe` and
   `MonitorBelowHousing=n` for the bottle in a dev build and a release, `set nativefs on` and `off`
   changing those two values and nothing else, a bottle without `MonitorBelowHousing` getting it with
   the other registry settings, the `nativefs` channel in `WINEDEBUG` with and without Debug logging,
@@ -2096,7 +2091,7 @@ Without one, those checks are skipped. It covers:
   the same name, odd file names, and `PresetPath` written while the rest of `ReShade.ini` stays
   byte for byte.
 - Blish HUD on and off from a stand-in zip and a stand-in Mono installer: the pinned hashes, a failed
-  Mono install, nothing in the game folder, *Native fullscreen* off with it and refused while it is
+  Mono install, nothing in the game folder, *Fullscreen in its own Space* off with it and refused while it is
   on, one the app didn't place, one with its settings in its own folder, and Repair. In a session with
   the stand-in game: its start after the game, its environment and rule, its end with the game, a
   start again within the grace, and one that doesn't close.
@@ -2192,7 +2187,7 @@ The checks are in `scripts/sandbox/`, one file per area, with what all of them n
 - `scripts/test-sandbox.sh --group <group>` runs one of the five groups Checks has a job for (`GROUP`
   in the environment does the same). `settings` is one Steam install's life from the dry runs to
   Collect Logs, then My loader and Metal's cache and the game's own bundle. `sessions` is Steam in the
-  background to Repair and Troubleshooting, and `addons` ReShade to Uninstall, then the ArenaNet route,
+  background to Repair and Settings › Help, and `addons` ReShade to Uninstall, then the ArenaNet route,
   a failed install and Stop waiting. Those two make an install of their own first (`fixture_install`).
   `rest` is the `CALL_LIMIT` self-test, existing game files and a development build's switches. `move`
   is the move of GW2 on Mac 0.1's install, which also starts from nothing.
@@ -2208,17 +2203,14 @@ prints the seconds each section took, and on a runner it adds them to the job's 
 `scripts/verify.sh`. `scripts/classify-changes.py --base origin/arm64` prints the gates of my working
 tree, with the reason, and `--self-test` runs its unit tests.
 
-`scripts/ui-render.sh` renders every window state, light and dark, headlessly into
-`work/app-renders/`, eight windows at a time. It needs no built app. Nothing shows on screen and the
-app never activates. With the exports of
-the design I approved in `DESIGN_EXPORTS`, by default my workspace's, it also writes `compare-*.png`
-with the design next to the render. The design file isn't in this repository. The `launcher-*.png`
+`scripts/ui-render.sh` renders the window's states headlessly into `work/app-renders/`, eight at a
+time. It needs no built app. Nothing shows on screen and the app never activates. The `launcher-*.png`
 pictures are the launcher kit's shell with this app's profile at 1100x700 and 760x540, also with
-increased contrast (`-contrast`) and reduced transparency (`-opaque`). The `stage-*.png`
-pictures are the app's states on that shell, and the `drawer-*.png` ones its Settings drawer: the Game,
-Display, Addons and Help tabs, with blocked rows and the questions before a change. The script also
-checks what the stage's buttons and the drawer's rows do, with a made-up `gw2om.sh`. No window of the
-app shows them yet.
+increased contrast (`-contrast`) and reduced transparency (`-opaque`). The `stage-*.png` pictures are
+the app's states on it, and the `drawer-*.png` ones its Settings drawer: the Game, Display, Addons and
+Help tabs, with blocked rows and the questions before a change. `about-*.png` is the About panel. The
+script also checks the window's size through live changes, and what the stage's buttons and the
+drawer's rows do, with a made-up `gw2om.sh`.
 
 To try things by hand, `GW2_ON_MAC_ROOT=/abs/dir` puts every path `gw2om.sh` and `collect-logs.sh`
 use under that folder, and `GW2_ON_MAC_DRY_RUN=1` prints what would change without changing it:
@@ -2375,22 +2367,22 @@ format. Releases are `X.Y.Z`, development builds `X.Y.Z-dev.N` and release candi
 
 ```
 build.sh                   the app bundle (see Building)
-src/native/                SwiftUI: App (model, menus), MainWindow, Settings, Play, Updates
-                           (Sparkle), Brand (the design's tokens and pieces), LauncherGW2 (the launcher
-                           kit's profile, licences and release notes), PanelFlow (what the panels ask first),
-                           StageGW2 and LauncherHostGW2 (the kit's stage), LauncherSettingsGW2 (its
-                           Settings drawer), Lucide and LucideData
+src/native/                SwiftUI: App (model, menus, the window), Settings, Play, Session, Updates
+                           (Sparkle), LauncherGW2 (the launcher kit's profile, licences and release
+                           notes), LauncherHostGW2 (the kit's shell in the window), StageGW2 (its
+                           stage), LauncherSettingsGW2 (its Settings drawer), PanelFlow (what the
+                           buttons ask first)
 src/gw2om.sh               the backend, bash 3.2
 src/collect-logs.sh        Collect Logs…
 src/helpers/procpaths.c    every process's real executable, for gw2om.sh's busy checks
 src/helpers/sessionlock.c  the kernel lock (flock) for the game session and the install lock's claim
-src/fonts/, src/art/, src/icons/, src/AppIcon.icon, src/make-icon.swift, src/Info.plist
+src/fonts/, src/art/, src/AppIcon.icon, src/make-icon.swift, src/Info.plist
 addon/ui-scale/            the interface addon's source (version.dll) and its native test
 patches/                   the patches to Wine in the bundled ntdll.so, wineserver and Mac driver
 onmac-kit.lock             the pinned launcher kit (see Building)
 scripts/                   stage-components, onmac-kit, shared-cache, build-addon, test-sandbox,
                            classify-changes, ui-render, session-report, release, app-files,
-                           check-appcast, test-appcast, gen-icons
+                           check-appcast, test-appcast
 scripts/sandbox/           the sandbox suite's checks, one file per area
 release-notes/             the notes of each release
 prebuilt/, dist/, release/, work/, .cache/   build and test output, ignored by git

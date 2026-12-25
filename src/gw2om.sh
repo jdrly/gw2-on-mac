@@ -7,7 +7,7 @@
 # (components/ntdll) and mmdevapi.dll (components/mmdevapi) are my Wine build's, and its winemac.so,
 # my Mac driver's (components/macdrv), the engine's own kept
 # next to each (`set wine engine` and `set macdrv engine` switch back, for
-# comparisons from Terminal; the Settings window has no row for them). A fourth,
+# comparisons from Terminal; Settings has no row for them). A fourth,
 # my FEX (components/fex), goes in too when the app carries it, the engine's own kept next to it
 # (`set fex engine` switches back; docs/adr/0025). A fifth, my KosmicKrisp (components/kosmickrisp,
 # the engine's Vulkan driver built from my Mesa fork, #339), goes in whenever the app carries it, with no setting: the
@@ -39,7 +39,7 @@
 #                              settings (SETTINGS_FROM_01) cloned in; the addons as they were;
 #                              refused while 0.1.x's Wine runs (the window waits for it), and from
 #                              another disk; of 0.1.x's folders only that one folder is renamed
-#   gw2om.sh rollback          Settings › Troubleshooting's Rollback to 0.1.x: the moved Steam or
+#   gw2om.sh rollback          Settings › Help's Go back to 0.1.x: the moved Steam or
 #                              game folder renamed back to where 0.1.x had it, with the addon files
 #                              0.1.x had in the game folder; this app's install stays, without the
 #                              game (status: move_game=01); refused while Wine runs
@@ -63,7 +63,7 @@
 #                              it), the engine, the settings, its caches (Mullion's in them); logs
 #                              stay
 #   gw2om.sh start-fresh [--before-move|--moved]
-#                              Settings › Troubleshooting: the move from 0.1.x no longer starts by
+#                              Settings › Help: the move from 0.1.x no longer starts by
 #                              itself, and this app's install goes as uninstall removes it
 #                              (--before-move: not if the move has finished meanwhile; after a
 #                              move the game goes back to 0.1.x first, as rollback does)
@@ -74,7 +74,7 @@
 #   gw2om.sh watch-session     follows the session Play started (the file `session`): waits for
 #                              Gw2-64.exe, starts Blish HUD if it is on, waits for the game's exit,
 #                              ends Blish HUD, and quits the Steam that Play started
-#                              in the background (Quit Steam when the game quits); play starts it
+#                              in the background (Quit Steam with game); play starts it
 #                              detached, one per session
 #   gw2om.sh session-status [--since EPOCH]
 #                              KEY=VALUE lines: how far the game's start is (stage, detail,
@@ -82,7 +82,7 @@
 #                              the session's processes, Steam's logs (their state lines only),
 #                              Mullion's log and the watcher's session file; the window polls it
 #   gw2om.sh show-steam        brings Steam's window up (steam.exe steam://open/main in the bottle)
-#   gw2om.sh settings          KEY=VALUE lines: the settings (Settings window), and for each
+#   gw2om.sh settings          KEY=VALUE lines: the settings (Settings' tabs), and for each
 #                              <key>_state=ok or off:<reason> (setting_state; reshade_state and
 #                              blishhud_state are the addons', as arcdps_state)
 #   gw2om.sh set K V           change one setting (see setting_valid); refuses one that is off
@@ -939,17 +939,17 @@ apply_registry() {
 # engine: the engine's own),
 # macdrv (mine: my winemac.so; engine: the engine's own),
 # fex (mine: my FEX, the default; engine: the engine's own), and jobwakes and eventpool (rows of
-# HEAT_SWITCHES, as fastlocks is), and launcher (Launcher size: off, 1.5, 1.75 or 2, the interface
+# HEAT_SWITCHES, as fastlocks is), and launcher (Game launcher size: off, 1.5, 1.75 or 2, the interface
 # addon's launcher= while Retina is on, launcher_ini; docs/adr/0035). dxmt, metal, warm and vsync
 # left the keys with my DXMT fork (docs/adr/0054; RETIRED_KEYS): Mullion has one way to draw, so a
 # file's lines for them are read by nothing and go at its next write, and set refuses them.
 # gamemode left the keys in #269: nothing read it on this line, where
 # the engine's loader is the Game Mode app, and a file's gamemode= line goes at its next write, as
-# coolworkers' did. wine, macdrv and fex have no row in the
-# Settings window: they are for my comparisons from Terminal (gw2om.sh set …). Nor has imports (on:
+# coolworkers' did. wine, macdrv and fex have no row in
+# Settings: they are for my comparisons from Terminal (gw2om.sh set …). Nor has imports (on:
 # the interface addon's import bodies for the game, also with the larger interface off; off: none,
 # and with the larger interface off no addon: #415, docs/adr/0030), which I can ask a player with a
-# problem to turn off from Terminal. nativefs (Native fullscreen (own Space), off by default:
+# problem to turn off from Terminal. nativefs (Fullscreen in its own Space, off by default:
 # docs/adr/0032) is NativeFullscreen=y|n for Gw2-64.exe in the bottle's registry (write_nativefs),
 # which my Mac driver reads (jdrly/gw2-on-mac#422): it moves the game's borderless, screen-covering
 # window into a fullscreen Space of its own. MonitorBelowHousing=y|n goes with it for the whole
@@ -957,8 +957,8 @@ apply_registry() {
 # channel for Gw2-64.exe (game_env), for its NATIVEFS: lines in wine.log. set changes it only while
 # the game and Steam are closed. blishhud (off by default, docs/adr/0051) is whether the watcher starts
 # Blish HUD with the game; set_blishhud writes it. On this engine some
-# of the keys need pieces of mine that come in later steps: setting_state says so, the Settings
-# window greys them with the reason, set refuses them, and they keep what settings.conf says without
+# of the keys need pieces of mine that come in later steps: setting_state says so, Settings
+# greys them with the reason, set refuses them, and they keep what settings.conf says without
 # an effect.
 SETTING_KEYS="retina fpscap metalfx hud fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema launcher imports launchopts rawmouse mousespeed updates debug steambg quitsteam wine jobwakes macdrv eventpool fex reshade nativefs blishhud"
 RETIRED_KEYS="dxmt metal warm vsync"
@@ -970,7 +970,7 @@ RETIRED_KEYS="dxmt metal warm vsync"
 # on this line (#45). Until then the arm64 line wrote on into every file, while its row was greyed
 # and set refused it, so no file holds a choice of mine. (It reset coolworkers too, a key since
 # removed: write_settings leaves out a line whose key isn't in SETTING_KEYS.) Version 2: wine
-# and macdrv back to mine, once, as their rows leave the Settings window, so no
+# and macdrv back to mine, once, as their rows leave Settings, so no
 # bottle stays on the engine's files with no row that shows it. A later set from Terminal stays.
 # Version 3: fastlocks starts on (#372, docs/adr/0027). 0.2.0 and 0.2.1 wrote off into every file,
 # and an off chosen there reads on too, once; an off set after it stays.
@@ -994,28 +994,28 @@ SETTINGS_RESETS="
 # engine's loader is a Game Mode app. coolworkers: none here (docs/adr/0006). mousespeed is a factor
 # on GameController's counts here, on the pointer's speed there: the same choice in Settings.
 SETTINGS_FROM_01="
-retina kept on Retina
-fpscap kept off Frame cap
-metalfx kept off MetalFX for Subsample
-hud kept off Metal HUD
+retina kept on Retina resolution
+fpscap kept off Frame limit
+metalfx kept off Sharpen Subsample mode
+hud kept off Performance overlay
 warm dropped on Shader warming
 coolworkers dropped off Cooler job workers
 fastlocks default on Faster locks
 ncpu kept 8 CPUs the game sees
 uiscale kept off Larger interface
-uiscale_size kept 1.75 Interface Size Larger
-uiscale_sans kept on Small text in Cronos
-uiscale_cinema kept on Cinematic dialogue
+uiscale_size kept 1.75 Interface size
+uiscale_sans kept on Cronos for small text
+uiscale_cinema kept on Scale story dialogue
 gamemode dropped on Game Mode
 launchopts kept - Launch options
-rawmouse kept on Raw mouse-look
-mousespeed kept 1 Mouse-look speed
-updates kept on Check for updates automatically
+rawmouse kept on Direct mouse input
+mousespeed kept 1 Camera speed
+updates kept on Check automatically for updates
 debug kept off Debug logging
-steambg kept on Start Steam in the background
-quitsteam kept on Quit Steam when the game quits
+steambg kept on Open Steam in background
+quitsteam kept on Quit Steam with game
 reshade kept off ReShade
-nativefs kept off Native fullscreen (own Space)
+nativefs kept off Fullscreen in its own Space
 blishhud kept off Blish HUD
 "
 # A development build (CHANNEL=dev) starts with every switch on: I debug from everything on
@@ -1130,7 +1130,7 @@ setting_is() { local v; setting_into v "$1"; [ "$v" = "$2" ]; }
 setting_state_into() { # <variable> <key>
   local _setting_state=ok _setting_state_e _setting_state_l _setting_state_n
   case "$2" in
-    mousespeed) setting_is rawmouse on || _setting_state="off:Needs Raw mouse-look, which is off." ;;
+    mousespeed) setting_is rawmouse on || _setting_state="off:Needs Direct mouse input, which is off." ;;
     # (an addon from before launcher= ignores it; with Retina off the launcher already shows at its
     # Windows size)
     launcher)
@@ -1351,7 +1351,7 @@ cdb_value() { local v; cdb_value_into v "$1"; printf '%s' "$v"; }
 # GameController and FEX's reduced x87 precision. Gw2-64.exe:
 #   gcmouse=false      rawmouse=off: the game's raw input is the pointer's movement, as Wine does
 #                      it, not GameController's counts
-#   metal_hud=true     the Metal HUD (Settings › Graphics), in the game only
+#   metal_hud=true     the Metal HUD (Settings › Help, Performance overlay), in the game only
 #   dll_overrides      native first, for an addon in the game folder: d3d11 and dxgi while one is
 #                      there (arcdps, a ReShade, Nexus), d3dcompiler_47 while a ReShade is
 #                      (Microsoft's compiler next to Gw2-64.exe: ReShade loads it by name, and
@@ -1460,7 +1460,7 @@ app_identity() {
 #                   (#57). Its row left Settings in #446 (docs/adr/0035): the game draws through
 #                   Metal, so only the launcher's frames change, and every dev build ran with it
 #   mousespeed      my winemac.so multiplies GameController's mouse counts by the factor before
-#                   the game gets them; only while Raw mouse-look is on, as with it off the game
+#                   the game gets them; only while Direct mouse input is on, as with it off the game
 #                   doesn't get those counts
 #   fex            the FEX my ntdll.so's sampler may read (#111): while my FEX is in place, its
 #                   libarm64ecfex.dll's build id, age and SizeOfImage from its VERSION
@@ -3853,7 +3853,7 @@ sync_uiscale() {
   fi
 }
 
-# --- arcdps (deltaconnected's addon; Settings › Interface): downloaded on request from
+# --- arcdps (deltaconnected's addon; Settings › Addons): downloaded on request from
 # deltaconnected.com (never hosted or changed by the app) into the game folder as d3d11.dll,
 # where it loads first (the game's compatdb rules give d3d11 and dxgi a native-first order while
 # one is there, rules_text) and passes the game's Direct3D 11 on to Mullion. It updates itself, so it
@@ -4158,7 +4158,7 @@ set_arcdps() {
   echo "@done arcdps is in the game folder ($n from deltaconnected.com). It loads the next time the game starts, and from then on it updates itself.$([ "$PROXY_ON" = 0 ] || echo " ReShade loads arcdps itself now, so both load.")"
 }
 
-# --- ReShade (crosire's post-processing; Settings › Interface): downloaded on request, never hosted
+# --- ReShade (crosire's post-processing; Settings › Addons): downloaded on request, never hosted
 # or changed by the app. Three files go into the game folder: ReShade64.dll as d3d11.dll, where
 # it loads first (the d3d11/dxgi order, rules_text) and passes the game's Direct3D 11 on to
 # Mullion; Microsoft's d3dcompiler_47.dll, because Wine's own compiler can't compile ReShade's effects
@@ -4628,7 +4628,7 @@ sync_reshade() {
   registry_unlock
 }
 
-# --- Blish HUD (the overlay with modules, Settings › Interface; docs/adr/0051): downloaded on request,
+# --- Blish HUD (the overlay with modules, Settings › Addons; docs/adr/0051): downloaded on request,
 # never hosted or changed by the app. It is a .NET program of its own that draws over the game's
 # window, so it needs Wine Mono in the bottle and nothing in the game folder: a d3d11.dll next to its
 # exe stops its start. Its settings, modules and logs are in Documents/Guild Wars 2/addons/blishhud,
@@ -4754,7 +4754,7 @@ set_blishhud() {
   install_blishhud
   if setting_is nativefs on; then
     write_settings nativefs off
-    fs=" Native fullscreen is off now: an overlay can't show over the game in a Space of its own."
+    fs=" Fullscreen in its own Space is off now: an overlay can't show over the game in a Space of its own."
   fi
   write_settings blishhud on
   registry_unlock
@@ -4857,8 +4857,8 @@ plain_tree() {
   [ -z "$(find "$1" -type l -print -quit 2>/dev/null)" ] || { say "$1 has links in it, so it stays in $OLD_LABEL"; return 1; }
 }
 
-# --- ReShade's presets and shaders (reshade import; Settings › Interface: a drop on the Settings
-# window or Add preset or shaders…): presets, zips and folders into the ReShade folder, whether
+# --- ReShade's presets and shaders (reshade import; Settings › Addons: a drop on the open
+# drawer, or Presets and shaders' Add…): presets, zips and folders into the ReShade folder, whether
 # ReShade is on, off or was never on, and while the game runs (it only adds files there, and never
 # touches the game folder). Each source is unpacked into a staging folder in the cache first
 # (unpack_pack and its rules: only effects, images and presets, no link, no path out, the size and
@@ -5472,7 +5472,7 @@ import_game() {
       RESHADE_LEFT=${RESHADE_LEFT:+$RESHADE_LEFT, }$n
     fi
   done
-  [ -z "$RESHADE_LEFT" ] || say "ReShade stayed behind in $src ($RESHADE_LEFT): $APP_NAME puts in its own when you turn ReShade on in Settings › Interface"
+  [ -z "$RESHADE_LEFT" ] || say "ReShade stayed behind in $src ($RESHADE_LEFT): $APP_NAME puts in its own when you turn ReShade on in Settings › Addons"
   chmod -R u+w "$dst"
   ADDONS=$( (cd "$dst" && ls -d ./*.dll addons bin64/d3d9.dll 2>/dev/null || true) | sed 's|^\./||' | tr '\n' ',' | sed 's/,$//; s/,/, /g')
   [ -z "$ADDONS" ] || say "Addons that came along with the game's files: $ADDONS ($APP_NAME leaves them as they are)"
@@ -5557,7 +5557,7 @@ install_imported() {
     finish_touches
     IMPORT_DST="" IMPORT_ACF=""
     log "install import complete"
-    echo "@done Guild Wars 2 is ready: its files were $how$([ "$SETTINGS_IMPORTED" = yes ] && echo ", with your game settings").$([ -z "$ADDONS" ] || echo " Addons that came along: $ADDONS; $APP_NAME leaves them as they are.")$LEFT$([ -z "$RESHADE_LEFT" ] || echo " ReShade stayed behind: turn it on in Settings › Interface.")$([ "$route" = steam ] && echo " Steam may check the files at the first Play.") Press Play."
+    echo "@done Guild Wars 2 is ready: its files were $how$([ "$SETTINGS_IMPORTED" = yes ] && echo ", with your game settings").$([ -z "$ADDONS" ] || echo " Addons that came along: $ADDONS; $APP_NAME leaves them as they are.")$LEFT$([ -z "$RESHADE_LEFT" ] || echo " ReShade stayed behind: turn it on in Settings › Addons.")$([ "$route" = steam ] && echo " Steam may check the files at the first Play.") Press Play."
   else
     step "Steam opens: sign in, and it brings Guild Wars 2 up to date"
     own_rules
@@ -5632,7 +5632,7 @@ addons_links() {
   for f in $ADDON_FILES; do
     if [ -L "$1/$f" ] || ! addon_real "$1" "$f"; then
       { [ -e "$1/$f" ] || [ -L "$1/$f" ]; } || continue
-      die "$1/$f is a link, so $APP_NAME couldn't put $OLD_LABEL's addon files back exactly, and doesn't move this install. Start fresh in Settings › Troubleshooting installs anew."
+      die "$1/$f is a link, so $APP_NAME couldn't put $OLD_LABEL's addon files back exactly, and doesn't move this install. Start fresh in Settings › Help installs anew."
     fi
   done
 }
@@ -5642,7 +5642,7 @@ addons_links() {
 # folder that is renamed. Checked before the rename.
 move_game_real() {
   [ -n "$DRY" ] || no_link "$1" ||
-    die "$1 is a link or reached through one, so $APP_NAME doesn't move this install: what it writes there would reach files outside the folder it moves. Start fresh in Settings › Troubleshooting installs anew."
+    die "$1 is a link or reached through one, so $APP_NAME doesn't move this install: what it writes there would reach files outside the folder it moves. Start fresh in Settings › Help installs anew."
 }
 
 # addons_restore <game dir> <folder> <root>: ADDON_FILES as addons_save found them: each file put
@@ -6020,7 +6020,7 @@ move_inside() {
   d=$(cd "$1" 2>/dev/null && pwd -P) || d=""
   b=$(cd "$2" && pwd -P)
   case "$d/" in "$b/"?*) return 0 ;; esac
-  die "$1 leads outside $2 (a link in $OLD_LABEL's folder?), so $APP_NAME doesn't move this install. Start fresh in Settings › Troubleshooting installs anew."
+  die "$1 leads outside $2 (a link in $OLD_LABEL's folder?), so $APP_NAME doesn't move this install. Start fresh in Settings › Help installs anew."
 }
 
 # path_under <path> <folder>: <path> is inside <folder> (a case of its own: bash 3.2 can't parse a
@@ -6046,7 +6046,7 @@ move_links() {
       done
     done | head -1) || true
   [ -z "$bad" ] ||
-    die "$bad is a link to a folder or out of the files the move brought, so $APP_NAME doesn't move this install: what it writes there would reach $OLD_LABEL's files. Start fresh in Settings › Troubleshooting installs anew."
+    die "$bad is a link to a folder or out of the files the move brought, so $APP_NAME doesn't move this install: what it writes there would reach $OLD_LABEL's files. Start fresh in Settings › Help installs anew."
 }
 
 # move_paths <ini>: 0.1.x's folders in it (or in the file it links to), as ReShade's ini spells them (Z:\...\GW2 on Mac, a
@@ -6131,7 +6131,7 @@ install_moved() {
   fi
   move_check "$src" "$dst" "$MOVE_GAME"
   # (the profile's folders are replaced below: the game must not be under them)
-  ! path_under "$dst" "$u/AppData" || die "$OLD_LABEL's game folder is inside its profile ($OLD_GAME), so $APP_NAME doesn't move this install. Start fresh in Settings › Troubleshooting installs anew."
+  ! path_under "$dst" "$u/AppData" || die "$OLD_LABEL's game folder is inside its profile ($OLD_GAME), so $APP_NAME doesn't move this install. Start fresh in Settings › Help installs anew."
   # (the addon files 0.1.x has in the game folder, for a failure and for Rollback)
   move_game_real "$OLD_GAME"
   addons_links "$OLD_GAME"
@@ -6159,7 +6159,7 @@ install_moved() {
     [ "$route" = steam ] || set_state game_dir "$dst"
   fi
   game_state
-  [ -n "$DRY" ] || [ -n "$GAME_DIR" ] || die "The game's folder isn't where $OLD_LABEL's Steam says it is. Start fresh in Settings › Troubleshooting installs anew."
+  [ -n "$DRY" ] || [ -n "$GAME_DIR" ] || die "The game's folder isn't where $OLD_LABEL's Steam says it is. Start fresh in Settings › Help installs anew."
   move_inside "$GAME_DIR" "$BOTTLE"
   move_reshade
   move_blishhud "$ou" "$u"
@@ -6207,7 +6207,7 @@ install_moved() {
   [ -z "$MOVE_LOST" ] || lost=" $MOVE_LOST"
   if [ "$route" = steam ]; then files="Steam with Guild Wars 2 in its library" steamline=" Steam may ask you to sign in once."; fi
   if [ "$GAME" = yes ] || [ -n "$DRY" ]; then
-    echo "@done Your install moved from $OLD_LABEL: $files (moved on this disk, no extra space), your game settings${what:+, your addons as they were ($what)} and your settings.$lost$steamline To play on $OLD_LABEL again, choose Rollback to $LAST_01 in Settings › Troubleshooting. Press Play."
+    echo "@done Your install moved from $OLD_LABEL: $files (moved on this disk, no extra space), your game settings${what:+, your addons as they were ($what)} and your settings.$lost$steamline To play on $OLD_LABEL again, choose Go back to $LAST_01 in Settings › Help. Press Play."
   else
     echo "@done Your install moved from $OLD_LABEL.$lost Steam is starting: it brings the game up to date, and may ask you to sign in once; this window follows it."
   fi
@@ -6262,7 +6262,7 @@ on_move_exit() {
   unlock
 }
 
-# rollback (Settings › Troubleshooting, Rollback to 0.1.x): rollback_game. This app's install stays
+# rollback (Settings › Help, Go back to 0.1.x): rollback_game. This app's install stays
 # without the game (status: move_game=01), and the window shows how to go back to 0.1.x and how to
 # move the game in again (move-in). Refused while Steam or the game runs here.
 cmd_rollback() {
@@ -6630,14 +6630,14 @@ settings() {
   blishhud_lines
   echo "cpus=$CPU_MAX"
   if steam_remembers_login; then echo "steam_login=yes"; else echo "steam_login=no"; fi
-  # (Troubleshooting's Start fresh: shown over the moved install, origin move or moved, or before
+  # (Help's Start fresh: shown over the moved install, origin move or moved, or before
   # the move while 0.1.x has an install)
   if old_install; then echo "old_install=yes"; else echo "old_install=no"; fi
   state_into v origin
   echo "origin=$v"
   first_line_into v "$MOVE_RECORD"
   echo "move_record=$v"
-  # (Troubleshooting's Rollback: shown while the game a move renamed is in this app's bottle)
+  # (Help's Go back: shown while the game a move renamed is in this app's bottle)
   echo "move_game=$(move_game)"
   echo "rollback_version=$LAST_01"
   echo "rollback_dmg=$LAST_01_DMG"
@@ -6698,7 +6698,7 @@ cmd_set() {
 # game or Steam runs, or while a Play is starting them, would only take effect after that session:
 # refused instead, as it is without the lock's helper.
 set_nativefs() {
-  local busy="Quit Guild Wars 2 and Steam first: Native fullscreen changes only while they are closed."
+  local busy="Quit Guild Wars 2 and Steam first: Fullscreen in its own Space changes only while they are closed."
   registry_lock || die "$busy"
   if session_running; then registry_unlock; die "$busy"; fi
   write_settings nativefs "$1"
@@ -7059,10 +7059,10 @@ launch() {
 # --- The session's watcher (watch-session)
 #
 # Play records the session in $SESSION and starts watch-session detached (nohup: it outlives the
-# app's window, which "Quit the app after launching" closes). The watcher follows the session
+# app's window, which Quit after launch closes). The watcher follows the session
 # through proc_list (only this engine's processes): it waits for Gw2-64.exe, then for its exit and
-# a grace, and then, if Play started Steam itself in the background with Quit Steam when the game
-# quits on, asks Steam to quit (steam.exe -shutdown), with wineserver -k for this bottle as the
+# a grace, and then, if Play started Steam itself in the background with Quit Steam with game
+# on, asks Steam to quit (steam.exe -shutdown), with wineserver -k for this bottle as the
 # fallback. Steam that already ran, or whose window showed, is left alone. Everything goes to
 # install.log under "---- session".
 #
@@ -7325,10 +7325,10 @@ cmd_watch_session() {
     if [ "$quit" != yes ]; then
       if [ "$route" != steam ]; then why="the ArenaNet route has no Steam"
       elif [ "$(session_get started_steam)" != yes ]; then why="Steam already ran before Play"
-      elif [ "$(session_get steam_window)" != hidden ]; then why="Steam's window was shown (no remembered login, Start Steam in the background off, or Show Steam)"
-      else why="Quit Steam when the game quits was off"; fi
+      elif [ "$(session_get steam_window)" != hidden ]; then why="Steam's window was shown (no remembered login, Open Steam in background off, or Show Steam)"
+      else why="Quit Steam with game was off"; fi
     elif [ "$(setting quitsteam)" != on ]; then
-      why="Quit Steam when the game quits was turned off during the session"
+      why="Quit Steam with game was turned off during the session"
     fi
     if [ -n "$why" ]; then
       if has_kind steam "$WL"; then WATCH_RESULT=left_running; log "session: Steam stays open: $why"
@@ -7382,7 +7382,7 @@ cmd_install() {
     src=$(old_place) a="$APPDIR"
     while [ ! -d "$a" ] && [ "$a" != "$H" ] && [ "$a" != / ]; do a=${a%/*}; done
     if ! no_link "$src" || ! no_link "$a" || ! same_disk "$src" "$a"; then
-      echo "@error $OLD_LABEL's $([ "$OLD_ROUTE" = steam ] && echo "Steam folder" || echo "game folder") is on another disk than $APP_NAME's folder, or reached through a link ($src). $APP_NAME moves the game only by renaming it on one disk, never by copying it, so nothing changed. Start fresh in Settings › Troubleshooting installs anew."
+      echo "@error $OLD_LABEL's $([ "$OLD_ROUTE" = steam ] && echo "Steam folder" || echo "game folder") is on another disk than $APP_NAME's folder, or reached through a link ($src). $APP_NAME moves the game only by renaming it on one disk, never by copying it, so nothing changed. Start fresh in Settings › Help installs anew."
       exit 1
     fi
     src=""
@@ -7577,7 +7577,7 @@ replacement_session() {
   b=$(busy_of "$l")
   case "$b" in
     none) ;;
-    leftovers) die "Wine processes are still running. End them in Troubleshooting and try again." ;;
+    leftovers) die "Wine processes are still running. Wait a few seconds and try again, or restart your Mac." ;;
     *) die "$(busy_message "$b" "$l")" ;;
   esac
   trap 'on_install_exit 7>&- 8>&-' EXIT
@@ -8169,7 +8169,7 @@ cmd_uninstall() {
   # (the folder itself goes too once empty)
   trap 'unlock; rmdir "$APPDIR" 2>/dev/null || true' EXIT
   [ "$(move_game)" != here ] ||
-    die "The game in $APP_NAME's bottle is the one moved from $OLD_LABEL, and its only copy. Choose Rollback to $LAST_01 in Settings › Troubleshooting first; then Uninstall removes the rest."
+    die "The game in $APP_NAME's bottle is the one moved from $OLD_LABEL, and its only copy. Choose Go back to $LAST_01 in Settings › Help first; then Uninstall removes the rest."
   # (the game goes with the bottle only in an install that was never moved: never_moved)
   UNINSTALL_WITH=$(with_game)
   uninstall_files
@@ -8185,7 +8185,7 @@ uninstall_files() {
   # (never with the game a move renamed in it: safe_rm)
   if [ -d "$BOTTLE" ]; then
     safe_rm ${UNINSTALL_WITH:+"$UNINSTALL_WITH"} "$BOTTLE" ||
-      die "$APP_NAME kept its bottle ($BOTTLE): a game is in it and this install came from $OLD_LABEL's, or another volume is mounted inside it. After a move, choose Rollback to $LAST_01 in Settings › Troubleshooting first, or move the game out by hand (details in $LOGS/install.log)."
+      die "$APP_NAME kept its bottle ($BOTTLE): a game is in it and this install came from $OLD_LABEL's, or another volume is mounted inside it. After a move, choose Go back to $LAST_01 in Settings › Help first, or move the game out by hand (details in $LOGS/install.log)."
   fi
   phase 3
   step "Removing the engine, the settings and caches"
@@ -8204,7 +8204,7 @@ uninstall_files() {
   echo "@done $APP_NAME is removed, with the bottle and the game in it. Logs stay in $LOGS."
 }
 
-# start-fresh [--before-move|--moved] (Settings › Troubleshooting): the move from 0.1.x doesn't
+# start-fresh [--before-move|--moved] (Settings › Help): the move from 0.1.x doesn't
 # start by itself any more (MOVE_RECORD skipped), and the install it moved goes first, as Uninstall
 # removes it; the window then shows the install choices. The intent is what I confirmed:
 # --before-move while nothing was installed (if the move has finished since, nothing changes),
@@ -8243,7 +8243,7 @@ cmd_start_fresh() {
   [ -n "$DRY" ] || mkdir -p "$APPDIR"
   echo skipped | put "$MOVE_RECORD" 644
   log "start fresh: $OLD_LABEL's install doesn't move by itself any more"
-  echo "@done $APP_NAME starts fresh: choose how to install Guild Wars 2 in the main window.$back $OLD_LABEL's game files are under Game files I already have."
+  echo "@done $APP_NAME starts fresh: choose how to install Guild Wars 2 in the main window.$back $OLD_LABEL's game files are under My files."
 }
 
 cmd_end_leftovers() {

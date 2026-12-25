@@ -390,7 +390,7 @@ check "  the settings, key by key as SETTINGS_FROM_01 says, at this version; fps
   eval 'settings_moved && grep -q "^settings_version=" "$AD/settings.conf" && ! grep -q -e "^coolworkers=" -e "^gamemode=" -e "^warm=" "$AD/settings.conf"'
 check "  no DXMT or ReShade cache of 0.1's came along" eval '[ -z "$(find "$CACHE" -type f \( -name shaders.bin -o -name effect.bin \) 2>/dev/null)" ]'
 check "  the summary: what came along, what changed, Steam's login, 0.1 as it was" \
-  eval 'has <(mv_done) "^Your install moved from GW2 on Mac 0.1: Steam with Guild Wars 2 in its library (moved on this disk, no extra space), your game settings, your addons as they were (arcdps, ReShade with your presets, the larger interface) and your settings\. Changed from GW2 on Mac 0\.1: Frame cap is 45: 40 isn.t a choice here; Shader warming isn.t a setting on this engine; Cooler job workers isn.t a setting on this engine; Faster locks is on, this version.s default; Game Mode is always on here\. Steam may ask you to sign in once\. To play on GW2 on Mac 0\.1 again, choose Rollback to 0\.1\.4 in Settings › Troubleshooting\. Press Play\.$" || { mv_done; false; }'
+  eval 'has <(mv_done) "^Your install moved from GW2 on Mac 0.1: Steam with Guild Wars 2 in its library (moved on this disk, no extra space), your game settings, your addons as they were (arcdps, ReShade with your presets, the larger interface) and your settings\. Changed from GW2 on Mac 0\.1: Frame cap is 45: 40 isn.t a choice here; Shader warming isn.t a setting on this engine; Cooler job workers isn.t a setting on this engine; Faster locks is on, this version.s default; Game Mode is always on here\. Steam may ask you to sign in once\. To play on GW2 on Mac 0\.1 again, choose Go back to 0\.1\.4 in Settings › Help\. Press Play\.$" || { mv_done; false; }'
 check "  0.1's folders as they were, but for the Steam folder" o1_rest_same "$O1ST"
 c=$(play_cmd)
 check "  Play: Steam as crossover" eval 'every_wine_as crossover && [[ "$c" == *"steam.exe -applaunch 1284210"* ]]'
@@ -453,7 +453,7 @@ check "  arcdps as d3d11.dll, no ReShade, no ReShade folder made" \
 check "  the keys the file lacks read as 0.1's defaults (uiscale_cinema on), the rest as kept, ncpu=99 as this Mac's 8; coolworkers dropped" \
   eval '[ "$(sett fpscap uiscale_cinema steambg fastlocks ncpu)" = 60/on/on/on/8 ] && ! grep -q "^coolworkers=" "$AD/settings.conf"'
 check "  the summary names Cooler job workers and the CPUs, not Faster locks, on as 0.1's default was" \
-  has <(mv_done) "Changed from GW2 on Mac 0.1: Cooler job workers isn.t a setting on this engine; CPUs the game sees is 8: 99 isn.t a choice here; Native fullscreen (own Space) is off, not on\."
+  has <(mv_done) "Changed from GW2 on Mac 0.1: Cooler job workers isn.t a setting on this engine; CPUs the game sees is 8: 99 isn.t a choice here; Fullscreen in its own Space is off, not on\."
 check "  Blish HUD with its settings and modules, on, and Wine Mono installed for it; Native fullscreen off with it" \
   eval '[ "$(sett blishhud blishhud_state nativefs)" = on/on/off ] && has "$BH/Content/mine.txt" "0.1.s" && [ -d "$MONO" ] && diff -r "$O1U/$BHD" "$U/$BHD" >/dev/null && has <(mv_done) "(arcdps, .*Blish HUD)"'
 c=$(play_cmd)
@@ -464,7 +464,7 @@ c=$(play_cmd)
 check "  the next goes silent again" eval '[[ "$c" == *"steam.exe -silent -applaunch 1284210"* ]]'
 sessions_reset
 check "  0.1's folders as they were, but for the Steam folder" o1_rest_same "$O1ST"
-# Rollback to 0.1.4 (Settings › Troubleshooting): refused while this app's Wine runs
+# Go back to 0.1.4 (Settings › Help): refused while this app's Wine runs
 mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
 "$ENG/bin/wineserver" 30 & sp=$!
 sleep 0.3
@@ -563,7 +563,7 @@ check "  the game's settings; no Steam files in the profile" \
   eval 'same "$O1U/AppData/Roaming/Guild Wars 2/Local.dat" "$BOTTLE/drive_c/users/crossover/AppData/Roaming/Guild Wars 2/Local.dat" && [ ! -e "$BOTTLE/drive_c/users/crossover/AppData/Local/Steam" ]'
 check "  arcdps at the chain path, ReShade in, both inis name only this app's folders, the linked one's file too" \
   eval 'same "$SANDBOX/pe/arcdps.dll" "$GA/$ARC_CHAIN" && [ "$(st arcdps_state reshade_state)" = on/on ] && ini_clean "$GA/ReShade.ini" && ini_clean "$AD/ReShade/ReShade.ini" && ini_clean "$AD/ReShade/Mine-settings.ini" && [ -L "$AD/ReShade/ReShade.ini" ] && has "$AD/ReShade/ReShade.ini" "^ProxyLibrary=C:.Program Files.Guild Wars 2.addons.arcdps.chain.d3d11.dll\$"'
-check "  the summary" has <(mv_done) "^Your install moved from GW2 on Mac 0.1: Guild Wars 2 (moved on this disk, no extra space), your game settings, your addons as they were (arcdps, ReShade with your presets, the larger interface) and your settings\..* To play on GW2 on Mac 0\.1 again, choose Rollback to 0\.1\.4 in Settings › Troubleshooting\. Press Play\.$"
+check "  the summary" has <(mv_done) "^Your install moved from GW2 on Mac 0.1: Guild Wars 2 (moved on this disk, no extra space), your game settings, your addons as they were (arcdps, ReShade with your presets, the larger interface) and your settings\..* To play on GW2 on Mac 0\.1 again, choose Go back to 0\.1\.4 in Settings › Help\. Press Play\.$"
 check "  the game folder renamed (the same inode, gone from 0.1's bottle); 0.1's folders as they were but for it" \
   eval '[ ! -e "$O1GAME" ] && [ "$(ino "$GA")" = "$O1INO" ] && o1_rest_same "$O1GAME" && no_cp_of "$O1GAME" && [ "$(sed -n "s/^game=//p" "$AD/moved-from-0.1")" = "" ]'
 out=$(g rollback 2>&1) && rc=0 || rc=$?
@@ -579,7 +579,7 @@ check "a bottle with another user's name: Wine runs as that user" eval 'every_wi
 sessions_reset
 out=$(g uninstall 2>&1) && rc=0 || rc=$?
 check "Uninstall with the moved game in the bottle: refused, Rollback named, nothing removed" \
-  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error .*only copy. Choose Rollback to 0.1.4" && [ "$(ino "$GA")" = "$O1INO" ] && [ "$(st installed)" = yes ]'
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error .*only copy. Choose Go back to 0.1.4" && [ "$(ino "$GA")" = "$O1INO" ] && [ "$(st installed)" = yes ]'
 mv "$BOTTLE/drive_c/users/$(id -un)x" "$BOTTLE/drive_c/users/crossover"
 g rollback >/dev/null 2>&1; g uninstall >/dev/null 2>&1
 rm -rf "$AD" "$O1" "$OC"

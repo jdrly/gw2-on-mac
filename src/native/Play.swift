@@ -1,6 +1,6 @@
 // The Play button, the window's primary action once everything is set up: gw2om.sh play starts
 // the game in the bottle, the way the route installed it (Steam: steam.exe -applaunch 1284210;
-// ArenaNet: the game's own launcher, Gw2-64.exe), with the settings of the Settings window. If the
+// ArenaNet: the game's own launcher, Gw2-64.exe), with the settings of the Settings drawer. If the
 // game already runs, the button brings it to the front instead. While the game starts and runs,
 // the panel follows its session (Session.swift).
 //
@@ -95,6 +95,6 @@ extension Installer {
     }
   }
 
-  // Settings › Game: "Quit the app after launching" (off by default)
+  // Settings › Game: "Quit GW2 on Mac after launch" (off by default)
   static let quitAfterLaunchKey = "quitAfterLaunch"
 }

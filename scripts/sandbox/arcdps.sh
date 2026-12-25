@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2034,SC2154
-# arcdps alone (Settings › Interface). Slice arcdps, group settings.
+# arcdps alone (Settings › Addons). Slice arcdps, group settings.
 
-section "arcdps (Settings › Interface)"
+section "arcdps (Settings › Addons)"
 check "arcdps off by default: status arcdps=off, arcdps_state=off" [ "$(st arcdps arcdps_state)" = off/off ]
 check "  settings say so too, and settings.conf has no arcdps key" eval '[ "$(sett arcdps arcdps_state)" = off/off ] && ! grep -q "^arcdps=" "$AD/settings.conf"'
 out=$(g set arcdps on 2>&1) && rc=0 || rc=$?

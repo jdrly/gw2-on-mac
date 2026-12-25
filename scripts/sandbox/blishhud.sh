@@ -36,7 +36,7 @@ check "  Wine Mono through the engine's msiexec, silently, as the bottle's user"
   eval '[ -d "$MONO" ] && grep -q "^wine msiexec /i Z:.*wine-mono-11.3.0-x86.msi /qn$" "$STANDIN_LOG" && every_wine_as "$BUSER"'
 check "  nothing in the game folder" eval 'game_files | cmp -s - "$SANDBOX/game-files.txt"'
 check "  Native fullscreen went off with it, in the registry too, and it says so" \
-  eval '[ "$(sett nativefs)" = off ] && nfreg n && has <(echo "$out") "^@done .*Native fullscreen is off now"'
+  eval '[ "$(sett nativefs)" = off ] && nfreg n && has <(echo "$out") "^@done .*Fullscreen in its own Space is off now"'
 check "  its window floats above the game's: WindowsFloatWhenInactive=all for Blish HUD.exe" reg "$BH_MAC" WindowsFloatWhenInactive all
 out=$(g set nativefs on 2>&1) && rc=0 || rc=$?
 check "  set nativefs on: refused with the reason the window shows, nothing changed" \
