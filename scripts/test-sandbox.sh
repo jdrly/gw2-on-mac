@@ -186,7 +186,7 @@ export GW2_ON_MAC_WINEMAC_PE64_STOCK GW2_ON_MAC_WINEMAC_PE32_STOCK GW2_ON_MAC_MM
 export GW2_ON_MAC_OLD_COMPONENTS="$SANDBOX/old-components" OLDC="$SANDBOX/old-components"
 : >"$OLDC"
 export GW2_ON_MAC_STEAMSETUP_URL="file://$SANDBOX/SteamSetup.exe"
-unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER GW2_ON_MAC_MACOS
+unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER GW2_ON_MAC_SIGNER_CAS GW2_ON_MAC_MACOS
 # the session's watcher (play starts it), with its times shortened: a 2 s grace, 2 s for Steam to
 # quit, a look every 0.2 s (the 15 minutes for the game to appear only in the timeout check)
 export GW2_ON_MAC_WATCH_GRACE=2 GW2_ON_MAC_WATCH_QUITWAIT=2 GW2_ON_MAC_WATCH_POLL=0.2 GW2_ON_MAC_WATCH_TIMEOUT=60
@@ -2025,6 +2025,61 @@ check "the Game Mode link is gone" sh -c "! ls '$SANDBOX/usertmp/'winetemp-*/Gw2
 check "the logs stay" [ -f "$LOGS/install.log" ]
 check "status: not installed" [ "$(st installed)/$(st engine_installed)" = no/no ]
 rm -rf "$AD"
+
+section "ArenaNet's installer: who signed it"
+AN="$SANDBOX/arenanet"
+mkdir -p "$AN"
+FIX="$ROOT/scripts/arenanet-fixture.py"
+# an_cert <name> <organisation> [<issuer's name>]: $AN/<name>.pem and .key, self-signed without an issuer
+an_cert() {
+  printf '[req]\ndistinguished_name=d\nprompt=no\n[d]\nO=%s\nCN=%s\n[v]\nbasicConstraints=CA:%s\n' \
+    "$2" "$1" "$([ $# = 3 ] && echo FALSE || echo TRUE)" >"$AN/$1.cnf"
+  /usr/bin/openssl req -new -newkey rsa:2048 -nodes -sha256 -config "$AN/$1.cnf" -keyout "$AN/$1.key" -out "$AN/$1.csr" 2>/dev/null || return 1
+  if [ $# = 3 ]; then set -- "$1" -CA "$AN/$3.pem" -CAkey "$AN/$3.key"; else set -- "$1" -signkey "$AN/$1.key"; fi
+  /usr/bin/openssl x509 -req -sha256 -days 30 -set_serial $((RANDOM + 1)) -in "$AN/$1.csr" -extfile "$AN/$1.cnf" -extensions v "${@:2}" -out "$AN/$1.pem" 2>/dev/null
+}
+an_sign() { local out=$1 by=$2; shift 2; /usr/bin/python3 -I "$FIX" sign "$AN/unsigned.exe" "$AN/$by.pem" "$AN/$by.key" "$out" "$@"; }
+
+make_pe "$AN/unsigned.exe" main
+an_cert ca "Sandbox Authority" && an_cert leaf "ArenaNet, LLc" ca && an_cert other "Someone Else" ca &&
+  an_cert named "Not ArenaNet" ca && an_cert self "ArenaNet, LLc"
+GW2_ON_MAC_SIGNER_CAS="$(/usr/bin/openssl x509 -in "$AN/ca.pem" -outform DER | shasum -a 256 | cut -d' ' -f1)"
+export GW2_ON_MAC_SIGNER_CAS
+SETUP="$AN/Gw2Setup-64.exe"
+an_sign "$SETUP" leaf "$AN/ca.pem"
+an_sign "$AN/other.exe" other "$AN/ca.pem"
+an_sign "$AN/named.exe" named "$AN/ca.pem"
+# (its own certificate, with the real authority's next to it)
+an_sign "$AN/self.exe" self "$AN/ca.pem"
+cp "$SETUP" "$AN/changed.exe" && printf X | dd of="$AN/changed.exe" bs=1 seek=520 conv=notrunc 2>/dev/null
+cp "$SETUP" "$AN/longer.exe" && printf more >>"$AN/longer.exe"
+# (more in the certificate table, whose length, at 236 in make_pe's files, no one signs)
+cp "$SETUP" "$AN/stuffed.exe" && printf 'more bytes in it' >>"$AN/stuffed.exe" &&
+  le32w $(($(sz "$AN/stuffed.exe") - $(sz "$AN/unsigned.exe"))) | dd of="$AN/stuffed.exe" bs=1 seek=236 conv=notrunc 2>/dev/null
+ln -s "$SETUP" "$AN/link.exe"
+echo "<html>Sign in</html>" >"$AN/page.html"
+says() { has <(g check-setup "$1") "^@$2"; }
+check "a file signed by ArenaNet: accepted" says "$SETUP" "done Gw2Setup-64.exe · signed by ArenaNet, LLc"
+check "  its certificate from another authority: refused, with ArenaNet's authority next to it too" says "$AN/self.exe" "error The certificate that signed this file"
+check "  another signer, and one with ArenaNet inside its name: refused" \
+  eval 'says "$AN/other.exe" "error This file is signed by Someone Else" && says "$AN/named.exe" "error This file is signed by Not ArenaNet"'
+check "  unsigned, changed, with something after its signature, no program: refused" \
+  eval 'says "$AN/unsigned.exe" "error This program is not signed" && says "$AN/changed.exe" "error This file was changed" && says "$AN/longer.exe" "error This file was changed" && says "$AN/page.html" "error This is not a Windows program"'
+check "  something in its certificate table after the signature: refused" says "$AN/stuffed.exe" "error The signature of this file can't be read"
+check "  a link to it: refused" says "$AN/link.exe" "error That is a link"
+
+# (ArenaNet's own signature, taken off its installer and put on another program)
+make_pe "$AN/evil.exe" other
+printf '[v]\n1.2.3.4=DER:%s\n' "$(/usr/bin/python3 -I "$FIX" digest "$AN/evil.exe")" >"$AN/carrier.cnf"
+/usr/bin/openssl x509 -req -sha256 -days 30 -set_serial 7 -in "$AN/self.csr" -signkey "$AN/self.key" -extfile "$AN/carrier.cnf" -extensions v -out "$AN/carrier.pem" 2>/dev/null
+graft() { /usr/bin/python3 -I "$FIX" graft "$1" "$AN/unsigned.exe" "$AN/leaf.pem" "$AN/leaf.key" "$AN/evil.exe" "$AN/$1.exe" "$AN/carrier.pem" "$AN/ca.pem"; }
+graft content && graft attributes
+check "  its signature on another program, the signed content hidden: refused" says "$AN/content.exe" "error The signature of this file can't be read"
+check "  the same with the signed attributes hidden: refused" says "$AN/attributes.exe" "error The signature of this file can't be read"
+out=$(g install arenanet "$AN/self.exe" 2>&1) && rc=0 || rc=$?
+check "install arenanet with a self-signed one: refused, nothing created" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error The certificate that signed this file" && [ ! -e "$AD/engine" ]'
+unset GW2_ON_MAC_SIGNER_CAS
 
 section "ArenaNet route"
 if [ -f "$SIGNED_PE" ]; then

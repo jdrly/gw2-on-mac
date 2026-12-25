@@ -543,8 +543,10 @@ cached downloads, logs, `dxmt.conf` and a finished Game Mode bundle.
    `/S`. ArenaNet's installer goes through `gw2om.sh check-setup` first, which uses only macOS's
    `/usr/bin/openssl`. The file must be a PE x86_64 executable. Its Authenticode signature must be
    valid, with the message digest covering the SpcIndirectData content. The signed PE hash must
-   match the file, recomputed. The signer's certificate must be ArenaNet's. The chain up to
-   Windows' root certificates isn't checked, because macOS doesn't have them.
+   match the file, recomputed, with nothing after the signature. The signer's certificate must be
+   ArenaNet's and issued by one of the two authorities ArenaNet has used, which I pin
+   (`SIGNER_CAS`). The chain up to Windows' root certificates isn't checked, because macOS doesn't
+   have them.
 4. **The game's download.** Steam opens `steam://install/1284210`, or ArenaNet's installer starts.
    The command ends with `stage=waiting_game` and the window follows the download. For Steam it
    reads `BytesDownloaded` and `BytesToDownload` in `appmanifest_1284210.acf` and waits for
