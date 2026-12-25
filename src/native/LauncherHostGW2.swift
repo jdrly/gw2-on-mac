@@ -12,6 +12,8 @@ struct LauncherHostGW2: View {
   let legal: LauncherLegalModel
   // (what the snapshot says depends on the open drawer and its tab)
   @ObservedObject private var navigation: LauncherNavigationState
+  // lower than the kit's column is made for, down to the window's smallest size
+  @State private var low = false
 
   init(stage: GW2Stage, offer: Updates.Offer, legal: LauncherLegalModel) {
     self.stage = stage
@@ -22,9 +24,11 @@ struct LauncherHostGW2: View {
 
   var body: some View {
     let version = stage.flow.installer.appVersion
+    let snapshot = stage.snapshot(legal: legal, releases: .gw2(installed: version, offered: offer.version))
     LauncherShellView(profile: .gw2,
-                      snapshot: stage.snapshot(legal: legal, releases: .gw2(installed: version, offered: offer.version)),
+                      snapshot: low && !snapshot.stage.sourceCards.isEmpty ? snapshot.compact(stage.flow.installer) : snapshot,
                       navigation: navigation)
+      .onGeometryChange(for: Bool.self) { $0.size.height < LauncherShellMetrics.referenceHeight } action: { low = $0 }
       .follows(stage.flow, settings: stage.settings)
       .onAppear {
         if navigation.selectedSettingsTabID == nil { navigation.selectedSettingsTabID = SettingsTab.last().rawValue }
@@ -50,17 +54,102 @@ struct LauncherHostGW2: View {
   }
 }
 
+extension LauncherSnapshot {
+  // The install choice in a low window. The kit's cards take all of its column there, so StageCompact
+  // shows the same state in the room that is left under the heading (108 points at 760×540)
+  @MainActor func compact(_ installer: Installer) -> LauncherSnapshot {
+    LauncherSnapshot(stage: LauncherStageState(status: stage.status, header: stage.header,
+                                               customContent: AnyView(StageCompact(stage: stage, installer: installer))),
+                     actions: actions, settings: settings, legal: legal, releases: releases, modal: modal, notice: notice,
+                     onOpenURL: onOpenURL)
+  }
+}
+
+extension EnvironmentValues {
+  @Entry fileprivate var stageCompact = false
+}
+
+private struct StageCompact: View {
+  let stage: LauncherStageState
+  let installer: Installer
+  @Environment(\.launcherPalette) private var palette
+
+  var body: some View {
+    // (why a dropped installer was refused takes the hint's place)
+    let refused: String? = if installer.route == .arenanet, !installer.downloadSetup, case .bad(let why) = installer.setupCheck { why } else { nil }
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 6) {
+        ForEach(stage.sourceCards) { StageTile($0.title, $0.symbolName, selected: $0.selected, action: $0.select) }
+      }
+      if let refused { message(refused, .danger) }
+      if let text = stage.bodyText, refused == nil || stage.bodyTone == .danger { message(text, stage.bodyTone) }
+      stage.customContent
+      HStack(spacing: 16) {
+        ForEach(stage.summaryChips) { chip in
+          HStack(spacing: 6) {
+            Image(systemName: chip.symbolName).foregroundStyle(palette.accent).accessibilityHidden(true)
+            Text(chip.text).foregroundStyle(palette.textMuted).monospacedDigit().lineLimit(1)
+          }
+          .font(.system(size: 12.5))
+          .accessibilityElement(children: .combine)
+        }
+      }
+    }
+    .environment(\.stageCompact, true)
+  }
+
+  private func message(_ text: String, _ tone: LauncherTone) -> some View {
+    Text(text).font(.system(size: 13)).foregroundStyle(tone.color(in: palette)).fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+// One of a row of choices in a low window
+private struct StageTile: View {
+  let title: String
+  let symbolName: String
+  let symbolColor: Color?
+  let selected: Bool
+  let action: @MainActor () -> Void
+  @Environment(\.launcherPalette) private var palette
+
+  init(_ title: String, _ symbolName: String, symbolColor: Color? = nil, selected: Bool, action: @escaping @MainActor () -> Void) {
+    self.title = title
+    self.symbolName = symbolName
+    self.symbolColor = symbolColor
+    self.selected = selected
+    self.action = action
+  }
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 6) {
+        Image(systemName: symbolName).foregroundStyle(symbolColor ?? (selected ? palette.accent : palette.textMuted)).accessibilityHidden(true)
+        Text(title).foregroundStyle(selected ? palette.textPrimary : palette.textMuted).lineLimit(1).minimumScaleFactor(0.85)
+      }
+      .font(.system(size: 13, weight: .semibold))
+      .padding(.horizontal, 8)
+      .frame(maxWidth: .infinity, minHeight: 28)
+      .modifier(StageBox(targeted: selected))
+      .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}
+
 struct StageExtras: View {
   let installer: Installer
   let logs: LogCollector
   let route: Installer.Route?
   // after a failure
   let showLog: (() -> Void)?
+  @Environment(\.stageCompact) private var compact
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: compact ? 6 : 12) {
       // (above the log: after a failed download, what to do instead fits the default window)
       if route == .arenanet { StageArenaNet(installer: installer) }
+      if compact, route == .existing { StageGameFolders(installer: installer) }
       if let showLog {
         HStack(spacing: 18) {
           StageLink("Show log", "doc.plaintext", action: showLog)
@@ -68,7 +157,7 @@ struct StageExtras: View {
             .disabled(logs.busy)
         }
       }
-      if route == .existing { StageGameFolders(installer: installer) }
+      if !compact, route == .existing { StageGameFolders(installer: installer) }
     }
   }
 }
@@ -121,10 +210,39 @@ private struct StageArenaNet: View {
   @State private var targeted = false
   @Environment(\.launcherPalette) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.stageCompact) private var compact
 
   var body: some View {
+    Group {
+      if compact { tiles } else { rows.modifier(StageBox(targeted: targeted)) }
+    }
+    .dropDestination(for: URL.self) { urls, _ in
+      guard let url = urls.first(where: \.isFileURL) else { return false }
+      installer.choose(setup: url)
+      return true
+    } isTargeted: { targeted = $0 }
+  }
+
+  // (StageCompact says why a file was refused)
+  private var tiles: some View {
     let download = installer.downloadSetup
-    VStack(spacing: 0) {
+    let (symbol, color): (String, Color?) = switch installer.setupCheck {
+    case .ok: ("checkmark.circle", palette.good)
+    case .bad: ("exclamationmark.triangle", palette.danger)
+    case .checking: ("hourglass", nil)
+    case nil: ("square.and.arrow.down", nil)
+    }
+    return HStack(spacing: 6) {
+      StageTile("Download", download ? "largecircle.fill.circle" : "circle", selected: download) { installer.downloadSetup = true }
+      StageTile("Gw2Setup-64.exe", symbol, symbolColor: color, selected: !download || targeted, action: useSetupFile)
+        .help("Drop the installer from ArenaNet's site here, or click to choose it")
+      officialLink(28)
+    }
+  }
+
+  private var rows: some View {
+    let download = installer.downloadSetup
+    return VStack(spacing: 0) {
       row(selected: download, action: { installer.downloadSetup = true }) {
         line(download ? "largecircle.fill.circle" : "circle", download ? palette.accent : palette.textMuted, "Download from ArenaNet")
       }
@@ -142,23 +260,21 @@ private struct StageArenaNet: View {
           }
         }
         .accessibilityHint("Chooses the installer from ArenaNet's site")
-        Link(destination: StageArenaNet.officialDownload) {
-          Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.textPrimary)
-            .frame(width: 40, height: 40)
-            .contentShape(.rect)
-        }
-        .pointerStyle(.link)
-        .help("Official download")
-        .accessibilityLabel("Official download")
+        officialLink(40)
       }
       .background(download ? .clear : palette.accent.opacity(0.14))
     }
-    .modifier(StageBox(targeted: targeted))
-    .dropDestination(for: URL.self) { urls, _ in
-      guard let url = urls.first(where: \.isFileURL) else { return false }
-      installer.choose(setup: url)
-      return true
-    } isTargeted: { targeted = $0 }
+  }
+
+  private func officialLink(_ side: CGFloat) -> some View {
+    Link(destination: StageArenaNet.officialDownload) {
+      Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.textPrimary)
+        .frame(width: side, height: side)
+        .contentShape(.rect)
+    }
+    .pointerStyle(.link)
+    .help("Official download")
+    .accessibilityLabel("Official download")
   }
 
   // A file checked before is chosen again, else the panel asks for one
@@ -170,6 +286,7 @@ private struct StageArenaNet: View {
     Button(action: action) {
       HStack(spacing: 10, content: label)
         .padding(.horizontal, 14)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         .contentShape(.rect)
     }
@@ -183,7 +300,9 @@ private struct StageArenaNet: View {
   }
 
   private func text(_ what: String) -> some View {
-    Text(what).font(.system(size: 13.5)).foregroundStyle(palette.textPrimary).lineLimit(2)
+    Text(what).font(.system(size: 13.5)).foregroundStyle(palette.textPrimary)
+      .multilineTextAlignment(.leading)
+      .fixedSize(horizontal: false, vertical: true)
   }
 }
 
@@ -192,10 +311,11 @@ private struct StageGameFolders: View {
   @State private var targeted = false
   @Environment(\.launcherPalette) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.stageCompact) private var compact
 
   var body: some View {
     let hasSettings = installer.chosenGame?.hasSettings ?? false
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: compact ? 6 : 10) {
       // (above the list, which can be longer than the stage)
       HStack(spacing: 18) {
         StageLink("Choose folder…", "folder", action: installer.chooseGameFolder)
@@ -205,6 +325,9 @@ private struct StageGameFolders: View {
         .disabled(!hasSettings)
         .accessibilityAddTraits(.isToggle)
         .accessibilityValue(installer.bringSettings && hasSettings ? "On" : "Off")
+      }
+      if let problem = installer.folderProblem {
+        Text(problem).font(.system(size: 12.5)).foregroundStyle(palette.danger).fixedSize(horizontal: false, vertical: true)
       }
       VStack(spacing: 0) {
         if installer.gameFolders.isEmpty {
@@ -222,9 +345,6 @@ private struct StageGameFolders: View {
         }
       }
       .modifier(StageBox(targeted: targeted))
-      if let problem = installer.folderProblem {
-        Text(problem).font(.system(size: 12.5)).foregroundStyle(palette.danger).fixedSize(horizontal: false, vertical: true)
-      }
       if let game = installer.chosenGame {
         Text("\(game.sameDisk ? "Same disk, fast clone." : "Different disk, full copy.") Up to \(Installer.gigabytes(game.bytes)).")
           .font(.system(size: 12.5)).foregroundStyle(palette.textMuted)

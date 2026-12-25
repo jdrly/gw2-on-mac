@@ -1294,6 +1294,7 @@ func checkSettings() async {
 func renderStage(_ dir: URL) async {
   let legal = LauncherLegalModel.gw2()
   let large = CGSize(width: 1100, height: 700), small = CGSize(width: 760, height: 540)
+  let folderProblem = "This folder has no Guild Wars 2 in it: it needs Gw2-64.exe and a Gw2.dat of more than 1 GB."
   let states: [(String, String, CGSize, @MainActor (GW2Stage) -> Void)] = [
     ("checking", "ready", large, { $0.flow.installer.status = [:] }),
     ("choose", "choose", large, { _ in }),
@@ -1302,6 +1303,8 @@ func renderStage(_ dir: URL) async {
     ("arenanet-download", "arenanet-download", large, { _ in }),
     ("arenanet-download-small", "arenanet-download", small, { _ in }),
     ("arenanet-bad-file", "arenanet", large, { $0.flow.installer.setupCheck = .bad("This program is not signed. Download Gw2Setup-64.exe again from ArenaNet's site.") }),
+    ("arenanet-bad-file-small", "arenanet", small, { $0.flow.installer.setupCheck = .bad("This program is not signed. Download Gw2Setup-64.exe again from ArenaNet's site.") }),
+    ("arenanet-small", "arenanet", small, { _ in }),
     ("arenanet-failed", "arenanet-failed", large, { _ in }),
     ("arenanet-failed-small", "arenanet-failed", small, { _ in }),
     ("arenanet-downloading", "arenanet-downloading", large, { _ in }),
@@ -1311,7 +1314,11 @@ func renderStage(_ dir: URL) async {
     ("existing", "existing", large, { _ in }),
     ("existing-small", "existing", small, { _ in }),
     ("existing-none", "existing-none", large, { _ in }),
+    ("existing-refused", "existing", large, { $0.flow.installer.folderProblem = folderProblem }),
+    ("existing-refused-small", "existing", small, { $0.flow.installer.folderProblem = folderProblem }),
+    ("existing-failed-small", "failed", small, { $0.flow.installer.route = .existing; $0.flow.installer.scanned = true }),
     ("failed", "failed", large, { _ in }),
+    ("failed-small", "failed", small, { _ in }),
     ("old-macos", "fresh-old-macos-26-5", large, { _ in }),
     ("installing", "installing", large, { _ in }),
     ("installing-small", "installing", small, { _ in }),
