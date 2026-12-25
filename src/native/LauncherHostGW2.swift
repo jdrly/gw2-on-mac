@@ -16,7 +16,7 @@ struct LauncherHostGW2: View {
     self.stage = stage
     self.offer = offer
     self.legal = legal
-    navigation = stage.navigation
+    _navigation = ObservedObject(wrappedValue: stage.navigation)
   }
 
   var body: some View {

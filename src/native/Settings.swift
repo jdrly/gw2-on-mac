@@ -176,7 +176,7 @@ final class GameSettings {
     if key == "updates" { updates?.automaticChecks = value == "on" }
     enqueue { [self] in
       let output = await Installer.capture(script: script, arguments: ["set", key, value])
-      let ok = output.contains("@done ")
+      let ok = output.split(separator: "\n").contains { $0.hasPrefix("@done ") }
       settle(id, saved: ok)
       if !ok {
         if key == "updates" { updates?.automaticChecks = values[key] == "on" }

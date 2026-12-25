@@ -1628,7 +1628,7 @@ func checkSettings() async {
     let b = FakeBackend(installer("ready").status, [
       "settings": #"cat "$d/conf""#,
       "set": locked + #"""
-        if [ -e "$d/refuse-$2" ]; then echo "@error No room for $2."; else
+        if [ -e "$d/refuse-$2" ]; then echo "@error No room for $2.$([ "$2" != launchopts ] || echo " $3")"; else
         { grep -v "^$2=" "$d/conf"; echo "$2=$3"; } >"$d/conf.new"; mv "$d/conf.new" "$d/conf"; echo "@done $2"; fi; rmdir "$d/lock"
         """#,
       "reset-shaders": locked + #"echo "@done Empty."; rmdir "$d/lock""#,
@@ -1658,6 +1658,11 @@ func checkSettings() async {
     guard s.values["hud"] == "off", s.values["retina"] == "on", b.stage.row("hud")?.error == "No room for hud.", b.stage.row("retina")?.error == nil else {
       fail("a refused change: \(s.values), \(s.error ?? "no error")")
     }
+    // (gw2om.sh repeats the options it refuses)
+    _ = FileManager.default.createFile(atPath: b.dir.appendingPathComponent("refuse-launchopts").path, contents: nil)
+    s.set("launchopts", "@done -x")
+    await b.until("the refused options") { !s.saving }
+    guard b.stage.row("launchopts")?.error == "No room for launchopts. @done -x", s.values["launchopts"] == "" else { fail("refused options count as saved") }
     guard b.stage.press("reinstall-engine") else { fail("Reinstall") }
     b.stage.flow.question?.action()
     await b.until("the reinstall") { s.action == nil }
