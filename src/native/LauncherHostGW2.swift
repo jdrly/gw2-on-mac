@@ -59,6 +59,8 @@ struct StageExtras: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
+      // (above the log: after a failed download, what to do instead fits the default window)
+      if route == .arenanet { StageArenaNet(installer: installer) }
       if let showLog {
         HStack(spacing: 18) {
           StageLink("Show log", "doc.plaintext", action: showLog)
@@ -66,11 +68,7 @@ struct StageExtras: View {
             .disabled(logs.busy)
         }
       }
-      switch route {
-      case .arenanet: StageArenaNet(installer: installer)
-      case .existing: StageGameFolders(installer: installer)
-      default: EmptyView()
-      }
+      if route == .existing { StageGameFolders(installer: installer) }
     }
   }
 }
@@ -126,12 +124,13 @@ private struct StageArenaNet: View {
 
   var body: some View {
     let download = installer.downloadSetup
-    VStack(alignment: .leading, spacing: 10) {
-      VStack(spacing: 0) {
-        row(selected: download, action: { installer.downloadSetup = true }) {
-          line(download ? "largecircle.fill.circle" : "circle", download ? palette.accent : palette.textMuted, "Download from ArenaNet")
-        }
-        Rectangle().fill(palette.hairline(increasedContrast: contrast == .increased)).frame(height: 1)
+    VStack(spacing: 0) {
+      row(selected: download, action: { installer.downloadSetup = true }) {
+        line(download ? "largecircle.fill.circle" : "circle", download ? palette.accent : palette.textMuted, "Download from ArenaNet")
+      }
+      .background(download ? palette.accent.opacity(0.14) : .clear)
+      Rectangle().fill(palette.hairline(increasedContrast: contrast == .increased)).frame(height: 1)
+      HStack(spacing: 0) {
         row(selected: !download, action: useSetupFile) {
           switch installer.setupCheck {
           case .ok(let what): line("checkmark.circle", palette.good, what)
@@ -143,22 +142,23 @@ private struct StageArenaNet: View {
           }
         }
         .accessibilityHint("Chooses the installer from ArenaNet's site")
-      }
-      .modifier(StageBox(targeted: targeted))
-      .dropDestination(for: URL.self) { urls, _ in
-        guard let url = urls.first(where: \.isFileURL) else { return false }
-        installer.choose(setup: url)
-        return true
-      } isTargeted: { targeted = $0 }
-      HStack(spacing: 18) {
-        StageLink("Use existing files", "externaldrive") { installer.route = .existing }
         Link(destination: StageArenaNet.officialDownload) {
-          Label("Official download", systemImage: "arrow.up.right")
-            .font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.textPrimary)
+          Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.textPrimary)
+            .frame(width: 40, height: 40)
+            .contentShape(.rect)
         }
         .pointerStyle(.link)
+        .help("Official download")
+        .accessibilityLabel("Official download")
       }
+      .background(download ? .clear : palette.accent.opacity(0.14))
     }
+    .modifier(StageBox(targeted: targeted))
+    .dropDestination(for: URL.self) { urls, _ in
+      guard let url = urls.first(where: \.isFileURL) else { return false }
+      installer.choose(setup: url)
+      return true
+    } isTargeted: { targeted = $0 }
   }
 
   // A file checked before is chosen again, else the panel asks for one
@@ -170,8 +170,7 @@ private struct StageArenaNet: View {
     Button(action: action) {
       HStack(spacing: 10, content: label)
         .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .background(selected ? palette.accent.opacity(0.14) : .clear)
+        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         .contentShape(.rect)
     }
     .buttonStyle(.plain)

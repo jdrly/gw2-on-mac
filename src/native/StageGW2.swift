@@ -82,8 +82,7 @@ struct GW2Stage {
     let hint: String? = switch installer.route {
     case .steam: "Downloads Steam from Valve. Sign in there and install Guild Wars 2."
     case .arenanet:
-      installer.downloadSetup ? "Downloads the whole game from ArenaNet. Sign in when you play."
-        : "Opens ArenaNet's installer, which downloads the game."
+      installer.downloadSetup ? "Downloads the whole game from ArenaNet." : "Opens ArenaNet's own installer."
     case .existing: nil
     }
     let free = Installer.gigabytes(installer.diskFree)
@@ -95,7 +94,7 @@ struct GW2Stage {
     let failed = result?.failed == true
     let paused = installer.downloadPaused && installer.route == .arenanet && installer.downloadSetup
     let bytes = Int64(installer.status["game_bytes"] ?? "") ?? 0
-    let soFar = "\(Installer.gigabytes(bytes)) downloaded so far. Resume picks it up where it stopped."
+    let soFar = "\(Installer.gigabytes(bytes)) downloaded so far."
     let install: LauncherPrimaryAction = .button(paused ? "Resume" : "Install", icon: .init("arrow.down.to.line"),
                                                  enabled: !installer.isBusy, action: flow.askInstall)
     return (LauncherStageState(

@@ -63,7 +63,7 @@ refused() {
   check "$1: refused, nothing left, nothing started" \
     eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error $want" && [ -z "$(ad_list)" ] && [ ! -s "$STANDIN_LOG" ] && [ -z "$(ls -A "$CACHE/downloads")" ]'
 }
-NET="ArenaNet's installer couldn't be downloaded"
+NET="The download from ArenaNet failed"
 refused "an http address" "http://localhost:$PLAIN/Gw2Setup-64.exe" "$NET"
 refused "a redirect to http" "https://localhost:$TLS/plain/Gw2Setup-64.exe" "$NET"
 check "  and http was never asked" [ ! -e "$AN/www/http.log" ]

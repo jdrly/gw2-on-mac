@@ -184,8 +184,7 @@ func installer(_ state: String) -> Installer {
                      "stage": "none", "steam": "no", "route": ""]) { $1 }
     i.route = .arenanet
     if state == "arenanet-failed" {
-      i.phase = .failed(.install, "ArenaNet's installer couldn't be downloaded (curl status 28). Check your internet connection and try again, "
-                        + "or drop a Gw2Setup-64.exe you downloaded yourself.")
+      i.phase = .failed(.install, "The download from ArenaNet failed. Try again, or drop Gw2Setup-64.exe below.")
     }
   case "arenanet-downloading", "arenanet-paused":
     st["route"] = "arenanet"; st["steam"] = "no"; st["stage"] = "image"; st["game"] = "no"; st["game_bytes"] = "21400000000"

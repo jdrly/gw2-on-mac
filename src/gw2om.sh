@@ -7704,7 +7704,7 @@ setup_fetch() {
   got=$(stat -f %z "$1" 2>/dev/null || echo 0)
   log "ArenaNet's installer: curl status $rc, $got bytes"
   [ "$rc" = 0 ] && [ "$got" -gt 0 ] && [ "$got" -le "$ARENANET_SETUP_MAX" ] ||
-    die "ArenaNet's installer couldn't be downloaded (curl status $rc). Check your internet connection and try again, or drop a Gw2Setup-64.exe you downloaded yourself."
+    die "The download from ArenaNet failed. Try again, or drop Gw2Setup-64.exe below."
 }
 
 # image_client: Gw2-64.exe in the game's folder (GAME_DIR, GAME_EXE) is a client check-setup accepts.
