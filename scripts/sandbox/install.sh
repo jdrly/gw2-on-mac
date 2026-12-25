@@ -102,6 +102,7 @@ check "  Steam missing, not finished setting up, not running, nobody signed in, 
   eval 'says_steam 10 app_missing_or_not_canonical not_installed "Install it from" && says_steam 10 library_missing not_running "Open Steam" && says_steam 13 steam_not_running not_running "Open Steam" && says_steam 16 not_logged_on not_signed_in "Sign in there" && says_steam 17 not_subscribed not_subscribed "have Guild Wars 2"'
 check "  a Steam Valve didn't sign: untrusted; one it can't use or that is updating: error" \
   eval 'says_steam 10 signature_invalid untrusted "Install Steam again" && says_steam 10 changed_during_check error "updating itself" && says_steam 12 interface_missing error "interface_missing"'
+check "  a Steam that doesn't answer the helper: quit it and open it again" says_steam 24 worker_timeout error "Steam didn.t answer"
 touch "$SANDBOX/probe.hang"
 t0=$(date +%s); out=$(st steam_status)
 check "  a helper that hangs: status gives up on it after 3 s" eval '[ "$out" = error ] && [ $(($(date +%s) - t0)) -lt 20 ]'
@@ -234,7 +235,9 @@ sed -i '' 's/^stage=.*/stage=waiting_game/' "$AD/state"
 check "  but a first download that waited for the Windows Steam isn't the game" [ "$(st stage game)" = waiting_game/no ]
 out=$(g play 2>&1) && rc=0 || rc=$?
 check "  Play refuses it and sends it back to Install" \
-  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error Guild Wars 2 isn.t complete yet\. Install it with your Steam account" && [ "$(st stage)" = none ]'
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error Guild Wars 2 isn.t complete yet\. Install it with your Steam account" && [ "$(st stage game)" = none/no ] && ! g finish >/dev/null 2>&1'
+sed -i '' 's/^stage=.*/stage=image/' "$AD/state"
+check "  paused while Install completes it: the bytes are the game's, not Steam's old record's" [ "$(st game game_bytes game_total)" = no/5368709120/ ]
 : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g install steam 2>&1) && rc=0 || rc=$?
 check "  Install completes it in that folder" \
   eval '[ "$rc" = 0 ] && [ "$(st stage game game_dir)" = "finished/yes/$GD" ] && [ "$(stat -f %z "$GD/Gw2.dat")" = 53687091200 ] && [ ! -e "$AG" ]'

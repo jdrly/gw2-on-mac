@@ -695,7 +695,8 @@ pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$RES/gw2om.sh"; }
     "in place .so $([ -f "$E/lib/wine/aarch64-unix/gw2steamclient.so" ] && sha12 "$E/lib/wine/aarch64-unix/gw2steamclient.so" || echo none)," \
     ".dll $([ -f "$BOTTLE/drive_c/windows/system32/gw2steamclient.dll" ] && sha12 "$BOTTLE/drive_c/windows/system32/gw2steamclient.dll" || echo none)"
   # (the setting, Steam for Mac's state in one word, and the last session's sign-in: no account)
-  echo "Account: $(key account), Steam for Mac $(s=$(key steam_status); echo "${s:-not asked}")$([ ! -f "$LOGS/session.env" ] || echo "; the last session signed in with $(sed -n 's/^SIGN_IN=//p' "$LOGS/session.env" | head -1), Steam's overlay for buying gems $(sed -n 's/^BUY_GEMS=//p' "$LOGS/session.env" | head -1)")"
+  # ("Account:" would be redacted as a name)
+  echo "Account mode: $(key account), Steam for Mac $(s=$(key steam_status); echo "${s:-not asked}")$([ ! -f "$LOGS/session.env" ] || echo "; the last session signed in with $(sed -n 's/^SIGN_IN=//p' "$LOGS/session.env" | head -1), Steam's overlay for buying gems $(sed -n 's/^BUY_GEMS=//p' "$LOGS/session.env" | head -1)")"
   echo "Game: $([ -n "$GAME_DIR" ] && [ -f "$GAME_DIR/Gw2-64.exe" ] && echo "installed, Gw2-64.exe $(stat -f '%z bytes, %Sm' "$GAME_DIR/Gw2-64.exe")" || echo "not found")"
   [ -z "$GAME_DIR" ] || echo "  interface addon (version.dll): $([ -f "$GAME_DIR/version.dll" ] && { grep -aq 'gw2-on-mac ui-scale' "$GAME_DIR/version.dll" && echo "$APP_NAME's" || echo "another program's"; } || echo none)"
   # d3d11.dll and dxgi.dll addons (ReShade, arcdps, Nexus), and the file ReShade loads arcdps from:

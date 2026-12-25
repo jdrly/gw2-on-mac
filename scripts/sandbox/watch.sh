@@ -32,6 +32,14 @@ splay
 game_session
 check "  the next session puts it back as it was before both" eval 'watch_done && sc_none'
 
+# (Wine back just before the watcher takes the lock: it has user.reg again)
+touch "$PAUSE"; rm -f "$PAUSE.at"
+GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT=session-over splay
+game_session; wait_at; server_up; rm -f "$PAUSE" "$PAUSE.at"
+check "Wine starts again as the session ends: the registry value stays with it, and what was there before is kept" \
+  eval 'watch_done && sc_mine && [ -e "$AD/steamclient-was" ]'
+server_down
+
 splay
 game_session
 game_up
@@ -60,7 +68,8 @@ watchers() {
 check "  one watcher runs" [ "$(watchers)" = 1 ]
 check "  watch-session by hand: another watcher follows the session" sh -c "'$G' watch-session | grep -q '@done Another watcher follows this session'"
 g set account arenanet >/dev/null; out=$(g play 2>&1) && rc=0 || rc=$?
-check "  a Play that signs in the other way can't join it" eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error The last session, with the other way to sign in"'
+check "  a Play that signs in the other way can't join it, and the watcher doesn't wait for its game" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error The last session, with the other way to sign in" && [ "$(sess replay)" = 1 ]'
 g set account steam >/dev/null
 game_session; server_down
 check "  the session ends once" eval 'watch_done && [ "$(sess result)" = quit ] && sc_none'

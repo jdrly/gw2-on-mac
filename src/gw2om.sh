@@ -3723,7 +3723,7 @@ steam_check() {
     16/*) STEAM_STATUS=not_signed_in STEAM_WHY="Nobody is signed in to Steam. Sign in there, then try again." ;;
     17/*) STEAM_STATUS=not_subscribed
       STEAM_WHY="The account signed in to Steam doesn't have Guild Wars 2. Add it to your library in Steam, or sign in with the account that has it." ;;
-    124/*) STEAM_WHY="Steam didn't answer. Quit Steam and open it again, then try again." ;;
+    24/worker_timeout|124/*) STEAM_WHY="Steam didn't answer. Quit Steam and open it again, then try again." ;;
     *) STEAM_WHY="$APP_NAME can't use this version of Steam (${word:-status $rc}). Update Steam and $APP_NAME, then try again." ;;
   esac
 }
@@ -3883,10 +3883,11 @@ acf() { local v; acf_into v "$1" "$2"; printf '%s\n' "$v"; }
 # the Steam place counts on ArenaNet's route too, while its own has no game
 game_state() {
   [ -z "$RULE_INPUTS" ] || return 0
-  local lib libs m dir flags exe route stage own="$BOTTLE/drive_c/Program Files/Guild Wars 2"
+  local lib libs m dir flags exe route stage origin own="$BOTTLE/drive_c/Program Files/Guild Wars 2"
   GAME=no GAME_DIR="" GAME_EXE="" GAME_BYTES="" GAME_TOTAL=""
   state_into route route
   state_into stage stage
+  state_into origin origin
   if [ "$route" = steam ] || { [ "$stage" = finished ] && [ ! -f "$own/Gw2-64.exe" ]; }; then
     steam_libraries_into libs
     while IFS= read -r lib; do
@@ -3899,10 +3900,11 @@ game_state() {
       acf_into GAME_TOTAL "$m" BytesToDownload
       # 4: fully installed (Steam's StateFlags). Nothing changes Steam's record any more, so one that
       # asked for an update stays that way: the game's own launcher updates it. A first download that
-      # a Windows Steam left unfinished (waiting_game) isn't the game yet: Install completes it
-      case "$stage" in
-        image) ;;
-        waiting_game) if [ "$flags" = 4 ] && [ -f "$GAME_DIR/Gw2-64.exe" ]; then GAME=yes; fi ;;
+      # a Windows Steam left unfinished (waiting_game, or none once nobody waits for it) isn't the game
+      # yet: Install completes it, and then Steam's byte counts are old
+      case "$stage/$origin" in
+        image/*) GAME_BYTES=$(stat -f %z "$GAME_DIR/Gw2.dat" 2>/dev/null || echo 0) GAME_TOTAL="" ;;
+        waiting_game/*|none/download) if [ "$flags" = 4 ] && [ -f "$GAME_DIR/Gw2-64.exe" ]; then GAME=yes; fi ;;
         *) if { [ "$flags" = 4 ] && [ -f "$GAME_DIR/Gw2-64.exe" ]; } || game_ok "$GAME_DIR"; then GAME=yes; fi ;;
       esac
       break
@@ -7391,7 +7393,8 @@ stop_watcher() {
 
 # join_session: Play joins the running session and waits for the watcher to apply its join: 0
 # joined, 2 the lock is free (Play takes the session itself), 3 no answer (Play doesn't start: fail
-# closed). A session that is ending is waited for, to its lock.
+# closed), 4 the session signs in the other way: Wine has its registry, so this Play needs a new one.
+# A session that is ending is waited for, to its lock.
 join_session() {
   local n h i=0 lim
   # (the watcher looks every WATCH_POLL seconds, and gives the bottle's Wine WATCH_QUITWAIT to end)
@@ -7404,6 +7407,7 @@ join_session() {
     [ $i -lt "$lim" ] || return 3
     sleep 0.1
   done
+  [ "$(session_get sign_in)" = "$SIGN_IN" ] || return 4
   n=$(session_request join)
   while :; do
     h=$(session_get requests)
@@ -7475,11 +7479,17 @@ watch_end() {
     fi
     watch_poll || return 0
   done
-  # (this watcher holds the session's lock already, on fd 9)
+  test_pause session-over
+  # (this watcher holds the session's lock already, on fd 9. Wine may have started again since the last
+  # look: the game's patcher, or a Play that joined)
   launch_lock || return 0
-  steamclient_restore
+  if session_running; then
+    log "session: the bottle's Wine runs again; its Steam registry value goes back later"
+  else
+    steamclient_restore
+    log "session: the bottle's Steam registry value is back as it was"
+  fi
   exec 7>&-
-  log "session: the bottle's Steam registry value is back as it was"
 }
 
 # watch-session [--handoff]: Play starts it with --handoff (it inherits Play's lock on fd 9); by
@@ -8100,6 +8110,7 @@ cmd_play() {
       case "$rc" in
         0) joined=yes; break ;;
         3) die "$APP_NAME's last session did not answer. Try again in a few seconds." ;;
+        4) die "The last session, with the other way to sign in, is still ending. Try again in a minute." ;;
       esac
       # (2: the lock is free again: the last watcher has ended, this Play takes the session)
     done
@@ -8109,9 +8120,6 @@ cmd_play() {
     read_settings
     sign_in_into SIGN_IN
     [ "$SIGN_IN" = "$k" ] || die "The way you sign in has just changed. Try Play again."
-    # (Wine has the registry of a running session: the other way to sign in needs a new one)
-    [ "$joined" = no ] || [ "$(session_get sign_in)" = "$SIGN_IN" ] ||
-      die "The last session, with the other way to sign in, is still ending. Try again in a minute."
     check_launch_engine
     if [ "$fresh" = yes ]; then end_leftovers; fi
     # (the game checked again under the session's lock: a Rollback holds it while it moves the game)

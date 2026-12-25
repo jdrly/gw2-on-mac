@@ -15,8 +15,8 @@
 #                                      macdrv/ (my Mac driver's winemac.so; only if staged) and mmdevapi/
 #                                      (my mmdevapi.dll, jdrly/wine, ARM64X PE; only if staged),
 #                                      which it puts into the engine next to the engine's own,
-#                                      gw2steamclient/ (my Steam adapter, jdrly/wine; only if staged,
-#                                      and not used yet), fex/ (my FEX,
+#                                      gw2steamclient/ (my Steam adapter, jdrly/wine; only if staged),
+#                                      for a Steam account, fex/ (my FEX,
 #                                      jdrly/FEX, built for the engine; only if staged), which it
 #                                      puts there unless `fex` is `engine`, kosmickrisp/ (my
 #                                      KosmicKrisp, the Vulkan driver from jdrly/mesa, built for the
@@ -468,7 +468,7 @@ if [ -n "$STEAMCLIENT_COMMIT" ]; then
 built from my Wine fork jdrly/wine (a fork of athei/wine) for the engine below,
 https://github.com/jdrly/wine/tree/$STEAMCLIENT_COMMIT: LGPL-2.1-or-later
 (gw2steamclient/COPYING.LIB, gw2steamclient/LICENSE). Its complete source is that commit of the
-fork. The app doesn't use it yet."
+fork."
 fi
 FEX_NOTE="This build has no FEX of mine: the engine's own stays in place."
 if [ -n "$FEX_BUILD" ]; then
