@@ -291,8 +291,8 @@ final class Installer {
     return "\(p.label) · \(Installer.megabytes(p.done)) of \(Installer.megabytes(p.total)) MB"
   }
 
-  // after an update of the app: an engine with the DXMT Settings asks for is this version's (Play
-  // only brings the manifest along); anything else, an earlier build of my DXMT fork too, takes
+  // after an update of the app: an engine with this version's Mullion is this version's (Play
+  // only brings the manifest along); anything else, an earlier version's driver too, takes
   // Repair (or the next Play) to update. An engine of another release takes Repair (docs/adr/0016).
   var versionNote: (warn: Bool, text: String) {
     if status["engine_installed"] == "old" || status["engine_installed"] == "other" {
@@ -870,8 +870,8 @@ enum AppActions {
     ]
   }
 
-  // "Engine mach9-v0.8.1 · DXMT fork e02a4d6 · ntdll 0a1b2c3 · winemac 4d5e6f7 · FEX bff3f7c ·
-  // Sparkle 2.10.0" from Resources/VERSIONS (its lines "dxmt <commit> <version>", my fork's build in
+  // "Engine mach9-v0.8.1 · Mullion b0b401d · ntdll 0a1b2c3 · winemac 4d5e6f7 · FEX bff3f7c ·
+  // Sparkle 2.10.0" from Resources/VERSIONS (its lines "mullion <commit> <version>", the build in
   // the app, "ntdll <commit> <sha256>", "macdrv <commit> <sha256>" and "fex <commit> <sha256>", or
   // "none", my ntdll.so, winemac.so and FEX, and "engine <name> wine <commit> ...")
   static func componentVersions() -> String {
@@ -882,7 +882,7 @@ enum AppActions {
       let f = line.split(separator: " ")
       guard f.count >= 2 else { continue }
       if f[0] == "engine" { parts.insert("Engine \(f[1])", at: 0) }
-      if f[0] == "dxmt" { parts.append("DXMT fork \(f[1].prefix(7))") }
+      if f[0] == "mullion" { parts.append("Mullion \(f[1].prefix(7))") }
       if f[0] == "ntdll", f[1] != "none" { parts.append("ntdll \(f[1].prefix(7))") }
       if f[0] == "macdrv", f[1] != "none" { parts.append("winemac \(f[1].prefix(7))") }
       if f[0] == "fex", f[1] != "none" { parts.append("FEX \(f[1].prefix(7))") }

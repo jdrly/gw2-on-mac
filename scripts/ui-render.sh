@@ -71,9 +71,9 @@ xcrun actool "$PWD/src/AppIcon.icon" --compile "$R/icon" --platform macosx \
 [ -f "$R/icon/AppIcon.icns" ] || { cat "$R/icon/actool.txt" >&2; exit 1; }
 cp "$R/icon/AppIcon.icns" "$R/"
 printf 'version=%s\nauthor=%s\ngithub=%s\nrepo=%s\n' "$VERSION" "$AUTHOR" "$GITHUB_URL" "$REPO_URL" >"$R/app.properties"
-# (VERSIONS as far as the checkout names it: the commits of the pins' assets. My DXMT's is only in
-# the components archive, so the About picture leaves it out)
-{ for k in ntdll macdrv fex; do
+# (VERSIONS as far as the checkout names it: the commits of the pins' assets)
+{ echo "mullion $(sed -n 's|^mullion_url=.*/mullion-gw2-\([0-9a-f]\{40\}\)\.tar\.xz$|\1|p' prebuilt.lock)"
+  for k in ntdll macdrv fex; do
     echo "$k $(sed -n "s|^${k}_url=.*/$k-arm64-\([0-9a-f]\{40\}\)\.tar\.xz\$|\1|p" prebuilt.lock)" | sed 's/ $/ none/'
   done
   echo "engine $ENGINE_NAME"; echo "sparkle $SPARKLE_VERSION"; } >"$R/VERSIONS"

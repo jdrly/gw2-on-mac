@@ -19,7 +19,7 @@ check "the phases 1-3" [ "$(echo "$out" | grep '^@phase' | tr '\n' ' ')" = "@pha
 check "the app's folder holds only the ReShade folder (engine, bottle with the game, settings, the session gone)" [ "$(ad_list)" = ReShade ]
 check "  the ReShade folder stays with the player's preset, and uninstall names it" eval 'has "$RSF/Presets/Mine.ini" preset && echo "$out" | grep -qF "your ReShade presets and shaders in $RSF."'
 check "  the session's watcher stopped" sh -c "! kill -0 $wp 2>/dev/null"
-check "its caches are gone" eval '[ ! -e "$CACHE" ] && [ ! -e "$DXMT_CACHE" ]'
+check "its caches are gone" eval '[ ! -e "$CACHE" ]'
 check "the per-user cache folder's dxmt/ stays (another setup's)" other_dxmt_kept
 check "the logs stay" [ -f "$LOGS/install.log" ]
 check "status: not installed" [ "$(st installed engine_installed)" = no/no ]
@@ -70,18 +70,18 @@ GW2_ON_MAC_STEAMSETUP_URL="file://$SANDBOX/missing.exe" "$G" install steam >"$SA
 check "install fails at Steam's download" eval '[ "$rc" != 0 ] && has "$SANDBOX/failed.txt" "@error The download of SteamSetup.exe"'
 check "the engine, bottle, settings, state and manifest it made are gone" sh -c "[ ! -e '$AD/engine' ] && [ ! -e '$AD/bottle' ] && [ ! -e '$AD/settings.conf' ] && [ ! -e '$AD/state' ] && [ ! -e '$AD/install-manifest.json' ]"
 check "no lock left" [ ! -e "$AD/.lock" ]
-check "nothing else left in the app's folder, dxmt.conf neither" [ -z "$(ad_list)" ]
-# a folder or a link where dxmt.conf goes: refused before the write, and it stays as it was
-mkdir -p "$AD/dxmt.conf" && echo mine >"$AD/dxmt.conf/sentinel"
+check "nothing else left in the app's folder, mullion.conf neither" [ -z "$(ad_list)" ]
+# a folder or a link where mullion.conf goes: refused before the write, and it stays as it was
+mkdir -p "$AD/mullion.conf" && echo mine >"$AD/mullion.conf/sentinel"
 out=$(g install steam 2>&1) && rc=0 || rc=$?
-check "a folder at dxmt.conf: refused, the folder as it was, nothing else left" \
-  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error $AD/dxmt.conf is a folder or a link" && [ "$(ls -A "$AD/dxmt.conf")" = sentinel ] && [ "$(ad_list)" = dxmt.conf ]'
-rm -rf "$AD/dxmt.conf"
-ln -s "$SANDBOX/dxmt-elsewhere.conf" "$AD/dxmt.conf"
+check "a folder at mullion.conf: refused, the folder as it was, nothing else left" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error $AD/mullion.conf is a folder or a link" && [ "$(ls -A "$AD/mullion.conf")" = sentinel ] && [ "$(ad_list)" = mullion.conf ]'
+rm -rf "$AD/mullion.conf"
+ln -s "$SANDBOX/mullion-elsewhere.conf" "$AD/mullion.conf"
 out=$(g install steam 2>&1) && rc=0 || rc=$?
-check "a link at dxmt.conf to nothing: refused, the link as it was, nothing where it leads" \
-  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error $AD/dxmt.conf is a folder or a link" && [ "$(readlink "$AD/dxmt.conf")" = "$SANDBOX/dxmt-elsewhere.conf" ] && [ ! -e "$SANDBOX/dxmt-elsewhere.conf" ] && [ "$(ad_list)" = dxmt.conf ]'
-rm -f "$AD/dxmt.conf"
+check "a link at mullion.conf to nothing: refused, the link as it was, nothing where it leads" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error $AD/mullion.conf is a folder or a link" && [ "$(readlink "$AD/mullion.conf")" = "$SANDBOX/mullion-elsewhere.conf" ] && [ ! -e "$SANDBOX/mullion-elsewhere.conf" ] && [ "$(ad_list)" = mullion.conf ]'
+rm -f "$AD/mullion.conf"
 # Cancel once Steam's start wrote the game's rules (phase 4): they go too
 RP="$SANDBOX/pause-rules"
 touch "$RP"

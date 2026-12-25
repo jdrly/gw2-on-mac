@@ -245,13 +245,10 @@ final class GameSettings {
     }
   }
 
-  // Frame cap: DXMT's Metal-paced d3d11.preferredMaxFrameRate (with display sync, a cap that isn't
-  // a whole number of refreshes is kept by its frame limiter)
+  // Frame cap: Mullion's d3d11.preferredMaxFrameRate (gw2om.sh's FPS_CAPS)
   static let frameCaps: [(String, String)] = [
-    ("off", "Off"), ("30", "30 fps"), ("40", "40 fps"), ("60", "60 fps"), ("120", "120 fps"),
+    ("off", "Off"), ("30", "30 fps"), ("45", "45 fps"), ("60", "60 fps"), ("90", "90 fps"), ("120", "120 fps"),
   ]
-  // Metal: the Metal my DXMT fork draws with (gw2om.sh metal: DXMT_METAL4 in the game's rule)
-  static let metals: [(String, String)] = [("3", "Metal 3"), ("4", "Metal 4")]
   // CPUs the game sees: 2 up to this Mac's logical CPUs (gw2om.sh settings: cpus, sysctl
   // hw.logicalcpu), or all
   var cpuCount: Int { Int(values["cpus"] ?? "") ?? ProcessInfo.processInfo.processorCount }
@@ -504,18 +501,11 @@ struct SettingsView: View {
         GW2SettingRow("Retina", "Renders at full Retina resolution for a sharper image, at a lower frame rate.") {
           InkSwitch(isOn: settings.toggle("retina"))
         }
-        GW2SettingRow("Frame cap", "Caps the frame rate to a steady limit. Ignored at or above your display's refresh rate when both Vsync settings are on.") {
+        GW2SettingRow("Frame cap", "Caps the frame rate to a steady limit.") {
           InkPopup(selection: settings.choice("fpscap", "off"), options: GameSettings.frameCaps)
-        }
-        // (my DXMT fork's display sync: DXMT_DISPLAY_SYNC=0 in the game's rule when off)
-        GW2SettingRow("Vsync", "Syncs each frame to your display's refresh rate. Only applies while Vertical Sync is on in game.", off: off("vsync")) {
-          InkSwitch(isOn: settings.toggle("vsync"))
         }
       }
       SettingsGroup {
-        GW2SettingRow("Metal", "Metal 4 is newer. Switch to Metal 3 for better compatibility.", off: off("metal")) {
-          InkPopup(selection: settings.choice("metal", "4"), options: GameSettings.metals)
-        }
         GW2SettingRow("MetalFX for Subsample", "Upscales the 3D world with MetalFX while keeping the UI sharp. Works with Render Sampling set to Subsample. Experimental.", off: off("metalfx")) {
           InkSwitch(isOn: settings.toggle("metalfx"))
         }
@@ -526,9 +516,6 @@ struct SettingsView: View {
 
     case .performance:
       SettingsGroup {
-        GW2SettingRow("Shader warming", "Pre-compiles shaders from recent sessions for fewer stutters on busy maps. Experimental.", off: off("warm")) {
-          InkSwitch(isOn: settings.toggle("warm"))
-        }
         GW2SettingRow("CPUs the game sees", "Sets how many CPUs the game detects, which controls how many worker threads it starts.") {
           InkPopup(selection: settings.choice("ncpu", "8"), options: settings.cpuCounts)
         }

@@ -342,7 +342,7 @@ struct ThisMac: View {
     let switching = libs.contains { s["\($0.0)_ready"] == "switch" }
     let repair = libs.filter { s["\($0.0)_ready"] == "other" }.map { $0.1 }
     let macos = s["macos"] ?? "?"
-    let dxmt = ThisMac.dxmt(s)
+    let mullion = ThisMac.mullion(s)
     let route = installer.installedRoute == .arenanet ? "ArenaNet" : "Steam"
     let game: Check
     if installer.gameInstalled {
@@ -389,11 +389,11 @@ struct ThisMac: View {
             value: installer.macosOK ? macos : "\(macos) · needs \(s["macos_min"] ?? "27.0")",
             tone: installer.macosOK ? .good : .bad),
       engineCheck,
-      // (switch: Settings changed it while Steam ran; the next Play puts it in)
+      // (switch: an earlier version's driver is in place; the next Play puts Mullion in)
       Check(id: "Graphics", icon: "sparkles",
-            value: s["graphics"] == "yes" ? ThisMac.dxmtMetal(s)
-              : s["graphics"] == "switch" ? "\(dxmt) · at the next Play"
-              : s["graphics"] == "other" ? "\(dxmt) · needs Repair" : "\(dxmt) · not set up",
+            value: s["graphics"] == "yes" ? mullion
+              : s["graphics"] == "switch" ? "\(mullion) · at the next Play"
+              : s["graphics"] == "other" ? "\(mullion) · needs Repair" : "\(mullion) · not set up",
             tone: s["graphics"] == "yes" ? .good : s["graphics"] == "switch" ? .pending
               : s["graphics"] == "other" ? .bad : .off),
       // (every Wine process runs as the engine's loader, a Game Mode app: nothing to set up)
@@ -438,20 +438,10 @@ struct ThisMac: View {
     return each.joined(separator: " · ")
   }
 
-  // The DXMT Settings asks for: my fork, "DXMT 0.80 · 2483559" (the release and commit of my
-  // build), or the engine's own, "DXMT · d903db8" (athei/dxmt's commit)
-  static func dxmt(_ s: [String: String]) -> String {
-    if s["dxmt"] == "engine" { return "DXMT · \((s["engine_dxmt"] ?? "").prefix(7))" }
-    let release = s["dxmt_release"] ?? "", commit = (s["dxmt_commit"] ?? "").prefix(7)
-    return release.isEmpty ? "DXMT · \(commit)" : "DXMT \(release) · \(commit)"
-  }
-
-  // The Graphics check with that tree in place: my fork's with the Metal its next start uses (the
-  // Metal row, gw2om.sh status metal), "DXMT 0.80 · 2483559 · Metal 3". Only here: in its
-  // other states the check says the tree waits for the next Play, needs Repair or isn't set up.
-  static func dxmtMetal(_ s: [String: String]) -> String {
-    guard s["dxmt"] != "engine", let metal = s["metal"] else { return dxmt(s) }
-    return "\(dxmt(s)) · Metal \(metal)"
+  // This app's Mullion, "Mullion 0.5-alpha.3 · b0b401d": the release and commit of its build
+  static func mullion(_ s: [String: String]) -> String {
+    let release = s["mullion_release"] ?? "", commit = (s["mullion_commit"] ?? "").prefix(7)
+    return release.isEmpty ? "Mullion · \(commit)" : "Mullion \(release) · \(commit)"
   }
 }
 

@@ -38,26 +38,30 @@ done
 ln -s ../settings.json "$BHD/logs/blishhud.20261225-101010.log"
 cp "$BHD/settings.json" "$BHD/logs/blishhud.20261226"$'\n'"1 settings.log"
 echo BHM >"$BHD/modules/bh.community.pathing_1.0.0.bhm"; echo BHM >"$BHD/modules/$(id -un).bhm"
-echo "blish dxmt" >"$LOGS/Blish HUD_d3d11.log"
+echo "blish mullion" >"$LOGS/Blish HUD_d3d11.log"
 blish_leak() { grep -rqiF -e "$GW2KEY" -e 456789ABCDEF -e zz-settings-json -e "Zz Hero" -e "Arc Acct.1234" "$1" || [ -n "$(find "$1" -name 'settings.json')" ]; }
 collect
 check "  Blish HUD never installed: nothing of its folder in Documents is taken" eval '[ ! -e "$Z/game-logs/blishhud" ] && ! blish_leak "$Z"'
 mkdir -p "$BOTTLE/drive_c/Blish HUD" && echo "mine" >"$BOTTLE/drive_c/Blish HUD/Blish HUD.exe"
-check "  before DXMT starts, the report names the logs folder and keeps Wine, FEX and the game's switches" \
+check "  before Mullion starts, the report names the logs folder and keeps Wine, FEX and the game's switches" \
   eval '[ "$(head -1 "$Z/session-report.txt")" = "Session folder: ~/Library/Logs/$APP_FOLDER" ] &&
     has "$Z/session-report.txt" "^ntdll.so that ran: " && has "$Z/session-report.txt" "^FEX that ran: .* $ENGINE_FEX$" &&
     has "$Z/session-report.txt" "^Its switches: FEX_HOSTFEATURES=disableavx$" &&
-    ! grep -Eq "^(DXMT |Frame |Per frame:|Hitches |Compiles:|Metal 4:|Presentation:|No STATS)" "$Z/session-report.txt"'
+    has "$Z/session-report.txt" "^No current log of Mullion.s.$" && ! grep -q "^Its log: " "$Z/session-report.txt"'
 check "  a session secret in wine.log is still redacted" grep -qxF "Session: REDACTED" "$Z/logs/wine.log"
-"$APP/Contents/Resources/session-report.sh" >"$SANDBOX/without-dxmt.txt"
+"$APP/Contents/Resources/session-report.sh" >"$SANDBOX/without-log.txt"
 : >"$LOGS/Gw2-64_d3d11.log"
-check "  an empty DXMT log gives the same report" \
-  diff "$SANDBOX/without-dxmt.txt" <("$APP/Contents/Resources/session-report.sh")
-printf 'info:  GW2 fork v0.80-441-ge02a4d6: DXMT_STATS=1 cpus=8 refresh=60\ninfo:  STATS fps=60.0 ms=16.7/24.8 cb=1.1 rp=31.7(+0.0 merged) encode=0.23+1.03/10.3\ninfo:  HITCH frame=52 ms=120.0 dxmt(ms/calls): create=4.0/37 flush=3.5/1\n' >"$LOGS/Gw2-64_d3d11.log"
+check "  an empty log gives the same report" \
+  diff "$SANDBOX/without-log.txt" <("$APP/Contents/Resources/session-report.sh")
+# (lines as Mullion writes them, with the home folder in one; its lines end with CR LF)
+printf 'info:  Found config file: %s/mullion.conf\r\ninfo:  Using feature level D3D_FEATURE_LEVEL_11_1\r\nwarn:  one\r\nerr:   first\r\nerr:   the last one, at %s/Library\r\n' "$AD" "$HOME" >"$LOGS/Gw2-64_d3d11.log"
 touch -t 202501010000 "$LOGS/Gw2-64_d3d11.log"
-check "  a DXMT log older than session.env supplies no frame rate" \
-  diff "$SANDBOX/without-dxmt.txt" <("$APP/Contents/Resources/session-report.sh")
+check "  a log older than session.env supplies nothing" \
+  diff "$SANDBOX/without-log.txt" <("$APP/Contents/Resources/session-report.sh")
 touch "$LOGS/Gw2-64_d3d11.log"
+echo "crash in $H/Library/x of $HOME/y" >"$LOGS/Gw2-64.exe.flight"
+echo "in $H/Library/x" >"$LOGS/mullion-4242.diag"; echo old >"$LOGS/mullion-4141.diag"
+touch -t 202501010000 "$LOGS/mullion-4141.diag"
 # (arcdps's logs and the crash dumps as the game's crash of 2026-11-13 left them, shortened:
 # arcdps's crash log with the game's assertion and a module in the bottle user's Temp folder, and
 # arcdps.log with a GW2 account name; Steam's assert dump, one of the game folder and one of the
@@ -134,8 +138,8 @@ check "  no game running: no vmmap taken, and no vmmap file in the logs folder o
 for f in logs/install.log logs/wine.log logs/Gw2-64_d3d11.log settings.conf compatdb.rules compatdb.local install-manifest.json session-report.txt system-info.txt gpu-errors.txt game-logs/ArenaNet.log game-logs/steam/content_log.txt; do
   check "  has $f" [ -f "$Z/$f" ]
 done
-check "  Blish HUD's newest 3 logs, no link, and its own DXMT log" \
-  eval '[ "$(ls "$Z/game-logs/blishhud" | tr "\n" " ")" = "blishhud.20261222-101010.log blishhud.20261223-101010.log blishhud.20261224-101010.log modules.txt " ] && has "$Z/logs/Blish HUD_d3d11.log" "blish dxmt"'
+check "  Blish HUD's newest 3 logs, no link, and its own Mullion log" \
+  eval '[ "$(ls "$Z/game-logs/blishhud" | tr "\n" " ")" = "blishhud.20261222-101010.log blishhud.20261223-101010.log blishhud.20261224-101010.log modules.txt " ] && has "$Z/logs/Blish HUD_d3d11.log" "blish mullion"'
 check "  no settings.json, no GW2 API key, no character or account of its logs anywhere in the zip" eval '! blish_leak "$Z" && ! grep -qi blish "$Z/left-out.txt" 2>/dev/null'
 check "  its newest log otherwise whole, redacted" \
   eval '[ "$(cat "$Z/game-logs/blishhud/blishhud.20261224-101010.log")" = "$(printf "%s\n" "Blish HUD v1.3.2" "10:10 | DEBUG | ManagedConnection | BlishHUD/1.3.2 updated API REDACTED" "10:11 | INFO | Gw2WebApiService | Associated API REDACTED" "10:12 | INFO | SomeModule | key=ACCOUNT, from C:\\users\\USER\\x and ~/y")" ]'
@@ -150,9 +154,16 @@ check "  but not the 4th newest game's, nor the profile" \
 for pid in 9101 9202 9303 9404; do rm -f "$LOGS/heat-$pid.log" "$LOGS/heat-requests-$pid.log"; done
 rm -f "$LOGS/heat-prof-9404.log"
 check "  the session report names the log with ~ for home" \
-  [ "$(head -1 "$Z/session-report.txt")" = "Log file: ~/Library/Logs/$APP_FOLDER/Gw2-64_d3d11.log (the last of 1 in it)" ]
-check "  the session report read DXMT's log" has "$Z/session-report.txt" "Frame rate: median 60.0"
-check "  and says which DXMT ran: my fork, its build" has "$Z/session-report.txt" "^DXMT that ran: my DXMT fork, $(head -1 "$COMP/dxmt/VERSION" | cut -c1-20)"
+  [ "$(head -1 "$Z/session-report.txt")" = "Log file: ~/Library/Logs/$APP_FOLDER/Gw2-64_d3d11.log" ]
+check "  the session report says which Mullion ran, and that it measures no frame rate" \
+  eval 'has "$Z/session-report.txt" "^Driver that ran: Mullion, $(sed -n 1p "$COMP/mullion/VERSION") (jdrly/mullion $(sed -n "s/^commit: //p" "$COMP/mullion/VERSION" | cut -c1-11))$" && has "$Z/session-report.txt" "^Frame rate, frame times, hitches and compile waits: not measured" && ! grep -q "^Frame rate: " "$Z/session-report.txt"'
+check "  what its log says: the feature level, the warnings, the errors and the last one" \
+  eval 'has "$Z/session-report.txt" "^Its log: Direct3D feature level 11.1, 1 warnings, 2 errors$" && has "$Z/session-report.txt" "^  the last error: the last one, at ~/Library$"'
+check "  this session's flight dump and profile named, not an older profile" \
+  eval 'has "$Z/session-report.txt" "^The GPU failed in this session, and Gw2-64.exe.flight " && has "$Z/session-report.txt" "^Its profile: mullion-4242.diag, " && ! grep -q mullion-4141 "$Z/session-report.txt"'
+check "  mullion.conf, the flight dump and the profile in the zip, the home folder out of them; system-info names the driver's tree and commit" \
+  eval 'same "$Z/mullion.conf" "$AD/mullion.conf" && has "$Z/logs/Gw2-64.exe.flight" "^crash in ~/Library/x of ~/y$" && has "$Z/logs/mullion-4242.diag" "^in ~/Library/x$" && has "$Z/system-info.txt" "^  Driver tree dxmt: Mullion $(sed -n 1p "$COMP/mullion/VERSION") $(sed -n "s/^commit: //p" "$COMP/mullion/VERSION"), "'
+rm -f "$LOGS/Gw2-64.exe.flight" "$LOGS"/mullion-*.diag
 check "  and which mouse the game had: GameController's (raw mouse-look on)" has "$Z/session-report.txt" "^Mouse the game had: the mouse's own counts from GameController"
 if mine; then
   apflg_sw=""
@@ -301,23 +312,18 @@ EOF
     blk 00c8 5.0 10.0 'server 200 server_ms 3.000' 'req remove_completion 200 4.000'
     blk 0e0e 5.0 10.0 'server 50 server_ms 0.500' 'req send_socket 50 0.500'
   } >"$LOGS/heat-requests-4343.log"
-  # (DXMT's log has no GPU lines yet: the frames are the game thread's select requests)
+  # (the frames are the game thread's select requests)
   out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
-  check "  a heat log of #99's format, no DXMT frames: the table from the totals, frames by the socket poll" \
+  check "  a heat log of #99's format: the table from the totals, frames by the socket poll" \
     has <(echo "$out") "^The game thread, thread 00a4 (no name, start 0x140001000), from the heat log totals, which include loading: 10.0 s, 550 frames by the game's socket poll$"
-  cp "$LOGS/Gw2-64_d3d11.log" "$SANDBOX/d3d11.keep"
-  printf 'info:  GPU gpuspan=7.06/16.7 gpugap=0.51/1.1 frames=%s incomplete=0 buffers=3.1 missing=0\n' 250 350 >>"$LOGS/Gw2-64_d3d11.log"
-  out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
-  check "  with DXMT's GPU lines: their frames" \
-    has <(echo "$out") "^The game thread, thread 00a4 (no name, start 0x140001000), from the heat log totals, which include loading: 10.0 s, 600 frames counted by DXMT$"
-  check "  the game thread's lock sleeps and lock_ms, a second and a frame: 252 ms in 600 frames" \
-    has <(echo "$out") '^  lock_sleep, lock_ms  *100.0  *1.67  *0.420$'
+  check "  the game thread's lock sleeps and lock_ms, a second and a frame: 252 ms in 550 frames" \
+    has <(echo "$out") '^  lock_sleep, lock_ms  *100.0  *1.82  *0.458$'
   check "  a timer alone: wake_ms a frame" has <(echo "$out") '^  wake_ms  *0.005$'
   check "  the counters the row lacks are left out" eval '! echo "$out" | grep -qE "^  (evpool_hit|spin_scoped) "'
   check "  the lock sleeps by length, as shares of them" \
     has <(echo "$out") '^  lock sleeps by length: under 5 us 40.0%, 5 to 20 us 30.0%, 20 to 100 us 20.0%, 0.1 to 1 ms 9.0%, 1 ms or more 1.0%$'
   check "  the workers in one line: the three rows with at least half the most wakes" \
-    has <(echo "$out") "^The workers, 3 threads whose woken is at least half the busiest other thread's, from the heat log totals, a second (a frame): lock_sleep 400 (6.67), lock_ms 6.0 (0.100), woken 250 (4.17), spurious 90 (1.50), sspin_hit 6 (0.10), sspin_miss 24 (0.40)$"
+    has <(echo "$out") "^The workers, 3 threads whose woken is at least half the busiest other thread's, from the heat log totals, a second (a frame): lock_sleep 400 (7.27), lock_ms 6.0 (0.109), woken 250 (4.55), spurious 90 (1.64), sspin_hit 6 (0.11), sspin_miss 24 (0.44)$"
   check "  the requests of the game thread and of the two others with the most server time, by name" \
     [ "$(echo "$out" | grep '^Server requests' | sed 's/, covering .*//' | tr '\n' '|')" = "Server requests of thread 00a4, the game thread, in heat-requests-4343.log from 0.0 to 10.0 s: blocks wholly inside 2|Server requests of thread 00cc, named Audio_Mixer, start 0x140005000, in heat-requests-4343.log from 0.0 to 10.0 s: blocks wholly inside 1|Server requests of thread 00c8, named AsyncIo, start 0x140004000, in heat-requests-4343.log from 0.0 to 10.0 s: blocks wholly inside 2|" ]
   out=$("$APP/Contents/Resources/session-report.sh" --from 5 --to 10 2>&1)
@@ -328,7 +334,6 @@ EOF
   rm -f "$LOGS/heat-requests-4343.log"
   check "  --from 5 --to 10 without the requests log: no table, and it says why" \
     eval '[ "$("$APP/Contents/Resources/session-report.sh" --from 5 --to 10 2>&1 | grep -E "^(The game thread|  lock_sleep)")" = "The game thread, thread 00a4 (no name, start 0x140001000): no server requests log, so no table for --from and --to" ]'
-  mv -f "$SANDBOX/d3d11.keep" "$LOGS/Gw2-64_d3d11.log"
   rm -f "$LOGS/heat-4343.log" "$LOGS/heat-requests-4343.log"
 else
   check "  and which ntdll.so ran: the engine's own, no switches" \
@@ -386,51 +391,11 @@ check "  Collect Logs names my mmdevapi.dll in the app (or none), the one in the
   eval 'has "$Z/system-info.txt" "^Versions: .* mmdevapi $(mmb && echo "$MYMM_COMMIT" || echo none) " && has "$Z/system-info.txt" "^  mmdevapi mmdevapi.dll: $(mmb && echo "mine ${MYMM_COMMIT:0:12}" || echo "engine $ENGINE_WINE"), [0-9a-f]\{12\}.* (the engine.s own [0-9a-f]\{12\}, this app.s " && grep -q "^mmdevapi " "$Z/VERSIONS" && has "$Z/logs/session.env" "^LIB_mmdevapi=mmdevapi.dll $(mmb && echo "mine $MYMM_COMMIT" || echo "engine $ENGINE_WINE") "'
 check "  system-info names my FEX build in the app (or none) and FEX's files in the engine" \
   eval 'has "$Z/system-info.txt" "^Versions: .* fex $(fexb && echo "$MYFEX_COMMIT" || echo none) " && has "$Z/system-info.txt" "^  FEX xtajit64.dll: ${GW2_ON_MAC_ENGINE_FEX_DLL_SHA256:0:12} (the engine.s own " && [ -f "$Z/VERSIONS" ] && grep -q "^fex " "$Z/VERSIONS"'
-# (DXMT's wait field is count, the window's total and its longest: two windows with waits and one
-# without, which adds nothing)
-printf 'info:  GW2 fork v0.80-441-ge02a4d6: DXMT_STATS=1 cpus=8 refresh=60
-info:  COMPILE variants=10 air=0/0 pso=1/15 built=2 failed=0 build=shader:0/0.0 pipeline:2/30.0 queue=0/0 threads=2 wait=13x 109.6/21.1 slow=0
-info:  COMPILE variants=5 air=0/0 pso=1/15 built=1 failed=0 build=shader:0/0.0 pipeline:1/9.0 queue=0/0 threads=2 wait=0x 0.0/0.0 slow=0
-info:  COMPILE variants=3 air=0/0 pso=1/15 built=1 failed=0 build=shader:0/0.0 pipeline:1/12.0 queue=0/0 threads=2 wait=3x 31.4/18.9 slow=0
-' >"$SANDBOX/compile_d3d11.log"
-out=$("$APP/Contents/Resources/session-report.sh" "$SANDBOX/compile_d3d11.log" 2>&1)
-check "the session report adds up DXMT's compile waits as its log gives them, and the longest" \
-  has <(echo "$out") "^Compiles: 18 shader variants, 4 pipelines built, 0 failed; DXMT's encode thread waited 16 times, about 141 ms in all, the longest 21.1 ms$"
-out=$("$APP/Contents/Resources/session-report.sh" --compare "$SANDBOX/compile_d3d11.log" "$SANDBOX/compile_d3d11.log" 2>&1 |
-  awk '/^compile_wait/ { print $1, $2, $3 }' | tr '\n' '|')
-check "  and --compare prints the same three numbers for both sessions" \
-  [ "$out" = "compile_waits 16 16|compile_wait_ms 141 141|compile_wait_max 21.1 21.1|" ]
-rm -f "$SANDBOX/compile_d3d11.log"
-# The Metal a session drew with: DXMT_METAL4 on the fork's startup line (0 Metal 3, 1 Metal 4)
-printf 'info:  GW2 fork v0.80-492-g1dcb12d: DXMT_STATS=1 DXMT_METAL4=0 cpus=8 refresh=60\ninfo:  STATS fps=60.0 ms=16.7/24.8 cb=1.1 rp=2.0(+0.0 merged) encode=0.02+0.20/7.3\n' >"$SANDBOX/metal3_d3d11.log"
-out=$("$APP/Contents/Resources/session-report.sh" "$SANDBOX/metal3_d3d11.log" 2>&1)
-check "the session report of a Metal 3 session: Metal 3 in its header, and in place of the Metal 4 line" \
-  eval 'echo "$out" | grep -qx "DXMT v0.80-492-g1dcb12d, Metal 3, 8 CPUs seen, display at 60 Hz" && echo "$out" | grep -qx "Metal 3" && ! echo "$out" | grep -q "^Metal 4"'
-printf 'info:  GW2 fork v0.80-489-g2483559: DXMT_STATS=1 DXMT_METAL4=1 cpus=8 refresh=60\ninfo:  METAL4 commits=159 buffers=3 allocmb=4.84 slow=0 errors=0 resadds=1124\ninfo:  METAL4 commits=309 buffers=3 allocmb=8.53 slow=0 errors=1 resadds=35987\n' >"$SANDBOX/metal4_d3d11.log"
-out=$("$APP/Contents/Resources/session-report.sh" "$SANDBOX/metal4_d3d11.log" 2>&1)
-check "  of a Metal 4 session from a fork without present= (before jdrly/dxmt#227): Metal 4 in its header, no present, and its commits and errors" \
-  eval 'echo "$out" | grep -qx "DXMT v0.80-489-g2483559, Metal 4, 8 CPUs seen, display at 60 Hz" && echo "$out" | grep -qx "Metal 4: 468 commits, 1 errors"'
-# (the present that ran, from the METAL4 lines' present=: DXMT's log ends its lines with CR LF, so
-# the field at a line's end carries a CR)
-printf 'info:  GW2 fork v0.80-502-gfd2a772: DXMT_STATS=1 DXMT_METAL4=1 cpus=8 refresh=60\r\ninfo:  METAL4 commits=110 buffers=2 errors=0 present=mtl3\r\n' >"$SANDBOX/mtl3_d3d11.log"
-printf 'info:  GW2 fork v0.80-503-gb765673: DXMT_STATS=1 DXMT_METAL4=1 cpus=8 refresh=60\r\ninfo:  METAL4 commits=144 buffers=2 errors=0 present=done beforepass=0\r\n' >"$SANDBOX/done_d3d11.log"
-printf 'info:  GW2 fork v0.80-502-gfd2a772: DXMT_STATS=1 DXMT_METAL4=1 cpus=8 refresh=60\r\ninfo:  METAL4 commits=178 buffers=2 errors=0 present=mtl4\r\n' >"$SANDBOX/mtl4_d3d11.log"
-for k in mtl3 "done" mtl4; do "$APP/Contents/Resources/session-report.sh" "$SANDBOX/${k}_d3d11.log" >"$SANDBOX/${k}_report.txt" 2>&1; done
-check "  the present that ran on Metal 4 in the header: through a Metal 3 command buffer, after the pass's commit, or Metal 4's own" \
-  eval 'grep -qx "DXMT v0.80-502-gfd2a772, Metal 4 (present through a Metal 3 command buffer), 8 CPUs seen, display at 60 Hz" "$SANDBOX/mtl3_report.txt" && grep -qx "DXMT v0.80-503-gb765673, Metal 4 (the drawable presented once its pass.s commit completed), 8 CPUs seen, display at 60 Hz" "$SANDBOX/done_report.txt" && grep -qx "DXMT v0.80-502-gfd2a772, Metal 4 (Metal 4.s own present), 8 CPUs seen, display at 60 Hz" "$SANDBOX/mtl4_report.txt"'
-out=$("$APP/Contents/Resources/session-report.sh" --compare "$SANDBOX/metal3_d3d11.log" "$SANDBOX/metal4_d3d11.log" 2>&1 | awk '$1 == "metal4" { print $2, $3 }')
-check "  and --compare prints each one's DXMT_METAL4" [ "$out" = "0 1" ]
-out=$("$APP/Contents/Resources/session-report.sh" --compare "$SANDBOX/mtl3_d3d11.log" "$SANDBOX/done_d3d11.log" 2>&1 | awk '$1 == "metal4_present" { print $2, $3 }')
-check "  and each one's present" [ "$out" = "mtl3 done" ]
-rm -f "$SANDBOX/metal3_d3d11.log" "$SANDBOX/metal4_d3d11.log" "$SANDBOX"/mtl3_* "$SANDBOX"/done_* "$SANDBOX"/mtl4_*
 cp "$LOGS/session.env" "$SANDBOX/session.env.keep"
-sed -i '' -e 's/^DXMT_TREE=.*/DXMT_TREE=engine/' -e 's/^RULE=exe=Gw2-64.exe;/&gcmouse=false;/' "$LOGS/session.env"
-echo "info:  Using feature level D3D_FEATURE_LEVEL_11_1" >"$LOGS/engine-only_d3d11.log"
-out=$("$APP/Contents/Resources/session-report.sh" "$LOGS/engine-only_d3d11.log" 2>&1)
-check "the session report of the engine's DXMT: says which, and that it writes no STATS lines" \
-  eval 'echo "$out" | grep -q "^DXMT that ran: the engine.s own DXMT, athei/dxmt 1308b66e930$" && echo "$out" | grep -q "writes no STATS lines"'
+sed -i '' -e 's/^RULE=exe=Gw2-64.exe;/&gcmouse=false;/' "$LOGS/session.env"
+out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
 check "  a session with raw mouse-look off: the pointer's movement" has <(echo "$out") "^Mouse the game had: the pointer's movement, as Wine does it (gcmouse=false)$"
-mv -f "$SANDBOX/session.env.keep" "$LOGS/session.env"; rm -f "$LOGS/engine-only_d3d11.log"
+mv -f "$SANDBOX/session.env.keep" "$LOGS/session.env"
 check "  the Steam account name is gone" sh -c "! grep -rq zz_acct_name '$Z'"
 check "  the persona name is gone" sh -c "! grep -rqi 'Zz Persona Q' '$Z'"
 check "  the Steam ID is gone" sh -c "! grep -rqE '7656119[0-9]{10}|U:1:39734314' '$Z'"

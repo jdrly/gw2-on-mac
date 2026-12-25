@@ -1,28 +1,26 @@
 #!/bin/bash
-# Summary of one game session from DXMT's log (the jdrly/dxmt fork writes it for Gw2-64.exe into
-# the app's logs folder, Gw2-64_d3d11.log; gw2om.sh keeps the 4 before as .1-.4): frame rate,
-# hitches (and DXMT's share of them), shader and pipeline compile waits, shader warming,
-# presentation, Metal 4, and ReShade and arcdps as the session started (gw2om.sh's session.env).
-# As SWTOR on Mac's session report, for DXMT's lines.
+# Summary of one game session: which Mullion drew the game (jdrly/mullion, docs/adr/0054), its
+# options and what its log says went wrong, my ntdll.so's, my FEX's and my Mac driver's figures, and
+# ReShade and arcdps as the session started (gw2om.sh's session.env). As SWTOR on Mac's session
+# report. Mullion logs no frame rate, frame times, hitches or compile waits, so the report says they
+# aren't measured.
 #
 #   session-report.sh [--keep] [--from S] [--to S] [Gw2-64_d3d11.log]
-#                                  one session (default: the current log; the last session in it)
-#   session-report.sh --compare A.log B.log          two sessions side by side (before/after)
+#                                  one session (default: the current log)
 #
 #   --keep  also save the log as the logs folder's sessions/Gw2-64_d3d11-<date>.log: the
 #           log is rotated at every game start, so keep the sessions to compare
 #   --from S, --to S  the interval of the server request tables and of the game thread's
 #           table, in seconds since the game started (default: the heat log's whole run)
 #
-# Which DXMT ran (my fork, or the engine's own, which writes none of the lines below) comes from
-# the session's record, logs/session.env (DXMT_TREE, DXMT_FORK), for the current log, and so do
+# Which Mullion ran comes from the session's record, logs/session.env (MULLION, MULLION_COMMIT), for
+# the current log, and so do
 # which mouse the game had (its rule, RULE: GameController's counts, or the pointer's with
 # gcmouse=false), which ntdll.so ran (LIB_wine: mine with its commit, or the engine's own) and its
 # switches (the WINE_HEAT_* entries of the game's rule), which winemac.so ran (LIB_macdrv) and its
 # switches (WINE_MACDRV_* and WINE_WIN32U_*), and which FEX ran (LIB_fex: mine with its commit, or
 # the engine's own) and its switches (the FEX_* entries of the game's rule), and in a development
-# build which lines of dev-switches.conf the rule had (DEV_SWITCHES) and the Metal 4 bisect's step
-# with the outcomes so far (BISECT, gw2om.sh's bisect_session_line). With Debug logging my
+# build which lines of dev-switches.conf the rule had (DEV_SWITCHES). With Debug logging my
 # ntdll.so writes its counters to heat-<pid>.log in the logs folder: the report reads the newest
 # one written since the session started, and from it the game thread's row, the thread with the most semaphore releases
 # (it hands the job workers their jobs: about 49,000 a second, the workers a few thousand). Next to
@@ -38,9 +36,8 @@
 # lock and wait sleeps by length; the workers (the rows whose woken is at least half the busiest
 # other row's) summed in one line, from the totals; and the request tables of the two other
 # threads with the most server time in the interval, each under its name and start address. The
-# frames are DXMT's (frames= on its GPU lines, summed over the session) for the whole run, and the
-# game thread's select requests in the blocks for an interval: GW2 polls its socket once a frame.
-# Without either the report gives no frame column.
+# frames are the game thread's select requests in the blocks: GW2 polls its socket once a frame.
+# Without them the report gives no frame column.
 # With Debug logging, my ntdll.so and a FEX of mine that names the slot fix, the game's rule has
 # FEX_PROFILESTATS=1 (ADR 0024), and my ntdll.so puts FEX's counters of a block's thread into the
 # block, one line after "requests thread" (the format is in
@@ -72,35 +69,21 @@
 # When arcdps caught a crash that ended the session (arcdps_lastcrash.log in the game folder's
 # addons/arcdps, from after Play), the report's second line says so and what it caught
 # (crash_report).
-# Sources, all from the fork's own lines (DXMT_STATS is on by default):
-#   "GW2 fork <version>: …"  the start of a session: DXMT's version, its switches, cpus, refresh,
-#            and DXMT_METAL4, the Metal it drew with: 1 is Metal 4, and 0 (the Metal row at
-#            Metal 3) and unsupported (asked for, but this Mac or another switch kept it off) are
-#            Metal 3. With a fork whose line doesn't name it, the report names no Metal and keeps
-#            its Metal 4 line.
-#   STATS    the frame rate and frame times (avg/max ms) of each interval, the command buffers
-#            and render passes per frame, the encode thread's time
-#   HITCH    each frame over DXMT_HITCH_MS (50): its time and DXMT's calls in it (ms/calls)
-#   COMPILE  shader variants and pipelines built, DXMT's encode thread's waits for them: each
-#            window's count, total and longest (wait=Nx total/max ms)
-#   WARM     shader warming: pipelines planned and built ahead (DXMT_WARM)
-#   PRESENT  presentation: presented-to-display latency, missed and dropped frames
-#   METAL4   Metal 4 commits and errors, and present=, the present that ran on Metal 4: mtl3
-#            through a Metal 3 command buffer (DXMT_MTL4_PRESENT=mtl3, which the game's rule has at
-#            Metal 4), done once the pass's commit completed, mtl4 Metal 4's own. A fork from before
-#            jdrly/dxmt#227 writes none, and the report names none.
+# From Mullion's log (Gw2-64_d3d11.log, "info:", "warn:" and "err:" lines) the report has the feature
+# level, how many warnings and errors, and the last error. It names the files Mullion left since the
+# session started: <exe>.flight, what the GPU had last when it failed, and mullion-<pid>.diag, a
+# profile, which Mullion's own tools/mullion-diag reads.
 # Also in Collect Logs (session-report.txt). Runs under macOS's /bin/bash 3.2 and awk.
 set -euo pipefail
 # The app's logs folder (as gw2om.sh's APP_FOLDER)
 APP_FOLDER="GW2 on Mac arm64"
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
-KEEP="" COMPARE="" FROM=0 TO="" RANGE=""
+KEEP="" FROM=0 TO="" RANGE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep) KEEP=1; shift ;;
-    --compare) COMPARE=1; shift ;;
     --from|--to)
       case "${2:-}" in ''|.|*[!0-9.]*|*.*.*) usage ;; esac
       if [ "$1" = --from ]; then FROM=$2; else TO=$2; fi
@@ -116,78 +99,6 @@ H="${ROOT:+$ROOT/home}"
 H="${H:-$HOME}"
 LOGS="$H/Library/Logs/$APP_FOLDER"
 APPDIR="$H/Library/Application Support/$APP_FOLDER"
-
-# summary <log>: KEY=VALUE lines of its last session
-summary() {
-  LC_ALL=C awk '
-    /GW2 fork .*: DXMT_STATS=/ {
-      # a new session: forget the one before
-      n = 0; delete fps; summs = 0; maxms = 0; hitches = 0; worst = 0; delete dx; variants = 0; builtp = 0
-      failed = 0; waits = 0; waitms = 0; waitmax = 0; warm = ""; warmp = 0; present = ""; m4commits = 0; m4errors = 0; m4present = ""; cb = 0; rp = 0
-      enc = 0; missed = 0; dropped = 0; slowc = 0
-      v = $0; sub(/.*GW2 fork /, "", v); sub(/:.*/, "", v); version = v
-      c = $0; cpus = (match(c, /cpus=[0-9]+/) ? substr(c, RSTART + 5, RLENGTH - 5) : "?")
-      r = $0; refresh = (match(r, /refresh=[0-9.]+/) ? substr(r, RSTART + 8, RLENGTH - 8) : "?")
-      m = $0; metal4 = (match(m, / DXMT_METAL4=[^ ]+/) ? substr(m, RSTART + 13, RLENGTH - 13) : "")
-      sw = $0; sub(/.*: DXMT_STATS=/, "DXMT_STATS=", sw); switches = sw
-      sessions++; frames = 0
-      next
-    }
-    function val(line, key,    s) {
-      if (!match(line, key "=[^ ]+")) return ""
-      s = substr(line, RSTART + length(key) + 1, RLENGTH - length(key) - 1)
-      return s
-    }
-    /info: +STATS fps=/ {
-      f = val($0, "fps") + 0; fps[++n] = f
-      ms = val($0, "ms"); split(ms, a, "/"); summs += a[1]; if (a[2] + 0 > maxms) maxms = a[2] + 0
-      cb += val($0, "cb") + 0; rp += val($0, "rp") + 0
-      e = val($0, "encode"); split(e, b, "/"); split(b[1], c2, "+"); enc += c2[1] + c2[2]
-      next
-    }
-    /info: +HITCH frame=/ {
-      hitches++; ms = val($0, "ms") + 0; if (ms > worst) worst = ms
-      s = $0; sub(/.*dxmt\(ms\/calls\): */, "", s)
-      k = split(s, parts, " ")
-      for (i = 1; i <= k; i++) { split(parts[i], kv, "="); split(kv[2], mc, "/"); dx[kv[1]] += mc[1] }
-      next
-    }
-    /info: +COMPILE variants=/ {
-      variants += val($0, "variants") + 0; builtp += val($0, "built") + 0; failed += val($0, "failed") + 0
-      w = $0; if (match(w, /wait=[0-9]+x [0-9.]+\/[0-9.]+/)) { split(substr(w, RSTART + 5, RLENGTH - 5), wx, "x "); waits += wx[1]; split(wx[2], wt, "/"); waitms += wt[1]; if (wt[2] + 0 > waitmax) waitmax = wt[2] + 0 }
-      slowc += val($0, "slow") + 0
-      next
-    }
-    # (the line with the most pipelines built: warming reports as it goes)
-    /info: +WARM functions=/ { p = val($0, "pipelines") + 0; if (warm == "" || p >= warmp) { warmp = p; warm = $0; sub(/.*WARM /, "", warm) } next }
-    /info: +PRESENT presented=/ {
-      present = val($0, "presented"); missed += val($0, "missed") + 0; dropped += val($0, "dropped") + 0; next
-    }
-    /info: +METAL4 commits=/ { m4commits += val($0, "commits") + 0; m4errors += val($0, "errors") + 0; p = val($0, "present"); sub(/\r$/, "", p); if (p != "") m4present = p; next }
-    /info: +GPU .*frames=/ { frames += val($0, "frames"); next }
-    END {
-      if (!sessions) { print "sessions=0"; exit }
-      print "sessions=" sessions; print "version=" version; print "cpus=" cpus; print "refresh=" refresh
-      print "switches=" switches
-      print "samples=" n
-      if (n) {
-        # fps: median, the low (10th percentile), min
-        for (i = 1; i <= n; i++) s2[i] = fps[i]
-        for (i = 2; i <= n; i++) { x = s2[i]; j = i - 1; while (j > 0 && s2[j] > x) { s2[j + 1] = s2[j]; j-- } s2[j + 1] = x }
-        printf "fps_median=%.1f\nfps_low=%.1f\nfps_min=%.1f\n", s2[int((n + 1) / 2)], s2[int(n / 10) + 1], s2[1]
-        printf "ms_avg=%.1f\nms_max=%.1f\ncb=%.1f\nrp=%.1f\nencode=%.2f\n", summs / n, maxms, cb / n, rp / n, enc / n
-      }
-      print "hitches=" hitches; printf "hitch_worst=%.0f\n", worst
-      top = ""
-      for (k2 in dx) if (dx[k2] >= 1) top = top sprintf("%s %.0f ms, ", k2, dx[k2])
-      sub(/, $/, "", top); print "hitch_dxmt=" top
-      print "variants=" variants; print "pipelines_built=" builtp; print "compile_failed=" failed
-      printf "compile_waits=%d\ncompile_wait_ms=%.0f\ncompile_wait_max=%.1f\n", waits, waitms, waitmax
-      print "warm=" warm; print "present=" present; print "missed=" missed; print "dropped=" dropped
-      print "metal4=" metal4; print "metal4_present=" m4present; print "metal4_commits=" m4commits; print "metal4_errors=" m4errors
-      print "gpu_frames=" frames
-    }' "$1"
-}
 
 get() { printf '%s\n' "$1" | sed -n "s/^$2=//p"; }
 
@@ -210,11 +121,10 @@ lib_report() {
   echo "Its switches: ${switches:-none}"
 }
 
-# wine_report <frames>: the ntdll.so the session loaded and its switches (session.env), the game
+# wine_report: the ntdll.so the session loaded and its switches (session.env), the game
 # thread's row of the session's heat log, a second, and that thread's server requests in
 # --from..--to from heat-requests-<pid>.log, when there is one. From a log of #99's format also the
-# game thread's table, the workers' line and the two other threads' requests (<frames>: DXMT's
-# frames in the session, 0 without them)
+# game thread's table, the workers' line and the two other threads' requests
 wine_report() {
   local heat req
   lib_report wine "my Wine build" 'WINE_HEAT_' || true
@@ -222,7 +132,7 @@ wine_report() {
   [ -n "$heat" ] && [ "$heat" -nt "$LOGS/session.env" ] || return 0
   req="$LOGS/heat-requests-$(basename "$heat" | sed 's/^heat-//')"
   [ -f "$req" ] || req=""
-  LC_ALL=C awk -v name="$(basename "$heat")" -v from="$FROM" -v to="$TO" -v range="$RANGE" -v frames="${1:-0}" '
+  LC_ALL=C awk -v name="$(basename "$heat")" -v from="$FROM" -v to="$TO" -v range="$RANGE" '
     FILENAME == ARGV[1] && FNR == 1 { for (i = 1; i < NF; i++) if ($i == "seconds") secs = $(i + 1) + 0; next }
     FILENAME == ARGV[1] && $1 == "thread" {
       rows[++nrows] = $0
@@ -391,7 +301,7 @@ wine_report() {
       useblk = (range != "")
       if (useblk && reqname == "") { printf "The game thread, thread %s (%s): no server requests log, so no table for --from and --to\n", game, who(game); return }
       sec = (useblk ? covered[game] : secs)
-      if (frames > 0 && !useblk) { fr = frames; how = "counted by DXMT" } else { fr = rn[game, "select"] + 0; how = "by the game\047s socket poll" }
+      fr = rn[game, "select"] + 0; how = "by the game\047s socket poll"
       src = "from the heat log totals, which include loading"
       if (useblk) src = sprintf("from the counters lines of its blocks wholly inside %.1f to %.1f s", from, to)
       how = (fr > 0 ? sprintf("%d frames %s", fr, how) : "no frame count")
@@ -424,7 +334,7 @@ wine_report() {
         if (w * 2 < most) continue
         nw++; for (i = 3; i < n; i += 2) ws[wr[i]] += wr[i + 1]
       }
-      wf = (frames > 0 ? frames : (useblk ? 0 : fr))
+      wf = (useblk ? 0 : fr)
       out = ""
       split("lock_sleep lock_ms woken spurious sspin_hit sspin_miss", wk, " ")
       for (i = 1; i <= 6; i++) {
@@ -691,37 +601,54 @@ reshade_line() {
   echo "  d3dcompiler_47.dll next to Gw2-64.exe: ${c:+sha256 }${c:-none}"
 }
 
+# mullion_report <log, or nothing>: Mullion's options, its log's feature level, warnings and errors,
+# and the files it left since the session started
+mullion_report() {
+  local f o
+  o=$(sed -n -e '/^[[:space:]]*#/d' -e '/=/p' "$APPDIR/mullion.conf" 2>/dev/null | tr '\n' ';' | sed -e 's/;$//' -e 's/;/, /g')
+  echo "Its options (mullion.conf): ${o:-none}"
+  echo "Frame rate, frame times, hitches and compile waits: not measured (Mullion logs none of them)"
+  [ -z "$1" ] || log_report "$1"
+  for f in "$LOGS"/*.flight; do
+    [ -f "$f" ] && [ ! "$f" -ot "$LOGS/session.env" ] || continue
+    echo "The GPU failed in this session, and ${f##*/} says what it had last"
+  done
+  for f in "$LOGS"/mullion-*.diag; do
+    [ -f "$f" ] && [ ! "$f" -ot "$LOGS/session.env" ] || continue
+    echo "Its profile: ${f##*/}, which Mullion's tools/mullion-diag reads (mullion-diag report <file>)"
+  done
+}
+
+# log_report <log>: what Mullion's log says (its lines can end with CR LF)
+log_report() {
+  LC_ALL=C awk '
+    { sub(/\r$/, "") }
+    /^info: +Using feature level / { level = $NF; sub(/^D3D_FEATURE_LEVEL_/, "", level); sub(/_/, ".", level) }
+    /^warn: / { warns++ }
+    /^err: / { errs++; last = $0; sub(/^err: +/, "", last) }
+    END {
+      printf "Its log: %s%d warnings, %d errors\n", (level != "" ? "Direct3D feature level " level ", " : ""), warns, errs
+      if (last != "") print "  the last error: " substr(last, 1, 300)
+    }' "$1"
+}
+
 report() {  # <log>
-  local s="" current="" ran="" s_dev m metal="" way=""
-  [ -z "$1" ] || s=$(summary "$1")
-  # (the Metal it drew with, from the fork's startup line; nothing from a fork that doesn't name it;
-  # on Metal 4 the present that ran, from the METAL4 lines)
-  m=$(get "$s" metal4)
-  if [ "$m" = 1 ]; then
-    metal="Metal 4"
-    case "$(get "$s" metal4_present)" in
-      mtl3) way="present through a Metal 3 command buffer" ;;
-      done) way="the drawable presented once its pass's commit completed" ;;
-      mtl4) way="Metal 4's own present" ;;
-    esac
-  elif [ "$m" = unsupported ]; then metal="Metal 3 (Metal 4 asked for, not available)"
-  elif [ -n "$m" ]; then metal="Metal 3"
-  fi
+  local current="" s_dev m
   if [ -n "$1" ]; then
-    echo "Log file: $1 (the last of $(get "$s" sessions) in it)"
+    echo "Log file: $1"
   else
     echo "Session folder: $LOGS"
-    echo "No current DXMT log."
+    echo "No current log of Mullion's."
   fi
   if [ -z "$1" ] || [ "$(dirname "$1")" = "$LOGS" ]; then current=1; fi
-  if [ -n "$current" ] && [ -f "$LOGS/session.env" ]; then
+  if [ -z "$current" ]; then log_report "$1"; return; fi
+  if [ -f "$LOGS/session.env" ]; then
     crash_report
-    case "$(sed -n 's/^DXMT_TREE=//p' "$LOGS/session.env")" in
-      fork) ran="my DXMT fork, $(sed -n 's/^DXMT_FORK=//p' "$LOGS/session.env")" ;;
-      engine) ran="the engine's own DXMT, athei/dxmt $(sed -n 's/^ENGINE_DXMT=//p' "$LOGS/session.env")" ;;
-      ?*) ran="a DXMT that is neither the engine's own nor mine" ;;
-    esac
-    [ -z "$s" ] || [ -z "$ran" ] || echo "DXMT that ran: $ran"
+    m=$(sed -n 's/^MULLION=//p' "$LOGS/session.env")
+    if [ -n "$m" ]; then
+      echo "Driver that ran: Mullion, $m (jdrly/mullion $(sed -n 's/^MULLION_COMMIT=//p' "$LOGS/session.env" | cut -c1-11))"
+      mullion_report "$1"
+    fi
     # (the game's rule as play wrote it: gcmouse=false with raw mouse-look off)
     if grep -qE '^RULE=exe=Gw2-64\.exe;(.*;)?gcmouse=false(;|$)' "$LOGS/session.env"; then
       echo "Mouse the game had: the pointer's movement, as Wine does it (gcmouse=false)"
@@ -736,70 +663,19 @@ report() {  # <log>
       s_dev=$(sed -n 's/^DEV_SWITCHES_OUT=//p' "$LOGS/session.env" | head -1)
       [ -z "$s_dev" ] || echo "Dev switches left out: $s_dev"
     fi
-    # (a development build's Metal 4 bisect, #441: the step and its value, or where the plan ended,
-    # and the outcomes so far)
-    s_dev=$(sed -n 's/^BISECT=//p' "$LOGS/session.env" | head -1)
-    [ -z "$s_dev" ] || echo "Metal 4 bisect (jdrly/dxmt#384): $s_dev"
   fi
-  if [ -n "$current" ]; then
-    wine_report "$(get "$s" gpu_frames)"
-    if [ -f "$LOGS/session.env" ]; then
-      fex_report
-      fex_tso_report
-      ! grep -q '^SETTING_' "$LOGS/session.env" || echo "Settings at the start: $(sed -n 's/^SETTING_//p' "$LOGS/session.env" | tr '\n' ' ')"
-      ! grep -q '^reshade_state=' "$LOGS/session.env" || reshade_line "$(cat "$LOGS/session.env")" "ReShade at the start"
-    fi
-    macdrv_report
-    nativefs_report
-    vmmap_report
+  wine_report
+  if [ -f "$LOGS/session.env" ]; then
+    fex_report
+    fex_tso_report
+    ! grep -q '^SETTING_' "$LOGS/session.env" || echo "Settings at the start: $(sed -n 's/^SETTING_//p' "$LOGS/session.env" | tr '\n' ' ')"
+    ! grep -q '^reshade_state=' "$LOGS/session.env" || reshade_line "$(cat "$LOGS/session.env")" "ReShade at the start"
   fi
-  [ -n "$s" ] || return 0
-  if [ "$(get "$s" sessions)" = 0 ]; then
-    case "$ran" in
-      "the engine's"*) echo "No session of my DXMT fork in this log: the engine's DXMT writes no STATS lines." ;;
-      *) echo "No session of my DXMT fork in this log." ;;
-    esac
-    return
-  fi
-  echo "DXMT $(get "$s" version),${metal:+ $metal${way:+ ($way)},} $(get "$s" cpus) CPUs seen, display at $(get "$s" refresh) Hz"
-  echo
-  if [ "$(get "$s" samples)" -gt 0 ]; then
-    echo "Frame rate: median $(get "$s" fps_median), low (10th percentile) $(get "$s" fps_low), min $(get "$s" fps_min) fps ($(get "$s" samples) intervals)"
-    echo "Frame time: average $(get "$s" ms_avg) ms, the longest $(get "$s" ms_max) ms"
-    echo "Per frame: $(get "$s" cb) command buffers, $(get "$s" rp) render passes; encode thread $(get "$s" encode) ms"
-  else
-    echo "No STATS lines (DXMT_STATS=0?)"
-  fi
-  echo "Hitches (frames over 50 ms): $(get "$s" hitches), the worst $(get "$s" hitch_worst) ms"
-  [ -z "$(get "$s" hitch_dxmt)" ] || echo "  DXMT's time in them: $(get "$s" hitch_dxmt)"
-  echo "Compiles: $(get "$s" variants) shader variants, $(get "$s" pipelines_built) pipelines built, $(get "$s" compile_failed) failed;" \
-    "DXMT's encode thread waited $(get "$s" compile_waits) times, about $(get "$s" compile_wait_ms) ms in all, the longest $(get "$s" compile_wait_max) ms"
-  [ -z "$(get "$s" warm)" ] || echo "Shader warming: $(get "$s" warm | cut -c1-160)"
-  [ -z "$(get "$s" present)" ] || echo "Presentation: presented-to-display $(get "$s" present) ms (min/avg/max), $(get "$s" missed) missed, $(get "$s" dropped) dropped"
-  # (Metal 3 has no Metal 4 commits to count)
-  if [ -z "$metal" ] || [ "$metal" = "Metal 4" ]; then
-    echo "Metal 4: $(get "$s" metal4_commits) commits, $(get "$s" metal4_errors) errors"
-  else
-    echo "$metal"
-  fi
+  macdrv_report
+  nativefs_report
+  vmmap_report
 }
 
-compare() {  # <A> <B>
-  local a b k
-  a=$(summary "$1"); b=$(summary "$2")
-  printf '%-34s %18s %18s\n' "" "A" "B"
-  printf '%-34s %18s %18s\n' "log" "$(basename "$1")" "$(basename "$2")"
-  for k in version metal4 metal4_present fps_median fps_low fps_min ms_avg ms_max cb rp encode hitches hitch_worst variants pipelines_built \
-    compile_waits compile_wait_ms compile_wait_max missed dropped metal4_errors; do
-    printf '%-34s %18s %18s\n' "$k" "$(get "$a" "$k" | cut -c1-18)" "$(get "$b" "$k" | cut -c1-18)"
-  done
-}
-
-if [ -n "$COMPARE" ]; then
-  [ $# -eq 2 ] || usage
-  compare "$1" "$2"
-  exit 0
-fi
 LOG="${1:-$LOGS/Gw2-64_d3d11.log}"
 if [ "$LOG" = "$LOGS/Gw2-64_d3d11.log" ] && { [ ! -s "$LOG" ] || [ "$LOGS/session.env" -nt "$LOG" ]; }; then
   for f in "$LOGS/session.env" "$LOGS/wine.log" "$LOGS"/heat-*.log "$LOGS"/vmmap-*.txt "$LOG"; do
@@ -810,7 +686,7 @@ if [ "$LOG" = "$LOGS/Gw2-64_d3d11.log" ] && { [ ! -s "$LOG" ] || [ "$LOGS/sessio
   echo "No session logs in $LOGS (play a session first)" >&2
   exit 1
 fi
-[ -f "$LOG" ] || { echo "No DXMT log at $LOG (play a session first)" >&2; exit 1; }
+[ -f "$LOG" ] || { echo "No log at $LOG (play a session first)" >&2; exit 1; }
 report "$LOG"
 if [ -n "$KEEP" ]; then
   mkdir -p "$LOGS/sessions"

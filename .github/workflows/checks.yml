@@ -198,9 +198,9 @@ jobs:
         if: inputs.components == ''
         run: scripts/stage-components.sh --fetch
 
-      # Stand-ins in the layout of any component prebuilt.lock does not pin (dxmt/, ntdll/,
+      # Stand-ins in the layout of any component prebuilt.lock does not pin (ntdll/,
       # macdrv/, mmdevapi/, fex/, kosmickrisp/), for the sandbox; never a release (scripts/release.sh
-      # refuses them). When prebuilt.lock pins all six, this is a no-op.
+      # refuses them). When prebuilt.lock pins all five, this is a no-op.
       - name: Stand-ins for the components prebuilt.lock doesn't pin
         if: inputs.components == ''
         run: scripts/stage-components.sh --standin
@@ -453,15 +453,15 @@ jobs:
         env:
           ARCHIVE: ${{ inputs.components == '' }}
         run: |
-          cp prebuilt/dxmt/aarch64-windows/d3d11.dll "$RUNNER_TEMP/d3d11.dll"
-          printf x >>prebuilt/dxmt/aarch64-windows/d3d11.dll
-          if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a DXMT that isn't its record's"; exit 1; fi
-          grep 'prebuilt/dxmt does not match its record' "$RUNNER_TEMP/build.txt"
-          cp "$RUNNER_TEMP/d3d11.dll" prebuilt/dxmt/aarch64-windows/d3d11.dll
-          echo extra >prebuilt/dxmt/i386-windows/d3d12.dll
-          if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a file the DXMT record doesn't name"; exit 1; fi
-          grep "prebuilt/dxmt has files its record" "$RUNNER_TEMP/build.txt"
-          rm prebuilt/dxmt/i386-windows/d3d12.dll
+          cp prebuilt/mullion/aarch64-windows/d3d11.dll "$RUNNER_TEMP/d3d11.dll"
+          printf x >>prebuilt/mullion/aarch64-windows/d3d11.dll
+          if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a Mullion that isn't its record's"; exit 1; fi
+          grep 'prebuilt/mullion does not match its record' "$RUNNER_TEMP/build.txt"
+          cp "$RUNNER_TEMP/d3d11.dll" prebuilt/mullion/aarch64-windows/d3d11.dll
+          echo extra >prebuilt/mullion/i386-windows/d3d12.dll
+          if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a file the Mullion record doesn't name"; exit 1; fi
+          grep "prebuilt/mullion has files its record" "$RUNNER_TEMP/build.txt"
+          rm prebuilt/mullion/i386-windows/d3d12.dll
           if [ -d prebuilt/ntdll ]; then
             cp -R prebuilt/ntdll "$RUNNER_TEMP/ntdll"
             printf x >>prebuilt/ntdll/ntdll.so
@@ -579,6 +579,9 @@ jobs:
           cp prebuilt.lock "$RUNNER_TEMP/prebuilt.lock"
           lock "$(sum "$nt")" "$(sum "$md")" "$(sum "$fx")" >prebuilt.lock
           scripts/stage-components.sh --fetch
+          # (the base archive's old dxmt/ is dropped, and Mullion comes from its own pin)
+          [ ! -e prebuilt/dxmt ]
+          grep -qx "commit: $(sed -n 's|^mullion_url=.*/mullion-gw2-\([0-9a-f]\{40\}\)\.tar\.xz$|\1|p' prebuilt.lock)" prebuilt/mullion/VERSION
           cmp "$RUNNER_TEMP/ntdll-asset/files/ntdll.so" prebuilt/ntdll/ntdll.so
           cmp "$RUNNER_TEMP/macdrv-asset/files/winemac.so" prebuilt/macdrv/winemac.so
           [ ! -e prebuilt/macdrv/win32u.so ]
@@ -644,6 +647,32 @@ jobs:
             { lock "$(sum "$nt")" "$(sum "$md")" "$(sum "$fd/$what/fex-arm64-$commit.tar.xz")" | sed "s|^fex_url=.*|fex_url=file://$fd/$what/fex-arm64-$commit.tar.xz|"; } >prebuilt.lock
             if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a FEX for another $what"; exit 1; fi
             grep "$want" "$RUNNER_TEMP/stage.txt"
+          done
+          # No Mullion pin, an asset name without a commit, another sha256, and archives pinned by their
+          # own sha256 whose VERSION names another commit or engine, or with a file too many or missing
+          no_mullion() { # <mullion_url line, or nothing> <its sha256> <message>
+            { grep -v '^mullion_' "$RUNNER_TEMP/prebuilt.lock"; [ -z "$1" ] || printf 'mullion_url=%s\nmullion_sha256=%s\n' "$1" "$2"; } >prebuilt.lock
+            if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a Mullion pin that should fail: $3"; exit 1; fi
+            grep -F "$3" "$RUNNER_TEMP/stage.txt"
+          }
+          mu="$RUNNER_TEMP/mullion-asset" zero=0000000000000000000000000000000000000000
+          mkdir -p "$mu"
+          no_mullion "" "" "prebuilt.lock pins no Mullion"
+          no_mullion "file://$mu/mullion.tar.xz" "$other" "names no mullion-gw2-<full sha>.tar.xz"
+          for what in sha commit engine extra missing; do
+            rm -rf "$mu/odd" && cp -R prebuilt/mullion "$mu/odd" && rm "$mu/odd/SHA256SUMS"
+            sed -i '' "s/^commit: .*/commit: $commit/" "$mu/odd/VERSION"
+            case "$what" in
+              sha) want="does not match the sha256 in prebuilt.lock" ;;
+              commit) sed -i '' "s/^commit: .*/commit: $zero/" "$mu/odd/VERSION"; want="is not commit $commit" ;;
+              engine) sed -i '' -E "s/^(engine: .*sha256 )[0-9a-f]{64}/\1$other/" "$mu/odd/VERSION"; want="names another engine than ENGINE_DEV_SHA256" ;;
+              extra) echo extra >"$mu/odd/aarch64-windows/d3d12.dll"; want="has other files than a Mullion build's" ;;
+              missing) rm "$mu/odd/i386-windows/dxgi.dll"; want="i386-windows/dxgi.dll" ;;
+            esac
+            mkdir -p "$mu/$what" && tar -cJf "$mu/$what/mullion-gw2-$commit.tar.xz" -C "$mu/odd" .
+            sum="$(sum "$mu/$what/mullion-gw2-$commit.tar.xz")"
+            [ "$what" != sha ] || sum="$other"
+            no_mullion "file://$mu/$what/mullion-gw2-$commit.tar.xz" "$sum" "$want"
           done
           ma="$RUNNER_TEMP/macdrv-asset"
           for what in record payload; do

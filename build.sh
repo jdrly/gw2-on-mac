@@ -8,8 +8,9 @@
 #   Contents/Resources/gw2om.sh        install/status/play/settings/uninstall logic (src/gw2om.sh)
 #   Contents/Resources/collect-logs.sh "Collect Logs…" (src/collect-logs.sh)
 #   Contents/Resources/session-report.sh  a game session in short (scripts/session-report.sh)
-#   Contents/Resources/components/     dxmt/ (my DXMT fork, jdrly/dxmt, built for the engine),
-#                                      which gw2om.sh puts into the engine's DXMT tree, ntdll/ (my
+#   Contents/Resources/components/     mullion/ (Mullion, jdrly/mullion, the D3D11 driver, built for
+#                                      the engine), which gw2om.sh puts into the engine's
+#                                      lib/wine/dxgi/dxmt, ntdll/ (my
 #                                      ntdll.so, jdrly/wine, built for the engine; only if staged),
 #                                      macdrv/ (my Mac driver's winemac.so; only if staged) and mmdevapi/
 #                                      (my mmdevapi.dll, jdrly/wine, ARM64X PE; only if staged),
@@ -35,7 +36,7 @@
 #   Contents/Resources/Licenses/       licences of the app and everything bundled
 # The Wine engine is not bundled: gw2om.sh downloads athei's Mach9 release at install time (an arm64
 # Wine with FEX and his DXMT build; pinned URL, size and sha256 in src/gw2om.sh) and uses it as it
-# ships, but for its DXMT tree, its ntdll.so, its winemac.so and its mmdevapi.dll (mine, the
+# ships, but for its D3D11 driver, its ntdll.so, its winemac.so and its mmdevapi.dll (mine, the
 # engine's own kept next to each), its FEX unless `fex` is `engine`, and its KosmicKrisp. Steam and
 # the game come from Valve or ArenaNet.
 #
@@ -145,7 +146,7 @@ compile_helper() {
 sdk="$(xcrun --sdk macosx --show-sdk-version)"
 case "$sdk" in 2[7-9]*|[3-9]*) ;; *) echo "Needs the macOS 27 SDK (Xcode 27); found $sdk" >&2; exit 1 ;; esac
 
-# The bundled components (scripts/stage-components.sh): my DXMT fork for the engine and, if staged,
+# The bundled components (scripts/stage-components.sh): Mullion for the engine and, if staged,
 # my ntdll.so, my Mac driver's winemac.so and my mmdevapi.dll, each checked against the record
 # staging wrote (SHA256SUMS: every file, and nothing else), and the interface addon. 0.1.x's Wine
 # builds (prebuilt/heat, winemac) aren't used on this line. A build without prebuilt/ntdll,
@@ -158,17 +159,17 @@ check_record() {
     { echo "$1 has files its record (SHA256SUMS) doesn't name; stage it again" >&2; exit 1; }
 }
 [ -f "$P/STAGED" ] || { echo "No $P/; run scripts/stage-components.sh" >&2; exit 1; }
-for f in ui-scale/version.dll ui-scale/gw2-ui-scale.ini dxmt/SHA256SUMS dxmt/VERSION dxmt/LICENSE dxmt/COPYING.LIB \
-  dxmt/aarch64-unix/winemetal.so; do
+for f in ui-scale/version.dll ui-scale/gw2-ui-scale.ini mullion/SHA256SUMS mullion/VERSION mullion/LICENSE mullion/NOTICES \
+  mullion/aarch64-unix/winemetal.so; do
   [ -f "$P/$f" ] || { echo "Missing $P/$f; run scripts/stage-components.sh" >&2; exit 1; }
 done
 for a in aarch64-windows i386-windows; do for d in d3d11 dxgi d3d10core winemetal; do
-  [ -f "$P/dxmt/$a/$d.dll" ] || { echo "Missing $P/dxmt/$a/$d.dll; run scripts/stage-components.sh" >&2; exit 1; }
+  [ -f "$P/mullion/$a/$d.dll" ] || { echo "Missing $P/mullion/$a/$d.dll; run scripts/stage-components.sh" >&2; exit 1; }
 done; done
-check_record "$P/dxmt"
-DXMT_VERSION="$(head -1 "$P/dxmt/VERSION")"
-DXMT_COMMIT="$(printf '%s\n' "$DXMT_VERSION" | grep -oE '[0-9a-f]{7,40}' | tail -1 || true)"
-[ -n "$DXMT_COMMIT" ] || { echo "$P/dxmt/VERSION names no commit on its first line ($DXMT_VERSION)" >&2; exit 1; }
+check_record "$P/mullion"
+MULLION_VERSION="$(head -1 "$P/mullion/VERSION")"
+MULLION_COMMIT="$(sed -n 's/^commit: \([0-9a-f]\{40\}\)$/\1/p' "$P/mullion/VERSION")"
+[ -n "$MULLION_COMMIT" ] || { echo "$P/mullion/VERSION names no commit (a line commit: <full sha>)" >&2; exit 1; }
 grep -aq 'gw2-on-mac ui-scale' "$P/ui-scale/version.dll" || { echo "$P/ui-scale/version.dll is not the addon" >&2; exit 1; }
 # The addon isn't older than addon/ui-scale: each setting in its ini is a string in version.dll (the
 # key the DLL reads, between NULs) and a key=value line in the bundled ini
@@ -381,10 +382,10 @@ C="$R/components"
 rm -rf "$C"
 mkdir -p "$C"
 cp -R "$P/ui-scale" "$C/"
-mkdir -p "$C/dxmt"
-(cd "$P/dxmt" && find . -type f ! -name SHA256SUMS | while read -r f; do mkdir -p "$C/dxmt/$(dirname "$f")"; cp "$f" "$C/dxmt/$f"; done)
-chmod 644 "$C"/dxmt/*-windows/*.dll "$C"/dxmt/VERSION "$C"/dxmt/LICENSE "$C"/dxmt/COPYING.LIB
-chmod 755 "$C/dxmt/aarch64-unix/winemetal.so"
+cp -R "$P/mullion" "$C/"
+rm "$C/mullion/SHA256SUMS"
+chmod 644 "$C"/mullion/*-windows/*.dll "$C"/mullion/VERSION "$C"/mullion/LICENSE "$C"/mullion/NOTICES
+chmod 755 "$C/mullion/aarch64-unix/winemetal.so"
 if [ -n "$NTDLL_COMMIT" ]; then
   mkdir -p "$C/ntdll"
   cp "$P/ntdll/ntdll.so" "$P/ntdll/VERSION" "$P/ntdll/LICENSE" "$P/ntdll/COPYING.LIB" "$C/ntdll/"
@@ -415,11 +416,11 @@ fi
 # Licences: the app's own (zlib), the overview of what is bundled and what is downloaded
 # (THIRD_PARTY_NOTICES.md), and each component's
 L="$R/Licenses"
-rm -rf "$L/dxmt" "$L/wine" "$L/macdrv" "$L/mmdevapi" "$L/fex" "$L/kosmickrisp"
-mkdir -p "$L/dxmt"
+rm -rf "$L/dxmt" "$L/mullion" "$L/wine" "$L/macdrv" "$L/mmdevapi" "$L/fex" "$L/kosmickrisp"
+mkdir -p "$L/mullion"
 cp LICENSE "$L/GW2-on-Mac-LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$L/THIRD_PARTY_NOTICES.md"
-cp "$P/dxmt/LICENSE" "$P/dxmt/COPYING.LIB" "$P/dxmt/VERSION" "$L/dxmt/"
+cp "$P/mullion/LICENSE" "$P/mullion/NOTICES" "$P/mullion/VERSION" "$L/mullion/"
 NTDLL_NOTE="This build has no ntdll.so of mine: the engine's own stays in place."
 if [ -n "$NTDLL_COMMIT" ]; then
   mkdir -p "$L/wine"
@@ -471,9 +472,10 @@ GW2 on Mac's own code (the app, gw2om.sh, collect-logs.sh, session-report.sh, th
 addon in components/ui-scale): zlib licence, see GW2-on-Mac-LICENSE.txt. What the app bundles and
 what it downloads at install time: THIRD_PARTY_NOTICES.md.
 
-components/dxmt: DXMT ($DXMT_VERSION), the jdrly/dxmt fork of 3Shain/dxmt, built for the
-engine below, https://github.com/jdrly/dxmt/tree/$DXMT_COMMIT: LGPL-2.1-or-later (dxmt/COPYING.LIB,
-dxmt/LICENSE). Its complete source is that commit of the fork.
+components/mullion: Mullion ($MULLION_VERSION), the D3D11 driver, a fork of 3Shain/dxmt, built
+for the engine below, https://github.com/jdrly/mullion/tree/$MULLION_COMMIT: LGPL-2.1-or-later
+(mullion/LICENSE), with the code it includes under the licences in mullion/NOTICES. Its complete
+source is that commit.
 
 $NTDLL_NOTE
 
@@ -501,8 +503,8 @@ licence, see lucide/LICENSE.txt.
 Not included in this app: the Wine engine, athei's Mach9 ($ENGINE_NAME: Wine with his patches,
 FEX, DXMT, Mesa, vkd3d-proton, GStreamer and the rest its release page lists, each under its own
 licence), is downloaded at install time from $ENGINE_URL
-and used as it ships, but for its DXMT tree, its ntdll.so, its winemac.so, its mmdevapi.dll, its
-FEX and its KosmicKrisp: components/dxmt, components/ntdll, components/macdrv, components/mmdevapi,
+and used as it ships, but for its D3D11 driver, its ntdll.so, its winemac.so, its mmdevapi.dll, its
+FEX and its KosmicKrisp: components/mullion, components/ntdll, components/macdrv, components/mmdevapi,
 components/fex and components/kosmickrisp go there, the engine's own next to each. Its sources and
 that list: https://github.com/athei/mach9/releases.
 Steam comes from Valve, Guild Wars 2 from Valve (Steam) or ArenaNet.
@@ -516,8 +518,8 @@ printf 'version=%s\nbuild=%s\nchannel=%s\nauthor=%s\ngithub=%s\nrepo=%s\nfeed=%s
   "$CHANNEL" "$APP_AUTHOR" "$GITHUB_URL" "$REPO_URL" "$(plutil -extract SUFeedURL raw "$APP/Contents/Info.plist" 2>/dev/null || true)" >"$R/app.properties"
 # (ntdll, macdrv, mmdevapi, fex and kosmickrisp: my ntdll.so's, my winemac.so's, my mmdevapi.dll's,
 # my libarm64ecfex.dll's and my libvulkan_kosmickrisp.dylib's commit and sha256 as built, or none)
-printf 'app %s\ndxmt %s %s\nntdll %s\nmacdrv %s\nmmdevapi %s\nfex %s\nkosmickrisp %s\nengine %s wine %s fex %s dxmt %s mesa %s\nui-scale %s\nsparkle %s\nonmac-kit %s %s\nsdk %s\n' \
-  "$APP_VERSION" "$DXMT_COMMIT" "$DXMT_VERSION" "${NTDLL_BUILD:-none}" "${MACDRV_BUILD:-none}" "${MMDEVAPI_BUILD:-none}" "${FEX_BUILD:-none}" "${KK_BUILD:-none}" \
+printf 'app %s\nmullion %s %s\nntdll %s\nmacdrv %s\nmmdevapi %s\nfex %s\nkosmickrisp %s\nengine %s wine %s fex %s dxmt %s mesa %s\nui-scale %s\nsparkle %s\nonmac-kit %s %s\nsdk %s\n' \
+  "$APP_VERSION" "$MULLION_COMMIT" "$MULLION_VERSION" "${NTDLL_BUILD:-none}" "${MACDRV_BUILD:-none}" "${MMDEVAPI_BUILD:-none}" "${FEX_BUILD:-none}" "${KK_BUILD:-none}" \
   "$ENGINE_NAME" "$(engine_pin ENGINE_WINE)" "$(engine_pin ENGINE_FEX)" "$(engine_pin ENGINE_DXMT)" "$(engine_pin ENGINE_MESA)" \
   "$(sha "$P/ui-scale/version.dll" | cut -c1-12)" "$SPARKLE_VERSION" "$ONMAC_KIT_VERSION" "$ONMAC_KIT_COMMIT" "$sdk" >"$R/VERSIONS"
 

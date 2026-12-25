@@ -4,9 +4,10 @@ GW2 on Mac is a small macOS app I wrote to play [Guild Wars 2](https://www.guild
 Apple silicon. It installs the game into a Wine engine and bottle of its own and starts it. The
 engine is athei's [Mach9](https://github.com/athei/mach9) 0.8.1, an arm64 Wine 12.0-rc2 that runs the
 game's x86_64 code with FEX, used as it ships but for three parts: the game's Direct3D 11 goes to
-Metal through my DXMT fork, built for this engine, which the app puts into the engine's DXMT tree,
+Metal through [Mullion](https://github.com/jdrly/mullion), my fork of DXMT, built for this engine
+and in every build of the app ([ADR 0054](docs/adr/0054-mullion-is-the-only-d3d11-driver.md)),
 and every Wine process loads my builds of Wine's `ntdll.so` and of its Mac driver, `winemac.so`,
-which have switches for the game. The engine's own DXMT, `ntdll.so` and `winemac.so` stay next to
+which have switches for the game. The engine's own `ntdll.so` and `winemac.so` stay next to
 them, and a setting switches back to each. A build can also carry my build of FEX, which goes in
 too unless I switch back from Terminal (a release from 0.2.2 on always carries it), and my build of KosmicKrisp, the engine's Vulkan driver, which
 goes in whenever the build carries it: the engine's own crashes the game on macOS 26. It changes
@@ -25,7 +26,7 @@ Website: [gw2onmac.com](https://gw2onmac.com). Download: the
 > own risk.
 >
 > **It doesn't host or change the game.** Steam comes from Valve, and the game comes from Steam or
-> ArenaNet. The app only provides the layer the game runs on, which is Wine plus DXMT for
+> ArenaNet. The app only provides the layer the game runs on, which is Wine plus Mullion for
 > Direct3D 11 on Metal. CrossOver and Proton are the same kind of software. My interface addon is the
 > exception. It is in the game folder for every player and points eight of the game's imports of
 > kernel32 at its own code, so those calls stay in the translated code (`gw2om.sh set imports off`
@@ -56,7 +57,7 @@ is for building, testing and releasing the app.
   use [GW2 on Mac 0.2.4](https://github.com/jdrly/gw2-on-mac/releases/tag/v0.2.4).
   On macOS 26.0 to 26.4, use [GW2 on Mac 0.1.4](https://github.com/jdrly/gw2-on-mac/releases/tag/v0.1.4).
   If you open 0.3.0 on macOS 26, it offers the matching download and leaves your installation alone.
-- No Rosetta. Wine, its Mac driver and DXMT run as arm64 code, and FEX runs the game's and Steam's
+- No Rosetta. Wine, its Mac driver and Mullion run as arm64 code, and FEX runs the game's and Steam's
   x86_64 code inside Wine.
 - About 75 GB of free space for the game, plus about 3 GB for the engine and Steam. The install
   refuses to start under 3 GB and warns under 75 GB.
@@ -120,7 +121,7 @@ reads your original. My own addon files are left behind. So is
 arcdps, as `d3d11.dll` or `dxgi.dll`, because addons aren't cleared for this engine yet, and any
 other program's `d3d11.dll`, and a ReShade and the `ReShade.ini` next to `Gw2-64.exe`: turn ReShade
 on in Settings instead. The summary says what stayed behind. Any other addon, such as an
-`addons` folder, comes along as it is, and the summary names it. DXMT's caches stay behind too:
+`addons` folder, comes along as it is, and the summary names it. The other app's shader caches stay behind too:
 they live in the other app's cache folder, never in the game's. *Also bring my game settings* is on by default and brings `GFXSettings.Gw2-64.exe.xml`
 and `Local.dat`, which holds your options and remembered login. If the new bottle already had
 those files, the old ones move to a `GW2 on Mac backup <date>` folder next to them. The import
@@ -130,7 +131,7 @@ download step and Steam continues from the files. Otherwise Steam may still veri
 first Play.
 
 If the first install fails or you cancel it, it removes the engine, the bottle, the settings,
-DXMT's options, the game's rules and the install state it created, and any game files it
+Mullion's options, the game's rules and the install state it created, and any game files it
 copied. Other files it made on the way can stay, such as cached downloads and logs. You can quit
 the app during a Steam or ArenaNet download. The window picks the download up again when you open
 it, and *Stop waiting* stops following it but keeps the engine and the bottle.
@@ -177,7 +178,7 @@ through it, and the folder is renamed back. *Start fresh* then installs anew.
 
 The move never copies the game. If 0.1's Steam or game folder is on another disk than this app's
 folder, or a link sits anywhere on the way to it or to this app's folder, as with a bottle you
-linked to an external drive, the move refuses before it writes anything and says why. DXMT's shader caches and ReShade's compiled effects
+linked to an external drive, the move refuses before it writes anything and says why. 0.1's shader caches and ReShade's compiled effects
 don't come along. The game builds them again while you play.
 
 The move waits while anything of 0.1 runs: its Steam, the game, ArenaNet's installer or 0.1's Wine.
@@ -290,9 +291,6 @@ Some details:
 - Settings take effect the next time the game starts. If Steam still runs from an earlier start
   with other settings, Play asks you to quit Steam first, because the game inherits Steam's
   environment.
-- If the game's own Frame Limiter is set while vertical sync is on, the window suggests
-  *Unlimited* with vsync. *Don't show again* hides the tip. With *Vsync* off in Settings it doesn't
-  show, since the steady 60 it promises comes from my DXMT fork's display sync.
 
 **Repair** puts the engine, the bottle's settings and Steam back in place. It unpacks the engine
 again when its files aren't the expected ones. It keeps the game and your settings. Use it when the
@@ -318,8 +316,8 @@ so the file holds the defaults it was written with. When a default changes for t
 exist, `SETTINGS_RESETS` in `gw2om.sh` names the key and a new version, and a file older than
 that reads the key as its new default until the next write keeps it. Version 1 resets
 `fastlocks` to `off`. Before it, the arm64 line wrote `on` into every file while its row was
-greyed, so no file held a choice of mine. Version 2 resets `dxmt`, `wine` and `macdrv` to `fork`,
-`mine` and `mine`, because their rows left Settings with it, and a bottle on the engine's own
+greyed, so no file held a choice of mine. Version 2 resets `wine` and `macdrv` to
+`mine`, because their rows left Settings with it, and a bottle on the engine's own
 files would have had no row to show it. Version 3 resets `fastlocks` to its new default, `on`
 ([ADR 0027](docs/adr/0027-faster-locks-is-on-by-default.md)). 0.2.0 and 0.2.1 wrote `off` into every
 file, so an `off` chosen there reads `on` too, once. An `off` set after that stays. Version 4
@@ -331,7 +329,7 @@ at the next write.
 A development build starts with every switch on, since I debug from everything on backwards. Once,
 by a line `dev_version=` in `settings.conf` (`DEV_ROWS` in `gw2om.sh`, read the way
 `SETTINGS_RESETS` is), it turns on *Job wakes*, *Event pool*, *Faster locks*,
-*Shader warming*, *MetalFX for Subsample* and *Raw mouse-look*. Row 1 had `fex=mine` too until
+*MetalFX for Subsample* and *Raw mouse-look*. Row 1 had `fex=mine` too until
 `mine` became the default, so a release now keeps a `fex=engine` I set in a development build. Version 2 turns on *Debug logging*, also over a `settings.conf` that
 says off; a release from before that row, such as 0.2.0, keeps it on. A row I turn off afterwards
 stays off. The switches without a row are in
@@ -340,21 +338,10 @@ A dev build and the release share the folders, so a release that finds the `dev_
 reads those rows at their defaults, and its next write drops the line. A dev build after it turns them on
 again.
 
-A development build also runs the Metal 4 bisect for jdrly/dxmt#384 by itself, so a tester only
-plays (#441, [ADR 0034](docs/adr/0034-a-dev-build-runs-the-metal-4-bisect-by-itself.md)). Each
-Play at Metal 4 puts the plan's step into the game's rule: `DXMT_DEPENDENCY_COMPRESSION=0`, then
-`DXMT_MTL4_SERIALIZE` at `barriers`, `exec`, `relays`, `stages`, `split,present`, `present` or `1`.
-The next Play reads that session's DXMT log, the newest one whose startup line shows the step's
-entry and the Play's mark (`DXMT_BISECT_PLAY`), rotated logs included: a `Device error` line means it froze, 300 STATS lines (10 minutes of
-frames) without one mean clean, anything shorter runs the step again. Once the plan stops, the rule
-keeps `DXMT_MTL4_SERIALIZE=1`. The step and the outcomes so far are in `bisect.conf`, and the
-session report prints them. A `compatdb.local` rule that reaches the game (`Gw2-64.exe`, `*` or
-`steam:1284210`) or a `dev-switches.conf` line that sets either variable wins, and that session doesn't count; neither does a session at Metal 3. The plan also stands aside, including at its end (`stop`) so `DXMT_MTL4_SERIALIZE=1` stays out of the rule, whenever `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` is active in the game's rule, `dev-switches.conf` or `compatdb.local` for a DXMT fork that names it (#475, #479).
-
-Five keys have no row. Four of them: `dxmt`, `wine` and `macdrv` pick my DXMT fork, my `ntdll.so` and my
-`winemac.so` (`fork`, `mine`, `mine`) or the engine's own (`engine`), and `fex` picks my FEX
+Four keys have no row. `wine` and `macdrv` pick my `ntdll.so` and my `winemac.so` (`mine`, the
+default) or the engine's own (`engine`), and `fex` picks my FEX
 (`mine`, the default) or the engine's own (`engine`). They are for my comparisons from Terminal,
-with `gw2om.sh set`. A fifth, `imports` (on by default), is for a player with a problem:
+with `gw2om.sh set`. The fourth, `imports` (on by default), is for a player with a problem:
 `gw2om.sh set imports off` takes out the interface addon's import bodies ([Larger
 interface](#larger-interface)). The rows that need one of my files are greyed while the engine's own is
 chosen, and the main window's *Engine* and *Graphics* checks name the files in place.
@@ -362,13 +349,10 @@ chosen, and the main window's *Engine* and *Graphics* checks name the files in p
 | Pane | Setting | Key | Default | From 0.1 | What it does |
 |---|---|---|---|---|---|
 | Graphics | Retina | `retina` | on | kept | draws at your display's full resolution, at some cost in frame rate |
-| | Frame cap | `fpscap` | off | kept | a steady cap paced by Metal at 30, 40, 60 or 120, for a display above 60 Hz or for a lower steady rate. With *Vsync* and the game's own Vertical Sync on, a cap at or above the display's refresh does nothing |
-| | Vsync | `vsync` | on | new | my DXMT fork's display sync (`CAMetalLayer`'s vsync): Metal shows each frame on one of the display's refreshes. Off, the game's rule gets `DXMT_DISPLAY_SYNC=0`, and DXMT asks Metal for a minimum time between frames instead: one refresh, or the frame cap's interval. The row acts only while the game's own Vertical Sync is on, see [The game's environment](#the-games-environment). The frame-limiter tip shows only while the row is on. Greyed while the engine's own DXMT is chosen |
-| | Metal | `metal` | 4 | new | Metal 3 or Metal 4 for my DXMT fork (`DXMT_METAL4=0` or `=1` in the game's rule; at Metal 4 with `DXMT_MTL4_PRESENT=mtl3` too, see [The game's environment](#the-games-environment)). Metal 4 is the newer path. Switch to Metal 3 for better backwards compatibility. A `settings.conf` without the key reads 4, and one with `metal=3` keeps it: Install and Repair wrote the key into every file while Metal 3 was the default. Greyed while the engine's own DXMT is chosen |
-| | MetalFX for Subsample | `metalfx` | off | kept | MetalFX upscales the 3D scene and the interface stays sharp. It works only with the game's Render Sampling set to Subsample, and does nothing at Native. Greyed while the engine's own DXMT is chosen |
+| | Frame cap | `fpscap` | off | kept, a 40 becomes 45 | caps the frame rate at 30, 45, 60, 90 or 120 (`d3d11.preferredMaxFrameRate` in `mullion.conf`) |
+| | MetalFX for Subsample | `metalfx` | off | kept | MetalFX upscales the 3D scene and the interface stays sharp. It works only with the game's Render Sampling set to Subsample, and does nothing at Native. |
 | | Metal HUD | `hud` | off | kept | Apple's overlay with frame rate and frame times, over the game only and not over Steam's windows |
-| Performance | Shader warming | `warm` | on | kept | builds the pipelines the last sessions used before the game asks for them. Experimental, as my DXMT fork's table calls `DXMT_WARM`. Greyed while the engine's own DXMT is chosen |
-| | CPUs the game sees | `ncpu` | 8 | kept | from 2 up to your Mac's logical CPUs, or all. The game starts one job worker per CPU, minus one |
+| Performance | CPUs the game sees | `ncpu` | 8 | kept | from 2 up to your Mac's logical CPUs, or all. The game starts one job worker per CPU, minus one |
 | | Job wakes | `jobwakes` | on | new | a job the game hands out wakes one sleeping worker, and none when no worker sleeps (`WINE_HEAT_WAKE=one,skip`). Greyed while the engine's own `ntdll.so` is chosen |
 | | Event pool | `eventpool` | on | new | closed events are kept and handed out again, without a request to the Wine server (`WINE_HEAT_EVPOOL=1`). Greyed while the engine's own `ntdll.so` is chosen |
 | | Faster locks | `fastlocks` | on | reset to on | short spins before the game thread sleeps on a busy lock, a job group or an event (`WINE_HEAT_SPIN=lock=20:game,event=30:game`). On since every session of mine from dev.13 on showed more lock-spin hits than misses on the game thread (#105, [ADR 0027](docs/adr/0027-faster-locks-is-on-by-default.md)). Greyed while the engine's own `ntdll.so` is chosen |
@@ -388,7 +372,7 @@ chosen, and the main window's *Engine* and *Graphics* checks name the files in p
 | Mouse | Raw mouse-look | `rawmouse` | on | kept | on, the game's raw input is the mouse's own counts from GameController; off, it is the pointer's movement, see below |
 | | Mouse-look speed | `mousespeed` | 1× | kept | a factor on the mouse's own counts, from 0.5× to 3×, which my `winemac.so` applies before the game gets them (`WINE_MACDRV_MOUSE_SCALE`). The game's own camera settings apply on top. Greyed while *Raw mouse-look* is off, while the engine's own `winemac.so` is chosen, or while my file in this app doesn't have the switch |
 | Updates | Check automatically | `updates` | on | kept | Sparkle checks for new versions. Off in development builds, which have no update feed |
-| Troubleshooting | Debug logging | `debug` | off | kept | DXMT's log at `debug` and Wine's errors, for a bug report, at some cost in performance. With my `winemac.so`, also its `macsurface` lines for `Gw2-64.exe`. FEX's messages too, and with my `ntdll.so` and a FEX of mine that names the slot fix, FEX's counters. On in development builds |
+| Troubleshooting | Debug logging | `debug` | off | kept | Mullion's log at `debug` and Wine's errors, for a bug report, at some cost in performance. With my `winemac.so`, also its `macsurface` lines for `Gw2-64.exe`. FEX's messages too, and with my `ntdll.so` and a FEX of mine that names the slot fix, FEX's counters. On in development builds |
 
 *From 0.1* is what a move from GW2 on Mac 0.1 does with each setting (`SETTINGS_FROM_01` in
 `gw2om.sh`). 0.1's `settings.conf` has no version line and writes every key, so a value there is
@@ -493,7 +477,7 @@ switch asks first, and you use it at your own risk.
 - The switch only works while the game and Steam are closed.
 
 Other addons that load as `d3d11.dll` or `dxgi.dll` next to `Gw2-64.exe` work too. The game loads
-them first, and they pass its drawing on to DXMT. [How addons load](#how-addons-load) has the
+them first, and they pass its drawing on to Mullion. [How addons load](#how-addons-load) has the
 details.
 
 ### ReShade
@@ -638,7 +622,7 @@ it doesn't recognise, it leaves the file alone and *This Mac* says *needs Repair
 **Collect Logs…** is in the menu and in Settings › Troubleshooting. It puts a zip on your Desktop
 with what I need for a bug report:
 
-- my logs: `wine.log` and DXMT's `Gw2-64_d3d11.log`, each with the 4 sessions before, plus the
+- my logs: `wine.log` and Mullion's `Gw2-64_d3d11.log`, each with the 4 sessions before, plus the
   newest heat logs, `session.env`, the settings and the state
 - a session report
 - the game's `ArenaNet.log` and `GFXSettings.Gw2-64.exe.xml`
@@ -652,7 +636,7 @@ with what I need for a bug report:
 - from the ReShade folder, if there is one: `ReShade.log` (its last 5 MB), `ReShade.ini`, the
   current preset as `preset.ini` (only one inside the folder) and the names of the files under
   `Shaders`
-- while Blish HUD is on or in the bottle: its newest 3 logs, its DXMT log `Blish HUD_d3d11.log` and
+- while Blish HUD is on or in the bottle: its newest 3 logs, its Mullion log `Blish HUD_d3d11.log` and
   the names of its module files. Its `settings.json` has your GW2 API keys and never goes in
 - crash reports from the last 7 days, GPU errors from the last 2 hours, and `system-info.txt`
 - while the game runs, `vmmap-<date>-<time>.txt`: how much memory the game uses and how full
@@ -687,9 +671,9 @@ nothing in `/Applications` besides itself.
 
 | Path | What | Uninstall |
 |---|---|---|
-| `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships (`wine.app` with `Contents/SharedSupport/wine` and `bin/`, `lib/`, `share/` links into it), about 1 GB, with my DXMT fork's tree in `lib/wine/dxgi/dxmt`, my `ntdll.so` and `winemac.so` in `lib/wine/aarch64-unix`, my `mmdevapi.dll` in `lib/wine/aarch64-windows`, my FEX's three files unless `fex` is `engine`, and in a release my loader as `wine.app`, the engine's own next to each | removed |
+| `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships (`wine.app` with `Contents/SharedSupport/wine` and `bin/`, `lib/`, `share/` links into it), about 1 GB, with Mullion in `lib/wine/dxgi/dxmt`, my `ntdll.so` and `winemac.so` in `lib/wine/aarch64-unix`, my `mmdevapi.dll` in `lib/wine/aarch64-windows`, my FEX's three files unless `fex` is `engine`, and in a release my loader as `wine.app`, the engine's own next to each | removed |
 | `…/GW2 on Mac arm64/bottle/` | the game's Wine prefix with Steam, the game's files and the game's settings. About 75 GB, or no extra space for a clone of files on the same disk or a game moved from 0.1 | removed, with the game |
-| `…/GW2 on Mac arm64/settings.conf`, `state`, `install-manifest.json`, `dxmt.conf`, `compatdb.rules`, `compatdb.local`, `dev-switches.conf`, `bisect.conf`, `session`, `session.req`, `reshade-compiler` | settings, install state, what was installed, DXMT's options, the game's compatdb rules and my own, a development build's switches and its Metal 4 bisect, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
+| `…/GW2 on Mac arm64/settings.conf`, `state`, `install-manifest.json`, `mullion.conf`, `compatdb.rules`, `compatdb.local`, `dev-switches.conf`, `session`, `session.req`, `reshade-compiler` | settings, install state, what was installed, Mullion's options, the game's compatdb rules and my own, a development build's switches, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
 | `…/GW2 on Mac arm64/Guild Wars 2.app` | the game's name, bundle id and icon for macOS, and nothing that runs ([My loader](#my-loader)) | taken out of LaunchServices and removed |
 | `…/GW2 on Mac arm64/callsites/` | the call-site list the app found in an installed game build it has no list for, `<sha256>.txt`, and how many sites it found, `<sha256>.found` | removed |
 | `…/GW2 on Mac arm64/ReShade/` | ReShade's settings, log, presets, shaders, textures and screenshots | kept |
@@ -699,11 +683,11 @@ nothing in `/Applications` besides itself.
 | `…/GW2 on Mac arm64/move-undo` | only while the move, *Rollback* or *Move it in again* runs: what it made and renamed, so a run that is killed is undone at the next start | not there |
 | `…/GW2 on Mac arm64/metal-cache-moved` | `mine` once `cz.jandrly.gw2onmac.game/` is this app's, never 0.1.x's to rename aside, and `moved` once Metal's cache has moved into it | kept |
 | `~/Library/Caches/GW2 on Mac arm64/downloads/` | the engine archive, `SteamSetup.exe`, a copy of `Gw2Setup-64.exe`, and in `reshade/` the checked `ReShade64.dll` and fxc2's compiler | removed |
-| `~/Library/Caches/GW2 on Mac arm64/fork/dxmt/` | my DXMT fork's caches (`DXMT_CACHE_DIR`): `Gw2-64.exe/` holds the game's shaders, recorded pipelines and pipeline archives, and the other processes keep theirs next to it | removed. *Reset the shader cache* in Settings empties it too |
-| `~/Library/Caches/GW2 on Mac arm64/dxmt/Gw2-64.exe/` | the engine's own DXMT's shader cache for the game, where 0.2.0-dev.1 kept it, apart from my fork's, which translates shaders differently. Other processes keep theirs where the engine's DXMT puts it by default | removed, and emptied by *Reset the shader cache* |
+| `~/Library/Caches/GW2 on Mac arm64/mullion/` | Mullion's shader caches, a folder for each program it draws for: `Gw2-64.exe/`, `CefHost.exe/`, `Blish HUD.exe/` and `steam/` | removed. *Reset the shader cache* in Settings empties it too |
+| `~/Library/Caches/GW2 on Mac arm64/dxmt/`, `~/Library/Caches/GW2 on Mac arm64/fork/` | the shader caches 0.2.x's two DXMTs left. Nothing reads them any more | removed, and by *Reset the shader cache* too |
 | `~/Library/Caches/GW2 on Mac arm64/reshade/` | ReShade's compiled effects | removed. *Reset the shader cache* empties it too |
 | `$(getconf DARWIN_USER_CACHE_DIR)cz.jandrly.gw2onmac.game/` | Metal's shader cache for every Wine process with my loader (`com.apple.metal`, `com.apple.metalfe`), renamed there from the engine's loader's `app.mach9.loader/` when my loader goes in. A folder of that name from 0.1.x's Game Mode is renamed aside to `cz.jandrly.gw2onmac.game.0.1` first. `app.mach9.loader/` stays, with Metal's old `com.apple.gpuarchiver` in it | kept, as Metal's caches always were |
-| `~/Library/Logs/GW2 on Mac arm64/` | `install.log`, `wine.log`, DXMT's `Gw2-64_d3d11.log`, `session.env`, the heat logs, and `.lock-claim` and `.launch-lock` for the install and launch locks | kept |
+| `~/Library/Logs/GW2 on Mac arm64/` | `install.log`, `wine.log`, Mullion's `Gw2-64_d3d11.log`, its GPU flight dumps (`<exe>.flight`) and profiles (`mullion-<pid>.diag`), `session.env`, the heat logs, and `.lock-claim` and `.launch-lock` for the install and launch locks | kept |
 | `~/Library/Application Support/GW2 on Mac/`, `~/Library/Caches/GW2 on Mac/`, `~/Library/Logs/GW2 on Mac/` | GW2 on Mac 0.1.x's folders, not this app's. The move renames their Steam or game folder into this app's bottle and writes nothing else of them, and *Rollback* renames it back. They are the way back ([Going back to 0.1.x](#going-back-to-01x)) | kept |
 
 In the game folder, `version.dll` and `gw2-ui-scale.ini` exist while *Larger interface* is on, or
@@ -741,9 +725,9 @@ Storage, stays where it is, and so do Blish HUD's settings and modules in your M
 
 ## Known limits
 
-- My DXMT fork has no vkd3d-proton swap-chain bridge, so D3D12 programs can't present through it.
-  Guild Wars 2, Steam and their CEF windows are D3D11. `gw2om.sh set dxmt engine` goes back to the
-  engine's own DXMT, which has it.
+- Mullion takes the place of the engine's Direct3D 11 files alone. The engine's `d3d12.dll` stays as
+  it ships, and I haven't tested a D3D12 program with it. Guild Wars 2, Steam and their CEF windows
+  are D3D11.
 - I've installed and played through the app since 2026-11-04, on the Steam route with my existing
   game files imported, and I now play on the published 0.1.1. A fresh Steam download and
   ArenaNet's installer haven't had a real install yet, so the Steam route's `StateFlags` check and
@@ -761,7 +745,7 @@ Storage, stays where it is, and so do Blish HUD's settings and modules in your M
 - There's no Keyboard pane. SWTOR on Mac's game keys by keyboard position are in the Mac driver,
   but nothing turns them on. On QWERTZ layouts they swap Z and Y, and I haven't checked how Guild
   Wars 2 names keys in its bindings.
-- DXMT's caches live in the app's own cache folder, so they aren't shared with another DXMT setup
+- Mullion's caches live in the app's own cache folder, so they aren't shared with a DXMT setup
   of the game on the same Mac. Caches an older build left in
   `$(getconf DARWIN_USER_CACHE_DIR)dxmt/Gw2-64.exe/` stay where they are, since another setup may
   use them. Your first sessions build the app's cache from scratch.
@@ -779,8 +763,8 @@ flowchart LR
     sh -->|"creates"| bottle["Bottle<br/>Steam and the game"]
     engine -->|"runs"| game["Gw2-64.exe"]
     bottle --- game
-    game -->|"Direct3D 11"| dxmt["DXMT<br/>my fork, or the engine's"]
-    dxmt -->|"winemetal"| metal["Metal"]
+    game -->|"Direct3D 11"| mullion["Mullion"]
+    mullion -->|"winemetal"| metal["Metal"]
 ```
 
 The app is a SwiftUI window around one bash script, `gw2om.sh`, which runs under macOS's own
@@ -807,7 +791,7 @@ loader `wine.app/Contents/MacOS/wine`, of `wine.app/Contents/Frameworks/winereal
 KosmicKrisp, and `codesign --verify --strict` on `wine.app` with Mach9's team `WLKUUJD25W`
 and the identifier `app.mach9.loader`. That reads the signature and starts nothing.
 
-The app writes nothing into the engine afterwards but its DXMT tree, `ntdll.so`, `winemac.so`,
+The app writes nothing into the engine afterwards but Mullion, `ntdll.so`, `winemac.so`,
 `mmdevapi.dll`, FEX's three files, KosmicKrisp and, in a release, my loader around
 `Contents/SharedSupport`.
 The loader is signed with an embedded provisioning profile, and a re-signed or edited loader exits.
@@ -846,7 +830,7 @@ It has no setting. When the app carries it and nothing of the engine runs, not e
 process, the app moves `Contents/SharedSupport` (kept as a real directory, never a symlink, because
 Wine's `ntdll.so` locates `Contents/MacOS/wine` from `realpath_dirname(ntdll.so)`) into my bundle
 and puts it in as `wine.app`, the engine's own kept next to it as `wine.app.engine`.
-My loader goes in first and my DXMT, `ntdll.so` and the other files after it, so an app with my
+My loader goes in first and Mullion, my `ntdll.so` and the other files after it, so an app with my
 loader never writes into Mach9's notarized bundle. While my loader can't go in, they wait with it,
 and Play says so and starts nothing unless they're all there already.
 An app without it leaves the loader in place as it is, so a development build after a release
@@ -857,7 +841,7 @@ named after the bundle id. So once my loader is in place, the app renames `com.a
 `com.apple.metalfe` from `app.mach9.loader/` into `cz.jandrly.gw2onmac.game/` in the per-user cache
 folder, before any Wine starts, and the game's first session with my loader finds its shaders
 compiled. Renamed, never copied: it takes no space. A `cz.jandrly.gw2onmac.game/` there before,
-which 0.1.x's Game Mode bundle made, holds another DXMT build's pipelines; it is renamed aside to
+which 0.1.x's Game Mode bundle made, holds an old DXMT build's pipelines; it is renamed aside to
 `cz.jandrly.gw2onmac.game.0.1` and kept. If that name is taken too, my loader uses the folder as it
 is and the log says so. A link at either folder keeps the cache where it is. `metal-cache-moved`
 records the folder as this app's before it makes it, and the move once it's done, so a
@@ -871,7 +855,7 @@ starts Wine on my loader before its cache has followed, or with no loader in pla
 
 My files are built for one engine, and each `VERSION` in `components/` names it in a line
 `engine: Mach9 v0.8.1 (wine-v0.8.1-macos-arm64.tar.xz, sha256 <the tarball's>)` for Wine, FEX and
-KosmicKrisp, or `wine-v0.8.1-macos-arm64-dev.tar.xz` (`ENGINE_DEV_SHA256`) for DXMT. A `VERSION`
+KosmicKrisp, or `wine-v0.8.1-macos-arm64-dev.tar.xz` (`ENGINE_DEV_SHA256`) for Mullion. A `VERSION`
 without that line counts as built for Mach9 0.3.1, the engine before 0.4.0. Different releases
 can speak different wineserver protocols. None of my files go into
 the engine while it is another one than the app's pin (its `.gw2om-source` names another tarball,
@@ -891,47 +875,44 @@ engine and replaces the old one atomically, refusing while Steam, the game, or t
 runs; a failed download leaves the old engine in place, stops without retrying, and says so
 ([ADR 0016](docs/adr/0016-an-engine-of-another-release-is-replaced-by-repair.md)).
 
-### The DXMT tree
+### Mullion in the engine
 
 The engine's compatdb gives every process `lib/wine/dxgi/dxmt` as its DXGI tree (the built-in
 `dxgi=dxmt` rule, and the pin on Steam's web helper), and Wine loads `winemetal.so` from that
 tree's `aarch64-unix/`. A rule can't point the game at another tree, because the `dxgi` key knows
-only `dxmt` and `wined3d`. So the app swaps the tree. The active one is always
-`lib/wine/dxgi/dxmt`, and the other waits next to it:
+only `dxmt` and `wined3d`. So Mullion goes in under that name
+([ADR 0054](docs/adr/0054-mullion-is-the-only-d3d11-driver.md)):
 
-- `dxmt.engine`: the engine's own, as it ships, moved aside and never changed
-- `dxmt.fork`: a copy of the engine's tree with the files of `components/dxmt` over it, which are
-  `d3d11`, `dxgi`, `d3d10core` and `winemetal` for `aarch64-windows` and `i386-windows`, plus
-  `winemetal.so`, `VERSION` and the licence, marked with `.gw2om-dxmt`. In the engine's tree
-  `aarch64-unix/winemetal.so` is a link to `lib/wine/aarch64-unix/winemetal.so`, the one
-  `winemetal.so` that serves its ARM64X and its i386 DLLs. My copy replaces the link with my
-  fork's own file and never writes through it, so the two DXMTs never share a `winemetal.so`, and
-  the engine's comes back intact, link and file, when the setting switches to it. The copy has no
+- `lib/wine/dxgi/dxmt`: a copy of the engine's tree with the files of `components/mullion` over it,
+  which are `d3d11`, `dxgi`, `d3d10core` and `winemetal` for `aarch64-windows` and `i386-windows`,
+  plus `winemetal.so`, `VERSION`, `LICENSE` and `NOTICES`, marked with `.gw2om-dxmt`. In the
+  engine's tree `aarch64-unix/winemetal.so` is a link to `lib/wine/aarch64-unix/winemetal.so`. My
+  copy replaces the link with Mullion's own file and never writes through it. The copy has no
   quarantine attribute: a dev build downloaded in a browser carries it on every file of the app,
-  `cp -p` copies it, and the script takes it off before the tree goes into place. A tree made
-  quarantined by an earlier build keeps it until *Reinstall the engine* or an update with another
-  build of my fork
+  `cp -p` copies it, and the script takes it off before the tree goes into place
+- `dxmt.engine`: the engine's own tree, as it ships, moved aside and never changed. Mullion's tree is
+  made from it, and nothing runs on it
 
-Steam's processes get the same DXMT as the game, as on 0.1.x. My fork's `dxgi.dll` has no
-vkd3d-proton swap-chain bridge, so a D3D12 program in that tree can't present. Guild Wars 2,
-Steam and the CEF windows of Steam and the game's launcher are D3D11, so none of them needs it.
-The `dxmt` setting picks the tree.
-The swap is two renames, done only while no session runs or starts, under the session's lock:
-at install, Repair, `set dxmt` and Play. While Steam runs, the change waits for the next start.
-`status` prints `dxmt` (the setting), `dxmt_tree` (`fork`, `engine`, `oldfork` for an earlier
-build of mine, `other`) and `graphics`: `yes` when the tree is the one asked for, `switch` when the
-next start puts it in (after a change during a session, or an update of the app with another build
-of my fork), and `other` when the tree is neither the engine's own nor mine. Repair then unpacks
-the engine again and puts the asked-for tree in.
-It also prints my fork's build in the app: `dxmt_version` (its `VERSION`'s first line, such as
-`v0.80-489-g2483559`), `dxmt_release` (`0.80`) and `dxmt_commit`. The *This Mac* panel's Graphics
-cell shows `DXMT 0.80 · 2483559 · Metal 3` for my fork, with the Metal the next start uses
-(`status` prints it as `metal`), and `DXMT · d903db8`, athei's commit, for the engine's own. It
-shows the Metal only when the tree is in place; otherwise it says `at the next Play` or
+Steam's processes and Blish HUD draw with Mullion too. There is no setting for another driver. The
+app makes Mullion's tree next to the one in use, compares every file, and puts it in with two
+renames, only while no session runs or starts, under the session's lock: at install, Repair and
+Play. A switch cut short is finished by the next Play or Repair. What an earlier version left next
+to it, such as `dxmt.fork`, goes once Mullion is in, and a folder there with files the app doesn't
+know stays.
+
+`status` prints `graphics`: `yes` when this app's Mullion is in, `switch` when the next Play or
+Repair puts it in (an earlier version's driver is there), `other` when the tree has files the app
+doesn't know or files that changed, and `no` without an engine. No session starts on another driver.
+At `switch`, Play puts Mullion in first, and while Steam still runs it asks you to quit Steam. At
+`other`, Play refuses and asks for Repair, which unpacks the engine again and puts Mullion in.
+`status` also prints `mullion_tree` (`mullion`, `old`, `engine`, `other` or `none`, the tree in
+place) and this app's build: `mullion_version` (its `VERSION`'s first line, such as
+`v0.5-alpha.3-1129-gb0b401d4`), `mullion_release` (`0.5-alpha.3`) and `mullion_commit`. The *This
+Mac* panel's Graphics cell shows `Mullion 0.5-alpha.3 · b0b401d`, or says `at the next Play` or
 `needs Repair`.
-To tell my fork's tree from an earlier build, the script compares every file of
-`components/dxmt` (44 MB in `0.2.0-dev.3`) with the tree. Play and `status` do that once and
-reuse the answer for the rest of the command, until a swap changes the tree.
+To tell whether the tree is this app's, the script compares every file of `components/mullion` with
+it. Play and `status` do that once and reuse the answer for the rest of the command, until a switch
+changes the tree.
 
 ### My ntdll.so
 
@@ -939,7 +920,7 @@ Wine has one `ntdll.so` for every process of the bottle, `lib/wine/aarch64-unix/
 build of it comes from my Wine fork [jdrly/wine](https://github.com/jdrly/wine), which starts at
 the commit the engine was built from, and is in the app as `components/ntdll`. The app puts it in
 place and moves the engine's own aside once, as `ntdll.so.engine`, only after its sha256 matched
-the pin. Back to the engine's own is one rename. Like the DXMT tree, it switches only while no
+the pin. Back to the engine's own is one rename. Like Mullion, it switches only while no
 session runs or starts, under the session's lock, at install, Repair, `set wine` and Play. Mine is
 copied next to it first, so a switch cut short leaves one of the two files in place, or none
 between the renames, and the next switch finishes it.
@@ -1080,14 +1061,14 @@ build carries no FEX of mine", and the engine's files are never touched.
 ## Installing, step by step
 
 `gw2om.sh install <route>` runs five phases. A failed or cancelled first install removes what that
-run tracked as created: the engine, the bottle, `settings.conf`, `dxmt.conf`, `compatdb.rules`,
+run tracked as created: the engine, the bottle, `settings.conf`, `mullion.conf`, `compatdb.rules`,
 `state`, `install-manifest.json`, and an import's copied game folder with Steam's record. Other
 files it made can stay, such as cached downloads and logs.
 
 1. **The engine.** Check macOS, download, unpack, take the quarantine off, remove the SDK, check
-   the build, then put my DXMT fork into its DXMT tree and my `ntdll.so` and `winemac.so` in
+   the build, then put Mullion, my `ntdll.so` and `winemac.so` in
    place, as above.
-2. **The bottle.** `wineboot`, then `settings.conf`, `dxmt.conf` and five values in `user.reg`:
+2. **The bottle.** `wineboot`, then `settings.conf`, `mullion.conf` and five values in `user.reg`:
    `RetinaMode` and `MonitorBelowHousing` under `Software\Wine\Mac Driver`, `NativeFullscreen` under
    `Software\Wine\AppDefaults\Gw2-64.exe\Mac Driver`, `EmulateModeset=N` under
    `Software\Wine\X11 Driver` and `ShowCrashDialog=dword:0` under `Software\Wine\WineDbg`.
@@ -1110,7 +1091,7 @@ files it made can stay, such as cached downloads and logs.
    The command ends with `stage=waiting_game` and the window follows the download. For Steam it
    reads `BytesDownloaded` and `BytesToDownload` in `appmanifest_1284210.acf` and waits for
    `StateFlags` 4. For ArenaNet it waits for the 1 GB `Gw2.dat` rule.
-5. **Finishing touches.** `gw2om.sh finish` creates DXMT's cache folder, puts the interface addon
+5. **Finishing touches.** `gw2om.sh finish` creates Mullion's cache folders, puts the interface addon
    in if it's on, writes the registry settings, records `stage=finished`, and the window shows
    Ready.
 
@@ -1125,7 +1106,7 @@ A move, `gw2om.sh install move`, runs the same phases from 0.1's install
 `settings.conf` from 0.1's, and on Steam's route 0.1's Steam folder, renamed, replaces the one
 Valve's installer made. It refuses while 0.1's Wine runs, and checks again before the rename,
 before each folder it clones and after the last. A failed or cancelled move also removes the ReShade folder and
-`reshade-compiler` it brought and `dxmt.conf`, so the app's folder is as empty as before, but for
+`reshade-compiler` it brought and `mullion.conf`, so the app's folder is as empty as before, but for
 `.session.lock`, which no removal takes while anyone may hold it. `gw2om.sh status` prints `old_install`, `move` (yes when the window should start it),
 `move_record`, `move_route`, `move_busy` and `move_wait`. `gw2om.sh start-fresh` is
 Troubleshooting's *Start fresh*.
@@ -1139,28 +1120,28 @@ The install's own Wine calls, `wineboot` and Valve's Steam installer, get `USER`
 `crossover` for a new bottle: Mach9's Wine names the user after it
 ([ADR 0019](docs/adr/0019-0.1.x-moves-into-a-new-bottle-at-the-first-start.md)). If the app inherited `WINE_COMPATDB`, `WINE_COMPATDB_FILE`, `WINE_LARGE_ADDRESS_AWARE`
 or `WINE_PROF_SERVICE`, they are removed from every Wine start, because each changes what the
-engine does for every process. The engine's built-in rules already give each process DXMT, leave
-Gecko out, keep `rundll32.exe` from offering to install Mono, and set Steam's web helper up.
+engine does for every process. The engine's built-in rules already give each process
+the tree Mullion is in, leave Gecko out, keep `rundll32.exe` from offering to install Mono, and set Steam's web helper up.
 
 `settings.conf` holds the settings. Every start turns them into three things: the environment of
-the session's first process, `dxmt.conf`, and the game's compatdb rules. `gw2om.sh env` and
+the session's first process, `mullion.conf`, and the game's compatdb rules. `gw2om.sh env` and
 `gw2om.sh rules` print what Play would use.
 
 The environment is fixed while Steam runs, because Steam passes its own on to the game. It holds
 `USER`, `WINEPREFIX`, `WINEDEBUG=-all`, `WINEDLLOVERRIDES=winemenubuilder.exe=d`, `WINEMSYNC=1`,
-`DXMT_CONFIG_FILE`, `DXMT_LOG_PATH`, `WINE_COMPATDB_FILE`, and `WINENCPU` unless the game sees every
+`MULLION_LOG_PATH` and `MULLION_DIAG_PATH` (the logs folder), `MULLION_LOG_LEVEL=info`,
+`MULLION_SHADER_CACHE_PATH` for Steam's own processes, `WINE_COMPATDB_FILE`, and `WINENCPU` unless the game sees every
 CPU. The AVX switch follows the same rule as at install.
-Debug logging adds `DXMT_LOG_LEVEL=debug` and sets `WINEDEBUG=err+all,fixme-all`, with
+Debug logging sets `MULLION_LOG_LEVEL=debug` and `WINEDEBUG=err+all,fixme-all`, with
 `,Gw2-64.exe:+macsurface` while my `winemac.so` is in place: my driver's channel, in the launcher
 and the game only. *Native fullscreen* adds `,Gw2-64.exe:warn+nativefs`, with or without Debug
 logging: my driver's `NATIVEFS:` lines in `wine.log`.
 
-With my DXMT fork in the engine, it also gets what the fork reads (its `docs/gw2/README.md`):
-`DXMT_CACHE_DIR` set to `~/Library/Caches/GW2 on Mac arm64/fork`, so the fork's caches stay in
-its `dxmt/` and never in the per-user folder, 0.1.x's or the engine's DXMT's;
-`DXMT_DEPENDENCY_COMPRESSION=1`; `DXMT_WARM=all` with shader warming on;
-`DXMT_SUBSAMPLE_METALFX=1` with MetalFX on; and `DXMT_STATS=1` with Debug logging, which the fork
-has on by default anyway. With the engine's own DXMT none of them is set, since it reads none.
+The app sets no other `MULLION_*` variable for Steam. `mullion.conf` in the app's folder has
+Mullion's options for the game, at most two lines: `d3d11.preferredMaxFrameRate = <cap>` with a frame
+cap and `d3d11.metalSpatialUpscale = True` with *MetalFX for Subsample* on. The app writes the file
+again when either setting changes, at Repair and at Play. It refuses while a folder or a link is in
+that place. A `dxmt.conf` an earlier version wrote is removed, and one I edited or a link stays.
 
 `compatdb.rules` in the app's folder is the file `WINE_COMPATDB_FILE` names. Every Wine process
 reads it when it starts, so a change reaches the next game start even while Steam runs. Play
@@ -1168,8 +1149,8 @@ writes it before it starts anything, to a temporary file that it then renames. T
 text Mach9's compatdb reads. With everything on and raw mouse-look off they are:
 
 ```text
-exe=Gw2-64.exe;gcmouse=false;metal_hud=true;dll_overrides=d3d11,dxgi=n,b;dll_overrides=version=n,b;env=DXMT_SHADER_CACHE_PATH=<caches>/dxmt/Gw2-64.exe
-exe=CefHost.exe;metal_hud=false;env=DXMT_SHADER_CACHE_PATH=
+exe=Gw2-64.exe;gcmouse=false;metal_hud=true;dll_overrides=d3d11,dxgi=n,b;dll_overrides=version=n,b;env=MULLION_CONFIG_FILE=<app folder>/mullion.conf;env=MULLION_SHADER_CACHE_PATH=<caches>/mullion/Gw2-64.exe
+exe=CefHost.exe;metal_hud=false;env=MULLION_CONFIG_FILE=;env=MULLION_SHADER_CACHE_PATH=<caches>/mullion/CefHost.exe
 exe=*;emulate_modeset=false
 exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
 ```
@@ -1189,51 +1170,11 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   process, and Wine takes a rule's value over the registry's `EmulateModeset=N`, so without this
   line the game's Gamma slider does nothing again. It names every process because the session's
   display modes are the ones its desktop, `explorer.exe`, lists.
-- `DXMT_SHADER_CACHE_PATH` keeps DXMT's shader cache for the game in the app's cache folder, never
-  in the per-user one another DXMT setup may use: `dxmt/Gw2-64.exe` for the engine's own DXMT, as
-  in 0.2.0-dev.1, and `fork/dxmt/Gw2-64.exe` while my fork is active. My fork doesn't read the
-  variable; it takes the same folder from `DXMT_CACHE_DIR`.
-  `CefHost.exe` gets it removed.
-- `DXMT_METAL4` follows it while my fork is active: `0` with the *Metal* row at Metal 3, `1` at
-  Metal 4. The engine's own DXMT doesn't read it, so it stays out then. `CefHost.exe` gets it
-  removed.
-- `DXMT_MTL4_PRESENT=mtl3` follows at Metal 4, in release and development builds alike: my fork
-  presents each frame through a Metal 3 command buffer and keeps the rest on Metal 4
-  (jdrly/dxmt#227). On Metal 4's own present a moving cursor makes the frame interval saw between
-  one and two refreshes (jdrly/dxmt#223), whatever the present's order, and this way it's flat. In
-  my Lion's Arch laps Metal 4 with it ran about 58 fps median, against about 50.5 on Metal 3. It
-  goes in only while my fork's tree in the engine names the switch, read from its DLLs as for
-  `dev-switches.conf`'s DXMT lines below. Otherwise `status` prints the entry and why it stays out
-  as `metal_present_out=`, and `metal_present=` when it's in. `CefHost.exe` gets it removed.
-- `DXMT_MTL4_PRESENT_FENCES=1` comes right after it, in every build, while the same tree names
-  that switch too (jdrly/dxmt#358, [ADR 0028](docs/adr/0028-the-present-fences-and-the-128-mb-code-buffer-are-on-in-every-build.md)).
-  The present through a Metal 3 command buffer encoded no fences but stayed in the fence chain, so
-  Metal 4's waits on it ordered nothing. With the switch an empty Metal 4 encoder each frame carries
-  the present's fences, so the next frame's work waits for what the present waited for. It's the
-  candidate fix for the texture flashing at the Lion's Arch aerodrome on macOS 27 and the GPU hang
-  on macOS 26. At Metal 3 there is no such present, so it stays out. `CefHost.exe` gets it removed.
-- `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` follows at Metal 4, in every build, while my fork's tree
-  in the engine names it (jdrly/dxmt#384, jdrly/dxmt#388, jdrly/dxmt ADR 0025,
-  [ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)). Every Metal 4 render pass
-  widens render fence waits and updates to all render stages. It stays out at Metal 3, with the
-  engine's own DXMT, or with an older DXMT fork that does not name it. `CefHost.exe` gets it
-  removed.
-- `DXMT_DISPLAY_SYNC=0` follows while my fork is active and *Vsync* is off. My fork reads it in the
-  game's process, once per swap chain (`d3d11_swapchain.cpp`), and its display sync is on without
-  it. Display sync acts only on a present with a sync interval, which the game asks for while its
-  own Vertical Sync is on. Then, with display sync on, a frame cap at or above the refresh rate
-  does nothing, a cap that is a whole number of refreshes keeps a minimum duration, and any other
-  is kept by a frame limiter (`DXMT_CAP_LIMITER`). With it off, a present asks Metal for a minimum
-  presentation interval instead (`presentDrawable:afterMinimumDuration:`): one refresh without a
-  cap, the cap's interval with one, so 120 on a 60 Hz display asks for 8.3 ms. Without a cap that
-  needs DXMT to know the refresh rate; when it doesn't, there is no minimum. At interval 0 display
-  sync is off either way, and a cap gives the same minimum interval. `CefHost.exe` gets it removed.
-- `DXMT_DEFAULTS` follow while my fork is active, each while its tree names it, in every build
-  ([ADR 0031](docs/adr/0031-0.2.2-has-every-line-of-dev.8.md)): `DXMT_WARM_JOBS=2`,
-  `DXMT_SKIP_SAME_SRV=1`, `DXMT_COMPILE_DEMAND=1`, `DXMT_RENAME_TRIM=600`,
-  `DXMT_PRESENT_SKIP_NIL=1`, `DXMT_DRAIN_SPLITS=1`, `DXMT_REFRESH_REQUERY=1` and
-  `DXMT_STEADY_SLEEP=1`, the lines of `dev-switches.conf` I played on 0.2.2-dev.8. `DXMT_DRAIN_SPLITS`
-  acts on Metal 3 only and stays in at Metal 4, as its line did. `CefHost.exe` gets each removed.
+- `MULLION_CONFIG_FILE` names `mullion.conf`, so its options reach the game alone. `CefHost.exe`
+  gets it removed.
+- `MULLION_SHADER_CACHE_PATH` keeps Mullion's shader cache in the app's cache folder, never in the
+  per-user one another setup may use. The game, `CefHost.exe`, Steam's processes and Blish HUD each
+  have a folder of their own under `mullion/`.
 - The `WINE_HEAT_*` entries are my `ntdll.so`'s switches, which it acts on in `Gw2-64.exe` only.
   They follow the cache path, one `env=` field each, and only while my file is in place. The table
   `HEAT_SWITCHES` in `gw2om.sh` has one row per setting, `<key> <entry>`: *Job wakes* writes
@@ -1315,45 +1256,18 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   `gw2om.sh` when its version is newer than the file's `version=` line: a switch the file doesn't
   name yet, not even commented out, is added at the end, on, and nothing else changes. The table
   has every switch of my forks that is off by default, at the value that turns its new behaviour
-  on, apart from diagnostics, anything that can cap the frame rate below 60 (DXMT's lower thread
-  priorities and `DXMT_BG_POLICY=occlusion` among them), values only I can choose and the rows'
-  own variables. `DXMT_DRAIN_SPLITS` acts on Metal 3 only and stays in at Metal 4, where it does
-  nothing, as its row did before version 24. `DXMT_MTL4_RENDER_FENCE_ALL_STAGES` (version 28) is
-  gated to Metal 4 and stays out at Metal 3.
-  `DXMT_MTL4_LAYER_SET` (jdrly/dxmt#226) stays out: I turn that one on by hand, never with
-  another present switch, so a change in play has one cause. `DXMT_MTL4_PRESENT=mtl3` left the
-  table at version 4, since the rule has it at Metal 4 now. Version 4 changes a file of an older
-  version in one place: its `DXMT_MTL4_PRESENT=mtl3` line as the table wrote it goes, with its
-  comment. A `DXMT_MTL4_PRESENT` line I changed, such as `=done`, stays and still wins: the file's
-  lines come after the rule's entries. One I commented out to play Metal 4's own present becomes
-  `DXMT_MTL4_PRESENT=mtl4` under a comment, so it stays off.
-  Version 8 takes three lines out because my DXMT fork deletes their switches: `DXMT_PSO_ARCHIVE=1`
-  and `DXMT_PSO_GENERATIONS=1` (with the archive on the game crashed at exit, and Metal's own
-  shader cache already keeps what it saved) and `DXMT_PRESENT_QUEUE=pace` (it gave up at frame 181
-  in every session). A line as the table wrote it goes with its comment. One I changed or commented
-  out stays as it is, and does nothing once my DXMT fork's build no longer has the switch.
-  Version 9 takes three more lines out, because my DXMT fork has their switches on by default now:
-  `DXMT_MTL4_DEVICE_RESIDENCY=1`, `DXMT_MTL4_TIMESTAMP_REUSE=1` and `DXMT_MTL4_ALLOCATOR_POOL=1`. A
-  line as the table wrote it goes with its comment. One I commented out becomes `NAME=0` under a
-  comment, so it stays off.
-  Version 10 adds four lines of my DXMT fork: `DXMT_PRESENT_SKIP_NIL=1` (jdrly/dxmt#324: a present
-  whose layer gave no drawable is skipped), `DXMT_DRAIN_SPLITS=1` (jdrly/dxmt#316: teardown on
-  Metal 3 also waits for the split-off command buffers), `DXMT_REFRESH_REQUERY=1` (jdrly/dxmt#314:
-  the refresh rate is read again after exclusive fullscreen) and `DXMT_STEADY_SLEEP=1`
-  (jdrly/dxmt#314: the frame limiter and the background throttle sleep on
-  `QueryPerformanceCounter`). It takes `DXMT_MTL4_SHOWN_WAIT=write` out, because `write` is my DXMT
-  fork's default now (jdrly/dxmt#332). That line as the table wrote it goes with its comment. One I
-  commented out becomes `DXMT_MTL4_SHOWN_WAIT=next` under a comment, so it stays off.
+  on, apart from diagnostics, anything that can cap the frame rate below 60, values only I can choose
+  and the rows' own variables.
+  Versions 4 to 33 also carried `DXMT_*` lines for my DXMT fork, some of which moved into the game's
+  rule. Version 34 takes out the last three, and nothing reads any of them since Mullion draws the
+  game ([ADR 0054](docs/adr/0054-mullion-is-the-only-d3d11-driver.md)). A `DXMT_*` line as the table
+  wrote it goes with its comment. One I changed or commented out stays in the file as it is, and no
+  `DXMT_*` line goes into the rule. A `MULLION_*` line I add goes in like any other line of mine.
   Version 11 takes `FEX_DISPATCHERL1LOOKUP=1` (#161) and `FEX_ENTRYHEADERLOOKUP=1` (#162) out,
   which version 5 added, because my FEX has both on by default now (#266). A line as the table
   wrote it goes with its comment. One I commented out becomes `NAME=0` under a comment, so it
   stays off.
-  Version 12 adds two lines. `DXMT_MTL4_PRESENT_FENCES=1` (jdrly/dxmt#358) acts at Metal 4, where
-  the rule presents through a Metal 3 command buffer (`DXMT_MTL4_PRESENT=mtl3`): an empty Metal 4
-  encoder each frame carries the present's fences, so the next frame's work waits for what the
-  present waited for. It's the candidate for the aerodrome's flashing and GPU hang. It left the
-  table at version 16.
-  `FEX_RETURNLOOKUPOUTOFLINE=1` (#343) moves the L1 lookup of a guest return after the unit's code,
+  Version 12 adds `FEX_RETURNLOOKUPOUTOFLINE=1` (#343), which moves the L1 lookup of a guest return after the unit's code,
   so a return site is 4 instructions instead of 12, and a return the call-return stack predicted
   no longer branches over the lookup. It goes in only
   while my FEX is in place and its `VERSION` names it.
@@ -1374,26 +1288,16 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   `WINE_MACDRV_VIEW`, `WINE_MACDRV_CLIP`, `WINE_MACDRV_CALL` and `WINE_MACDRV_DRAIN`
   (`macdrv-calls`), my `win32u.so`'s `WINE_WIN32U_SETCURSOR` and `WINE_WIN32U_PEEK_YIELD`
   (`win32u`, jdrly/wine#60), my FEX's `FEX_ENTRYCOMPILELOCK` (`entry-compile-lock`),
-  `FEX_LEA32BITADDS` and `FEX_SIGNEXTENDINGLOADS` (`codegen-cuts`), and my DXMT fork's
-  `DXMT_PRESENTER_FREE`. GW2 gave them almost nothing to do: no cursor request in 20.5 s of
-  profile, 0.6 ms a second of the game thread for the Mac driver's calls, no effect found for the
-  FEX topics, and one swap chain for the presenter. A line as the table wrote it goes
+  `FEX_LEA32BITADDS` and `FEX_SIGNEXTENDINGLOADS` (`codegen-cuts`). GW2 gave them almost nothing to
+  do: no cursor request in 20.5 s of profile, 0.6 ms a second of the game thread for the Mac
+  driver's calls, and no effect found for the FEX topics. A line as the table wrote it goes
   with its comment. One I changed or commented out stays as it is, and does nothing once my fork
   no longer has the switch. No line of the table is my Mac driver's or my `win32u.so`'s now.
-  Version 16 takes out `DXMT_MTL4_PRESENT_FENCES=1` and `FEX_INITIALCODEBUFFERMB=128` (#379, ADR
-  0028), because the game's rule has both in every build now, before the file's lines. A line as
-  the table wrote it goes with its comment. One I changed, such as `FEX_INITIALCODEBUFFERMB=64` or
-  `DXMT_MTL4_PRESENT_FENCES=0`, stays and still wins. One I commented out becomes
-  `DXMT_MTL4_PRESENT_FENCES=0` or `FEX_INITIALCODEBUFFERMB=16` (FEX's own size) under a comment, so
-  it stays off. One I deleted leaves nothing to keep, so the rule's entry goes in.
-  Version 17 adds `DXMT_PSO_TABLE=1` (jdrly/dxmt#366): each context keeps its recent pipelines in
-  64 slots indexed by the key's hash instead of comparing its last 4 in turn, and a hit there
-  doesn't take the device cache's lock. In busy Lion's Arch the 4 find 1,006 of 2,295 pipeline
-  changes a frame, and 1,280 take the device cache's lock. It acts only while `DXMT_PSO_MRU` is on,
-  my DXMT fork's default. It left the table at version 18.
-  Version 18 takes `DXMT_PSO_TABLE=1` out, because my DXMT fork drops it (jdrly/dxmt#370): the
-  table saved about 0.02 ms a frame. A line as the table wrote it goes with its comment. One I
-  changed or commented out stays as it is, and does nothing once my fork no longer has the switch.
+  Version 16 takes out `FEX_INITIALCODEBUFFERMB=128` (#379, ADR 0028), because the game's rule has it
+  in every build now, before the file's lines. A line as the table wrote it goes with its comment.
+  One I changed, such as `FEX_INITIALCODEBUFFERMB=64`, stays and still wins. One I commented out
+  becomes `FEX_INITIALCODEBUFFERMB=16` (FEX's own size) under a comment, so it stays off. One I
+  deleted leaves nothing to keep, so the rule's entry goes in.
   Version 19 adds four lines of my FEX from the hot-code study of 2026-11-27, each going in only while
   my FEX is in place and its `VERSION` names it. `FEX_GUESTADDRESSLITERALS=1` (#391): a guest
   address above 4 GB is one `ldr` of a literal after the unit's code instead of three moves.
@@ -1466,12 +1370,12 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   other FEX lines, and `GW2_UI_SCALE_IMPORTS=0`. One I deleted leaves nothing to keep, so the rule's
   entry goes in. The inline pair is the rule's own now, so status and `DEV_SWITCHES_OUT` no longer
   say when it stays out.
-  Version 24 takes out the other twelve lines I played on 0.2.2-dev.8 (#418, [ADR
+  Version 24 takes out four more lines I played on 0.2.2-dev.8 (#418, [ADR
   0031](docs/adr/0031-0.2.2-has-every-line-of-dev.8.md)): `FEX_HARDWARETSOSYSCALLS=keep`,
-  `FEX_DYNAMICL1CACHE=0`, `FEX_HOSTFEATURES=disableavx`, `FEX_RETURNLOOKUPOUTOFLINE=1` and my DXMT
-  fork's eight, which the game's rule has in every build now, the same way. One I commented out
-  becomes `FEX_HARDWARETSOSYSCALLS=switch`, `FEX_DYNAMICL1CACHE=1`, `DXMT_WARM_JOBS=1`,
-  `FEX_HOSTFEATURES=enableavx` (AVX on, FEX's own on an Apple CPU) or `NAME=0`.
+  `FEX_DYNAMICL1CACHE=0`, `FEX_HOSTFEATURES=disableavx` and `FEX_RETURNLOOKUPOUTOFLINE=1`, which the
+  game's rule has in every build now, the same way. One I commented out
+  becomes `FEX_HARDWARETSOSYSCALLS=switch`, `FEX_DYNAMICL1CACHE=1`,
+  `FEX_HOSTFEATURES=enableavx` (AVX on, FEX's own on an Apple CPU) or `FEX_RETURNLOOKUPOUTOFLINE=0`.
   Version 25 adds the nine switches of 0.2.3-dev.6 (#458), each going in only while its piece is in
   place and names it: my `ntdll.so`'s `WINE_HEAT_GAME_PRIO=1` (#453: keeps the game thread's Mach
   precedence at importance 9, above `ABOVE_NORMAL` job workers); my FEX's `FEX_MEMCPYTAIL=1` (#393:
@@ -1499,24 +1403,20 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   its game thread to `THREAD_PRIORITY_HIGHEST` (Mach importance 9), so the watcher skipped it and
   promoted a minor background thread instead. A line as version 25 wrote it goes with its comment,
   and a changed or commented-out line stays as it is.
-  Version 28 adds `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` (jdrly/dxmt#384, jdrly/dxmt ADR 0025,
-  #475). At Metal 4 only, with my DXMT fork in the engine and its DLLs naming the switch, every
-  Metal 4 render pass widens render fence waits and updates to all render stages. It stays out at
-  Metal 3, with the engine's own DXMT, or with an older DXMT fork that does not name it. While it is
-  active for a fork that names it, ADR 0034's Metal 4 bisect stands aside at every step and at
-  `stop`, so `DXMT_DEPENDENCY_COMPRESSION=0` and `DXMT_MTL4_SERIALIZE=1` stay out of the game's
-  rule.
-  Version 29 takes out all eleven unpromoted switches of 0.2.3-dev.8 (#479,
+  Version 29 takes out ten unpromoted switches of 0.2.3-dev.8 (#479,
   [ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)): my FEX's six
   (`FEX_MEMCPYTAIL=1`, `FEX_BITTESTFOLD=1`, `FEX_COPYPROP=1`, `FEX_INLINERETELIDE=1`,
   `FEX_INDIRECTCALLCACHE=1`, `FEX_SUSPENDWITHOUTPOLL=1`), the addon's two
-  (`GW2_UI_SCALE_BARGE_CS=1`, `GW2_UI_SCALE_FAST_QPC=1`), my `ntdll.so`'s `WINE_HEAT_APFLG=1`, my
+  (`GW2_UI_SCALE_BARGE_CS=1`, `GW2_UI_SCALE_FAST_QPC=1`), my `ntdll.so`'s `WINE_HEAT_APFLG=1` and my
   FEX's `FEX_HOSTFEATURES=enableapflg` (now joined onto `FEX_HOSTFEATURES` whenever
-  `WINE_HEAT_APFLG=1` is active too), and my DXMT fork's `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` (at
-  Metal 4, keeping ADR 0034's Metal 4 bisect stood aside unless overridden to `=0`). The game's
-  rule has all eleven in every build now, and the table keeps `WINE_HEAT_SPIN` alone. A line as
+  `WINE_HEAT_APFLG=1` is active too). The game's
+  rule has all ten in every build now. A line as
   version 28 wrote it goes with its comment, a changed line stays and wins, and one I commented out
   becomes `FEX_HOSTFEATURES=disableapflg` or `NAME=0` under a comment, so it stays off.
+  Versions 30 and 31 add six lines, each going in only while its file is in place and names it:
+  `WINE_HEAT_ALERT_PARK=1` (#517), `WINE_HEAT_SEM_ONE_SPIN=20` (#519) and `WINE_HEAT_SPIN_ISB=1`
+  (#527) of my `ntdll.so`, and `FEX_INLINECALLS_FALLTHROUGH=1` (#518), `FEX_TIGHT_CAS=1` (#522) and
+  `FEX_INLINECALLS_SMALL=16` (#528) of my FEX. The comment above each line in the file says what it does.
   Version 32 adds `GW2_UI_SCALE_QUEUE_PROBE=1` (#551,
   [ADR 0041](docs/adr/0041-the-addon-counts-a-busy-queue-before-i-replace-its-lock.md)), a
   measurement: the interface addon counts the entries the job workers append to one busy queue
@@ -1532,9 +1432,7 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   `WINE_HEAT_SPIN`, is greyed while that line is there, since the file's entry wins. A line of the table goes in only while the file of mine that
   reads it is in place and has the switch: the `switches:` line of my `ntdll.so`'s,
   `winemac.so`'s or FEX's `VERSION` (a `VERSION` without that line names none), or the variable's
-  name as a string in the interface addon's `version.dll` in the game folder. My DXMT fork's build has no such
-  record: the app looks for the name in the DLLs of the fork's tree in the engine, where each
-  switch it reads is a string. That tree can be an earlier build while Steam still runs with it.
+  name as a string in the interface addon's `version.dll` in the game folder.
   `FEX_DYNAMICL1CACHE` is FEX's own and went in with either FEX until version 24. While the rule can start my
   `ntdll.so`'s sampler (`WINE_HEAT_PROF=on` or `=1`, or `WINE_HEAT_CONTROL`, whose file can say
   `prof=on` in a session, in a line of the file or of any rule of `compatdb.local`) and my
@@ -1543,8 +1441,8 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   it comes after the app's rule and wins; one for `exe=*` comes before it and doesn't. With that switch
   on, which my FEX's default is since #266, FEX no longer stores the block a thread entered last,
   which the sampler reads. A `FEX_ENTRYHEADERLOOKUP` line of the file stays out then. Version 6 adds
-  `FEX_LEA32BITADDS=1`, `FEX_SIGNEXTENDINGLOADS=1` (#164), `FEX_ENTRYCOMPILELOCK=1` (#165),
-  `FEX_HOSTFEATURES=disableavx` (#118) and `DXMT_RENAME_TRIM=600` (jdrly/dxmt#265). My FEX's
+  `FEX_LEA32BITADDS=1`, `FEX_SIGNEXTENDINGLOADS=1` (#164), `FEX_ENTRYCOMPILELOCK=1` (#165)
+  and `FEX_HOSTFEATURES=disableavx` (#118). My FEX's
   `VERSION` names fork-added `FEX_HOSTFEATURES` values on its `switches:` line
   (`FEX_HOSTFEATURES=disableavx` and, from #397 on, `FEX_HOSTFEATURES=enableapflg`): each
   fork-gated feature requires its own word there (so an older FEX build without `enableapflg`
@@ -1558,29 +1456,24 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   that join, and the entry replaces the rule's. A rule of `compatdb.local` for `Gw2-64.exe` that
   sets it comes after the app's and replaces that entry, and the app doesn't write that file. The
   file's `FEX_HOSTFEATURES` lines then stay out, and the reason names the value to write in
-  `compatdb.local` for both. Version 7 added `DXMT_MTL4_SHOWN_WAIT=write` (jdrly/dxmt#271), and
-  version 10 took it out again. It acts only at Metal 4, where the rule has `DXMT_MTL4_PRESENT=mtl3`: the Metal 4 queue waits for
-  the last present's `shown` event only before the first encoder that writes the presented
-  texture, not before the next frame's work, so a GPU frame over 16.7 ms needn't skip a refresh.
+  `compatdb.local` for both.
   The log says at each
   start what stays out and why, and `status` prints `dev_switches=` and `dev_switches_out=`.
-- A `compatdb.local` that I put in the app's folder is appended as it is, for trying FEX switches
+- A `compatdb.local` that I put in the app's folder is appended, for trying FEX switches
   such as `exe=Gw2-64.exe;env=FEX_HOSTFEATURES=disableavx`. Nothing in the app writes it, and
-  Collect Logs includes it. It comes last, so a line of it wins over the app's: with
-  `exe=Gw2-64.exe;env=DXMT_METAL4=0` in it, the game runs on Metal 3 whatever the *Metal* row says.
+  Collect Logs includes it. It comes last, so a line of it wins over the app's. Only its `env=DXMT_*`
+  entries stay out of the rules, since nothing reads them, and the log says so at the start.
 
-The engine's built-in rules already give every process DXMT, DPI awareness, raw mouse input from
+The engine's built-in rules already give every process the tree Mullion is in, DPI awareness, raw mouse input from
 GameController, faked display mode changes, which the app's rules turn off, and FEX's reduced x87
 precision. The `compatdb` check on GitHub's runners reads each
 text the sandbox suite pins (`scripts/compatdb-check/rules`) with Mach9 0.8.1's `compatdb-core` and
-checks that it writes back byte for byte. Those texts have none of `DXMT_DEFAULTS`: the suite sets
-`GW2_ON_MAC_DXMT_DEFAULTS` empty while it compares them, since a dev build's DXMT tree names them
-and Checks' stand-in doesn't. Only `app-icon.rules` has `WINE_MAC_APP_ICON` and the game's bundle: the
+checks that it writes back byte for byte. Only `app-icon.rules` has `WINE_MAC_APP_ICON` and the game's bundle: the
 suite moves the app's icon files and that bundle away for the others.
 
-A setting change that only changes the rules or `dxmt.conf` takes effect at the next game start.
+A setting change that only changes the rules or `mullion.conf` takes effect at the next game start.
 One that changes the environment, the registry or the engine's files (`ncpu`, `debug`, `retina`,
-`dxmt`, `wine`, `macdrv`, `fex`) waits until Steam has
+`wine`, `macdrv`, `fex`) waits until Steam has
 quit.
 
 The other settings:
@@ -1588,7 +1481,7 @@ The other settings:
 | Key | Sets |
 |---|---|
 | `retina` | `RetinaMode` in the bottle's `user.reg` |
-| `fpscap` | `d3d11.preferredMaxFrameRate` in `dxmt.conf` |
+| `fpscap` | `d3d11.preferredMaxFrameRate` in `mullion.conf` |
 | `ncpu` | `WINENCPU`, bounded by `sysctl hw.logicalcpu` |
 | `uiscale` | the addon files in the game folder, and its ini's `enabled=1`, or `enabled=0` while the addon is there for its import bodies or the launcher's size alone |
 | `uiscale_size`, `uiscale_sans`, `uiscale_cinema` | the addon's ini: `scale`, `sans=cronos` or `keep`, `cinema=1` |
@@ -1612,7 +1505,7 @@ sequenceDiagram
     participant X as Session watcher
     W->>P: Play
     P->>P: take the session lock
-    P->>P: write registry, DXMT options and compatdb rules
+    P->>P: write registry, Mullion's options and compatdb rules
     P->>S: steam.exe -applaunch 1284210, with -silent once Steam remembers a login
     P->>X: start the watcher, hand it the lock
     S->>G: start the game
@@ -1628,7 +1521,7 @@ sequenceDiagram
 `gw2om.sh play` runs `steam.exe -applaunch 1284210 <launch options>` on the Steam route, adding
 `-silent` once Steam's `config/loginusers.vdf` has a user with `"RememberPassword" "1"`. On the
 ArenaNet route it runs `Gw2-64.exe <launch options>`. It also writes `session.env` and rotates the
-logs when no session runs. `session.env` records the engine and its Wine, FEX and DXMT commits, the
+logs when no session runs. `session.env` records the engine and its Wine and FEX commits, Mullion's version and commit, the
 `ntdll.so` and `winemac.so` the session loads (`LIB_wine`, `LIB_macdrv`: mine or the engine's,
 its commit and sha256), the FEX it loads (`LIB_fex`: `mine <commit> <sha256>` or `engine`), the
 settings, the environment and the rules.
@@ -1677,8 +1570,8 @@ it.
 ### The start's stages
 
 The window polls `gw2om.sh session-status` once a second while a session runs. It prints `stage`,
-`detail`, `progress`, `elapsed`, `game_elapsed`, `steam`, `game`, `game_pid`, `closing`,
-`quit_steam` and `limiter_hint`. The stages come from these signals:
+`detail`, `progress`, `elapsed`, `game_elapsed`, `steam`, `game`, `game_pid`, `closing` and
+`quit_steam`. The stages come from these signals:
 
 | Stage | Detected by |
 |---|---|
@@ -1687,7 +1580,7 @@ The window polls `gw2om.sh session-status` once a second while a session runs. I
 | Signing in | `steamwebhelper.exe` runs and `logs/connection_log.txt` shows no logon since the start |
 | Checking game files | `logs/content_log.txt` has app 1284210 validating or updating. An update's percent comes from its appmanifest |
 | Starting Guild Wars 2 | Steam has signed in, or `Gw2-64.exe` runs |
-| Playing | DXMT's log for this session has the device (`Using feature level`). The engine's DXMT logs nothing per frame |
+| Playing | Mullion's log for this session has the device (`Using feature level`) |
 
 Only the session's lines count, meaning Steam's log lines from the session's start on, and only
 their state lines. Nothing from them is printed, so no account name or ID leaves `session-status`. `status`
@@ -1698,9 +1591,6 @@ doesn't count. A Play that joins a session restarts the stages with `session-sta
 `gw2om.sh show-steam` runs `steam.exe steam://open/main` through the engine and sends the watcher a
 `shown` request, so that Steam stays open after the game. If Steam is already quitting, the window
 stays shut.
-
-The frame-limiter tip reads `frameLimit` and `verticalSync` from the bottle's `GFXSettings.Gw2-64.exe.xml`
-and never writes the file.
 
 ## Game Mode
 
@@ -1734,14 +1624,14 @@ registry turns it on, and this app never does.
 flowchart LR
     game["Gw2-64.exe"] -->|"native first"| addon["d3d11.dll in the game folder<br/>arcdps or another addon"]
     addon -->|"loads"| sys["system32\d3d11.dll<br/>Wine's built-in"]
-    sys -->|"compatdb rule"| dxmt["DXMT d3d11.dll"]
-    dxmt --> wm["winemetal"] --> metal["Metal"]
+    sys -->|"compatdb rule"| mullion["Mullion d3d11.dll"]
+    mullion --> wm["winemetal"] --> metal["Metal"]
     game -.->|"no addon"| sys
 ```
 
 While a `d3d11.dll` or `dxgi.dll` is next to `Gw2-64.exe`, the game's compatdb rule gives it `d3d11`
 and `dxgi` as `n,b`, so that addon loads first. The addon then loads `system32\d3d11.dll`, Wine's built-in,
-which the compatdb points at the DXMT tree. I checked the chain on 2026-11-08 with arcdps
+which the compatdb points at the tree Mullion is in. I checked the chain on 2026-11-08, still with DXMT, with arcdps
 1.2026.1023.2303. arcdps loaded system32's `d3d11.dll`, that loaded `winemetal.dll`, and a device
 came up.
 Without an addon the game gets the built-in directly. Steam and the launcher keep Wine's default
@@ -1781,7 +1671,7 @@ Blish HUD is the app's when its folder holds the app's `.gw2om-blishhud`, with t
 placed. `gw2om.sh set blishhud on|off` takes the same lock. `status` and `settings` print
 `blishhud_state` (`on`, `off`, `foreign` or `nogame`) and `blishhud_version`, and `nativefs_state`
 carries the reason *Native fullscreen* is greyed. Its environment has none of the game's switches:
-`blishhud_wine` sets DXMT's log and cache folders, `DXMT_LAYER_ALPHA=1`, `DXMT_BG_FPS=0` and a
+`blishhud_wine` sets Mullion's log folder and a shader cache of its own, without `mullion.conf`, and a
 `WINE_COMPATDB` with one rule for `Blish HUD.exe`, and `apply_registry` writes its
 `WindowsFloatWhenInactive`. The `GW2_ON_MAC_BLISHHUD_*` and `GW2_ON_MAC_MONO_*` variables point the
 downloads elsewhere for tests.
@@ -1794,9 +1684,10 @@ tests.
 
 ## Engine updates
 
-The app puts only my DXMT fork into the engine. An app update with another build of it finds the
-earlier one in the engine's tree (`graphics=switch`, `dxmt_tree=oldfork`), and the next Play or
-Repair puts the new one in, made again from the engine's own tree. A new engine comes with new
+An app update with another build of Mullion finds the earlier one in the engine's tree, or 0.2.x's
+DXMT (`graphics=switch`, `mullion_tree=old`), and the next Play or
+Repair puts the new one in, made again from the engine's own tree ([Mullion in the
+engine](#mullion-in-the-engine)). A new engine comes with new
 pins in `gw2om.sh`, and Repair or *Reinstall the engine* unpacks it.
 
 ### The install lock
@@ -1823,20 +1714,17 @@ until the new process appears in the engine or exits. Neither lock goes to Wine.
 Collect Logs is SWTOR on Mac's `collect-logs.sh` adapted to this app's files, with the same
 redaction, crash reports, unified-log GPU errors and leak check.
 
-The session report, `Resources/session-report.sh [--keep] [--from S] [--to S] [log]` or `--compare A B`, sums up the
-last session from DXMT's own log lines:
+The session report, `Resources/session-report.sh [--keep] [--from S] [--to S] [log]`, sums up the
+last session from its record, `session.env`, and the logs:
 
 - when arcdps caught a crash that ended the session (its `arcdps_lastcrash.log` in the game
   folder is from after Play), one line with what it caught: the game's assertion, as `intercepted
   gw2 assertion "frameId", file "...\FrApi.cpp", line 2289`, or an exception with its code
-- frame rate as median, 10th percentile and minimum, frame times, hitches and DXMT's share of them
-- shader compiles and DXMT's encode thread's waits for them: how many, their total and the
-  longest
-- shader warming, presentation, and the Metal the session drew with, from `DXMT_METAL4` on my
-  fork's first line: `Metal 3`, or for Metal 4 its commits and errors. The header names it too,
-  and for Metal 4 the present that ran, from the `present=` field of the fork's `METAL4` lines:
-  through a Metal 3 command buffer (`mtl3`), once the pass's commit completed (`done`), or Metal
-  4's own (`mtl4`). A fork from before jdrly/dxmt#227 writes no such field.
+- which Mullion ran, its version and commit, its options from `mullion.conf`, and what its log says:
+  the Direct3D feature level, how many warnings and errors, and the last error. Mullion logs no frame
+  rate, frame times, hitches or compile waits, and the report says they aren't measured
+- the files Mullion left since the session started: `<exe>.flight`, what the GPU had last when it
+  failed, and `mullion-<pid>.diag`, a profile for Mullion's own `tools/mullion-diag`
 - ReShade and arcdps as the session started, from `session.env`
 - which `ntdll.so` ran and its switches, and with Debug logging the game thread's row of the
   session's heat log, a second. The game thread is the thread with the most semaphore releases: it
@@ -1851,8 +1739,8 @@ last session from DXMT's own log lines:
 - from a heat log whose rows end in the thread's start address and name (jdrly/gw2-on-mac#99):
   the game thread's counters a second and a frame, its timers (`lock_ms`, `wait_ms`, `wake_ms`,
   `alert_ms`, `server_ms`) as milliseconds a frame, and its lock and wait sleeps by length. For
-  the whole run they come from the heat log's totals, which include loading, and the frames are
-  DXMT's; with `--from` or `--to` they come from the game thread's blocks in the interval, and the
+  the whole run they come from the heat log's totals, which include loading, and
+  with `--from` or `--to` from the game thread's blocks in the interval. The
   frames are its `select` requests, since GW2 polls its socket once a frame. Also the job workers
   summed in one line, and the request tables of the two other threads the log follows, under their
   names and start addresses
@@ -1907,13 +1795,12 @@ opens below the engine's 27.0 and says why it can't run there (ADR 0021). The en
 `MACOS_MIN` in `src/gw2om.sh`, and the code reads it from there.
 
 ```sh
-scripts/stage-components.sh    # copy my DXMT fork, my ntdll.so, winemac.so and FEX and the addon into prebuilt/
+scripts/stage-components.sh    # copy Mullion, my ntdll.so, winemac.so and FEX and the addon into prebuilt/
 ./build.sh                     # build dist/GW2 on Mac.app, ad-hoc signed
 ```
 
-On this branch the app bundles five components: my DXMT fork built for the arm64 engine, my
-`ntdll.so`, my `winemac.so` and my FEX built for it when there is one of each, and the interface
-addon. 0.1.x's Wine pieces stay on
+On this branch the app bundles Mullion and the interface addon, and, when there is one of each, my
+`ntdll.so`, `winemac.so`, `mmdevapi.dll`, FEX and KosmicKrisp, all built for the arm64 engine. 0.1.x's Wine pieces stay on
 `main`; `build.sh` doesn't need them and `stage-components.sh` doesn't stage them.
 
 Every build of this branch, a dev build and a release candidate too, is `GW2 on Mac.app` with the
@@ -1923,16 +1810,19 @@ of `src/gw2om.sh` and `collect-logs.sh` and `appName` in `src/native/App.swift`.
 *GW2 on Mac arm64*, is `APP_FOLDER` in those two scripts and `session-report.sh`, and `appFolder`
 in `App.swift`. A text that names one of the folders gives the folder's real name.
 
-**Where DXMT comes from.** The fork's CI builds it for this engine
-([jdrly/dxmt#182](https://github.com/jdrly/dxmt/issues/182)): `aarch64-windows/` and
+**Where Mullion comes from.** [jdrly/mullion](https://github.com/jdrly/mullion)'s CI builds it for
+this engine, against Mach9's `-dev` archive, and publishes it as the asset
+`mullion-gw2-<commit>.tar.xz` of the pre-release `gw2-builds`: `aarch64-windows/` and
 `i386-windows/` with `d3d11`, `dxgi`, `d3d10core` and `winemetal.dll`, `aarch64-unix/winemetal.so`,
-and `VERSION`, `LICENSE`, `COPYING.LIB`. `VERSION`'s first line names the commit, as `git
-describe` writes it. `stage-components.sh` copies that artifact, unpacked, from
-`work/dxmt-arm64/install` in the workspace (`DXMT_BUILD` overrides it) and writes the record
-`prebuilt/dxmt/SHA256SUMS`, every file's sha256. `build.sh` refuses a `prebuilt/dxmt` with a file
-that doesn't match the record, or one the record doesn't name. Until a components archive has the
-real build, `stage-components.sh --standin` adds a stand-in in the same layout for the checks;
-`--pack` and `scripts/release.sh` refuse it.
+and `VERSION`, `LICENSE` and `NOTICES`. `VERSION`'s first line is the version, as `git describe`
+writes it, and the lines `commit:` and `engine:` name the commit and the engine.
+`stage-components.sh` copies that build, unpacked, from `work/mullion-arm64/install` in the
+workspace (`MULLION_BUILD` overrides it) and writes the record `prebuilt/mullion/SHA256SUMS`, every
+file's sha256. It refuses a build for another engine than `ENGINE_DEV_SHA256`, with a file missing
+or one too many, with a link in it, or whose `winemetal.so` has no valid signature, and with
+`MULLION_COMMIT` set, a build of another commit. `build.sh` refuses a `prebuilt/mullion` with a file
+that doesn't match the record, or one the record doesn't name. No build goes without Mullion, and
+there is no stand-in for it.
 
 **Where my ntdll.so comes from.** My Wine fork's `GW2` workflow builds it for this engine (#40)
 and publishes each commit's build as the asset `ntdll-arm64-<commit>.tar.xz` of jdrly/wine's
@@ -1994,39 +1884,41 @@ string. The script changes nothing in the workspace. Git ignores `prebuilt/`.
 
 **Without the workspace.** A checkout without my workspace, like a GitHub runner, can't copy
 anything, so `stage-components.sh` downloads the components archive instead and keeps its
-`ui-scale/`, and its `dxmt/` if that is the arm64 build (0.1.x's archives have an x86_64 one). It does that when `GW2_ON_MAC_WORKSPACE` doesn't exist, or with `--fetch`. The archive
+`ui-scale/`. It does that when `GW2_ON_MAC_WORKSPACE` doesn't exist, or with `--fetch`. An archive
+from before Mullion has a `dxmt/` too, which is dropped. The archive
 is a pre-release of this repository, tagged `components-<date>`. [`prebuilt.lock`](prebuilt.lock)
 pins its tag, file name and sha256, and the script refuses a download or cached copy with another
-sha256 before it unpacks anything. My `ntdll.so` is a download of its own: with `ntdll_url=` and
+sha256 before it unpacks anything. Mullion is a download of its own that the lock has to
+pin, with `mullion_url=` and `mullion_sha256=`, and the commit in its name is the one its `VERSION`
+has to name. My `ntdll.so` is another: with `ntdll_url=` and
 `ntdll_sha256=` in `prebuilt.lock`, the script fetches jdrly/wine's asset, checks its sha256 the
 same way and stages it as from the workspace. My `winemac.so` is the same with `macdrv_url=` and
 `macdrv_sha256=`, my `mmdevapi.dll` with `mmdevapi_url=` and `mmdevapi_sha256=`, my FEX with
 `fex_url=` and `fex_sha256=`, and my KosmicKrisp with `kosmickrisp_url=` and `kosmickrisp_sha256=`.
-`prebuilt.lock` pins all six today:
-`components-2026-12-23-v081e` (real signed arm64 DXMT `a7d25487` and `ui-scale` `version.dll`
+`prebuilt.lock` pins all seven today:
+`components-2026-12-23-v081e` (`ui-scale` `version.dll`
 `db34d4783f51` with `imports-only`, `launcher-size`, `barge_cs`, `fast_qpc`, `queue_probe` and
-`queue_lockfree`, #555), my `ntdll.so`,
+`queue_lockfree`, #555), Mullion at jdrly/mullion `b0b401d4028`, my `ntdll.so`,
 `winemac.so` and `mmdevapi.dll` at jdrly/wine `dd05963f451`, my FEX at jdrly/FEX `24838156f30`, and my KosmicKrisp
 at jdrly/mesa `cde48b051b6`. `build.sh` checks `prebuilt/` like any other build.
 
 Before I sign a stable release, `scripts/release.sh` runs `scripts/stage-components.sh --verify-release`
-on the app's copy of `components/`. It unpacks the six pinned archives separately, checks their
+on the app's copy of `components/`. It unpacks the seven pinned archives separately, checks their
 SHA-256 hashes, component records and engine compatibility, and compares every bundled file byte
-for byte with the pinned copy, including DXMT and the interface addon. Signing changes Mach-O
+for byte with the pinned copy, including Mullion and the interface addon. Signing changes Mach-O
 bytes, so I check the signatures afterwards. Dev builds and release candidates keep their own
 component choices.
 
-`--pack <tag>` makes such an archive from `prebuilt/` without `ntdll/`, `macdrv/`, `mmdevapi/`,
-`fex/` and `kosmickrisp/` and writes `prebuilt.lock` for it, keeping its `ntdll_`, `macdrv_`,
-`mmdevapi_`, `fex_` and `kosmickrisp_` lines; README.md on
+`--pack <tag>` makes such an archive from `prebuilt/`, with `ui-scale/` alone, and writes
+`prebuilt.lock` for it, keeping its `mullion_`, `ntdll_`, `macdrv_`, `mmdevapi_`, `fex_` and
+`kosmickrisp_` lines; README.md on
 `main` says how I publish one.
 
 **In a dev build.** The Dev build workflow ([Releasing](#releasing)) takes neither my workspace nor
-the archive. It fetches my DXMT fork's build of the commit I name into `work/dxmt-arm64/install`,
-builds the addon with `scripts/build-addon.sh` into `work/ui-scale/build`, and stages both with
-the checkout as `GW2_ON_MAC_WORKSPACE`. Staging refuses a DXMT build whose `VERSION` names another
-engine than `ENGINE_SHA256` in `src/gw2om.sh`, or a `winemetal.so` without a valid signature, and
-with `DXMT_COMMIT` set, a build of another commit. `STAGED_FROM` puts the fork's commit and where
+the archive. It fetches Mullion's build of the commit I name, or of the one `prebuilt.lock` pins, into
+`work/mullion-arm64/install`, builds the addon with `scripts/build-addon.sh` into
+`work/ui-scale/build`, and stages both with the checkout as `GW2_ON_MAC_WORKSPACE` and
+`MULLION_COMMIT` set, so staging refuses another commit's build. `STAGED_FROM` puts Mullion's commit and where
 its files came from into the first line of `prebuilt/STAGED`. With a Wine commit it fetches my
 fork's `ntdll.so` asset into `work/ntdll-arm64/install` and stages it with `WINE_COMMIT` set;
 without one a dev build has none. A Mac driver commit does the same for `winemac.so`, into
@@ -2036,8 +1928,8 @@ it.
 
 **The engine's source** is athei's: [athei/mach9](https://github.com/athei/mach9) and the
 repositories its release page lists, each under its own licence. The app doesn't bundle any of it,
-and changes only which DXMT tree, `ntdll.so`, `winemac.so` and FEX are active ([The DXMT
-tree](#the-dxmt-tree), [My ntdll.so](#my-ntdllso), [My winemac.so](#my-winemacso), [My
+and changes only its Direct3D 11 driver and which `ntdll.so`, `winemac.so` and FEX are active
+([Mullion in the engine](#mullion-in-the-engine), [My ntdll.so](#my-ntdllso), [My winemac.so](#my-winemacso), [My
 FEX](#my-fex)). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 **The interface addon** is this repository's own code in [`addon/ui-scale`](addon/ui-scale).
@@ -2057,7 +1949,7 @@ and of the queue's probe and pool (`addon/ui-scale/test/stress.c`), which Checks
 arm64 engine in the modes `addon/ui-scale/test/run-stress.sh` lists.
 
 **What build.sh does.** It checks `prebuilt/` again, compiles `src/native/*.swift` for arm64 and the
-`procpaths` and `sessionlock` helpers, and bundles my DXMT fork, my `ntdll.so` and `winemac.so` if
+`procpaths` and `sessionlock` helpers, and bundles Mullion, my `ntdll.so` and `winemac.so` if
 staged, the addon, fonts, art and licences. It
 downloads Sparkle at a pinned version and sha256, compiles in the launcher kit's sources from
 [jdrly/onmac-io](https://github.com/jdrly/onmac-io) (`scripts/onmac-kit.sh` fetches the release
@@ -2105,11 +1997,13 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
   `dist/<name>.files`, every file's sha256, which a dev build's DMG is compared with.
   `stage-components.sh --standin` adds a stand-in for any component `prebuilt.lock` does not pin (a
   no-op while `prebuilt.lock` pins all five).
-- `packaging-checks`: checks that `build.sh` refuses a DXMT file, an `ntdll.so` or
+- `packaging-checks`: checks that `build.sh` refuses a Mullion file, an `ntdll.so` or
   a `winemac.so` that doesn't match its record, a file the record doesn't name, a changed
   `version.dll` and an addon older than its source, and `stage-components.sh` a changed archive. It stages an `ntdll.so` and a
   `winemac.so` from pinned downloads in their assets' layout (signed dylibs
-  built on the runner, as `file://` URLs), refuses each under another sha256, and refuses a Mac
+  built on the runner, as `file://` URLs), refuses each under another sha256, refuses a lock
+  without a Mullion pin and a Mullion archive of another sha256, commit or engine or with a file
+  missing or one too many, and refuses a Mac
   driver archive that carries or declares a `win32u.so`. It also tests `build.sh --fast` and what
   `release.sh` refuses, and that `build.sh` refuses a changed launcher kit and builds again for
   another pin. It builds the app itself, and a pull request runs it only when it changes one
@@ -2140,25 +2034,27 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
   A pull request that only pins another FEX runs the same modes with a shorter probe and pool.
   The app's build takes `version.dll` from the components archive instead.
 
-The Dev build workflow calls the same jobs with my real DXMT fork and the addon built on the
+The Dev build workflow calls the same jobs with the Mullion I name and the addon built on the
 runner instead of the archive and the stand-in ([Releasing](#releasing)).
 
 What still needs my Mac is signing with my Developer ID, notarizing and publishing a release
 (`scripts/release.sh`, which has Sparkle's key and my Developer ID), the ArenaNet route's and the
 real arcdps's checks, and playing.
 
-`scripts/test-sandbox.sh` tests the backend of a built app end to end in `work/app-sandbox/test`,
-with 1053 checks on a Mac without my workspace. It uses a stand-in engine archive whose `bin/wine` only pretends, plays Steam's and
+`scripts/test-sandbox.sh` tests the backend of a built app end to end in `work/app-sandbox/test`.
+It uses a stand-in engine archive whose `bin/wine` only pretends, plays Steam's and
 ArenaNet's downloads itself, and uses a clone of the game's own ArenaNet-signed `Gw2-64.exe` as the
 installer to check. That's `SIGNED_PE`, by default the copy in my development workspace's bottle.
 Without one, those checks are skipped. It covers:
 
 - dry runs, both routes, finish, every setting and its effect, and the addon
-- my DXMT fork in the engine's tree with the engine's own next to it as it ships, its link left
-  alone, the switch to the engine's own and back, a switch waiting while a session runs, an
-  earlier build of mine replaced at Play, a swap cut short between its renames or during its copy,
-  a foreign tree left for Repair, and the hashes of `wine.app`'s files unchanged through all of
-  it
+- Mullion in the engine's tree with the engine's own next to it as it ships, its link left alone. 0.2.x's
+  trees and an earlier build of Mullion replaced at Play or Repair, a changed, missing, linked or
+  unknown file refused at Play and put right by Repair, a switch killed before and between its
+  renames and finished by the next Play, a switch refused while Steam runs, and an app without
+  Mullion's files starting nothing. `mullion.conf` at every cap, with and without MetalFX, the
+  retired settings refused by `set` and dropped from 0.2.x's `settings.conf`, the generated
+  `dxmt.conf` removed and an edited one kept, and a shader cache folder for each program
 - my `ntdll.so` in the engine with the engine's own next to it, the switch to the engine's own and
   back, a switch waiting while a session runs, a switch cut short, an earlier build of mine, a
   foreign file left for Repair, the `WINE_HEAT_*` entries in the rules, the session's record and
@@ -2204,16 +2100,6 @@ Without one, those checks are skipped. It covers:
   on, one the app didn't place, one with its settings in its own folder, and Repair. In a session with
   the stand-in game: its start after the game, its environment and rule, its end with the game, a
   start again within the grace, and one that doesn't close.
-- an update from 0.1.0 with stand-in 0.1.0 files from `GW2_ON_MAC_OLD_COMPONENTS`. Play puts the
-  new pieces in without Repair. Damaged or foreign DXMT, sibling and Wine files stay for Repair. Two
-  Plays race, with the first paused after classifying and halfway through the replacement
-  (`GW2_ON_MAC_TEST_PAUSE`). A failure and a kill land between the Mac driver's pieces
-  (`GW2_ON_MAC_UPDATE_FAIL_AFTER`, `GW2_ON_MAC_UPDATE_KILL_AFTER`) and get rolled back or finished
-  by the next Play. A kill halfway through a backup, followed by a failing retry
-  (`GW2_ON_MAC_UPDATE_KILL_IN_BACKUP`), leaves the originals intact. Two contenders race for a dead
-  process's install lock, and one wins. A fresh contender arrives while another holds the claim
-  after reading a live owner, and gets refused. A missing piece refuses Play, and this version's
-  pieces under 0.1.0's manifest count as set up.
 - the move from GW2 on Mac 0.1, from a stand-in 0.1.4 install on both routes, with arcdps alone and
   with ReShade (its ini once as a link), and with Blish HUD: each file in its place, both inis free of 0.1's folders,
   `USER=crossover` on every Wine start, the settings key by key as `SETTINGS_FROM_01` says and the
@@ -2262,17 +2148,13 @@ Without one, those checks are skipped. It covers:
   engine's own FEX, and in a release too), the rule's own `FEX_HOSTFEATURES=disableavx` in and out,
   a `FEX_HOSTFEATURES` line of mine joined after it, `enableavx` after `disableavx`, and out under a
   `compatdb.local` rule for the game but not one for another program, the dry run's line that
-  says what such a rule replaces when no line of mine does, my DXMT fork's eight as the rule's own with trees that name
-  none, one, four or all of them (in a dry run of Play's rule too, with no `DXMT_MTL4_SHOWN_WAIT`),
-  none with the engine's own DXMT, and a changed line of mine after them,
-  `DXMT_MTL4_PRESENT_FENCES=1` as the rule's own
-  entry at Metal 4 (none at Metal 3) and `FEX_INITIALCODEBUFFERMB=128` as the rule's own with my
+  says what such a rule replaces when no line of mine does, a `DXMT_*` line of mine out of the rule
+  and a `MULLION_*` one in it, `FEX_INITIALCODEBUFFERMB=128` as the rule's own with my
   FEX, a file at version 0 updated (its line added), a file at version 12 or 13
   updated (`WINE_HEAT_SPIN`'s line as that build wrote it replaced by version 14's at the end, a
   changed, commented-out or deleted one kept so and no new line), a file at version 14 updated
   (the ten lines of the dropped topics gone, a changed, commented-out or deleted one kept so),
-  no `DXMT_PSO_TABLE` in a fresh
-  file or the rule with a tree that names it, the ten FEX switches of #415 and #418 as
+  the ten FEX switches of #415 and #418 as
   the rule's own after `FEX_INITIALCODEBUFFERMB=128` with my FEX whose record names them, and
   `FEX_DYNAMICL1CACHE=0` with my FEX whatever its record names (none with a record that doesn't or
   with the engine's own FEX, and `FEX_INLINECALLS` with `FEX_INLINECALLSITES` only for a game build
@@ -2288,15 +2170,14 @@ Without one, those checks are skipped. It covers:
   or with the addon gone), a file at version 22 updated (the nine lines gone, a changed one kept and
   in the rule as it is, a commented-out one kept off with FEX's default or `=0`, a deleted one
   staying deleted), a file at version 23 updated (the twelve lines gone the same way, a
-  commented-out one kept off with FEX's or my fork's default), a file at version 26 updated
+  commented-out one kept off with FEX's default), a file at version 26 updated
   (version 27 dropping `WINE_HEAT_GAME_PRIO=1` while keeping a changed or commented-out line), a
-  file at version 28 updated (version 29 dropping the eleven promoted 0.2.3-dev.8 switches, keeping
-  edited lines, rewriting commented-out lines to `disableapflg` or `=0`, and re-arming the Metal 4
-  bisect when `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=0`), the eleven promoted switches as the rule's
+  file at version 28 updated (version 29 dropping the promoted 0.2.3-dev.8 switches, keeping
+  edited lines and rewriting commented-out lines to `disableapflg` or `=0`), a file at version 33
+  updated (DXMT's last three lines gone), the promoted switches as the rule's
   own in both development and release builds (including the `WINE_HEAT_APFLG` + `enableapflg`
-  coupling guard, `DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1` standing aside the Metal 4 bisect at every
-  step and at `stop`, and all three addon import switches), the log
-  line for `compatdb.local`'s `FEX_HOSTFEATURES` there, and the pinned FEX, `ntdll.so`, real DXMT
+  coupling guard and all three addon import switches), the log
+  line for `compatdb.local`'s `FEX_HOSTFEATURES` there, and the pinned FEX, `ntdll.so`
   and real addon naming every promoted switch, a
   line commented out or added, a second start
   that changes nothing, an update that adds a newer switch and keeps the rest, a row turned off
@@ -2396,7 +2277,7 @@ A later 0.1.x takes the last two steps again, with its own version. A later 0.3.
   "(development build)".
 - `--adhoc` does the same without my Developer ID, for the Dev build workflow. It keeps
   `build.sh`'s ad hoc signatures and only verifies them, makes an unsigned DMG, and doesn't
-  notarize. It refuses a version below `build.sh`'s `DEV_VERSION`, a tag that exists and the stand-in DXMT,
+  notarize. It refuses a version below `build.sh`'s `DEV_VERSION`, a tag that exists and an app without Mullion or with a stand-in
   `ntdll.so` or `winemac.so`. It
   mounts the DMG and checks that its app matches `dist/<name>.files` file for file, with a valid
   signature, this app's bundle id, the dev channel and no feed. The pre-release gets the DMG and
@@ -2428,8 +2309,8 @@ publishes it as the pre-release `v<version>`. A release candidate (`-f version=0
 the same way ([ADR 0017](docs/adr/0017-a-release-candidate-is-a-dev-build-by-another-name.md)):
 
 ```sh
-gh workflow run devbuild.yml --ref arm64 -f version=0.2.0-rc.3   # DXMT's newest green commit
-gh workflow run devbuild.yml --ref arm64 -f dxmt_commit=<sha> -f wine_commit=<sha> -f macdrv_commit=<sha> -f fex_commit=<sha> -f version=0.2.0-rc.4
+gh workflow run devbuild.yml --ref arm64 -f version=0.2.0-rc.3   # the Mullion prebuilt.lock pins
+gh workflow run devbuild.yml --ref arm64 -f mullion_commit=<sha> -f wine_commit=<sha> -f macdrv_commit=<sha> -f fex_commit=<sha> -f version=0.2.0-rc.4
 gh workflow run devbuild.yml --ref arm64 -f publish=false   # a dry run: the DMG as an artifact, 7 days
 gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
 ```
@@ -2437,13 +2318,10 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
 - Without `version` the run takes `DEV_VERSION` from `build.sh`, and never `APP_VERSION`, which is
   0.3.0 while I prepare that release. A version below `DEV_VERSION` is refused, so a number isn't
   published twice. `DEV_VERSION` is still 0.2.0-dev.5, so a run without `version` stops at its tag.
-- DXMT is my fork's build of a commit on its `gw2-on-mac`: the release asset
-  `dxmt-arm64-<commit>.tar.xz` of jdrly/dxmt's `arm64-builds`, checked against GitHub's digest,
-  or until that exists, the artifact `dxmt-arm64-<commit>` of the fork's `GW2` run, fetched with
-  the run's own token. A commit that isn't on the branch, or whose run hasn't finished green, is
-  refused. Without `dxmt_commit` the plan job takes the newest commit whose `GW2` run for its push
-  ended success, so a head whose run is still going doesn't stop the build. A notice on the run
-  names that commit and, when it isn't the head, the head's run and its state.
+- Mullion is jdrly/mullion's build of a commit on its `gw2-on-mac`: the release asset
+  `mullion-gw2-<commit>.tar.xz` of its `gw2-builds`, checked against GitHub's digest. A commit that
+  isn't on the branch or has no asset is refused. Without `mullion_commit` the run takes the commit
+  `prebuilt.lock` pins, which a release bundles, and a notice on the run names it.
 - My `ntdll.so` comes only with `wine_commit`, a commit on my Wine fork's `gw2-on-mac`: the
   release asset `ntdll-arm64-<commit>.tar.xz` of jdrly/wine's `arm64-builds`, checked against
   GitHub's digest. A commit that isn't on the branch or has no asset is refused. When
@@ -2469,9 +2347,9 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
   has all my components, only `sandbox (settings)` and `sandbox (rest)` run, without `renders`. A
   notice on the run says which it was, or why everything runs ([ADR 0022](docs/adr/0022-a-pull-requests-dry-run-runs-settings-alone.md)).
 - The notes are `release-notes/<version>.md` when the commit has one. Otherwise the run writes
-  them: the app's and the forks' commits, and a link to the DXMT fork's changes since the previous
-  dev build's DXMT. The record names all five commits.
-- The run proves its refusals on copies: the stand-in DXMT, `ntdll.so`, `winemac.so` and FEX, a
+  them: the app's, Mullion's and the forks' commits, and a link to Mullion's changes since the previous
+  dev build's Mullion. The record names each commit.
+- The run proves its refusals on copies: an app without Mullion or with a stand-in one, the stand-in `ntdll.so`, `winemac.so` and FEX, a
   `VERSION` with another commit or another engine, a version below `build.sh`'s `DEV_VERSION` and a tag that
   exists. With `wine_commit`, `macdrv_commit` or `fex_commit`, also a build whose `VERSION` names
   another commit, base or engine, a file that isn't the one its `VERSION` names and a `.so` without

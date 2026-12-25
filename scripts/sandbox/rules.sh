@@ -3,11 +3,7 @@
 
 section "The game's compatdb rules (compatdb.rules)"
 # The texts are pinned in scripts/compatdb-check/rules, which CI reads with Mach9 0.8.1's
-# compatdb-core; there the sandbox's home is /Users/me. The rule's own DXMT entries of #418
-# (DXMT_DEFAULTS) stay out of them: they go in while the build's DXMT tree names them, which a dev
-# build's does and Checks' stand-in doesn't (the development build's section checks them, with trees
-# of its own). On again at "Play".
-export GW2_ON_MAC_DXMT_DEFAULTS=
+# compatdb-core; there the sandbox's home is /Users/me.
 FIX="$ROOT/scripts/compatdb-check/rules"
 rules_are() { g rules | sed "s|$H|/Users/me|g; s|$APP|/Applications/$APP_NAME.app|g" | cmp -s - "$FIX/$1.rules"; }
 # (line 3 of each: Mach9 0.8.1's built-in emulate_modeset=true taken back for every process,
@@ -25,55 +21,15 @@ check "Mach9's loader in the engine: the game's icon is the app's own AppIcon.ic
 # (the other pinned texts have the name alone: the app's icons and the game's bundle are away until
 # "Play", and without an icon the app doesn't make the bundle again)
 mkdir "$SANDBOX/icons.away" && mv "$APP/Contents/Resources/AppIcon.icns" "$APP/Contents/Resources/Assets.car" "$IA" "$SANDBOX/icons.away/"
-check "everything off: the cache path and Metal 3 (DXMT_METAL4=0) for the game, both taken away from CefHost.exe; display mode changes not faked in any process (exe=*;emulate_modeset=false)" \
+check "everything off: Mullion's options and the game's cache for the game, no options and a cache of its own for CefHost.exe; display mode changes not faked in any process (exe=*;emulate_modeset=false)" \
   eval 'rules_are off && [ "$(g rules | grep -cxF "$MODESET")" = 1 ]'
-g set metal 4 >/dev/null
-# (Metal 4's present, DXMT_MTL4_PRESENT=mtl3: in the rule only while my fork's tree in the engine
-# names it. The app's build may or may not, so the tree's DLLs give way to one without the name,
-# then to one with it, and come back after; status to a file, for grep)
-MTREE="$ENG/lib/wine/dxgi/dxmt/aarch64-windows"
-rm -rf "$SANDBOX/mtree.keep" && cp -Rp "$MTREE" "$SANDBOX/mtree.keep"
-for f in "$MTREE"/*.dll; do echo "an earlier build" >"$f"; done
-g status >"$SANDBOX/m-status.txt" 2>&1
-check "Metal 4 with a fork that doesn't name DXMT_MTL4_PRESENT: DXMT_METAL4=1 alone for the game, unset for CefHost.exe; status says why the present stays out" \
-  eval 'rules_are metal4 && grep -qx "metal_present=" "$SANDBOX/m-status.txt" && grep -qxF "metal_present_out=DXMT_MTL4_PRESENT=mtl3 (my DXMT fork doesn'"'"'t have it)" "$SANDBOX/m-status.txt"'
-printf 'x\0DXMT_MTL4_PRESENT\0' >"$MTREE/d3d11.dll"
-g status >"$SANDBOX/m-status.txt" 2>&1
-check "  one that names it: DXMT_MTL4_PRESENT=mtl3 right after DXMT_METAL4=1, unset for CefHost.exe; status says it's in" \
-  eval 'rules_are metal4-present && grep -qx "metal_present=DXMT_MTL4_PRESENT=mtl3" "$SANDBOX/m-status.txt" && grep -qx "metal_present_out=" "$SANDBOX/m-status.txt"'
-# (the present's fences, jdrly/dxmt#358: in the rule with that present, while the tree names them
-# too, in every build, docs/adr/0028; and all-stage render fences, jdrly/dxmt#384, docs/adr/0039,
-# right after at Metal 4 while the tree names them)
-printf 'x\0DXMT_MTL4_PRESENT\0DXMT_MTL4_PRESENT_FENCES\0' >"$MTREE/d3d11.dll"
-check "  one that names DXMT_MTL4_PRESENT_FENCES too: DXMT_MTL4_PRESENT_FENCES=1 right after the present, unset for CefHost.exe" \
-  eval '[ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/metal4-present.rules");env=DXMT_MTL4_PRESENT_FENCES=1|$(sed -n 2p "$FIX/metal4-present.rules");env=DXMT_MTL4_PRESENT_FENCES=|$MODESET|" ]'
-printf 'x\0DXMT_MTL4_PRESENT\0DXMT_MTL4_PRESENT_FENCES\0DXMT_MTL4_RENDER_FENCE_ALL_STAGES\0' >"$MTREE/d3d11.dll"
-check "  one that names DXMT_MTL4_RENDER_FENCE_ALL_STAGES too: DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 right after DXMT_MTL4_PRESENT_FENCES=1, unset for CefHost.exe" \
-  eval '[ "$(g rules | sed "s|$H|/Users/me|g" | tr "\n" "|")" = "$(head -1 "$FIX/metal4-present.rules");env=DXMT_MTL4_PRESENT_FENCES=1;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1|$(sed -n 2p "$FIX/metal4-present.rules");env=DXMT_MTL4_PRESENT_FENCES=;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=|$MODESET|" ]'
-g set metal 3 >/dev/null
-g status >"$SANDBOX/m-status.txt" 2>&1
-check "  at Metal 3: none of the three, and status says why" \
-  eval 'rules_are off && grep -qxF "metal_present_out=DXMT_MTL4_PRESENT=mtl3 (the Metal row is at Metal 3)" "$SANDBOX/m-status.txt"'
-g set metal 4 >/dev/null
-rm -rf "$MTREE" && cp -Rp "$SANDBOX/mtree.keep" "$MTREE"
-# (the app's own tree again, which may name them: the rule ends either way)
 out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-check "  a dry run of Play prints the game's rule with it" eval 'echo "$out" | grep -qxF "[dry-run] rule $(g rules | head -1)" && echo "$out" | grep -qE "^\[dry-run\] rule exe=Gw2-64.exe;.*;env=DXMT_METAL4=1(;env=DXMT_MTL4_PRESENT=mtl3(;env=DXMT_MTL4_PRESENT_FENCES=1)?)?(;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1)?$"'
-printf 'exe=Gw2-64.exe;env=DXMT_METAL4=0\n' >"$AD/compatdb.local"
-check "  a compatdb.local line comes after the rules, so its DXMT_METAL4=0 is the last word" \
-  eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | sed -n 4p)" = "exe=Gw2-64.exe;env=DXMT_METAL4=0" ] && printf "%s\n" "$R" | sed -n 1p | grep -qE ";env=DXMT_METAL4=1(;env=DXMT_MTL4_PRESENT=mtl3(;env=DXMT_MTL4_PRESENT_FENCES=1)?)?(;env=DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1)?$"'
+check "  a dry run of Play prints the game's rule" eval 'echo "$out" | grep -qxF "[dry-run] rule $(g rules | head -1)"'
+printf 'exe=Gw2-64.exe;env=MY_SWITCH=1\nexe=Gw2-64.exe;env=DXMT_METAL4=0;env=MY_OTHER=2\nexe=Gw2-64.exe;env=DXMT_WARM=off\n' >"$AD/compatdb.local"
+cp "$AD/compatdb.local" "$SANDBOX/local.keep"
+check "  compatdb.local's lines come after the rules, without DXMT's switches, which nothing reads any more; the file stays as it is" \
+  eval '[ "$(g rules | sed 1,3d)" = "$(printf "exe=Gw2-64.exe;env=MY_SWITCH=1\nexe=Gw2-64.exe;env=MY_OTHER=2")" ] && same "$AD/compatdb.local" "$SANDBOX/local.keep"'
 rm -f "$AD/compatdb.local"
-g set dxmt engine >/dev/null
-check "  the engine's own DXMT: no DXMT_METAL4 in the rules" rules_are engine-dxmt
-g set dxmt fork >/dev/null; g set metal 3 >/dev/null
-check "Metal 3 again: DXMT_METAL4=0" rules_are off
-g set vsync off >/dev/null
-check "Vsync off: DXMT_DISPLAY_SYNC=0 for the game after DXMT_METAL4, unset for CefHost.exe" \
-  eval 'rules_are vsync-off && ! g env | grep -q DXMT_DISPLAY_SYNC'
-g set dxmt engine >/dev/null
-check "  with the engine's own DXMT: none, the row greyed" eval 'rules_are engine-dxmt && [ "$(sett vsync_state)" = "off:Needs my DXMT fork, and the engine'"'"'s own DXMT is chosen." ]'
-g set dxmt fork >/dev/null; g set vsync on >/dev/null
-check "  Vsync on again: the rules as before" rules_are off
 g set hud on >/dev/null
 check "the HUD on: metal_hud=true for the game, false for CefHost.exe" rules_are hud
 g set hud off >/dev/null; g set uiscale on >/dev/null
@@ -93,14 +49,11 @@ check "a ReShade in the game folder: d3d11 and dxgi native first, d3dcompiler_47
 rm -f "$GD/d3d11.dll"
 g set rawmouse off >/dev/null
 check "raw mouse-look off: gcmouse=false for the game, nothing for CefHost.exe" \
-  eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | head -1)" = "exe=Gw2-64.exe;gcmouse=false;env=DXMT_SHADER_CACHE_PATH=$DXMT_CACHE;env=WINE_MAC_APP_NAME=Guild Wars 2;env=DXMT_METAL4=0" ] && [ "$(printf "%s\n" "$R" | sed -n 2p)" = "exe=CefHost.exe;env=DXMT_SHADER_CACHE_PATH=;env=WINE_MAC_APP_NAME=;env=DXMT_METAL4=" ]'
+  eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | head -1)" = "exe=Gw2-64.exe;gcmouse=false;env=MULLION_CONFIG_FILE=$AD/mullion.conf;env=MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/Gw2-64.exe;env=WINE_MAC_APP_NAME=Guild Wars 2" ] && [ "$(printf "%s\n" "$R" | sed -n 2p)" = "exe=CefHost.exe;env=MULLION_CONFIG_FILE=;env=MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/CefHost.exe;env=WINE_MAC_APP_NAME=" ]'
 g set hud on >/dev/null
 check "  and the HUD on: after exe, before metal_hud (Key::ALL's order)" rules_are rawmouse-off-hud
 g set hud off >/dev/null; g set rawmouse on >/dev/null
 check "raw mouse-look on: the rules as before" rules_are off
-g set dxmt engine >/dev/null
-check "the engine's own DXMT: the game's shader cache is that DXMT's own" rules_are engine-dxmt
-g set dxmt fork >/dev/null
 g set debug on >/dev/null
 check "Debug logging with the engine's ntdll.so: FEX_SILENTLOG=0 for the game, unset for CefHost.exe, and no FEX_PROFILESTATS (my ntdll.so reads the counters)" \
   rules_are debug-engine
@@ -312,8 +265,8 @@ check "compatdb.local is appended as it is" eval 'R=$(g rules); [ "$(printf "%s\
 cp "$AD/settings.conf" "$SANDBOX/settings.keep"
 sed -i '' -e 's/^metalfx=.*/metalfx=on/' -e 's/^hud=.*/hud=on/' -e 's/^debug=.*/debug=on/' "$AD/settings.conf"
 out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-check "dry-run play: the bottle's user, the engine's variables, the app's files, my DXMT fork's switches and the CPUs, nothing else" \
-  eval '[ "$(echo "$out" | sed -n "s/^\[dry-run\]   //p" | grep -v ^WINENCPU= | tr "\n" "|")" = "USER=crossover|WINEPREFIX=$BOTTLE|WINEDEBUG=$WINEDEBUG_ON|WINEDLLOVERRIDES=winemenubuilder.exe=d|WINEMSYNC=1|DXMT_CONFIG_FILE=$AD/dxmt.conf|DXMT_LOG_PATH=$LOGS|WINE_COMPATDB_FILE=$AD/compatdb.rules|DXMT_CACHE_DIR=$CACHE/fork|DXMT_DEPENDENCY_COMPRESSION=1|DXMT_WARM=all|DXMT_SUBSAMPLE_METALFX=1|DXMT_LOG_LEVEL=debug|DXMT_STATS=1|" ] && echo "$out" | grep -q "^\[dry-run\]   WINENCPU="'
+check "dry-run play: the bottle's user, the engine's variables, the app's files, Mullion's and the CPUs, nothing else" \
+  eval '[ "$(echo "$out" | sed -n "s/^\[dry-run\]   //p" | grep -v ^WINENCPU= | tr "\n" "|")" = "USER=crossover|WINEPREFIX=$BOTTLE|WINEDEBUG=$WINEDEBUG_ON|WINEDLLOVERRIDES=winemenubuilder.exe=d|WINEMSYNC=1|MULLION_LOG_PATH=$LOGS|MULLION_DIAG_PATH=$LOGS|MULLION_LOG_LEVEL=debug|MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/steam|WINE_COMPATDB_FILE=$AD/compatdb.rules|" ] && echo "$out" | grep -q "^\[dry-run\]   WINENCPU="'
 check "  none of 0.1.x's Wine variables in the environment (my ntdll.so's switches are in the rules)" \
   eval '! echo "$out" | sed -n "s/^\[dry-run\]   //p" | grep -qE "WINE_HEAT_|ROSETTA_X87_PATH|WINEDLLPATH|WINE_COMPATDB=|MTL_HUD"'
 cp "$SANDBOX/settings.keep" "$AD/settings.conf"
@@ -322,6 +275,5 @@ cp "$SANDBOX/settings.keep" "$AD/settings.conf"
 ! mine || { g set jobwakes on >/dev/null; g set eventpool on >/dev/null; }
 
 ! mine || [ ! -f "$SANDBOX/ntdll-VERSION.real" ] || cp "$SANDBOX/ntdll-VERSION.real" "$COMP/ntdll/VERSION"
-unset GW2_ON_MAC_DXMT_DEFAULTS
 check "no icon in the app: the game's own bundle was never made in all that" [ ! -e "$IA" ]
 mv "$SANDBOX/icons.away/AppIcon.icns" "$SANDBOX/icons.away/Assets.car" "$APP/Contents/Resources/" && mv "$SANDBOX/icons.away/Guild Wars 2.app" "$IA" && rmdir "$SANDBOX/icons.away"

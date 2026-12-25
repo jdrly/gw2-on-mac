@@ -1,6 +1,6 @@
 # Metal 4 stays the default while two Macs freeze on it
 
-Decided 2026-12-03. Status: accepted. `arm64` only.
+Decided 2026-12-03. Status: superseded by ADR 0054. `arm64` only.
 
 Two testers' Macs freeze on Metal 4 (jdrly/dxmt#353): an M2 Max at 75 and 60 Hz, after seconds to
 hours, and an M3 at 120 Hz, at the character selection within seconds of every launch. Both log the

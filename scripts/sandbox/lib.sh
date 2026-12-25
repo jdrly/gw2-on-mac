@@ -72,9 +72,8 @@ CACHE="$H/Library/Caches/$APP_FOLDER"
 ENG="$AD/engine"
 BOTTLE="$AD/bottle"
 STEAM="$BOTTLE/drive_c/Program Files (x86)/Steam"
-# DXMT's caches for the game: my fork's (the default), the engine's DXMT's
-DXMT_CACHE="$CACHE/fork/dxmt/Gw2-64.exe"
-DXMT_CACHE_ENGINE="$CACHE/dxmt/Gw2-64.exe"
+# Mullion's shader caches, one folder a program
+MULLION_CACHE="$CACHE/mullion"
 STANDIN_LOG="$SANDBOX/standin.log"
 COMP="$APP/Contents/Resources/components"
 # The ntdll.so the app puts into the engine by default: mine when the app has a build of it (the
@@ -300,20 +299,22 @@ wait_at() { local i=0; until [ -e "$PAUSE.at" ] || [ $i -ge 100 ]; do sleep 0.1;
 wait_file() { local i=0; until [ -e "$1" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$1" ]; }
 LK="$APP/Contents/Resources/helpers/sessionlock"
 
-# dxgi_is fork|engine: the engine's DXMT trees as the app leaves them (lib/wine/dxgi). fork: dxmt is
-# the stand-in engine's tree with every file of the app's components/dxmt over it (its winemetal.so
-# a file of its own, not the engine's link) and the mark, and dxmt.engine the engine's own as it
-# ships (its link included). engine: dxmt is the engine's own, and no dxmt.engine.
+# apply_files: the app's files into the engine, as at any switch of one, with no setting changed
+apply_files() { g set macdrv "$(sett macdrv)"; }
+# dxgi_is mullion|engine: the engine's driver trees as the app leaves them (lib/wine/dxgi). mullion:
+# dxmt is the stand-in engine's tree with every file of the app's components/mullion over it (its
+# winemetal.so a file of its own, not the engine's link) and the mark, and dxmt.engine the engine's
+# own as it ships (its link included). engine: dxmt is the engine's own, and nothing else.
 dxgi_is() {
   local D="$ENG/lib/wine/dxgi" f
   if [ "$1" = engine ]; then
-    diff -r "$S/lib/wine/dxgi/dxmt" "$D/dxmt" >/dev/null && [ -L "$D/dxmt/aarch64-unix/winemetal.so" ] && [ ! -e "$D/dxmt.engine" ]
+    diff -r "$S/lib/wine/dxgi/dxmt" "$D/dxmt" >/dev/null && [ -L "$D/dxmt/aarch64-unix/winemetal.so" ] && [ "$(ls "$D")" = dxmt ]
     return
   fi
   diff -r "$S/lib/wine/dxgi/dxmt" "$D/dxmt.engine" >/dev/null && [ -L "$D/dxmt.engine/aarch64-unix/winemetal.so" ] &&
-    [ -f "$D/dxmt/.gw2om-dxmt" ] && [ ! -e "$D/dxmt.fork" ] && [ ! -L "$D/dxmt/aarch64-unix/winemetal.so" ] &&
+    [ -f "$D/dxmt/.gw2om-dxmt" ] && [ ! -L "$D/dxmt/aarch64-unix/winemetal.so" ] && [ "$(ls "$D" | tr '\n' ' ')" = "dxmt dxmt.engine " ] &&
     same "$S/lib/wine/dxgi/dxmt/aarch64-windows/d3d10.dll" "$D/dxmt/aarch64-windows/d3d10.dll" || return 1
-  for f in $(cd "$COMP/dxmt" && find . -type f); do same "$COMP/dxmt/$f" "$D/dxmt/$f" || return 1; done
+  for f in $(cd "$COMP/mullion" && find . -type f ! -name SHA256SUMS); do same "$COMP/mullion/$f" "$D/dxmt/$f" || return 1; done
   # (and the engine's own winemetal.so, which the link points at, as it ships)
   same "$S/lib/wine/aarch64-unix/winemetal.so" "$ENG/lib/wine/aarch64-unix/winemetal.so"
 }
@@ -382,7 +383,7 @@ fex_is() {
 }
 
 # (the engine as it ships: every file the stand-in's, minus the SDK, plus the app's record of the
-# archive; nothing of the app's in it but its DXMT trees, ntdll.so, winemac.so, win32u.so,
+# archive; nothing of the app's in it but its driver trees, ntdll.so, winemac.so, win32u.so,
 # mmdevapi.dll, FEX's three files and KosmicKrisp, which dxgi_is, ntdll_is, winemac_is, win32u_is,
 # mmdevapi_is, fex_is and kk_is check)
 engine_diff() {
@@ -420,9 +421,9 @@ left_settings() {
   left launchopts -maploadinfo && { [ "$c" -ge 8 ] || left ncpu "$c"; } && { ! fexb || left fex engine; }
 }
 # (found by comparing the two sandboxes where the session checks start: uiscale's size and font, rules'
-# metal, debug and fastlocks, and logs' Steam config/, where the session checks write loginusers.vdf)
+# debug and fastlocks, and logs' Steam config/, where the session checks write loginusers.vdf)
 left_later() {
-  left uiscale_size 2.0 && left uiscale_sans off && left metal 3 && left debug off &&
+  left uiscale_size 2.0 && left uiscale_sans off && left debug off &&
     { ! mine || left fastlocks off; } &&
     mkdir -p "$STEAM/config" "$STEAM/logs" "$BOTTLE/drive_c/users/$BUSER/AppData/Roaming/Guild Wars 2"
 }
@@ -498,7 +499,7 @@ EOF
 cat >"$S/$LOADER" <<'EOF'
 #!/bin/bash
 # stand-in wine: pretends, and logs each start with the environment the game would get
-{ echo "wine $*"; env | grep -E '^(WINE|DXMT_|MTL_|USER=)' | LC_ALL=C sort | sed 's/^/  /'; } >>"$STANDIN_LOG"
+{ echo "wine $*"; env | grep -E '^(WINE|DXMT_|MULLION_|MTL_|USER=)' | LC_ALL=C sort | sed 's/^/  /'; } >>"$STANDIN_LOG"
 case "${1:-}" in
   wineboot)
     mkdir -p "$WINEPREFIX/drive_c/windows/system32" "$WINEPREFIX/drive_c/users/Default" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/Documents"
@@ -548,7 +549,7 @@ GW2_ON_MAC_ENGINE_SHA256="$(shasum -a 256 "$SANDBOX/engine.tar.xz" | cut -d' ' -
 GW2_ON_MAC_ENGINE_SIZE="$(stat -f %z "$SANDBOX/engine.tar.xz")"
 export GW2_ON_MAC_ENGINE_SHA256 GW2_ON_MAC_ENGINE_SIZE
 export GW2_ON_MAC_ENGINE_CHECKS=0
-# (the stand-in engine's own DXMT: graphics=yes)
+# (the stand-in engine's own DXMT, which Mullion's tree is made from)
 GW2_ON_MAC_ENGINE_D3D11_SHA256="$(shasum -a 256 "$S/lib/wine/dxgi/dxmt/aarch64-windows/d3d11.dll" | cut -d' ' -f1)"
 GW2_ON_MAC_ENGINE_WINEMETAL_SHA256="$(shasum -a 256 "$S/lib/wine/dxgi/dxmt/aarch64-unix/winemetal.so" | cut -d' ' -f1)"
 export GW2_ON_MAC_ENGINE_D3D11_SHA256 GW2_ON_MAC_ENGINE_WINEMETAL_SHA256
