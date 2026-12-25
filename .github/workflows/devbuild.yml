@@ -726,7 +726,7 @@ jobs:
             cat >"$notes" <<EOF
           ## $APP_NAME $VERSION ($BUILD_KIND)
 
-          The app at \`${app:0:7}\` with Mullion at \`$short\`$wine, built on GitHub's runners.
+          The app at \`${app:0:7}\` with Mullion at \`$short\`$wine, built on GitHub Actions.
 
           ### Mullion at \`$short\`
           [\`$short\`](https://github.com/$MULLION_REPO/commit/$MULLION_COMMIT) of \`$MULLION_REPO\`'s \`$MULLION_BRANCH\`, the driver that draws the game.$changes
