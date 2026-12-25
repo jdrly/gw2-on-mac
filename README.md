@@ -922,7 +922,7 @@ At `switch`, Play puts Mullion in first, and while Steam still runs it asks you 
 `status` also prints `mullion_tree` (`mullion`, `old`, `engine`, `other` or `none`, the tree in
 place) and this app's build: `mullion_version` (its `VERSION`'s first line, such as
 `v0.5-alpha.3-1139-gddbfa920`), `mullion_release` (`0.5-alpha.3`) and `mullion_commit`. The *This
-Mac* panel's Graphics cell shows `Mullion 0.5-alpha.3 · 06ef151`, or says `at the next Play` or
+Mac* panel's Graphics cell shows `Mullion 0.5-alpha.3 · ddbfa92`, or says `at the next Play` or
 `needs Repair`.
 To tell whether the tree is this app's, the script compares every file of `components/mullion` with
 it. Play and `status` do that once and reuse the answer for the rest of the command, until a switch
