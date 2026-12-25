@@ -1,6 +1,6 @@
 # Dev build: a development build (X.Y.Z-dev.N) or release candidate (X.Y.Z-rc.N) of GW2 on Mac 0.2
-# and 0.3 (arm64) made on GitHub's runners and published as a pre-release v<version>, signed ad hoc and not
-# notarized (no secret, no Developer ID). A release candidate is built and published exactly as a
+# and 0.3 (arm64) made on GitHub's and NoMac's runners and published as a pre-release v<version>,
+# signed ad hoc and not notarized (no secret, no Developer ID). A release candidate is built and published exactly as a
 # development build is; only its name differs (docs/adr/0017). I download it with
 # `gh release download`, which sets no quarantine attribute.
 #
@@ -268,13 +268,15 @@ jobs:
 
   components:
     needs: plan
-    runs-on: xcode-27
+    runs-on: nomac
     timeout-minutes: 30
     outputs:
       mmdevapi_commit: ${{ steps.wine.outputs.mmdevapi_commit }}
       gw2steamclient_commit: ${{ steps.wine.outputs.gw2steamclient_commit }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      # (both as in checks.yml's build job)
+      DEVELOPER_DIR: /Applications/Xcode-27.2.app/Contents/Developer
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
       MULLION_COMMIT: ${{ needs.plan.outputs.mullion_commit }}
       WINE_COMMIT: ${{ needs.plan.outputs.wine_commit }}
       MACDRV_COMMIT: ${{ needs.plan.outputs.macdrv_commit }}
@@ -615,14 +617,15 @@ jobs:
 
   package:
     needs: [plan, components, checks]
-    runs-on: xcode-27
+    runs-on: nomac
     timeout-minutes: 30
     # The one job that may write, for the pre-release. plan allows publishing only for a manual run on
     # arm64; the token goes to the steps that read releases and, with publish, to release.sh.
     permissions:
       contents: write
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode-27.2.app/Contents/Developer
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
       MULLION_COMMIT: ${{ needs.plan.outputs.mullion_commit }}
       WINE_COMMIT: ${{ needs.plan.outputs.wine_commit }}
       MMDEVAPI_COMMIT: ${{ needs.components.outputs.mmdevapi_commit }}
@@ -723,7 +726,7 @@ jobs:
             cat >"$notes" <<EOF
           ## $APP_NAME $VERSION ($BUILD_KIND)
 
-          The app at \`${app:0:7}\` with Mullion at \`$short\`$wine, built on GitHub's runners.
+          The app at \`${app:0:7}\` with Mullion at \`$short\`$wine, built on GitHub Actions.
 
           ### Mullion at \`$short\`
           [\`$short\`](https://github.com/$MULLION_REPO/commit/$MULLION_COMMIT) of \`$MULLION_REPO\`'s \`$MULLION_BRANCH\`, the driver that draws the game.$changes
@@ -768,7 +771,7 @@ jobs:
             cat "$RUNNER_TEMP/components/components.txt"
             echo "ui-scale version.dll sha256 $(shasum -a 256 prebuilt/ui-scale/version.dll | cut -d' ' -f1)"
             echo "xcode $(xcodebuild -version | tr '\n' ' ' | sed 's/ $//')"
-            echo "runner $ImageOS $ImageVersion"
+            echo "runner ${ImageOS:-nomac} ${ImageVersion:-$(sw_vers -productVersion)}"
             echo
             echo "prebuilt/STAGED:"; cat prebuilt/STAGED
             echo

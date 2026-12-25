@@ -2005,9 +2005,11 @@ renders a review sheet of every appearance and size.
 Tests never touch a real install, and never run while Wine, Steam or the game is open on my screen.
 
 **On GitHub.** The Checks workflow ([`.github/workflows/checks.yml`](.github/workflows/checks.yml))
-runs on every pull request and every push to `main`, on GitHub's runners, so none of it needs my
-Mac. It has read-only access and no secrets, and its actions are pinned by commit. A pull request
-runs the jobs its files can reach, and a new push to it cancels the run before. A push to `main`, the
+runs on every pull request and every push to `main`, on GitHub's and NoMac's runners, so none of it
+needs my Mac. Its macOS jobs run on `nomac` (macOS 26.6, Xcode 27.2), except `addon`, which starts
+Mach9's real Wine and needs macOS 27, so it stays on GitHub's `xcode-27`. The workflow has
+read-only access and no secrets, and its actions are pinned by commit. A pull request runs the jobs
+its files can reach, and a new push to it cancels the run before. A push to `main`, the
 nightly run and `gh workflow run checks.yml --ref arm64` run every job. GitHub starts the nightly run
 from `main`'s `checks.yml` alone, so it begins when this one is there
 ([ADR 0046](docs/adr/0046-checks-run-what-a-change-reaches-and-the-rest-at-night.md)).
@@ -2336,7 +2338,7 @@ defaults write cz.jandrly.gw2onmac GW2UpdateFeedURL http://127.0.0.1:8000/appcas
 reads the test feed, and click *Check for Updates…*. Afterwards `defaults delete cz.jandrly.gw2onmac
 GW2UpdateFeedURL`, because 0.2 reads the same domain.
 
-**Dev builds come from GitHub's runners.** The Dev build workflow
+**Dev builds come from GitHub Actions.** The Dev build workflow
 ([`.github/workflows/devbuild.yml`](.github/workflows/devbuild.yml)) builds one from `arm64` and
 publishes it as the pre-release `v<version>`. A release candidate (`-f version=0.2.0-rc.1`) takes
 the same way ([ADR 0017](docs/adr/0017-a-release-candidate-is-a-dev-build-by-another-name.md)):
