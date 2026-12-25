@@ -84,7 +84,7 @@ out=$(GW2_ON_MAC_ENGINE_CHECKS=1 GW2_ON_MAC_ENGINE_LOADER_SHA256="$LOADER_SHA" G
 check "the expected hashes, but wine.app isn't signed by Mach9's team: refused the same way" \
   eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The unpacked Wine engine does not match the expected build." && [ ! -e "$ENG" ] && [ ! -s "$STANDIN_LOG" ]'
 check "  nothing left of those installs but the two verified downloads and the log" \
-  eval '[ -z "$(ad_list)" ] && [ "$(ls "$CACHE/downloads" | tr "\n" " ")" = "Gw2Setup-64.exe engine.tar.xz " ]'
+  eval '[ -z "$(ad_list)" ] && [ "$(ls "$CACHE/downloads" | LC_ALL=C sort | tr "\n" " ")" = "Gw2Setup-64.exe engine.tar.xz " ]'
 rm -rf "$CACHE"
 
 # --- Steam for Mac: every answer of the helper, and no install without it
