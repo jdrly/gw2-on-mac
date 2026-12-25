@@ -54,7 +54,7 @@ GROUPS = {"settings": 19, "sessions": 24, "addons": 24, "rest": 28, "move": 20}
 SLICES = {
     "limit": 25, "install": 45, "settings": 145, "uiscale": 65, "arcdps": 35, "rules": 120, "play": 25,
     "logs": 55, "steam": 105, "watch": 230, "stages": 60, "repair": 110, "loader": 80, "reshade": 115,
-    "addons": 145, "presets": 50, "blishhud": 60, "mullion": 60, "uninstall": 50, "arenanet": 90, "import": 70, "move": 180,
+    "addons": 145, "presets": 50, "mullion": 60, "uninstall": 50, "arenanet": 90, "import": 70, "move": 180,
     "dev-switches": 250,
 }
 CORE = "core-smoke"
@@ -85,8 +85,6 @@ for _slices, _functions in (
     ("reshade addons", "reshade_lines reshade_place sync_reshade"),
     ("presets", """import_name preset_name preset_effects imported_from rs_refuse lines_count names_list
         counted reshade_import reshade_use cmd_reshade"""),
-    ("blishhud", "blishhud_refusal blishhud_rule blishhud_wine start_blishhud stop_blishhud remove_blishhud set_blishhud"),
-    ("blishhud move", "install_blishhud sync_blishhud"),
     ("dev-switches", """dev_sets dev_file_version dev_update dev_names dev_gone dev_hostfeatures
         dev_lines dev_entries dev_session_line hf_local_out"""),
     ("loader uninstall", "identity_remove"),
@@ -101,6 +99,7 @@ for _slices, _functions in (
         watch_poll watch_end cmd_watch_session"""),
     ("stages", "etime_seconds cmd_session_status"),
     ("stages watch", "session_request session_live"),
+    ("repair", "mmdevapi_restore"),
     ("repair steam", "libs_other"),
     ("repair watch", "cmd_reinstall_engine"),
     ("uninstall", "cmd_stop_waiting"),
@@ -112,7 +111,7 @@ for _slices, _functions in (
     ("move", """addon_dir addon_real addons_save addons_links move_game_real addons_restore
         move_check move_ok move_journal move_rename move_where move_committed
         backend_alive move_session move_session_end old_place move_target move_check_old
-        move_inside move_links move_paths move_reshade move_blishhud plain_tree install_moved rollback_game on_move_exit
+        move_inside move_links move_paths move_reshade install_moved rollback_game on_move_exit
         cmd_rollback cmd_move_in move_settings move_changes cmd_start_fresh"""),
 ):
     for _f in words(_functions):

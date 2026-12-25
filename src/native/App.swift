@@ -451,7 +451,7 @@ final class Installer {
   enum EngineUpdateNext: Equatable { case start, wait, none }
   static func engineBusy(_ values: [String: String]) -> Bool {
     switch values["busy"] ?? "none" {
-    case "game", "steam", "installer", "blishhud", "session": return true
+    case "game", "steam", "installer", "session": return true
     default: return values["session"] == "live"
     }
   }
@@ -485,8 +485,6 @@ final class Installer {
         + "Your Steam for Mac can stay open."
     case "installer":
       return "ArenaNet's installer is running. Let it finish or quit it, and the engine update starts."
-    case "blishhud":
-      return "Blish HUD is running. Quit it, and the engine update starts."
     default:
       return "The game engine is still shutting down\(detail). The engine update starts once it finishes."
     }

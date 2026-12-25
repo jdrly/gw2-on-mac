@@ -20,11 +20,10 @@
 #               jdrly/wine's arm64-builds, checked against the digest GitHub reports, which
 #               stage-components.sh refuses for another commit, another base or engine, a file its
 #               VERSION doesn't name or no valid signature, proved on copies too; and my
-#               mmdevapi.dll (mmdevapi-arm64-<commit>.tar.xz) when arm64-builds has it for that
-#               commit, checked the same way (no signature check: it is a PE DLL), and my gw2steamclient
-#               (gw2steamclient-arm64-<commit>.tar.xz) the same way, so it always matches ntdll.so.
+#               gw2steamclient (gw2steamclient-arm64-<commit>.tar.xz) when arm64-builds has it for that
+#               commit, checked the same way (no signature check for its PE DLL), so it always matches ntdll.so.
 #               Without one the
-#               app has no ntdll.so or mmdevapi.dll of mine and leaves the engine's own in place. The same for my
+#               app has no ntdll.so of mine and leaves the engine's own in place. The same for my
 #               winemac.so with a Mac driver commit: the asset macdrv-arm64-<commit>.tar.xz. With a
 #               FEX commit, my FEX: the release asset fex-arm64-<commit>.tar.xz of jdrly/FEX's
 #               arm64-builds, checked against the digest GitHub reports, which stage-components.sh
@@ -68,7 +67,7 @@ on:
         type: string
         default: ""
       wine_commit:
-        description: A full sha on jdrly/wine's gw2-on-mac for my ntdll.so (and mmdevapi.dll and gw2steamclient when published); empty is none (the engine's own)
+        description: A full sha on jdrly/wine's gw2-on-mac for my ntdll.so (and gw2steamclient when published); empty is none (the engine's own)
         type: string
         default: ""
       macdrv_commit:
@@ -265,7 +264,7 @@ jobs:
             grep -qxF "sandbox ($g)=success" <<<"$jobs" || full "sandbox ($g) didn't pass in $url"
           done
           grep -qxE 'renders=(success|skipped)' <<<"$jobs" || full "renders neither passed nor was skipped in $url"
-          echo "::notice title=Checks::$url passed on $what: only sandbox (settings) and (rest) run, unless this Wine commit has no mmdevapi.dll"
+          echo "::notice title=Checks::$url passed on $what: only sandbox (settings) and (rest) run"
           echo "checked=true" >>"$GITHUB_OUTPUT"
 
   components:
@@ -273,7 +272,6 @@ jobs:
     runs-on: nomac
     timeout-minutes: 30
     outputs:
-      mmdevapi_commit: ${{ steps.wine.outputs.mmdevapi_commit }}
       gw2steamclient_commit: ${{ steps.wine.outputs.gw2steamclient_commit }}
     env:
       # (both as in checks.yml's build job)
@@ -336,10 +334,10 @@ jobs:
           refuse "has no valid signature" "$c" "with a winemetal.so that codesign --verify rejects"
 
       # Unpacked where stage-components.sh looks (work/ntdll-arm64/install,
-      # work/mmdevapi-arm64/install, work/gw2steamclient-arm64/install, work/macdrv-arm64/install);
-      # with WINE_COMMIT or MACDRV_COMMIT set it stages those builds or fails (mmdevapi and
-      # gw2steamclient are optional for older Wine commits without the asset)
-      - name: My ntdll.so, mmdevapi.dll, gw2steamclient and winemac.so for their commits
+      # work/gw2steamclient-arm64/install, work/macdrv-arm64/install);
+      # with WINE_COMMIT or MACDRV_COMMIT set it stages those builds or fails (gw2steamclient is
+      # optional for older Wine commits without the asset)
+      - name: My ntdll.so, gw2steamclient and winemac.so for their commits
         id: wine
         if: env.WINE_COMMIT != '' || env.MACDRV_COMMIT != ''
         env:
@@ -371,19 +369,15 @@ jobs:
             grep -E "^(wine-|commit:|file:|switches:|base:|engine:|$3:)" "$dir/VERSION"
             { echo "$4_FROM=$WINE_REPO $2, release asset $url"; echo "$4_ARCHIVE_SHA256=$sha"; } >>"$GITHUB_ENV"
           }
-          mm="" sc=""
+          sc=""
           if [ -n "$WINE_COMMIT" ]; then
             fetch ntdll "$WINE_COMMIT" ntdll.so WINE
-            if fetch mmdevapi "$WINE_COMMIT" mmdevapi.dll MMDEVAPI optional; then
-              mm="$WINE_COMMIT"
-              echo "MMDEVAPI_COMMIT=$mm" >>"$GITHUB_ENV"
-            fi
             if fetch gw2steamclient "$WINE_COMMIT" gw2steamclient GW2STEAMCLIENT optional; then
               sc="$WINE_COMMIT"
               echo "GW2STEAMCLIENT_COMMIT=$sc" >>"$GITHUB_ENV"
             fi
           fi
-          { echo "mmdevapi_commit=$mm"; echo "gw2steamclient_commit=$sc"; } >>"$GITHUB_OUTPUT"
+          echo "gw2steamclient_commit=$sc" >>"$GITHUB_OUTPUT"
           [ -z "$MACDRV_COMMIT" ] || fetch macdrv "$MACDRV_COMMIT" winemac.so MACDRV
 
       # Unpacked where stage-components.sh looks (work/fex-arm64/install); with FEX_COMMIT set it
@@ -442,7 +436,7 @@ jobs:
 
       # On copies, with the addon there: stage-components.sh checks my Wine builds after Mullion and
       # the addon, and before it writes anything
-      - name: stage-components.sh refuses an ntdll.so, mmdevapi.dll, gw2steamclient or winemac.so of another commit, base or engine, another file or no valid signature
+      - name: stage-components.sh refuses an ntdll.so, gw2steamclient or winemac.so of another commit, base or engine, another file or no valid signature
         if: env.WINE_COMMIT != '' || env.MACDRV_COMMIT != ''
         run: |
           zero=0000000000000000000000000000000000000000
@@ -486,7 +480,6 @@ jobs:
             esac
           }
           [ -z "$WINE_COMMIT" ] || refusals ntdll ntdll.so NTDLL_BUILD "$WINE_COMMIT"
-          [ -z "${MMDEVAPI_COMMIT:-}" ] || refusals mmdevapi mmdevapi.dll MMDEVAPI_BUILD "$MMDEVAPI_COMMIT"
           if [ -n "${GW2STEAMCLIENT_COMMIT:-}" ]; then
             for f in gw2steamclient.dll gw2steamclient.so; do refusals gw2steamclient "$f" GW2STEAMCLIENT_BUILD "$GW2STEAMCLIENT_COMMIT"; done
           fi
@@ -547,7 +540,7 @@ jobs:
           refuse "has no valid signature" "$c" "with a $f that codesign --verify rejects"
       - name: Stage
         run: |
-          GW2_ON_MAC_WORKSPACE="$PWD" STAGED_FROM="$MULLION_FROM; ${WINE_FROM:+$WINE_FROM; }${MMDEVAPI_FROM:+$MMDEVAPI_FROM; }${GW2STEAMCLIENT_FROM:+$GW2STEAMCLIENT_FROM; }${MACDRV_FROM:+$MACDRV_FROM; }${FEX_FROM:+$FEX_FROM; }${KK_FROM:+$KK_FROM; }the addon built on this runner" scripts/stage-components.sh
+          GW2_ON_MAC_WORKSPACE="$PWD" STAGED_FROM="$MULLION_FROM; ${WINE_FROM:+$WINE_FROM; }${GW2STEAMCLIENT_FROM:+$GW2STEAMCLIENT_FROM; }${MACDRV_FROM:+$MACDRV_FROM; }${FEX_FROM:+$FEX_FROM; }${KK_FROM:+$KK_FROM; }the addon built on this runner" scripts/stage-components.sh
           mkdir -p "$RUNNER_TEMP/components"
           tar -cf "$RUNNER_TEMP/components/prebuilt.tar" prebuilt
           { echo "mullion $MULLION_COMMIT"
@@ -559,13 +552,6 @@ jobs:
               echo "wine archive sha256 $WINE_ARCHIVE_SHA256"
             else
               echo "wine none: the engine's own ntdll.so"
-            fi
-            if [ -n "${MMDEVAPI_COMMIT:-}" ]; then
-              echo "mmdevapi $MMDEVAPI_COMMIT"
-              echo "mmdevapi from $MMDEVAPI_FROM"
-              echo "mmdevapi archive sha256 $MMDEVAPI_ARCHIVE_SHA256"
-            else
-              echo "mmdevapi none: the engine's own mmdevapi.dll"
             fi
             if [ -n "${GW2STEAMCLIENT_COMMIT:-}" ]; then
               echo "gw2steamclient $GW2STEAMCLIENT_COMMIT"
@@ -610,12 +596,11 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/checks.yml
-    # (mmdevapi.dll: an older Wine commit has none, which only the components job finds out)
     with:
       components: components
       version: ${{ needs.plan.outputs.version }}
-      groups: ${{ github.event_name == 'pull_request' && '[]' || needs.plan.outputs.checked == 'true' && needs.components.outputs.mmdevapi_commit != '' && '["settings","rest"]' || '' }}
-      renders: ${{ github.event_name != 'pull_request' && (needs.plan.outputs.checked != 'true' || needs.components.outputs.mmdevapi_commit == '') }}
+      groups: ${{ github.event_name == 'pull_request' && '[]' || needs.plan.outputs.checked == 'true' && '["settings","rest"]' || '' }}
+      renders: ${{ github.event_name != 'pull_request' && needs.plan.outputs.checked != 'true' }}
 
   package:
     needs: [plan, components, checks]
@@ -629,7 +614,6 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "26.0"
       MULLION_COMMIT: ${{ needs.plan.outputs.mullion_commit }}
       WINE_COMMIT: ${{ needs.plan.outputs.wine_commit }}
-      MMDEVAPI_COMMIT: ${{ needs.components.outputs.mmdevapi_commit }}
       GW2STEAMCLIENT_COMMIT: ${{ needs.components.outputs.gw2steamclient_commit }}
       MACDRV_COMMIT: ${{ needs.plan.outputs.macdrv_commit }}
       FEX_COMMIT: ${{ needs.plan.outputs.fex_commit }}
@@ -685,13 +669,6 @@ jobs:
             else
               wine="" ntdll="None in this build: the engine's own \`ntdll.so\` stays in place."
             fi
-            if [ -n "${MMDEVAPI_COMMIT:-}" ]; then
-              mmshort="${MMDEVAPI_COMMIT:0:7}"
-              wine="$wine and my \`mmdevapi.dll\` at \`$mmshort\`"
-              mmdevapi="[\`$mmshort\`](https://github.com/$WINE_REPO/commit/$MMDEVAPI_COMMIT) of my Wine fork's \`$WINE_BRANCH\`, in place of the engine's own (\`set wine engine\` switches back)."
-            else
-              mmdevapi="None in this build: the engine's own \`mmdevapi.dll\` stays in place."
-            fi
             if [ -n "$MACDRV_COMMIT" ]; then
               wine="$wine and my \`winemac.so\` at \`$mshort\`"
               macdrv="[\`$mshort\`](https://github.com/$WINE_REPO/commit/$MACDRV_COMMIT) of my Wine fork's \`$WINE_BRANCH\`, in place of the engine's own."
@@ -735,9 +712,6 @@ jobs:
           ### My ntdll.so
           $ntdll
 
-          ### My mmdevapi.dll
-          $mmdevapi
-
           ### My Mac driver
           $macdrv
 
@@ -780,7 +754,6 @@ jobs:
             echo
             if [ -f prebuilt/ntdll/SHA256SUMS ]; then echo "prebuilt/ntdll/SHA256SUMS:"; cat prebuilt/ntdll/SHA256SUMS; echo; fi
             if [ -f prebuilt/macdrv/SHA256SUMS ]; then echo "prebuilt/macdrv/SHA256SUMS:"; cat prebuilt/macdrv/SHA256SUMS; echo; fi
-            if [ -f prebuilt/mmdevapi/SHA256SUMS ]; then echo "prebuilt/mmdevapi/SHA256SUMS:"; cat prebuilt/mmdevapi/SHA256SUMS; echo; fi
             if [ -f prebuilt/gw2steamclient/SHA256SUMS ]; then echo "prebuilt/gw2steamclient/SHA256SUMS:"; cat prebuilt/gw2steamclient/SHA256SUMS; echo; fi
             if [ -f prebuilt/fex/SHA256SUMS ]; then echo "prebuilt/fex/SHA256SUMS:"; cat prebuilt/fex/SHA256SUMS; echo; fi
             if [ -f prebuilt/kosmickrisp/SHA256SUMS ]; then echo "prebuilt/kosmickrisp/SHA256SUMS:"; cat prebuilt/kosmickrisp/SHA256SUMS; echo; fi
@@ -820,11 +793,6 @@ jobs:
           mkdir -p "$n" && echo "stand-in wine-12.0-rc2-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
           refuse "the stand-in winemac.so" "bundles the stand-in winemac.so" --adhoc --no-release
           rm -rf "$n" && if [ -d "$RUNNER_TEMP/macdrv" ]; then cp -R "$RUNNER_TEMP/macdrv" "$n"; fi
-          n="$copy/dist/$APP_NAME.app/Contents/Resources/components/mmdevapi"
-          rm -rf "$RUNNER_TEMP/mmdevapi" && if [ -d "$n" ]; then cp -R "$n" "$RUNNER_TEMP/mmdevapi"; fi
-          mkdir -p "$n" && echo "stand-in wine-12.0-rc2-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
-          refuse "the stand-in mmdevapi.dll" "bundles the stand-in mmdevapi.dll" --adhoc --no-release
-          rm -rf "$n" && if [ -d "$RUNNER_TEMP/mmdevapi" ]; then cp -R "$RUNNER_TEMP/mmdevapi" "$n"; fi
           n="$copy/dist/$APP_NAME.app/Contents/Resources/components/gw2steamclient"
           rm -rf "$RUNNER_TEMP/gw2steamclient" && if [ -d "$n" ]; then cp -R "$n" "$RUNNER_TEMP/gw2steamclient"; fi
           mkdir -p "$n" && echo "stand-in wine-12.0-rc2-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"

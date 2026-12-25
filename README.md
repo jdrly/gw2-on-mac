@@ -34,8 +34,7 @@ Website: [gw2onmac.com](https://gw2onmac.com). Download: the
 > at 4K. That part is off by default and asks before it goes on. *Game launcher size*, also off by
 > default, has it patch one function of the launcher so the launcher shows larger with Retina on. The *arcdps* switch downloads deltaconnected's arcdps from
 > deltaconnected.com. It is also off by default and asks first, and I don't host or change arcdps.
-> The *ReShade* switch works the same way with crosire's ReShade from reshade.me, and the *Blish HUD*
-> switch with the Blish HUD overlay from GitHub, a program of its own that never goes into the game folder.
+> The *ReShade* switch works the same way with crosire's ReShade from reshade.me.
 >
 > **I do all the support for GW2 on Mac.** I'm Pharaphobia on
 > [Discord](https://discord.gg/AnV3fZWz2b), or you can open a
@@ -174,9 +173,6 @@ its ReShade folder.
   the compiled effects' cache and any path you set by hand. The interface addon's files are
   written again from your settings, and the finishing touches put the addons in order, as at every
   Play.
-- Blish HUD comes along if 0.1 has it: its folder, and its settings and modules when they aren't in
-  the Mac's own Documents, which both use. With *Blish HUD* on, the app then installs Wine Mono for
-  it, and *Fullscreen in its own Space* goes off.
 - Your settings come over as the *From 0.1* column under [Settings](#settings) says.
 
 A rename and a clone keep a link as a link, so every link in what the move brings must lead to a
@@ -357,7 +353,7 @@ chosen. `gw2om.sh status` names the files in place.
 | Display | Retina resolution | `retina` | on | kept | draws at your display's full resolution, at some cost in frame rate |
 | | Frame limit | `fpscap` | off | kept, a 40 becomes 45 | caps the frame rate at 30, 45, 60, 90 or 120 (`d3d11.preferredMaxFrameRate` in `mullion.conf`) |
 | | Sharpen Subsample mode | `metalfx` | off | kept | MetalFX upscales the 3D scene and the interface stays sharp. It works only with the game's Render Sampling set to Subsample, and does nothing at Native. |
-| | Fullscreen in its own Space | `nativefs` | off | kept, off with *Blish HUD* on | in fullscreen the game gets its own Space, like native Mac games: Cmd-Tab and swipes slide to it and back. While another app is in front the game isn't drawn, so a recording or stream of it from the same Mac freezes. `NativeFullscreen=y` for `Gw2-64.exe` in the bottle's registry, which my `winemac.so` reads (`n` while off), with `MonitorBelowHousing` the same for the whole bottle, so that on a MacBook with a camera housing the game's monitor starts below it, as the Space does ([ADR 0042](docs/adr/0042-native-fullscreen-starts-the-monitor-below-the-camera-housing.md)), and my driver's `nativefs` channel for `Gw2-64.exe` in the game's `WINEDEBUG`, with or without *Debug logging*: its `NATIVEFS:` lines in `wine.log`, which the session report sums up. Changes only while the game and Steam are closed, and greyed while *Blish HUD* is on. The engine's own `winemac.so` ignores the option ([ADR 0032](docs/adr/0032-native-fullscreen-is-off-by-default.md)) |
+| | Fullscreen in its own Space | `nativefs` | off | kept | in fullscreen the game gets its own Space, like native Mac games: Cmd-Tab and swipes slide to it and back. While another app is in front the game isn't drawn, so a recording or stream of it from the same Mac freezes. `NativeFullscreen=y` for `Gw2-64.exe` in the bottle's registry, which my `winemac.so` reads (`n` while off), with `MonitorBelowHousing` the same for the whole bottle, so that on a MacBook with a camera housing the game's monitor starts below it, as the Space does ([ADR 0042](docs/adr/0042-native-fullscreen-starts-the-monitor-below-the-camera-housing.md)), and my driver's `nativefs` channel for `Gw2-64.exe` in the game's `WINEDEBUG`, with or without *Debug logging*: its `NATIVEFS:` lines in `wine.log`, which the session report sums up. Changes only while the game and Steam are closed. The engine's own `winemac.so` ignores the option ([ADR 0032](docs/adr/0032-native-fullscreen-is-off-by-default.md)) |
 | | Game launcher size | `launcher` | off | new | Off, 1.5×, 1.75× or 2×: the addon makes the launcher's own DPI function return that scale, at most what fits the screen, so the launcher shows larger and sharp with Retina on. Greyed while *Retina resolution* is off, see [Larger interface](#larger-interface) |
 | | Larger interface | `uiscale` | off | kept | my interface addon, see below |
 | | Interface size | `uiscale_size` | 1.75 | kept | the addon's scale: 1.5, 1.75, 1.8 or 2.0 |
@@ -369,7 +365,6 @@ chosen. `gw2om.sh status` names the files in place.
 | | Faster locks | `fastlocks` | on | reset to on | short spins before the game thread sleeps on a busy lock, a job group or an event (`WINE_HEAT_SPIN=lock=20:game,event=30:game`). On since every session of mine from dev.13 on showed more lock-spin hits than misses on the game thread (#105, [ADR 0027](docs/adr/0027-faster-locks-is-on-by-default.md)). Greyed while the engine's own `ntdll.so` is chosen |
 | Addons | arcdps | `arcdps` | off | as it was | downloads or removes arcdps, see below |
 | | ReShade | `reshade` | off | kept | downloads or removes ReShade, see below |
-| | Blish HUD | `blishhud` | off | kept | downloads or removes Blish HUD, see below |
 | Help | Check automatically | `updates` | on | kept | Sparkle checks for new versions. Off in development builds, which have no update feed |
 | | Performance overlay | `hud` | off | kept | Apple's overlay with frame rate and frame times, over the game only and not over its launcher's web pages |
 | | Debug logging | `debug` | off | kept | Mullion's log at `debug` and Wine's errors, for a bug report, at some cost in performance. With my `winemac.so`, also its `macsurface` lines for `Gw2-64.exe`. FEX's messages too, and with my `ntdll.so` and a FEX of mine that names the slot fix, FEX's counters. On in development builds |
@@ -588,29 +583,6 @@ I haven't seen arcdps update itself in this layout yet. If its update replaces t
 `d3d11.dll`, which is ReShade's, the next Play keeps the newer arcdps at the chain path and puts
 ReShade back from the app's cache.
 
-### Blish HUD
-
-Settings › Addons has a *Blish HUD* switch under ReShade, off by default.
-[Blish HUD](https://blishhud.com) is an overlay with maps, timers and modules from its own
-repository. It is a program of its own that draws over the game's window, and I don't host or change
-it ([ADR 0051](docs/adr/0051-blish-hud-overlay-addon.md)).
-
-- On downloads Blish HUD 1.3.2 from GitHub into `C:\Blish HUD` in the bottle, never into the game
-  folder, and Wine Mono 11.3.0 from winehq.org, which Blish HUD runs on. Both are checked against the
-  size and sha256 I pinned.
-- It starts once the game runs and closes when the game quits. If it doesn't close within 5 seconds,
-  the app ends it.
-- It can't show over the game in a Space of its own, so turning it on turns *Fullscreen in its own Space* off,
-  and that switch stays greyed until Blish HUD is off again. Set the game to Windowed Fullscreen.
-- Off removes `C:\Blish HUD`. Your settings and modules stay in
-  `Documents/Guild Wars 2/addons/blishhud`. Wine Mono stays in the bottle.
-- A Blish HUD you put into `C:\Blish HUD` yourself is left alone: the app never starts, changes or
-  removes it, and the switch stays greyed.
-- Blish HUD updates itself. Repair brings it and Wine Mono back if they are missing.
-
-Until my Mac driver can show it see-through and let clicks pass to the game, the overlay covers the
-game's window (#592).
-
 ## Updates
 
 The app updates itself with Sparkle. *Check for Updates…* is in the app menu, and with *Check
@@ -640,8 +612,6 @@ with what I need for a bug report:
 - from the ReShade folder, if there is one: `ReShade.log` (its last 5 MB), `ReShade.ini`, the
   current preset as `preset.ini` (only one inside the folder) and the names of the files under
   `Shaders`
-- while Blish HUD is on or in the bottle: its newest 3 logs, its Mullion log `Blish HUD_d3d11.log` and
-  the names of its module files. Its `settings.json` has your GW2 API keys and never goes in
 - crash reports from the last 7 days, GPU errors from the last 2 hours, and `system-info.txt`
 - while the game runs, `vmmap-<date>-<time>.txt`: how much memory the game uses and how full
   FEX's code buffers are, from macOS's `vmmap`. The game stands still while `vmmap` reads its
@@ -650,7 +620,6 @@ with what I need for a bug report:
 
 `system-info.txt` and the session report also say whether ReShade and arcdps were in, ReShade's
 version and file name, and the sha256 of the `d3dcompiler_47.dll` next to `Gw2-64.exe`.
-`system-info.txt` says the same of Blish HUD and Wine Mono.
 
 On the way into the zip it removes account, persona and Mac names, Steam IDs, e-mail addresses,
 home folders (also as Wine writes them, `Z:\Users\…`), tokens, GW2 API keys and the crash logs' machine, account
@@ -675,7 +644,7 @@ nothing in `/Applications` besides itself.
 
 | Path | What | Uninstall |
 |---|---|---|
-| `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships (`wine.app` with `Contents/SharedSupport/wine` and `bin/`, `lib/`, `share/` links into it), about 1 GB, with Mullion in `lib/wine/dxgi/dxmt`, my `ntdll.so` and `winemac.so` in `lib/wine/aarch64-unix`, my `mmdevapi.dll` in `lib/wine/aarch64-windows`, my FEX's three files unless `fex` is `engine`, and in a release my loader as `wine.app`, the engine's own next to each | removed |
+| `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships (`wine.app` with `Contents/SharedSupport/wine` and `bin/`, `lib/`, `share/` links into it), about 1 GB, with Mullion in `lib/wine/dxgi/dxmt`, my `ntdll.so` and `winemac.so` in `lib/wine/aarch64-unix`, my FEX's three files unless `fex` is `engine`, and in a release my loader as `wine.app`, the engine's own next to each | removed |
 | `…/GW2 on Mac arm64/bottle/` | the game's Wine prefix, with the game's files and the game's settings. About 75 GB, or no extra space for a clone of files on the same disk or a game moved from 0.1 | removed, with the game |
 | `…/GW2 on Mac arm64/settings.conf`, `state`, `install-manifest.json`, `mullion.conf`, `compatdb.rules`, `compatdb.local`, `dev-switches.conf`, `session`, `session.req`, `steamclient-was`, `reshade-compiler` | settings, install state, what was installed, Mullion's options, the game's compatdb rules and my own, a development build's switches, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
 | `…/GW2 on Mac arm64/Guild Wars 2.app` | the game's name, bundle id and icon for macOS, and nothing that runs ([My loader](#my-loader)) | taken out of LaunchServices and removed |
@@ -687,7 +656,7 @@ nothing in `/Applications` besides itself.
 | `…/GW2 on Mac arm64/move-undo` | only while the move, *Go back* or *Move it back* runs: what it made and renamed, so a run that is killed is undone at the next start | not there |
 | `…/GW2 on Mac arm64/metal-cache-moved` | `mine` once `cz.jandrly.gw2onmac.game/` is this app's, never 0.1.x's to rename aside, and `moved` once Metal's cache has moved into it | kept |
 | `~/Library/Caches/GW2 on Mac arm64/downloads/` | the engine archive, a copy of `Gw2Setup-64.exe`, and in `reshade/` the checked `ReShade64.dll` and fxc2's compiler | removed |
-| `~/Library/Caches/GW2 on Mac arm64/mullion/` | Mullion's shader caches, a folder for each program it draws for: `Gw2-64.exe/`, `CefHost.exe/`, `Blish HUD.exe/` and `steam/` | removed. *Clear shader cache* in Settings empties it too |
+| `~/Library/Caches/GW2 on Mac arm64/mullion/` | Mullion's shader caches, a folder for each program it draws for: `Gw2-64.exe/`, `CefHost.exe/` and `steam/` | removed. *Clear shader cache* in Settings empties it too |
 | `~/Library/Caches/GW2 on Mac arm64/dxmt/`, `~/Library/Caches/GW2 on Mac arm64/fork/` | the shader caches 0.2.x's two DXMTs left. Nothing reads them any more | removed, and by *Clear shader cache* too |
 | `~/Library/Caches/GW2 on Mac arm64/reshade/` | ReShade's compiled effects | removed. *Clear shader cache* empties it too |
 | `$(getconf DARWIN_USER_CACHE_DIR)cz.jandrly.gw2onmac.game/` | Metal's shader cache for every Wine process with my loader (`com.apple.metal`, `com.apple.metalfe`), renamed there from the engine's loader's `app.mach9.loader/` when my loader goes in. A folder of that name from 0.1.x's Game Mode is renamed aside to `cz.jandrly.gw2onmac.game.0.1` first. `app.mach9.loader/` stays, with Metal's old `com.apple.gpuarchiver` in it | kept, as Metal's caches always were |
@@ -724,8 +693,8 @@ rm -rf ~/Library/"Application Support/GW2 on Mac arm64" ~/Library/Caches/"GW2 on
 rm -rf ~/Library/Logs/"GW2 on Mac arm64"      # the logs, if you want them gone too
 ```
 
-Then move the app to the Bin. Steam for Mac stays as it is, and so do a Steam library that 0.2's
-Windows Steam had outside the bottle and Blish HUD's settings and modules in your Mac's Documents.
+Then move the app to the Bin. Steam for Mac stays as it is, and so does a Steam library that 0.2's
+Windows Steam had outside the bottle.
 
 ## Known limits
 
@@ -753,7 +722,6 @@ Windows Steam had outside the bottle and Blish HUD's settings and modules in you
   of the game on the same Mac. Caches an older build left in
   `$(getconf DARWIN_USER_CACHE_DIR)dxmt/Gw2-64.exe/` stay where they are, since another setup may
   use them. Your first sessions build the app's cache from scratch.
-- Blish HUD isn't covered.
 - For *My files*, GameHub's location is a guess. *Choose folder…* always works.
 
 # How it works
@@ -797,8 +765,9 @@ KosmicKrisp, and `codesign --verify --strict` on `wine.app` with Mach9's team `W
 and the identifier `app.mach9.loader`. That reads the signature and starts nothing.
 
 The app writes nothing into the engine afterwards but Mullion, `ntdll.so`, `winemac.so`,
-`mmdevapi.dll`, FEX's three files, KosmicKrisp and, in a release, my loader around
-`Contents/SharedSupport`.
+FEX's three files, KosmicKrisp and, in a release, my loader around `Contents/SharedSupport`.
+0.3.0-dev.12 to dev.15 put an `mmdevapi.dll` of mine in too. Install, Repair and Play put the engine's
+own back from `mmdevapi.dll.engine` ([ADR 0059](docs/adr/0059-remove-blish-hud-and-mono-from-03x.md)).
 The loader is signed with an embedded provisioning profile, and a re-signed or edited loader exits.
 The check of the engine's `ntdll.so`, `winemac.so`, `win32u.so`, `mmdevapi.dll`, FEX files, KosmicKrisp and loader takes each
 where it is, in place or next to mine as `<file>.engine`. With my loader in place, the check also
@@ -898,7 +867,7 @@ only `dxmt` and `wined3d`. So Mullion goes in under that name
 - `dxmt.engine`: the engine's own tree, as it ships, moved aside and never changed. Mullion's tree is
   made from it, and nothing runs on it
 
-The launcher's `CefHost.exe` and Blish HUD draw with Mullion too. There is no setting for another
+The launcher's `CefHost.exe` draws with Mullion too. There is no setting for another
 driver. The app makes Mullion's tree next to the one in use, compares every file, and puts it in
 with two renames, only while no session runs or starts, under the session's lock: at install, Repair
 and Play. A switch cut short is finished by the next Play or Repair. What an earlier version left
@@ -948,23 +917,10 @@ The code is written for more than one file: `unix_lib` in `gw2om.sh` has one row
 setting, its folder in `components/` and the engine's pinned sha256. The second row is my Mac
 driver's.
 
-### My mmdevapi.dll
-
-Blish HUD dies within seconds of attaching to a window on the engine's own `mmdevapi.dll`: NAudio's
-`AudioSessionManager` gets `E_NOTIMPL` when it unregisters a session notification (#388). My Wine
-fork fixes it in `lib/wine/aarch64-windows/mmdevapi.dll` (ARM64X PE, mode 644; the i386 file stays
-the engine's), in the app as `components/mmdevapi`. The `wine` setting switches it alongside
-`ntdll.so`, the engine's own kept next to it as `mmdevapi.dll.engine` after matching the pin
-(`0ee403a0…`). `set wine engine` puts the engine's own back, and a build without
-`components/mmdevapi` leaves the engine's own in place. `status` prints `mmdevapi_bundled`,
-`mmdevapi_ready`, `mmdevapi_file`, `mmdevapi_commit` and `mmdevapi_build`, `session.env` gets
-`LIB_mmdevapi`, `VERSIONS` gets `mmdevapi <commit> <sha256>`, and Collect Logs's `system-info.txt`
-names the file in the engine against the engine's own and the app's.
-
 ### My winemac.so
 
 Wine's Mac driver, `lib/wine/aarch64-unix/winemac.so`, draws every window of the bottle:
-the game's launcher, the game and Blish HUD. My build of it comes from the same fork and
+the game's launcher and the game. My build of it comes from the same fork and
 commit line as my `ntdll.so` and is in the app as `components/macdrv`. The app installs it the same
 way, with its own setting, `macdrv`, so I can take my driver out and keep my `ntdll.so`, or the
 other way round. The engine's own goes aside as `winemac.so.engine`, and the pin is its sha256,
@@ -1183,7 +1139,7 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
 - `MULLION_CONFIG_FILE` names `mullion.conf`, so its options reach the game alone. `CefHost.exe`
   gets it removed.
 - `MULLION_SHADER_CACHE_PATH` keeps Mullion's shader cache in the app's cache folder, never in the
-  per-user one another setup may use. The game, `CefHost.exe`, Blish HUD and the bottle's other
+  per-user one another setup may use. The game, `CefHost.exe` and the bottle's other
   processes (`steam/`) each have a folder of their own under `mullion/`.
 - `env=WINE_MAC_STEAM_OVERLAY=1` is in the game's rule for a `play --buy-gems` session and gone at
   the next Play. My `winemac.so` then loads Steam's overlay into the game. `CefHost.exe` never gets it.
@@ -1500,7 +1456,6 @@ The other settings:
 | `imports` | on (the default): the addon's ini says `imports=1`, and the addon is in the game folder with *Larger interface* off too. Off: `imports=0`, and with *Larger interface* off no addon. No row in Settings ([Larger interface](#larger-interface)) |
 | `launcher` | the addon's ini: `launcher=1.5`, `1.75` or `2` while *Retina resolution* is on, else `launcher=0`, and the addon in the game folder for it alone with *Larger interface* and `imports` off. `set retina` writes it too |
 | `reshade` | ReShade's files in the game folder; the game's compatdb rule gives `d3dcompiler_47` as `n,b` while a ReShade is there |
-| `blishhud` | Blish HUD in `C:\Blish HUD` and Wine Mono in the bottle, `nativefs` off, and the session's watcher starts and ends Blish HUD with an environment and a compatdb rule of its own |
 
 The script writes registry settings straight into the bottle's `user.reg`, as SWTOR on Mac does.
 It only does that while no Wine session of the bottle runs or starts. The write takes the session's
@@ -1583,7 +1538,7 @@ with the watcher, so nothing stale is left behind. After Play writes the first v
 The watcher follows the engine's own processes. It waits up to 15 minutes for `Gw2-64.exe`. When the
 game quits it waits 30 seconds, since the patcher or a restart may start the game again. After a Steam
 session it then gives the bottle's Wine 20 seconds to end and puts the registry value back. It starts
-nothing but Blish HUD, and it never quits Steam for Mac.
+nothing, and it never quits Steam for Mac.
 
 A second Play during a session joins it. That happens while the game starts, or in the grace after it
 quit. The second Play waits until the watcher has the request, and the watcher waits for the game
@@ -1683,15 +1638,6 @@ makes it take the compiler next to the game. With both addons in, `addon_dll` gi
 `addons/arcdps/chain/d3d11.dll`, and `proxy_sync` keeps ReShade's `[PROXY]` keys on exactly while
 both files are in place. Next to ReShade, arcdps as `dxgi.dll` in the game folder didn't load in
 my sessions, because `system32\dxgi.dll` was already loaded when ReShade started.
-
-Blish HUD is the app's when its folder holds the app's `.gw2om-blishhud`, with the version the app
-placed. `gw2om.sh set blishhud on|off` takes the same lock. `status` and `settings` print
-`blishhud_state` (`on`, `off`, `foreign` or `nogame`) and `blishhud_version`, and `nativefs_state`
-carries the reason *Fullscreen in its own Space* is greyed. Its environment has none of the game's switches:
-`blishhud_wine` sets Mullion's log folder and a shader cache of its own, without `mullion.conf`, and a
-`WINE_COMPATDB` with one rule for `Blish HUD.exe`, and `apply_registry` writes its
-`WindowsFloatWhenInactive`. The `GW2_ON_MAC_BLISHHUD_*` and `GW2_ON_MAC_MONO_*` variables point the
-downloads elsewhere for tests.
 
 `GW2_ON_MAC_ADDONS_LAYOUT=exclusive` makes each switch refuse while the other addon is in.
 `gw2om.sh reshade import <path>...` does the import, and `gw2om.sh reshade use
@@ -1817,7 +1763,7 @@ scripts/stage-components.sh    # copy Mullion, my ntdll.so, winemac.so and FEX a
 ```
 
 On this branch the app bundles Mullion and the interface addon, and, when there is one of each, my
-`ntdll.so`, `winemac.so`, `mmdevapi.dll`, `gw2steamclient`, FEX and KosmicKrisp, all built
+`ntdll.so`, `winemac.so`, `gw2steamclient`, FEX and KosmicKrisp, all built
 for the arm64 engine. 0.1.x's Wine pieces stay on
 `main`; `build.sh` doesn't need them and `stage-components.sh` doesn't stage them.
 
@@ -1862,15 +1808,6 @@ them from `work/macdrv-arm64/install` (`MACDRV_BUILD`) into `prebuilt/macdrv` an
 archive that carries or declares a `win32u.so` from before jdrly/wine#60. `MACDRV_COMMIT` asks for
 a commit as `WINE_COMMIT` does. `build.sh` refuses a `prebuilt/macdrv`
 that doesn't match its record.
-
-**Where my mmdevapi.dll comes from.** The same workflow builds it from the same commit and
-publishes it as `mmdevapi-arm64-<commit>.tar.xz` (#387, #388): `mmdevapi.dll` (ARM64X PE),
-`VERSION` (with `commit:`, `base:`, `engine:` and `mmdevapi.dll: sha256`, no `switches:` line),
-`COPYING.LIB` and `LICENSE`. Staging takes them from `work/mmdevapi-arm64/install`
-(`MMDEVAPI_BUILD`) into `prebuilt/mmdevapi` with the same commit, base, engine and sha256 checks
-(no `codesign` check: it is a PE DLL). `WINE_COMMIT` checks its commit when present and allows it
-to be absent for older Wine commits without the asset; `MMDEVAPI_COMMIT` requires it. `build.sh`
-refuses a `prebuilt/mmdevapi` that doesn't match its record.
 
 **Where my gw2steamclient comes from.** The same workflow builds my Steam adapter and publishes it
 as `gw2steamclient-arm64-<commit>.tar.xz` (#652): `gw2steamclient.dll` (ARM64X PE),
@@ -1921,27 +1858,25 @@ pin, with `mullion_url=` and `mullion_sha256=`, and the commit in its name is th
 has to name. My `ntdll.so` is another: with `ntdll_url=` and
 `ntdll_sha256=` in `prebuilt.lock`, the script fetches jdrly/wine's asset, checks its sha256 the
 same way and stages it as from the workspace. My `winemac.so` is the same with `macdrv_url=` and
-`macdrv_sha256=`, my `mmdevapi.dll` with `mmdevapi_url=` and `mmdevapi_sha256=`, my `gw2steamclient`
+`macdrv_sha256=`, my `gw2steamclient`
 with `gw2steamclient_url=` and `gw2steamclient_sha256=`, my FEX with
 `fex_url=` and `fex_sha256=`, and my KosmicKrisp with `kosmickrisp_url=` and `kosmickrisp_sha256=`.
-`prebuilt.lock` pins all eight today:
+`prebuilt.lock` pins all seven today:
 `components-2026-12-23-v081e` (`ui-scale` `version.dll`
 `db34d4783f51` with `imports-only`, `launcher-size`, `barge_cs`, `fast_qpc`, `queue_probe` and
 `queue_lockfree`, #555), Mullion at jdrly/mullion `ddbfa920212`, my `ntdll.so`,
-`winemac.so` and `gw2steamclient` at jdrly/wine `50dc5aec5ca`, my `mmdevapi.dll` at jdrly/wine
-`dd05963f451`, my FEX at
+`winemac.so` and `gw2steamclient` at jdrly/wine `50dc5aec5ca`, my FEX at
 jdrly/FEX `24838156f30`, and my KosmicKrisp at jdrly/mesa `cde48b051b6`. `build.sh` checks `prebuilt/` like any other build.
 
 Before I sign a stable release, `scripts/release.sh` runs `scripts/stage-components.sh --verify-release`
-on the app's copy of `components/`. It unpacks the eight pinned archives separately, checks their
+on the app's copy of `components/`. It unpacks the seven pinned archives separately, checks their
 SHA-256 hashes, component records and engine compatibility, and compares every bundled file byte
 for byte with the pinned copy, including Mullion and the interface addon. Signing changes Mach-O
 bytes, so I check the signatures afterwards. Dev builds and release candidates keep their own
 component choices.
 
 `--pack <tag>` makes such an archive from `prebuilt/`, with `ui-scale/` alone, and writes
-`prebuilt.lock` for it, keeping its `mullion_`, `ntdll_`, `macdrv_`, `mmdevapi_`, `gw2steamclient_`,
-`fex_` and
+`prebuilt.lock` for it, keeping its `mullion_`, `ntdll_`, `macdrv_`, `gw2steamclient_`, `fex_` and
 `kosmickrisp_` lines; README.md on
 `main` says how I publish one.
 
@@ -2131,13 +2066,8 @@ localhost (`scripts/sandbox/arenanet-fixture.py`). It covers:
   (`GW2_ON_MAC_PACK_LIMIT`, `GW2_ON_MAC_PACK_MAX_FILES`), of links in the ReShade folder, presets of
   the same name, odd file names, and `PresetPath` written while the rest of `ReShade.ini` stays
   byte for byte.
-- Blish HUD on and off from a stand-in zip and a stand-in Mono installer: the pinned hashes, a failed
-  Mono install, nothing in the game folder, *Fullscreen in its own Space* off with it and refused while it is
-  on, one the app didn't place, one with its settings in its own folder, and Repair. In a session with
-  the stand-in game: its start after the game, its environment and rule, its end with the game, a
-  start again within the grace, and one that doesn't close.
 - the move from GW2 on Mac 0.1, from a stand-in 0.1.4 install on both routes, with arcdps alone and
-  with ReShade (its ini once as a link), and with Blish HUD: each file in its place, both inis free of 0.1's folders,
+  with ReShade (its ini once as a link): each file in its place, both inis free of 0.1's folders,
   `USER=crossover` on every Wine start, the settings key by key as `SETTINGS_FROM_01` says and the
   summary's changes, Start fresh before, after and over another install, and Uninstall keeping the
   record. 0.1's folders are checksummed and listed before and after a finished move, a cancel, a
@@ -2152,8 +2082,8 @@ localhost (`scripts/sandbox/arenanet-fixture.py`). It covers:
 - play, the busy checks, repair, reset-shaders, reinstall-engine and the lock
 - Collect Logs' redaction, arcdps's logs and the crash dumps (recent ones in, older ones, one
   too large, one with the user's folder in UTF-16 and `.dmp` files elsewhere out), ReShade's files
-  with their `Z:\` paths, Blish HUD's logs with a dummy GW2 API key in them and in its
-  `settings.json`, which must be nowhere in the zip, the session report's crash line, a release build's Collect Logs,
+  with their `Z:\` paths, a dummy GW2 API key in the game's
+  log, which must be nowhere in the zip, the session report's crash line, a release build's Collect Logs,
   uninstall, and a failed install's rollback
 - Steam for Mac: each answer of the probe and what the app makes of it, my `gw2steamclient` put in and
   repaired, the registry value written, kept and put back, also after a killed watcher, the direct
@@ -2363,11 +2293,9 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
 - My `ntdll.so` comes only with `wine_commit`, a commit on my Wine fork's `gw2-on-mac`: the
   release asset `ntdll-arm64-<commit>.tar.xz` of jdrly/wine's `arm64-builds`, checked against
   GitHub's digest. A commit that isn't on the branch or has no asset is refused. When
-  `arm64-builds` also has `mmdevapi-arm64-<commit>.tar.xz` for that commit, the run fetches and
-  stages it too; older commits without that asset leave the engine's own `mmdevapi.dll` in place.
-  `gw2steamclient-arm64-<commit>.tar.xz` is the same, so the adapter always matches `ntdll.so`.
-  Without `wine_commit` the app has no `ntdll.so` or `mmdevapi.dll` of mine and leaves the
-  engine's own in place.
+  `arm64-builds` also has `gw2steamclient-arm64-<commit>.tar.xz` for that commit, the run fetches
+  and stages it too, so the adapter always matches `ntdll.so`.
+  Without `wine_commit` the app has no `ntdll.so` of mine and leaves the engine's own in place.
 - My `winemac.so` comes only with `macdrv_commit`, the same way: the asset
   `macdrv-arm64-<commit>.tar.xz`. The two commits are
   separate inputs, so a build can carry my `ntdll.so` or my Mac driver without the other.

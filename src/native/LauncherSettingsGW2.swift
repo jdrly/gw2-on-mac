@@ -127,10 +127,6 @@ extension GW2Stage {
         addon("reshade", "ReShade", settings.reshade, enabled: settings.reshadeCanSwitch, blocked: reshadeBlocked) { on in
           if on { askReshade() } else { settings.setReshade(false) }
         },
-        addon("blishhud", "Blish HUD", settings.blishhud, enabled: settings.blishhudCanSwitch,
-              blocked: settings.values["blishhud_state"] == "foreign" ? "Your own Blish HUD is in C:\\Blish HUD. Remove it first." : nil) { on in
-          if on { askBlishhud() } else { settings.setBlishhud(false) }
-        },
       ]),
       .init(id: "reshade-files", title: "ReShade files", rows: files),
     ]
@@ -247,7 +243,6 @@ extension GW2Stage {
     let reason = state.dropFirst(4), on = { settings.values[$0] == "on" }
     if reason.hasPrefix("Needs Direct mouse input") { return on("rawmouse") ? nil : "Turn on Direct mouse input first." }
     if reason.hasPrefix("Needs Retina") { return on("retina") ? nil : "Turn on Retina resolution first." }
-    if reason.hasPrefix("Blish HUD") { return on("blishhud") ? "Turn off Blish HUD first." : nil }
     if reason.contains("dev-switches.conf") { return "Set in dev-switches.conf. Take its line out first." }
     return "Not in this build."
   }
@@ -309,14 +304,6 @@ extension GW2Stage {
         "ReShade\(version("reshade_version")) is a third-party tool by crosire. ArenaNet and I don't support it. Use it at your own risk.\n\n"
           + "It downloads from reshade.me, with two effect packs from GitHub. Effects that need depth stay off in online games.",
         yes: "Download") { settings.setReshade(true) }
-  }
-
-  private func askBlishhud() {
-    ask("blishhud", "Turn on Blish HUD?",
-        "Blish HUD\(version("blishhud_version")) is a third-party overlay. ArenaNet and I don't support it. Use it at your own risk.\n\n"
-          + "It downloads from GitHub, with Wine Mono from winehq.org. Set the game to Windowed Fullscreen."
-          + (settings.values["nativefs"] == "on" ? "\n\nThis turns off Fullscreen in its own Space, where the overlay can't show." : ""),
-        yes: "Download") { settings.setBlishhud(true) }
   }
 
   private func version(_ key: String) -> String {

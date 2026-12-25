@@ -1,6 +1,7 @@
 # Blish HUD is an addon of the app, in the bottle and never in the game folder
 
-Decided 2026-12-24. Status: accepted. `arm64` only. Issue #593.
+Decided 2026-12-24. Status: superseded by
+[ADR 0059](0059-remove-blish-hud-and-mono-from-03x.md) on 2026-12-25. `arm64` only. Issue #593.
 
 [Blish HUD](https://blishhud.com) is a separate Windows program that draws maps, timers and other
 modules over the game. It is a .NET program, so it needs Wine Mono, and it follows the game's window

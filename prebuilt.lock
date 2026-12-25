@@ -9,8 +9,7 @@
 # My ntdll.so is a download of its own when ntdll_url= and ntdll_sha256= are here: jdrly/wine's
 # asset https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-<commit>.tar.xz
 # and its sha256. My winemac.so the same with macdrv_url= and macdrv_sha256=, the asset
-# macdrv-arm64-<commit>.tar.xz, and my mmdevapi.dll with mmdevapi_url= and mmdevapi_sha256=, the
-# asset mmdevapi-arm64-<commit>.tar.xz, and my gw2steamclient with gw2steamclient_url= and
+# macdrv-arm64-<commit>.tar.xz, and my gw2steamclient with gw2steamclient_url= and
 # gw2steamclient_sha256=, the asset gw2steamclient-arm64-<commit>.tar.xz. My FEX the same with fex_url= and fex_sha256=, and my KosmicKrisp
 # with kosmickrisp_url= and kosmickrisp_sha256=: jdrly/mesa's asset
 # https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-<commit>.tar.xz and
@@ -25,8 +24,6 @@ ntdll_url=https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm
 ntdll_sha256=fb5e240c685369f3398e99ad2aaa932a60cec4c554aa5e6cd99a31a19565416e
 macdrv_url=https://github.com/jdrly/wine/releases/download/arm64-builds/macdrv-arm64-50dc5aec5caef5ccf26cd7d9abb0f1d172080e2f.tar.xz
 macdrv_sha256=b8380f67223ac853688be271867fe67390b544b924efc4ee6e7943a7b3503fdf
-mmdevapi_url=https://github.com/jdrly/wine/releases/download/arm64-builds/mmdevapi-arm64-dd05963f45101887fe20bce402a8c0b6c8f20c4f.tar.xz
-mmdevapi_sha256=24b75316dfd3179adee26db63702a7d9333940cc021e089dd1ae466cff24cb36
 gw2steamclient_url=https://github.com/jdrly/wine/releases/download/arm64-builds/gw2steamclient-arm64-50dc5aec5caef5ccf26cd7d9abb0f1d172080e2f.tar.xz
 gw2steamclient_sha256=bd2374f090c2fbec799eadcb0107a8e0dda4eb9159ad9cd2b51600531246f00d
 kosmickrisp_url=https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-cde48b051b6c28c846de1c70bb0b3874fcc51792.tar.xz

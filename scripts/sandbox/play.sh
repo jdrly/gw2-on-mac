@@ -37,13 +37,6 @@ else
   check "  and which ntdll.so: the engine's own, no WINE_HEAT_* in the rules" \
     eval '[ "$(sed -n "s/^LIB_wine=//p" "$LOGS/session.env")" = "ntdll.so engine $ENGINE_WINE $GW2_ON_MAC_ENGINE_NTDLL_SHA256" ] && ! grep -q WINE_HEAT_ "$LOGS/session.env"'
 fi
-if mmb; then
-  check "  and which mmdevapi.dll: mine, its commit and the sha256 of the file in the engine" \
-    eval '[ "$(sed -n "s/^LIB_mmdevapi=//p" "$LOGS/session.env")" = "mmdevapi.dll mine $MYMM_COMMIT $(shasum -a 256 "$COMP/mmdevapi/mmdevapi.dll" | cut -d" " -f1)" ]'
-else
-  check "  and which mmdevapi.dll: the engine's own, with its commit and sha256" \
-    eval '[ "$(sed -n "s/^LIB_mmdevapi=//p" "$LOGS/session.env")" = "mmdevapi.dll engine $ENGINE_WINE $GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256" ]'
-fi
 if drv; then
   check "  and which winemac.so: mine, its commit and the sha256 of the file in the engine; launcher frames in the game's rule" \
     eval '[ "$(sed -n "s/^LIB_macdrv=//p" "$LOGS/session.env")" = "winemac.so mine $MYDRV_COMMIT $(shasum -a 256 "$COMP/macdrv/winemac.so" | cut -d" " -f1)" ] && grep -qE "^RULE=exe=Gw2-64.exe;.*;env=WINE_MACDRV_SURFACE=copy,skip(;|$)" "$LOGS/session.env"'

@@ -3,7 +3,7 @@
 
 # (alone, this group goes on from its own install as Collect Logs leaves it)
 section "My loader and Metal's cache (components/loader, docs/adr/0033)"
-[ -n "$FILES_KEY" ] || { echo "  skip   my loader (this app has no ntdll.so, winemac.so, mmdevapi.dll or FEX of mine to switch)"; return 0; }
+[ -n "$FILES_KEY" ] || { echo "  skip   my loader (this app has no ntdll.so, winemac.so or FEX of mine to switch)"; return 0; }
 # A stand-in of my loader in the clone (the stand-in engine's loader with a line of its own, in a
 # bundle with my Info.plist and icon files), Metal's cache of the engine's loader in the per-user cache folder (a
 # file in each of its two parts, and the gpuarchiver that stays), and the stand-in engine's loader

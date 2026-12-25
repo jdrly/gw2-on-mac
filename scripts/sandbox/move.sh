@@ -14,8 +14,6 @@ OC="$H/Library/Caches/GW2 on Mac"
 # no_cp_of must not count against the move)
 rm -rf "$AD"
 : >"$LOGS/install.log"
-# shellcheck source=scripts/sandbox/blishhud-fixture.sh
-. scripts/sandbox/blishhud-fixture.sh
 O1B="$O1/bottle" O1ST="$O1/bottle/drive_c/Program Files (x86)/Steam" O1U="$O1/bottle/drive_c/users/crossover"
 O1RS="$O1/ReShade"
 winp() { printf 'Z:%s' "$1" | tr / '\\'; }
@@ -24,7 +22,7 @@ GW2_ON_MAC_RESHADE_DLL_SHA256="$(shasum -a 256 "$SANDBOX/pe/ReShade64.dll" | cut
 export GW2_ON_MAC_RESHADE_DLL_SHA256
 # every one of 0.1.4's keys off its default (reshade on, with the "both" layout), and the values a
 # move gives them here (SETTINGS_FROM_01: kept, this version's default, or dropped)
-OLD_SET="retina=off fpscap=40 metalfx=on hud=on warm=off coolworkers=3 fastlocks=off ncpu=2 uiscale=on uiscale_size=2.0 uiscale_sans=off uiscale_cinema=off gamemode=off launchopts=-maploadinfo rawmouse=off mousespeed=1.5 updates=off debug=on steambg=off quitsteam=off reshade=on nativefs=on blishhud=off"
+OLD_SET="retina=off fpscap=40 metalfx=on hud=on warm=off coolworkers=3 fastlocks=off ncpu=2 uiscale=on uiscale_size=2.0 uiscale_sans=off uiscale_cinema=off gamemode=off launchopts=-maploadinfo rawmouse=off mousespeed=1.5 updates=off debug=on steambg=off quitsteam=off reshade=on nativefs=on blishhud=on"
 FROM01=$(sed -n '/^SETTINGS_FROM_01="$/,/^"$/p' "$APP/Contents/Resources/gw2om.sh" | awk 'NF >= 2 { print $1, $2 }')
 old01() { # <steam|arenanet> <arcdps|both> [<settings.conf lines>]
   local g k
@@ -422,7 +420,7 @@ check "  the settings, key by key as SETTINGS_FROM_01 says, at this version; fps
   eval 'settings_moved && grep -q "^settings_version=" "$AD/settings.conf" && ! grep -q -e "^coolworkers=" -e "^gamemode=" -e "^warm=" "$AD/settings.conf"'
 check "  no DXMT or ReShade cache of 0.1's came along" eval '[ -z "$(find "$CACHE" -type f \( -name shaders.bin -o -name effect.bin \) 2>/dev/null)" ]'
 check "  the summary: what came along, what changed, the way back, 0.1 as it was" \
-  eval 'has <(mv_done) "^Your install moved from GW2 on Mac 0.1: Guild Wars 2 (moved on this disk, no extra space), your game settings, your addons as they were (arcdps, ReShade with your presets, the larger interface) and your settings\. Changed from GW2 on Mac 0\.1: Frame limit is 45: 40 isn.t a choice here; Shader warming isn.t a setting on this engine; Cooler job workers isn.t a setting on this engine; Faster locks is on, this version.s default; Game Mode is always on here\. To play on GW2 on Mac 0\.1 again, choose Go back to 0\.1\.4 in Settings › Help\. Press Play\.$" || { mv_done; false; }'
+  eval 'has <(mv_done) "^Your install moved from GW2 on Mac 0.1: Guild Wars 2 (moved on this disk, no extra space), your game settings, your addons as they were (arcdps, ReShade with your presets, the larger interface) and your settings\. Changed from GW2 on Mac 0\.1: Frame limit is 45: 40 isn.t a choice here; Shader warming isn.t a setting on this engine; Cooler job workers isn.t a setting on this engine; Faster locks is on, this version.s default; Game Mode is always on here; Blish HUD isn.t a setting on this engine\. To play on GW2 on Mac 0\.1 again, choose Go back to 0\.1\.4 in Settings › Help\. Press Play\.$" || { mv_done; false; }'
 check "  0.1's folders as they were, but for the game folder" o1_rest_same "$O1GAME"
 c=$(play_cmd)
 check "  Play: the game itself with Steam's sign-in, as crossover" eval 'every_wine_as crossover && [[ "$c" == *"common\Guild Wars 2\Gw2-64.exe -provider Steam"* ]]'
@@ -485,11 +483,8 @@ check "Start fresh: the game goes back first (the same inode, 0.1's addon files)
 rm -rf "$AD"
 
 # a 0.1.3-age settings file (keys missing: 0.1's defaults) with Cooler job workers at 3, arcdps
-# alone, and Blish HUD on with Native fullscreen, its data in 0.1's own Documents
+# alone, and Blish HUD on
 old01 steam arcdps "$(printf 'fpscap=60\ncoolworkers=3\nncpu=99\nnativefs=on\nblishhud=on\n')"
-cp -R "$BHF/in" "$O1B/drive_c/Blish HUD" && echo "0.1's" >"$O1B/drive_c/Blish HUD/Content/mine.txt"
-BHD="Documents/Guild Wars 2/addons/blishhud"
-mkdir -p "$O1U/$BHD/modules" && echo '{"key":"0.1"}' >"$O1U/$BHD/settings.json" && echo BHM >"$O1U/$BHD/modules/a.bhm"
 O1SNAP=$(o1snap) O1INO=$(ino "$O1GAME")
 out=$(g install move 2>&1) && rc=0 || rc=$?
 check "install move (Steam, arcdps alone, an older settings file with coolworkers=3 and ncpu=99) exits 0" [ "$rc" = 0 ]
@@ -498,9 +493,7 @@ check "  arcdps as d3d11.dll, no ReShade, no ReShade folder made" \
 check "  the keys the file lacks read as 0.1's defaults (uiscale_cinema on), the rest as kept, ncpu=99 as this Mac's 8; coolworkers dropped" \
   eval '[ "$(sett fpscap uiscale_cinema steambg fastlocks ncpu)" = 60/on/on/on/8 ] && ! grep -q "^coolworkers=" "$AD/settings.conf"'
 check "  the summary names Cooler job workers and the CPUs, not Faster locks, on as 0.1's default was" \
-  has <(mv_done) "Changed from GW2 on Mac 0.1: Cooler job workers isn.t a setting on this engine; CPUs the game sees is 8: 99 isn.t a choice here; Fullscreen in its own Space is off, not on\."
-check "  Blish HUD with its settings and modules, on, and Wine Mono installed for it; Native fullscreen off with it" \
-  eval '[ "$(sett blishhud blishhud_state nativefs)" = on/on/off ] && has "$BH/Content/mine.txt" "0.1.s" && [ -d "$MONO" ] && diff -r "$O1U/$BHD" "$U/$BHD" >/dev/null && has <(mv_done) "(arcdps, .*Blish HUD)"'
+  has <(mv_done) "Changed from GW2 on Mac 0.1: Cooler job workers isn.t a setting on this engine; CPUs the game sees is 8: 99 isn.t a choice here; Blish HUD isn.t a setting on this engine\."
 c=$(play_cmd)
 check "  Play starts the game itself, with Steam's sign-in" \
   eval '[[ "$c" == *"common\Guild Wars 2\Gw2-64.exe -provider Steam"* ]] && [ "$(st origin)" = moved ]'

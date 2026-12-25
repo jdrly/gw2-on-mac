@@ -36,10 +36,9 @@ final class GameSettings {
   var quitAfterLaunch = UserDefaults.standard.bool(forKey: Installer.quitAfterLaunchKey) {
     didSet { UserDefaults.standard.set(quitAfterLaunch, forKey: Installer.quitAfterLaunchKey) }
   }
-  // arcdps, ReShade and Blish HUD (gw2om.sh set arcdps|reshade|blishhud on|off): placing one means
-  // downloads, whose progress its row shows. Whether arcdps is on comes from the game folder (arcdps,
-  // arcdps_state); reshade and blishhud are the player's wish, reshade_state the game folder and
-  // blishhud_state the bottle.
+  // arcdps and ReShade (gw2om.sh set arcdps|reshade on|off): placing one means downloads, whose
+  // progress its row shows. Whether arcdps is on comes from the game folder (arcdps, arcdps_state);
+  // reshade is the player's wish, reshade_state the game folder.
   struct AddonJob {
     var working = false
     var progress: Installer.Progress?
@@ -55,9 +54,8 @@ final class GameSettings {
   }
   var arcdps = AddonJob()
   var reshade = AddonJob()
-  var blishhud = AddonJob()
-  // (all take the session's lock: while one works, the others would be refused)
-  var addonWorking: Bool { arcdps.working || reshade.working || blishhud.working }
+  // (both take the session's lock: while one works, the other would be refused)
+  var addonWorking: Bool { arcdps.working || reshade.working }
   // ReShade's presets and shaders (gw2om.sh reshade import): running; the report; the one preset
   // that came in, for "Use this preset now?"
   var reshadeImporting = false
@@ -161,7 +159,6 @@ final class GameSettings {
     reshadeReport = nil
     setAddon(\.reshade, key: "reshade", name: "ReShade", on)
   }
-  func setBlishhud(_ on: Bool) { setAddon(\.blishhud, key: "blishhud", name: "Blish HUD", on) }
 
   // Files and folders into the ReShade folder: the report as gw2om.sh gives it (it lists a few
   // missing effects, the output and the log all of them), and the question for a single preset
@@ -314,15 +311,6 @@ final class GameSettings {
     guard !addonWorking, !running else { return false }
     let state = values["reshade_state"]
     if values["reshade"] == "on" { return state != "nogame" }
-    return state == "off" || state == "on"
-  }
-
-  // As gw2om.sh refuses: off goes whenever the player's wish is on (it leaves a Blish HUD of the
-  // player's own alone); on not over that one, and only with the game installed and closed
-  var blishhudCanSwitch: Bool {
-    guard !addonWorking, !running else { return false }
-    let state = values["blishhud_state"]
-    if values["blishhud"] == "on" { return state != "nogame" }
     return state == "off" || state == "on"
   }
 

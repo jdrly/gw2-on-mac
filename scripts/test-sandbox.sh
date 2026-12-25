@@ -36,12 +36,12 @@ cd "$(dirname "$0")/.." || exit 1
 
 # The areas in the order a whole run has them. A group's areas keep this order too, since each goes
 # on from the one before it
-AREAS="limit install settings uiscale arcdps rules play logs steam watch stages repair loader reshade addons presets blishhud mullion uninstall arenanet import move dev-switches"
+AREAS="limit install settings uiscale arcdps rules play logs steam watch stages repair loader reshade addons presets mullion uninstall arenanet import move dev-switches"
 group_of() { # <area>
   case "$1" in
     install|settings|uiscale|arcdps|rules|play|logs|loader) echo settings ;;
     steam|watch|stages|repair) echo sessions ;;
-    reshade|addons|presets|blishhud|mullion|uninstall|arenanet) echo addons ;;
+    reshade|addons|presets|mullion|uninstall|arenanet) echo addons ;;
     limit|import|dev-switches) echo rest ;;
     move) echo move ;;
     *) return 1 ;;

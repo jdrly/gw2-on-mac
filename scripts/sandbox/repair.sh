@@ -64,20 +64,25 @@ out=$(g repair 2>&1) && rc=0 || rc=$?
 check "  repair unpacks the engine again and puts the winemac.so Settings asks for in: $MYDRV, and the ntdll.so: $MYWINE" \
   eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again" && winemac_is $MYDRV && ntdll_is $MYWINE && [ "$(st macdrv_ready)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ]'
 check "  wine.app untouched" [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]
-# An mmdevapi.dll that is neither the engine's own nor mine, and no engine's own next to it
-echo "something else" >"$MMDEVF" && rm -f "$MMDEVF.engine"
-check "mmdevapi_ready=other: an mmdevapi.dll that is neither the engine's own nor mine, and none next to it" [ "$(st mmdevapi_ready mmdevapi_file)" = other/other ]
-: >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
-check "  Play says Repair and leaves it as it is" eval 'echo "$out" | grep -q "^@warn The engine.s mmdevapi.dll is neither its own nor mine. Click Repair." && has "$MMDEVF" "something else"'
+# An engine and a settings.conf as 0.3.0-dev.12 to dev.15 left them (docs/adr/0059): my mmdevapi.dll
+# with the engine's own next to it, a copy of it cut short, and Blish HUD on
+mv "$MMDEVF" "$MMDEVF.engine" && echo "my mmdevapi.dll" >"$MMDEVF" && echo half >"$MMDEVF.new"
+echo "blishhud=on" >>"$AD/settings.conf"
+out=$(g settings 2>&1) && rc=0 || rc=$?
+check "a settings.conf with blishhud=on: read without it, the other settings as they were" \
+  eval '[ "$rc" = 0 ] && ! echo "$out" | grep -q -e "^@" -e blishhud && [ "$(sett launchopts nativefs)" = -maploadinfo/off ]'
+out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?; started
+check "  Play puts the engine's own mmdevapi.dll back, nothing next to it" \
+  eval '[ "$rc" = 0 ] && echo "$out" | grep -qxF "mmdevapi.dll: the engine'"'"'s own is back in place" && [ "$(engine_diff)" = "$SDK_DIFF" ]'
 watch_done
-if mine || mmb; then
-  out=$(g set wine engine 2>&1)
-  check "  set wine says Repair for mmdevapi.dll too, and changes nothing" eval 'echo "$out" | grep -q "^@warn .*mmdevapi.dll .*Click Repair" && has "$MMDEVF" "something else"'
-  g set wine mine >/dev/null
-fi
-out=$(g repair 2>&1) && rc=0 || rc=$?
-check "  repair unpacks the engine again and puts the mmdevapi.dll Settings asks for in" \
-  eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again" && mmdevapi_is $(mmb && echo mine || echo engine) && [ "$(st mmdevapi_ready)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ]'
+check "  the next change writes settings.conf without blishhud" \
+  eval 'g set launchopts -maploadinfo >/dev/null && ! grep -q blishhud "$AD/settings.conf"'
+echo "something else" >"$MMDEVF" && echo "not the engine's" >"$MMDEVF.engine"
+out=$(g repair 2>&1)
+check "  a kept mmdevapi.dll that isn't the engine's own never goes in" \
+  eval 'echo "$out" | grep -q "^@warn The engine.s mmdevapi.dll is not its own" && has "$MMDEVF" "something else"'
+cp "$S/lib/wine/aarch64-windows/mmdevapi.dll" "$MMDEVF"
+check "  one next to the engine's own goes" eval 'g repair >/dev/null 2>&1 && [ "$(engine_diff)" = "$SDK_DIFF" ]'
 check "the game and the settings stay" [ "$(st game)/$(sett launchopts)" = yes/-maploadinfo ]
 
 MF="$AD/install-manifest.json"
@@ -136,7 +141,7 @@ rm -f "$GD/version.dll" "$GD/gw2-ui-scale.ini"
 echo "shader" >"$MULLION_CACHE/Gw2-64.exe/shaders.db"
 mkdir -p "$CACHE/fork/dxmt/Gw2-64.exe" "$CACHE/dxmt/Gw2-64.exe"
 check "reset-shaders empties Mullion's caches, and removes DXMT's of an earlier version" \
-  eval 'g reset-shaders | grep -q "@done" && [ -z "$(find "$MULLION_CACHE" -type f)" ] && [ "$(ls "$MULLION_CACHE" | LC_ALL=C sort | tr "\n" "|")" = "Blish HUD.exe|CefHost.exe|Gw2-64.exe|steam|" ] && [ ! -e "$CACHE/fork" ] && [ ! -e "$CACHE/dxmt" ]'
+  eval 'g reset-shaders | grep -q "@done" && [ -z "$(find "$MULLION_CACHE" -type f)" ] && [ "$(ls "$MULLION_CACHE" | LC_ALL=C sort | tr "\n" "|")" = "CefHost.exe|Gw2-64.exe|steam|" ] && [ ! -e "$CACHE/fork" ] && [ ! -e "$CACHE/dxmt" ]'
 check "  and leaves the per-user cache folder's dxmt/ alone" other_dxmt_kept
 # The engine's archive from a browser, put into the downloads folder by hand: quarantined, and tar
 # copies the attribute onto every file it unpacks; the app takes it off the whole engine

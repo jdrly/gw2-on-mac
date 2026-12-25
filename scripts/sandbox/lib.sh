@@ -127,11 +127,6 @@ if [ ! -f "$COMP/gw2steamclient/VERSION" ]; then
   printf 'stand-in\ncommit: %040d\nengine: stand-in record, sha256 %s\n' 0 "$(sed -n 's/^ENGINE_SHA256=\([0-9a-f]*\).*/\1/p' "$G")" >"$COMP/gw2steamclient/VERSION"
 fi
 MYSC_COMMIT="$(sed -n 's/^commit: //p' "$COMP/gw2steamclient/VERSION")"
-# My mmdevapi.dll (components/mmdevapi): in the app or not. Switched by the wine setting (#388)
-if [ -f "$COMP/mmdevapi/mmdevapi.dll" ]; then MYMM=yes; else MYMM=no; fi
-MYMM_COMMIT="$(sed -n 's/^commit: //p' "$COMP/mmdevapi/VERSION" 2>/dev/null || true)"
-mmb() { [ "$MYMM" = yes ]; }
-skipmm() { echo "  skip   $* (this app has no mmdevapi.dll of mine)"; }
 # The interface addon as one from before #404: it goes in only for the larger interface, and no
 # GW2_UI_SCALE_IMPORTS follows it into the rule. One built from this commit (a dev build's) also
 # goes in for its import bodies alone and names the variable (#415, docs/adr/0030), which would
@@ -325,7 +320,7 @@ LK="$APP/Contents/Resources/helpers/sessionlock"
 
 # apply_files: the app's files into the engine, as at any switch of one, with no setting changed.
 # FILES_KEY: the setting that does it, one whose files this app has; empty without any
-if drv; then FILES_KEY=macdrv; elif mine || mmb; then FILES_KEY=wine; elif fexb; then FILES_KEY=fex; else FILES_KEY=""; fi
+if drv; then FILES_KEY=macdrv; elif mine; then FILES_KEY=wine; elif fexb; then FILES_KEY=fex; else FILES_KEY=""; fi
 apply_files() { [ -z "$FILES_KEY" ] || g set "$FILES_KEY" "$(sett "$FILES_KEY")"; }
 # dxgi_is mullion|engine: the engine's driver trees as the app leaves them (lib/wine/dxgi). mullion:
 # dxmt is the stand-in engine's tree with every file of the app's components/mullion over it (its
@@ -386,21 +381,7 @@ steamclient_is() {
   same "$COMP/gw2steamclient/gw2steamclient.so" "$SC_SO" && same "$COMP/gw2steamclient/gw2steamclient.dll" "$SC_DLL" &&
     [ ! -e "$SC_SO.new" ] && [ ! -e "$SC_DLL.new" ]
 }
-# mmdevapi_is mine|engine: mmdevapi.dll as the app leaves it. mine: the app's
-# components/mmdevapi/mmdevapi.dll (mode 644), the engine's own next to it as mmdevapi.dll.engine.
-# engine: the engine's own, nothing next to it. Never an unfinished mmdevapi.dll.new, and the i386
-# file stays the engine's.
 MMDEVF="$ENG/lib/wine/aarch64-windows/mmdevapi.dll"
-mmdevapi_is() {
-  same "$S/lib/wine/i386-windows/mmdevapi.dll" "$ENG/lib/wine/i386-windows/mmdevapi.dll" || return 1
-  [ ! -e "$MMDEVF.new" ] || return 1
-  [ "$(stat -f %Lp "$MMDEVF" 2>/dev/null)" = 644 ] || return 1
-  if [ "$1" = engine ]; then
-    same "$S/lib/wine/aarch64-windows/mmdevapi.dll" "$MMDEVF" && [ ! -e "$MMDEVF.engine" ]
-    return
-  fi
-  same "$COMP/mmdevapi/mmdevapi.dll" "$MMDEVF" && same "$S/lib/wine/aarch64-windows/mmdevapi.dll" "$MMDEVF.engine"
-}
 fex_is() {
   local f
   same "$S/lib/wine/aarch64-windows/xtajit.dll" "$FW/aarch64-windows/xtajit.dll" || return 1
@@ -416,18 +397,15 @@ fex_is() {
 
 # (the engine as it ships: every file the stand-in's, minus the SDK, plus the app's record of the
 # archive; nothing of the app's in it but its driver trees, ntdll.so, winemac.so, win32u.so,
-# mmdevapi.dll, FEX's three files, KosmicKrisp and gw2steamclient.so, which dxgi_is, ntdll_is,
-# winemac_is, win32u_is, mmdevapi_is, fex_is, kk_is and steamclient_is check)
+# FEX's three files, KosmicKrisp and gw2steamclient.so, which dxgi_is, ntdll_is, winemac_is,
+# win32u_is, fex_is, kk_is and steamclient_is check)
 engine_diff() {
-  diff -rq --no-dereference -x dxgi -x 'ntdll.so*' -x 'winemac.so*' -x 'win32u.so*' -x 'mmdevapi.dll*' -x 'xtajit64.dll*' -x 'libarm64ecfex.*' -x 'libvulkan_kosmickrisp.dylib*' -x 'gw2steamclient.so' "$S" "$ENG" 2>&1 | sed -e "s|$S|S|g" -e "s|$ENG|E|g" | LC_ALL=C sort | tr '\n' '|'
-  # (FEX's three files and mmdevapi.dll as settings.conf asks, since the diff leaves them out)
+  diff -rq --no-dereference -x dxgi -x 'ntdll.so*' -x 'winemac.so*' -x 'win32u.so*' -x 'xtajit64.dll*' -x 'libarm64ecfex.*' -x 'libvulkan_kosmickrisp.dylib*' -x 'gw2steamclient.so' "$S" "$ENG" 2>&1 | sed -e "s|$S|S|g" -e "s|$ENG|E|g" | LC_ALL=C sort | tr '\n' '|'
+  # (FEX's three files as settings.conf asks, since the diff leaves them out)
   fex_as_set || printf 'FEX not as settings.conf asks|'
-  mmdevapi_as_set || printf 'mmdevapi.dll not as settings.conf asks|'
 }
 # fex_as_set: fex_is mine when the app has my FEX and fex is mine, fex_is engine otherwise
 fex_as_set() { if fexb && [ "$(sett fex)" = mine ]; then fex_is mine; else fex_is engine; fi; }
-# mmdevapi_as_set: mmdevapi_is mine when the app has my mmdevapi.dll and wine is mine, engine otherwise
-mmdevapi_as_set() { if mmb && [ "$(sett wine)" = mine ]; then mmdevapi_is mine; else mmdevapi_is engine; fi; }
 SDK_DIFF="Only in E: .gw2om-source|"
 # the game's folder in the bottle: where 0.2.x's Windows Steam put it, which most areas start from,
 # and where a new install has it
@@ -517,12 +495,8 @@ echo "engine's xtajit.dll" >"$S/lib/wine/aarch64-windows/xtajit.dll"
 # (KosmicKrisp, the engine's Vulkan driver)
 mkdir -p "$S/lib/external"
 echo "engine's libvulkan_kosmickrisp.dylib" >"$S/lib/external/libvulkan_kosmickrisp.dylib"
-# (mmdevapi.dll: ARM64X PE, and the i386 file, which stays the engine's)
-mkdir -p "$S/lib/wine/i386-windows"
+# (mmdevapi.dll, which an earlier development build of the app replaced)
 echo "engine's aarch64 mmdevapi.dll" >"$S/lib/wine/aarch64-windows/mmdevapi.dll"
-chmod 644 "$S/lib/wine/aarch64-windows/mmdevapi.dll"
-echo "engine's i386 mmdevapi.dll" >"$S/lib/wine/i386-windows/mmdevapi.dll"
-chmod 644 "$S/lib/wine/i386-windows/mmdevapi.dll"
 echo "engine's winerealloc.dylib" >"$S/$WINEREALLOC"
 echo "<plist/>" >"$S/wine.app/Contents/Info.plist"
 ln -s ../../../MacOS/wine "$SS/bin/wine"
@@ -554,17 +528,6 @@ case "${1:-}" in
     elif [ -e "$(dirname "$STANDIN_LOG")/wine.delay" ]; then
       echo $$ >"$(dirname "$STANDIN_LOG")/wine.delay.pid"; trap '' TERM; exec sleep 31.25
     fi ;;
-  # Wine Mono's installer (fails with msiexec.fail; with msiexec.foreign a Blish HUD of the player's
-  # comes meanwhile)
-  msiexec)
-    [ ! -e "$(dirname "$STANDIN_LOG")/msiexec.foreign" ] || mkdir "$WINEPREFIX/drive_c/Blish HUD"
-    [ ! -e "$(dirname "$STANDIN_LOG")/msiexec.fail" ] && mkdir -p "$WINEPREFIX/drive_c/windows/mono/mono-2.0" ;;
-  # Blish HUD: its sleeper (pid in blish.pid), which taskkill ends unless blish.stubborn
-  *'\Blish HUD.exe')
-    ( "$(dirname "$0")/Blish HUD.exe" 120 </dev/null >/dev/null 2>&1 & echo $! >"$(dirname "$STANDIN_LOG")/blish.pid" ) ;;
-  taskkill)
-    d=$(dirname "$STANDIN_LOG")
-    [ -e "$d/blish.stubborn" ] || kill "$(cat "$d/blish.pid")" 2>/dev/null || true ;;
 esac
 EOF
 chmod 755 "$S/$LOADER" "$S/bin/wineserver"

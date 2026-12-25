@@ -99,7 +99,6 @@ final class PanelFlow {
     case "game": return "Guild Wars 2 is running. Quit it first."
     case "steam": return "The Windows Steam of an earlier version is still running. Quit it first (Steam › Exit). Your Steam for Mac can stay open."
     case "installer": return "ArenaNet's installer is running. Let it finish or quit it first."
-    case "blishhud": return "Blish HUD is running. Quit it first."
     case "session": return "The game engine is still shutting down\(detail). Wait a few seconds and try again."
     default: return nil
     }

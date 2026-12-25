@@ -15,11 +15,6 @@ if mine; then
 else
   check "  with the engine's own ntdll.so (this app has none of mine)" has <(echo "$out") "^\[dry-run\] the engine's own ntdll.so (athei/wine $ENGINE_WINE) in the engine$"
 fi
-if mmb; then
-  check "  with my mmdevapi.dll for the engine" has <(echo "$out") "^\[dry-run\] my mmdevapi.dll (jdrly/wine ${MYMM_COMMIT:0:11}) in the engine$"
-else
-  check "  with the engine's own mmdevapi.dll (this app has none of mine)" has <(echo "$out") "^\[dry-run\] the engine's own mmdevapi.dll (athei/wine $ENGINE_WINE) in the engine$"
-fi
 if drv; then
   check "  with my winemac.so for the engine" eval 'echo "$out" | grep -qxF "[dry-run] my winemac.so (jdrly/wine ${MYDRV_COMMIT:0:11}) in the engine"'
 else
@@ -141,14 +136,6 @@ else
   check "no ntdll.so of mine in this app: the engine's own stays in place" ntdll_is engine
   check "  status names it and the engine's Wine" [ "$(st wine_ready wine_file wine_commit wine_build wine_release)" = "yes/engine/$ENGINE_WINE//" ]
 fi
-if mmb; then
-  check "my mmdevapi.dll in the engine (mode 644, i386 untouched), the engine's own next to it as mmdevapi.dll.engine" mmdevapi_is mine
-  check "  status names it and its commit" [ "$(st mmdevapi_bundled mmdevapi_ready mmdevapi_file mmdevapi_commit mmdevapi_build)" = "yes/yes/mine/$MYMM_COMMIT/$MYMM_COMMIT" ]
-  check "  the install says so" has <(echo "$out") "^mmdevapi.dll: my mmdevapi.dll (jdrly/wine ${MYMM_COMMIT:0:11}) is in the engine, the engine's own kept next to it as mmdevapi.dll.engine$"
-else
-  check "no mmdevapi.dll of mine in this app: the engine's own stays in place" mmdevapi_is engine
-  check "  status names it and the engine's Wine" [ "$(st mmdevapi_bundled mmdevapi_ready mmdevapi_file mmdevapi_commit mmdevapi_build)" = "no/yes/engine/$ENGINE_WINE/" ]
-fi
 if drv; then
   check "my winemac.so in the engine, the engine's own next to it as winemac.so.engine" winemac_is mine
   check "  the engine's own win32u.so stays in place" eval 'win32u_is engine && [ "$(st win32u_file)" = engine ]'
@@ -246,4 +233,4 @@ out=$(g finish 2>&1) && rc=0 || rc=$?
 check "finish exits 0" [ "$rc" = 0 ]
 check "  phase 5" has <(echo "$out") "@phase 5"
 check "stage=finished" [ "$(st stage)" = finished ]
-check "Mullion's cache folders" [ "$(ls "$MULLION_CACHE" 2>/dev/null | LC_ALL=C sort | tr '\n' '|')" = "Blish HUD.exe|CefHost.exe|Gw2-64.exe|steam|" ]
+check "Mullion's cache folders" [ "$(ls "$MULLION_CACHE" 2>/dev/null | LC_ALL=C sort | tr '\n' '|')" = "CefHost.exe|Gw2-64.exe|steam|" ]
