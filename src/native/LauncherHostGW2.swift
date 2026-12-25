@@ -59,12 +59,13 @@ struct LauncherHostGW2: View {
 extension LauncherSnapshot {
   // The install choice, and a state with a pill, in a low window. The kit's cards take all of its column
   // there and its pill goes behind the buttons, so StageCompact shows the same state in the room that
-  // is left under the heading (108 points at 760×540; 62 under the logo)
+  // is left under the heading (108 points at 760×540; 62 under the logo, too low for a message)
   @MainActor func compact(_ gw2: GW2Stage) -> LauncherSnapshot {
-    LauncherSnapshot(stage: LauncherStageState(status: stage.status, header: stage.header,
-                                               customContent: AnyView(StageCompact(stage: stage, gw2: gw2))),
-                     actions: actions, settings: settings, legal: legal, releases: releases, modal: modal, notice: notice,
-                     onOpenURL: onOpenURL)
+    let header = stage.header == .logo && stage.bodyText != nil ? .heading("Guild Wars 2") : stage.header
+    return LauncherSnapshot(stage: LauncherStageState(status: stage.status, header: header,
+                                                      customContent: AnyView(StageCompact(stage: stage, gw2: gw2))),
+                            actions: actions, settings: settings, legal: legal, releases: releases, modal: modal, notice: notice,
+                            onOpenURL: onOpenURL)
   }
 }
 
@@ -93,7 +94,8 @@ private struct StageCompact: View {
       if let text = stage.bodyText, refused == nil || stage.bodyTone == .danger { message(text, stage.bodyTone) }
       // (empty for the links alone, which would still take its spacing)
       if !stage.sourceCards.isEmpty || stage.bodyTone == .danger { stage.customContent }
-      if !stage.summaryChips.isEmpty {
+      // (a failure's message and its log take the version's room)
+      if !stage.summaryChips.isEmpty, !stage.sourceCards.isEmpty || stage.bodyTone != .danger {
         HStack(spacing: 16) {
           ForEach(stage.summaryChips) { chip in
             HStack(spacing: 6) {
