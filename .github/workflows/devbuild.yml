@@ -274,7 +274,9 @@ jobs:
       mmdevapi_commit: ${{ steps.wine.outputs.mmdevapi_commit }}
       gw2steamclient_commit: ${{ steps.wine.outputs.gw2steamclient_commit }}
     env:
+      # (both as in checks.yml's build job)
       DEVELOPER_DIR: /Applications/Xcode-27.2.app/Contents/Developer
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
       MULLION_COMMIT: ${{ needs.plan.outputs.mullion_commit }}
       WINE_COMMIT: ${{ needs.plan.outputs.wine_commit }}
       MACDRV_COMMIT: ${{ needs.plan.outputs.macdrv_commit }}
@@ -623,6 +625,7 @@ jobs:
       contents: write
     env:
       DEVELOPER_DIR: /Applications/Xcode-27.2.app/Contents/Developer
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
       MULLION_COMMIT: ${{ needs.plan.outputs.mullion_commit }}
       WINE_COMMIT: ${{ needs.plan.outputs.wine_commit }}
       MMDEVAPI_COMMIT: ${{ needs.components.outputs.mmdevapi_commit }}

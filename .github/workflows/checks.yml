@@ -181,12 +181,15 @@ jobs:
     # 26.6 and Xcode 27.2 (.github/actionlint.yaml lists the label). DEVELOPER_DIR names 27.2, the
     # one I build releases with, so the runner's app is the same as mine and another Xcode on
     # their image stops the build.
+    # MACOSX_DEPLOYMENT_TARGET, in every nomac job: a clang without -mmacosx-version-min builds for the
+    # SDK's 27.0, and dyld on their macOS 26.6 refuses to start that (exit 134). 26.0 is the app's own.
     needs: changes
     if: needs.changes.outputs.app != '0'
     runs-on: nomac
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode-27.2.app/Contents/Developer
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -251,6 +254,7 @@ jobs:
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode-27.2.app/Contents/Developer
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -768,6 +772,8 @@ jobs:
     runs-on: nomac
     name: ${{ matrix.job.name }}
     timeout-minutes: ${{ matrix.job.minutes }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
     strategy:
       fail-fast: false
       matrix:
@@ -889,6 +895,7 @@ jobs:
     timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode-27.2.app/Contents/Developer
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
