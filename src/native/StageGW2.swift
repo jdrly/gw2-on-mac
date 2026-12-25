@@ -205,6 +205,8 @@ struct GW2Stage {
     let starting = installer.launching || installer.playAfterEngineUpdate
     let failed = result?.failed == true
     let note = installer.versionNote
+    // (the kit sets the text beside this pill larger, and the move's summary doesn't fit then)
+    let moved = if case .succeeded(.move, _) = installer.phase { true } else { false }
     let primary: LauncherPrimaryAction = closing ? .busy("Steam is closing…")
       : starting ? .busy("Starting…")
       : installer.gameRunning ? .button("Bring to front", icon: .init("macwindow"), action: flow.play)
@@ -216,7 +218,7 @@ struct GW2Stage {
               header: .logo,
               bodyText: result?.text, bodyTone: failed ? .danger : .muted,
               summaryChips: [.init(id: "version", symbolName: note.warn ? "exclamationmark.triangle" : "checkmark", text: note.text)],
-              inlinePill: .init(title: "Release notes", symbolName: "doc.text", kind: .patchNotes),
+              inlinePill: moved ? nil : .init(title: "Release notes", symbolName: "doc.text", kind: .patchNotes),
               customContent: extras()),
             withSetup(primary))
   }

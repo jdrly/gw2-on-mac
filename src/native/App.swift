@@ -814,7 +814,7 @@ enum Support {
 }
 
 // The disclaimer (the Legal drawer, About)
-let disclaimer = "Unofficial. Not made, endorsed or supported by ArenaNet or NCSOFT. Guild Wars 2 is a "
+let disclaimer = "Not made, endorsed or supported by ArenaNet or NCSOFT. Guild Wars 2 is a "
   + "trademark of NCSOFT Corporation."
 
 @MainActor

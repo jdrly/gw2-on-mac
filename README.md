@@ -913,8 +913,8 @@ At `switch`, Play puts Mullion in first, and while Steam still runs it asks you 
 `other`, Play refuses and asks for Repair, which unpacks the engine again and puts Mullion in.
 `status` also prints `mullion_tree` (`mullion`, `old`, `engine`, `other` or `none`, the tree in
 place) and this app's build: `mullion_version` (its `VERSION`'s first line, such as
-`v0.5-alpha.3-1129-gb0b401d4`), `mullion_release` (`0.5-alpha.3`) and `mullion_commit`. The *This
-Mac* panel's Graphics cell shows `Mullion 0.5-alpha.3 · b0b401d`, or says `at the next Play` or
+`v0.5-alpha.3-1137-g06ef151e`), `mullion_release` (`0.5-alpha.3`) and `mullion_commit`. The *This
+Mac* panel's Graphics cell shows `Mullion 0.5-alpha.3 · 06ef151`, or says `at the next Play` or
 `needs Repair`.
 To tell whether the tree is this app's, the script compares every file of `components/mullion` with
 it. Play and `status` do that once and reuse the answer for the rest of the command, until a switch
@@ -1897,9 +1897,9 @@ same way and stages it as from the workspace. My `winemac.so` is the same with `
 `prebuilt.lock` pins all seven today:
 `components-2026-12-23-v081e` (`ui-scale` `version.dll`
 `db34d4783f51` with `imports-only`, `launcher-size`, `barge_cs`, `fast_qpc`, `queue_probe` and
-`queue_lockfree`, #555), Mullion at jdrly/mullion `b0b401d4028`, my `ntdll.so`,
-`winemac.so` and `mmdevapi.dll` at jdrly/wine `dd05963f451`, my FEX at jdrly/FEX `24838156f30`, and my KosmicKrisp
-at jdrly/mesa `cde48b051b6`. `build.sh` checks `prebuilt/` like any other build.
+`queue_lockfree`, #555), Mullion at jdrly/mullion `06ef151e3e4`, my `ntdll.so` and
+`winemac.so` at jdrly/wine `50dc5aec5ca`, my `mmdevapi.dll` at jdrly/wine `dd05963f451`, my FEX at
+jdrly/FEX `24838156f30`, and my KosmicKrisp at jdrly/mesa `cde48b051b6`. `build.sh` checks `prebuilt/` like any other build.
 
 Before I sign a stable release, `scripts/release.sh` runs `scripts/stage-components.sh --verify-release`
 on the app's copy of `components/`. It unpacks the seven pinned archives separately, checks their
