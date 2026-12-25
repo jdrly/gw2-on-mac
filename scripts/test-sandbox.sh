@@ -2053,6 +2053,9 @@ an_sign "$AN/named.exe" named "$AN/ca.pem"
 an_sign "$AN/self.exe" self "$AN/ca.pem"
 cp "$SETUP" "$AN/changed.exe" && printf X | dd of="$AN/changed.exe" bs=1 seek=520 conv=notrunc 2>/dev/null
 cp "$SETUP" "$AN/longer.exe" && printf more >>"$AN/longer.exe"
+# (more in the certificate table, whose length, at 236 in make_pe's files, no one signs)
+cp "$SETUP" "$AN/stuffed.exe" && printf 'more bytes in it' >>"$AN/stuffed.exe" &&
+  le32w $(($(sz "$AN/stuffed.exe") - $(sz "$AN/unsigned.exe"))) | dd of="$AN/stuffed.exe" bs=1 seek=236 conv=notrunc 2>/dev/null
 ln -s "$SETUP" "$AN/link.exe"
 echo "<html>Sign in</html>" >"$AN/page.html"
 says() { has <(g check-setup "$1") "^@$2"; }
@@ -2062,6 +2065,7 @@ check "  another signer, and one with ArenaNet inside its name: refused" \
   eval 'says "$AN/other.exe" "error This file is signed by Someone Else" && says "$AN/named.exe" "error This file is signed by Not ArenaNet"'
 check "  unsigned, changed, with something after its signature, no program: refused" \
   eval 'says "$AN/unsigned.exe" "error This program is not signed" && says "$AN/changed.exe" "error This file was changed" && says "$AN/longer.exe" "error This file was changed" && says "$AN/page.html" "error This is not a Windows program"'
+check "  something in its certificate table after the signature: refused" says "$AN/stuffed.exe" "error The signature of this file can't be read"
 check "  a link to it: refused" says "$AN/link.exe" "error That is a link"
 
 # (ArenaNet's own signature, taken off its installer and put on another program)
