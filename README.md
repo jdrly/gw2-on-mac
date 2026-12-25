@@ -1962,7 +1962,7 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
   then the build's `VERSIONS` and component hashes in the run's summary. `build.sh` writes
   `dist/<name>.files`, every file's sha256, which a dev build's DMG is compared with.
   `stage-components.sh --standin` adds a stand-in for any component `prebuilt.lock` does not pin (a
-  no-op while `prebuilt.lock` pins all six).
+  no-op while `prebuilt.lock` pins all five).
 - `packaging-checks`: checks that `build.sh` refuses a Mullion file, an `ntdll.so` or
   a `winemac.so` that doesn't match its record, a file the record doesn't name, a changed
   `version.dll` and an addon older than its source, and `stage-components.sh` a changed archive. It stages an `ntdll.so` and a

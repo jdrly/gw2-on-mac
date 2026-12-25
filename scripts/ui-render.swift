@@ -248,8 +248,8 @@ func installer(_ state: String) -> Installer {
     i.phase = .working(.uninstall)
     i.stepIndex = 1
   case "move-waiting", "moving", "move-failed":
-    // the first start after the update from 0.1: the move waits for 0.1's Steam, runs (Steam's
-    // folder copied from another disk), or failed
+    // the first start after the update from 0.1: the move waits for 0.1's Steam, runs (the
+    // game's settings folder being cloned), or failed
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no", "stage": "none",
                      "route": "", "installed_version": "", "old_install": "yes", "move": "yes",
                      "move_route": "steam", "move_busy": "none", "move_wait": ""]) { $1 }
@@ -261,7 +261,7 @@ func installer(_ state: String) -> Installer {
     } else if state == "moving" {
       i.phase = .working(.move)
       i.stepIndex = 2
-      i.progress = .init(label: "Steam and Guild Wars 2", done: 31_200_000_000, total: 72_400_000_000)
+      i.progress = .init(label: "Guild Wars 2", done: 31_200_000_000, total: 72_400_000_000)
     } else {
       i.phase = .failed(.move, "The download of the Wine engine failed (curl status 6). Check your internet connection and try again.")
     }
