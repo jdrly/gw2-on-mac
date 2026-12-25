@@ -196,28 +196,29 @@ game_session; splay
 game_session
 check "Play and its game within the grace: after that game, Steam quits" eval 'watch_done && [ "$(sess result)" = quit ] && [ "$(sess replay)" = 1 ] && ! steam_runs'
 
-# My fork's build is 44 MB, and the stand-in's files are a few bytes: with 44 MB of random bytes
-# added to the component (and the engine's tree made from it again), one Play and one status each
-# compare the engine's tree with the component once (a cmp on PATH counts the files compared), and
-# two Plays at once (below) still meet: the joining one waits about 3.6 s for the first one's
-# watcher (join_session)
-BIG="$COMP/dxmt/real-size.bin"
-head -c 46137344 /dev/urandom >"$BIG"
-g set dxmt fork >/dev/null
+# Mullion's build is tens of MB, and the stand-in's files are a few bytes: with 44 MB of random
+# bytes more in d3d11.dll, in the component and the engine's tree alike, one Play and one status
+# each compare the engine's tree with the component and the engine's own tree once (a cmp on PATH
+# counts the files compared), and two Plays at once (below) still meet: the joining one waits about
+# 3.6 s for the first one's watcher (join_session)
+MT="$ENG/lib/wine/dxgi/dxmt"
+cp -p "$COMP/mullion/aarch64-windows/d3d11.dll" "$SANDBOX/d3d11.keep"
+head -c 46137344 /dev/urandom >>"$COMP/mullion/aarch64-windows/d3d11.dll"
+cp "$COMP/mullion/aarch64-windows/d3d11.dll" "$MT/aarch64-windows/d3d11.dll"
 mkdir -p "$SANDBOX/cmp-bin"
 printf '#!/bin/bash\necho "$3" >>"%s/cmp.log"\nexec /usr/bin/cmp "$@"\n' "$SANDBOX" >"$SANDBOX/cmp-bin/cmp"
 chmod 755 "$SANDBOX/cmp-bin/cmp"
 # compared <gw2om.sh's arguments>: the files that command compared in the engine's active tree, and
-# once is every file of the component
+# once is every file of that tree but its mark
 compared() { : >"$SANDBOX/cmp.log"; PATH="$SANDBOX/cmp-bin:$PATH" "$G" "$@" >/dev/null 2>&1; grep -cF "$ENG/lib/wine/dxgi/dxmt/" "$SANDBOX/cmp.log"; }
-once=$(find "$COMP/dxmt" -type f | wc -l | tr -d ' ')
+once=$(find "$MT" -type f ! -name .gw2om-dxmt | wc -l | tr -d ' ')
 : >"$STANDIN_LOG"; n=$(compared play); started; watcher_up; steam_up
-check "my DXMT at its real size (44 MB): Play compares the engine's tree with it once" [ "$n" = "$once" ]
+check "Mullion at its real size (44 MB): Play compares the engine's tree with it once" [ "$n" = "$once" ]
 game_session; watch_done
 check "  status once" [ "$(compared status)" = "$once" ]
 
 # two Plays at once: one watcher, the other joins. The Play that joins compares the engine's tree
-# with my DXMT after its join, while the watcher's grace for Steam already runs: on the dev build's
+# with Mullion after its join, while the watcher's grace for Steam already runs: on the dev build's
 # runner, with my real build and the file above (88 MB), it returned 2 s after its join. Here a cmp
 # on PATH, only for these two Plays, makes the joined Play's comparison (replay=1 in the session)
 # take 4 s longer on any runner. So the stand-in Steam comes once the first Play's watcher runs,
@@ -226,7 +227,7 @@ check "  status once" [ "$(compared status)" = "$once" ]
 # (join_session), 36 times at the suite's 0.2 s and 60 at 1 s, and the first Play took 3 s to its
 # watcher on the dev build's runner.
 mkdir -p "$SANDBOX/slow-bin"
-printf '#!/bin/bash\ncase "$3" in */real-size.bin) ! grep -qx replay=1 "%s/session" || sleep 4 ;; esac\nexec /usr/bin/cmp "$@"\n' "$AD" >"$SANDBOX/slow-bin/cmp"
+printf '#!/bin/bash\ncase "$3" in */dxmt/aarch64-windows/d3d11.dll) ! grep -qx replay=1 "%s/session" || sleep 4 ;; esac\nexec /usr/bin/cmp "$@"\n' "$AD" >"$SANDBOX/slow-bin/cmp"
 chmod 755 "$SANDBOX/slow-bin/cmp"
 : >"$STANDIN_LOG"
 PATH="$SANDBOX/slow-bin:$PATH" GW2_ON_MAC_WATCH_POLL=1 "$G" play >/dev/null 2>&1 & p1=$!
@@ -235,9 +236,8 @@ started; watcher_up; steam_up; wait $p1 $p2
 check "two Plays at once: one watcher, the other joined" eval '[ "$(watchers)" = 1 ] && watcher_runs && [ "$(sess replay)" = 1 ]'
 game_session
 check "  Steam quits once" eval 'watch_done && [ "$(sess result)" = quit ] && [ "$(grep -c "steam.exe -shutdown" "$STANDIN_LOG")" = 1 ]'
-# (a tree with a file more than the component still counts as mine: the file goes from both)
-rm -f "$BIG" "$ENG/lib/wine/dxgi/dxmt/real-size.bin"; rm -rf "$SANDBOX/slow-bin"
-check "the usual build again, in the component and the engine's tree" eval 'dxgi_is fork && [ "$(st dxmt_tree)" = fork ]'
+cp -p "$SANDBOX/d3d11.keep" "$COMP/mullion/aarch64-windows/d3d11.dll"; cp -p "$SANDBOX/d3d11.keep" "$MT/aarch64-windows/d3d11.dll"; rm -rf "$SANDBOX/slow-bin"
+check "the usual build again, in the component and the engine's tree" eval 'dxgi_is mullion && [ "$(st mullion_tree)" = mullion ]'
 
 # the lock is the kernel's (flock): a lock file a dead watcher left holds nothing
 echo "left behind" >"$AD/.session.lock"

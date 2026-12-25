@@ -82,7 +82,9 @@ extension LauncherLegalModel {
     // (listed when the build has them: prebuilt/'s components)
     let licenses = Kit.resources.appendingPathComponent("Licenses")
     let components = [
-      LauncherLicenseSpec(id: "dxmt", title: "DXMT", subtitle: "LGPL 2.1 or later", filenames: ["dxmt/COPYING.LIB"]),
+      LauncherLicenseSpec(id: "mullion", title: "Mullion", subtitle: "LGPL 2.1 or later", filenames: ["mullion/LICENSE"]),
+      LauncherLicenseSpec(id: "mullion-notices", title: "Mullion notices", subtitle: "Code Mullion includes",
+                          filenames: ["mullion/NOTICES"]),
       LauncherLicenseSpec(id: "wine", title: "Wine ntdll", subtitle: "LGPL 2.1 or later", filenames: ["wine/COPYING.LIB"]),
       LauncherLicenseSpec(id: "macdrv", title: "Wine Mac driver", subtitle: "LGPL 2.1 or later", filenames: ["macdrv/COPYING.LIB"]),
       LauncherLicenseSpec(id: "mmdevapi", title: "Wine mmdevapi", subtitle: "LGPL 2.1 or later", filenames: ["mmdevapi/COPYING.LIB"]),

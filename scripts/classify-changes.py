@@ -50,7 +50,7 @@ GROUPS = {"settings": 19, "sessions": 24, "addons": 24, "rest": 28, "move": 20}
 SLICES = {
     "limit": 25, "install": 45, "settings": 145, "uiscale": 65, "arcdps": 35, "rules": 120, "play": 25,
     "logs": 55, "steam": 105, "watch": 230, "stages": 60, "repair": 110, "loader": 80, "reshade": 115,
-    "addons": 145, "presets": 50, "blishhud": 60, "bisect": 160, "uninstall": 50, "import": 70, "move": 180,
+    "addons": 145, "presets": 50, "blishhud": 60, "mullion": 60, "uninstall": 50, "import": 70, "move": 180,
     "dev-switches": 250,
 }
 CORE = "core-smoke"
@@ -74,7 +74,7 @@ for _slices, _functions in (
     ("uiscale", "uiscale_state"),
     ("rules", "fex_prof_id fex_fixed"),
     ("rules loader", "app_icon app_identity"),
-    ("rules dev-switches", "heat_entries fex_entries metal_present heat_prof_on sampler_fex"),
+    ("rules dev-switches", "heat_entries fex_entries heat_prof_on sampler_fex"),
     ("arcdps addons", "sync_arcdps proxy_enabled proxy_safe"),
     ("reshade", """pe_is64 reshade_game_ini our_game_ini reshade_refusal reshade_dll_cached
         reshade_fetch reshade_compiler"""),
@@ -83,8 +83,6 @@ for _slices, _functions in (
         counted reshade_import reshade_use cmd_reshade"""),
     ("blishhud", "blishhud_refusal blishhud_rule blishhud_wine start_blishhud stop_blishhud remove_blishhud set_blishhud"),
     ("blishhud move", "install_blishhud sync_blishhud"),
-    ("bisect", "bisect_label bisect_mark bisect_ran bisect_outcome bisect_play bisect_session_line"),
-    ("bisect dev-switches", "bisect_step bisect_row bisect_entry bisect_render_fence_source bisect_lines"),
     ("dev-switches", """dev_sets dev_file_version dev_update dev_names dev_gone dev_hostfeatures
         dev_lines dev_entries dev_session_line hf_local_out"""),
     ("loader uninstall", "identity_remove"),
@@ -94,7 +92,7 @@ for _slices, _functions in (
     ("steam", "cmd_end_leftovers cmd_vmmap"),
     ("watch", """join_session start_watcher watch_stage apply_requests watch_exit watch_poll
         steam_decision cmd_watch_session"""),
-    ("stages", """etime_seconds limiter_state steam_update_state steam_content_state steam_signed_in
+    ("stages", """etime_seconds steam_update_state steam_content_state steam_signed_in
         cmd_session_status"""),
     ("stages watch", "session_request session_live"),
     ("repair steam", "libs_other"),
@@ -495,9 +493,9 @@ def self_test():
             ("macos_fallback", "move"), ("set_nativefs", "settings steam"), ("uiscale_state", "uiscale"),
             ("fex_prof_id", "rules dev-switches"), ("app_icon", "rules loader"), ("app_identity", "rules loader"),
             ("hf_local_out", "dev-switches"), ("sync_arcdps", "arcdps addons"), ("reshade_compiler", "reshade addons"),
-            ("preset_effects", "presets"), ("bisect_outcome", "bisect"), ("bisect_step", "bisect dev-switches"),
+            ("preset_effects", "presets"),
             ("dev_gone", "dev-switches"), ("identity_plist", "loader"), ("cmd_vmmap", "steam"), ("watch_poll", "watch"),
-            ("limiter_state", "stages"), ("libs_other", "repair steam"), ("cmd_stop_waiting", "uninstall"),
+            ("steam_signed_in", "stages"), ("libs_other", "repair steam"), ("cmd_stop_waiting", "uninstall"),
             ("uninstall_files", "uninstall move"), ("game_line", "import"), ("addons_restore", "move")):
         is_slices(name + "()", run([BACKEND], name), want)
     for a in SLICES:
@@ -516,7 +514,7 @@ def self_test():
             apply_engine_files engine_matches install_engine swap_rename rename_dir settle_engine setting_into setting_valid
             write_settings read_settings read_file_into state_into game_state fetch download cmd_play cmd_install cmd_set launch
             status settings session_set preflight macos_ok set_reshade set_arcdps
-            check_download cmd_uninstall cmd_repair repair_files cmd_reset_shaders cmd_show_steam write_dxmt_conf
+            check_download cmd_uninstall cmd_repair repair_files cmd_reset_shaders cmd_show_steam write_mullion_conf driver_install
             sync_uiscale write_uiscale_ini launcher_ini addon_want addon_imports"""):
         is_full(name + "()", run([BACKEND], name))
     first = next(i for i, l in enumerate(lines, 1) if l.startswith("ENGINE_SHA256="))

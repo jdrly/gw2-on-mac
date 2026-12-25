@@ -96,7 +96,7 @@ check "  with the override" compiler_rule on
 watch_done
 # Collect Logs with ReShade on: what ReShade writes into its folder after a session (its log with
 # Wine's Z:\ paths, cut at 5 MB, a line of binary bytes at its end), the current preset, a 20 MB
-# file under Shaders; the session report from a DXMT log of that session
+# file under Shaders; the session report from a Mullion log of that session
 { echo "FIRST LINE, cut away"; head -c 6000000 /dev/zero | tr '\0' '.' | fold -w 99
   printf '%s\n' "INFO | Initializing crosire's ReShade version '6.8.0.2091' (64-bit) loaded from 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Guild Wars 2\\d3d11.dll'" \
     "INFO | Loading effects from 'Z:$(winf "$RSF")\\Shaders\\Standard\\Deband.fx' and 'Z:\\Users\\$(id -un)\\Documents\\Mine.fx'"
@@ -110,7 +110,7 @@ cp "$RSF/ReShade.ini" "$SANDBOX/ReShade.ini.keep"
 setpreset() { { printf '\357\273\277'; P=$1 awk '/^PresetPath=/ { $0 = "PresetPath=" ENVIRON["P"] } { print }' "$SANDBOX/ReShade.ini.keep"; } >"$RSF/ReShade.ini"; }
 setpreset ".\\Presets\\$(id -un) look.ini"
 head -c 20000000 /dev/urandom >"$RSF/Shaders/big.bin"
-printf 'info:  GW2 fork v0.80-441-ge02a4d6: DXMT_STATS=1 cpus=8 refresh=60\ninfo:  STATS fps=60.0 ms=16.7/24.8 cb=1.1 rp=31.7(+0.0 merged) encode=0.23+1.03/10.3\n' >"$LOGS/Gw2-64_d3d11.log"
+echo "info:  Using feature level D3D_FEATURE_LEVEL_11_1" >"$LOGS/Gw2-64_d3d11.log"
 collect
 check "Collect Logs with ReShade on: ReShade.log, ReShade.ini, the current preset and the names under Shaders" \
   eval 'for f in ReShade.log ReShade.ini preset.ini shaders.txt; do [ -f "$Z/reshade/$f" ] || exit 1; done'
@@ -144,5 +144,5 @@ check "  with the override, and the player's preset still there" eval 'compiler_
 rm -f "$GD/d3d11.dll"
 check "Repair puts a missing file back from the cache" eval '"$G" repair >/dev/null 2>&1 && same "$SANDBOX/pe/ReShade64.dll" "$GD/d3d11.dll"'
 echo "compiled" >"$CACHE/reshade/reshade-1234.cso"
-check "reset-shaders empties ReShade's cache too, and keeps its folder" eval '"$G" reset-shaders | grep -q "DXMT.s and ReShade.s caches" && [ -d "$CACHE/reshade" ] && [ ! -e "$CACHE/reshade/reshade-1234.cso" ]'
+check "reset-shaders empties ReShade's cache too, and keeps its folder" eval '"$G" reset-shaders | grep -q "Mullion.s and ReShade.s caches" && [ -d "$CACHE/reshade" ] && [ ! -e "$CACHE/reshade/reshade-1234.cso" ]'
 

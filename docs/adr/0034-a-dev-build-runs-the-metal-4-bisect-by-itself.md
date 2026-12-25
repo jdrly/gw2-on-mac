@@ -1,6 +1,6 @@
 # A development build runs the Metal 4 bisect by itself
 
-Decided 2026-12-02. Amended 2026-12-06 (#475, #479). Status: accepted. `arm64` only.
+Decided 2026-12-02. Amended 2026-12-06 (#475, #479). Status: superseded by ADR 0054. `arm64` only.
 
 A tester's M2 Max freezes on Metal 4 within seconds to minutes. With `DXMT_MTL4_SERIALIZE=1` the
 same build ran for hours at 75 Hz without a GPU error, so one Metal 4 pass starts before a pass it

@@ -162,8 +162,8 @@ func installer(_ state: String) -> Installer {
   let i = Installer()
   var st: [String: String] = [
     "version": "0.2.0-dev.2", "engine": "mach9-v0.8.1", "engine_title": "Mach9 0.8.1 · Wine 12.0-rc2",
-    "engine_dxmt": "1308b66e930", "dxmt": "fork", "dxmt_tree": "fork", "dxmt_version": "v0.80-489-g2483559",
-    "dxmt_release": "0.80", "dxmt_commit": "2483559", "metal": "4",
+    "mullion_tree": "mullion", "mullion_version": "v0.5-alpha.3-1129-gb0b401d4", "mullion_release": "0.5-alpha.3",
+    "mullion_commit": "b0b401d402806d0bfe2e417d633e1e2a40078220",
     "wine": "mine", "wine_ready": "yes", "wine_file": "mine", "wine_commit": "d831f808236c", "wine_release": "12.0-rc2",
     "wine_build": "d831f808236c",
     "macdrv": "mine", "macdrv_ready": "yes", "macdrv_file": "mine", "macdrv_commit": "d831f808236c", "macdrv_release": "12.0-rc2",
@@ -182,8 +182,8 @@ func installer(_ state: String) -> Installer {
     st["game"] = "no"; st["stage"] = "none"; st["steam"] = "no"; st["route"] = ""
     st["disk_free"] = "62000000000"
   case "ready-engine":
-    // the engine's own ntdll.so, winemac.so and DXMT, as Settings can ask for them
-    st = st.merging(["dxmt": "engine", "dxmt_tree": "engine", "wine": "engine", "wine_file": "engine",
+    // the engine's own ntdll.so and winemac.so, as Settings can ask for them
+    st = st.merging(["wine": "engine", "wine_file": "engine",
                      "wine_commit": "ba2c1c0c41e", "wine_release": "", "macdrv": "engine", "macdrv_file": "engine",
                      "macdrv_commit": "ba2c1c0c41e", "macdrv_release": ""]) { $1 }
   case "ready-mixed":
@@ -344,7 +344,7 @@ func installer(_ state: String) -> Installer {
 func session(_ state: String) -> Installer.LaunchSession {
   var s = Installer.LaunchSession(fromPlay: true)
   var v = ["route": "steam", "steam": "bg", "game": "no", "closing": "no", "quit_steam": "yes", "elapsed": "42",
-           "limiter_hint": "no", "limiter_value": "", "detail": "", "progress": "", "game_elapsed": ""]
+           "detail": "", "progress": "", "game_elapsed": ""]
   var stage: Installer.Stage? = .checkingFiles
   switch state {
   case "starting", "steam-update":
@@ -361,7 +361,7 @@ func session(_ state: String) -> Installer.LaunchSession {
     stage = .startingGame; v["route"] = "arenanet"; v["steam"] = "none"; v["quit_steam"] = "no"; v["game"] = "yes"
     v["elapsed"] = "6"
   case "playing":
-    stage = .playing; v["game"] = "yes"; v["game_elapsed"] = "72"; v["limiter_hint"] = "yes"; v["limiter_value"] = "60"
+    stage = .playing; v["game"] = "yes"; v["game_elapsed"] = "72"
   case "playing-nohint":
     stage = .playing; v["game"] = "yes"; v["game_elapsed"] = "3725"; v["quit_steam"] = "no"
   case "closing":
@@ -378,11 +378,11 @@ func session(_ state: String) -> Installer.LaunchSession {
 @MainActor
 func settings(_ extra: [String: String] = [:]) -> GameSettings {
   let s = GameSettings()
-  s.preview(["installed": "yes", "running": "no", "retina": "on", "fpscap": "off", "vsync": "on", "metal": "4", "metalfx": "off", "hud": "off",
-             "warm": "on", "fastlocks": "on", "ncpu": "8", "uiscale": "off", "uiscale_addon": "off",
+  s.preview(["installed": "yes", "running": "no", "retina": "on", "fpscap": "off", "metalfx": "off", "hud": "off",
+             "fastlocks": "on", "ncpu": "8", "uiscale": "off", "uiscale_addon": "off",
              "uiscale_size": "1.75", "uiscale_sans": "on", "uiscale_cinema": "off", "launchopts": "",
              "route": "steam", "updates": "off", "debug": "off", "steambg": "on", "quitsteam": "on", "cpus": "12",
-             "steam_login": "no", "rawmouse": "on", "mousespeed": "1", "dxmt": "fork", "wine": "mine", "jobwakes": "on",
+             "steam_login": "no", "rawmouse": "on", "mousespeed": "1", "wine": "mine", "jobwakes": "on",
              "eventpool": "on", "macdrv": "mine", "launcher": "off", "nativefs": "off",
              "blishhud": "off", "blishhud_state": "off", "blishhud_version": "1.3.2",
              "arcdps": "off", "arcdps_state": "off",
@@ -591,50 +591,45 @@ func renderAll(_ dir: URL, exports: URL?) async {
       }
     }
   }
-  // the Engine and Graphics checks' texts for the files gw2om.sh status can report (a model check)
+  // the Engine check's texts for the files gw2om.sh status can report (a model check)
   do {
     let engine = "Mach9 0.8.1 · Wine 12.0-rc2"
     let other = ["wine_file": "other", "wine_commit": "", "wine_release": ""]
-    let cases: [(String, [String: String], String, String)] = [
-      ("ready", [:], "Wine 12.0-rc2 · d831f80", "DXMT 0.80 · 2483559"),
-      ("ready-engine", [:], engine, "DXMT · 1308b66"),
-      ("ready-mixed", [:], "Mach9 0.8.1 · ntdll d831f80", "DXMT 0.80 · 2483559"),
-      ("ready-mixed", other, "Mach9 0.8.1 · another ntdll", "DXMT 0.80 · 2483559"),
-      ("ready-other", [:], "another ntdll · winemac d831f80", "DXMT 0.80 · 2483559"),
+    let cases: [(String, [String: String], String)] = [
+      ("ready", [:], "Wine 12.0-rc2 · d831f80"),
+      ("ready-engine", [:], engine),
+      ("ready-mixed", [:], "Mach9 0.8.1 · ntdll d831f80"),
+      ("ready-mixed", other, "Mach9 0.8.1 · another ntdll"),
+      ("ready-other", [:], "another ntdll · winemac d831f80"),
       ("ready-engine", ["macdrv_file": "mine", "macdrv_commit": "d831f808236c", "macdrv_release": "12.0-rc2"],
-       "Mach9 0.8.1 · winemac d831f80", "DXMT · 1308b66"),
-      ("ready", ["macdrv_commit": "1a2b3c4d5e6f"], "ntdll d831f80 · winemac 1a2b3c4", "DXMT 0.80 · 2483559"),
-      ("ready", ["macdrv_file": "other", "macdrv_commit": ""], "ntdll d831f80 · another winemac", "DXMT 0.80 · 2483559"),
+       "Mach9 0.8.1 · winemac d831f80"),
+      ("ready", ["macdrv_commit": "1a2b3c4d5e6f"], "ntdll d831f80 · winemac 1a2b3c4"),
+      ("ready", ["macdrv_file": "other", "macdrv_commit": ""], "ntdll d831f80 · another winemac"),
       ("ready", other.merging(["macdrv_file": "other", "macdrv_commit": ""]) { $1 },
-       "another ntdll · another winemac", "DXMT 0.80 · 2483559"),
-      ("ready", ["wine_release": "", "dxmt_release": ""], "Wine · d831f80", "DXMT · 2483559"),
-      ("ready-fex", [:], "Wine 12.0-rc2 · d831f80 · FEX bff3f7c", "DXMT 0.80 · 2483559"),
-      ("ready-engine", ["fex_file": "mine", "fex_commit": "bff3f7c3686b"], "\(engine) · FEX bff3f7c", "DXMT · 1308b66"),
-      ("ready-fex", ["fex_file": "mix", "fex_commit": ""], "Wine 12.0-rc2 · d831f80", "DXMT 0.80 · 2483559"),
-      ("ready", ["macdrv_file": "mix", "macdrv_commit": ""], "ntdll d831f80 · winemac and win32u mixed", "DXMT 0.80 · 2483559"),
-      ("ready-engine", ["macdrv_file": "mix", "macdrv_commit": ""], "Mach9 0.8.1 · winemac and win32u mixed", "DXMT · 1308b66"),
+       "another ntdll · another winemac"),
+      ("ready", ["wine_release": ""], "Wine · d831f80"),
+      ("ready-fex", [:], "Wine 12.0-rc2 · d831f80 · FEX bff3f7c"),
+      ("ready-engine", ["fex_file": "mine", "fex_commit": "bff3f7c3686b"], "\(engine) · FEX bff3f7c"),
+      ("ready-fex", ["fex_file": "mix", "fex_commit": ""], "Wine 12.0-rc2 · d831f80"),
+      ("ready", ["macdrv_file": "mix", "macdrv_commit": ""], "ntdll d831f80 · winemac and win32u mixed"),
+      ("ready-engine", ["macdrv_file": "mix", "macdrv_commit": ""], "Mach9 0.8.1 · winemac and win32u mixed"),
     ]
-    for (state, extra, wantWine, wantDXMT) in cases {
+    for (state, extra, wantWine) in cases {
       let s = installer(state).status.merging(extra) { $1 }
-      let wine = ThisMac.wine(s, engine: engine), dxmt = ThisMac.dxmt(s)
-      guard wine == wantWine, dxmt == wantDXMT else {
-        print("FAIL the checks' texts, \(state) \(extra): \"\(wine)\", \"\(dxmt)\", not \"\(wantWine)\", \"\(wantDXMT)\"")
+      let wine = ThisMac.wine(s, engine: engine)
+      guard wine == wantWine else {
+        print("FAIL the Engine check's text, \(state) \(extra): \"\(wine)\", not \"\(wantWine)\"")
         exit(1)
       }
     }
   }
-  // the Graphics check with the tree in place: the Metal row's choice after my fork, none after the
-  // engine's own or from a status without it
+  // the Graphics check's text: the release and commit of the app's Mullion, the commit alone without one
   do {
     let ready = installer("ready").status
-    let cases: [([String: String], String)] = [
-      (ready, "DXMT 0.80 · 2483559 · Metal 4"),
-      (ready.merging(["metal": "3"]) { $1 }, "DXMT 0.80 · 2483559 · Metal 3"),
-      (installer("ready-engine").status, "DXMT · 1308b66"),
-      (ready.filter { $0.key != "metal" }, "DXMT 0.80 · 2483559"),
-    ]
-    for (s, want) in cases where ThisMac.dxmtMetal(s) != want {
-      print("FAIL the Graphics check's text: \"\(ThisMac.dxmtMetal(s))\", not \"\(want)\"")
+    let cases = [(ready, "Mullion 0.5-alpha.3 · b0b401d"),
+                 (ready.merging(["mullion_release": ""]) { $1 }, "Mullion · b0b401d")]
+    for (s, want) in cases where ThisMac.mullion(s) != want {
+      print("FAIL the Graphics check's text: \"\(ThisMac.mullion(s))\", not \"\(want)\"")
       exit(1)
     }
   }

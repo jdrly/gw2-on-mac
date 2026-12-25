@@ -4,15 +4,15 @@
 section "Repair and Troubleshooting"
 sessions_reset
 T="$ENG/lib/wine/dxgi/dxmt"
-echo "something else" >"$T/aarch64-windows/d3d11.dll"
-check "another build of my DXMT in the engine (an earlier version's): graphics=switch" [ "$(st graphics dxmt_tree)" = switch/oldfork ]
+echo "an earlier build" >"$T/aarch64-windows/d3d11.dll"; echo v0.80-500-g0123456 >"$T/.gw2om-dxmt"
+check "my DXMT fork in the engine (an earlier version's): graphics=switch" [ "$(st graphics mullion_tree)" = switch/old ]
 : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
-check "  Play puts this version's in before Wine starts, and says so" eval 'dxgi_is fork && echo "$out" | grep -q "^DXMT: my DXMT fork" && has "$LOGS/session.env" "^DXMT_TREE=fork$"'
+check "  Play puts Mullion in before Wine starts, and says so" eval 'dxgi_is mullion && echo "$out" | grep -q "^Mullion (.*) draws the game$" && has "$LOGS/session.env" "^MULLION_COMMIT=$(sed -n "s/^commit: //p" "$COMP/mullion/VERSION")$"'
 watch_done
-rm "$T/.gw2om-dxmt"; echo "something else" >"$T/aarch64-windows/d3d11.dll"
-check "graphics=other: a DXMT tree that is neither the engine's own nor mine" [ "$(st graphics)" = other ]
-: >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
-check "  Play says Repair and leaves the engine as it is" eval 'echo "$out" | grep -q "^@warn .*Click Repair" && has "$T/aarch64-windows/d3d11.dll" "something else"'
+echo "something else" >"$T/aarch64-windows/d3d11.dll"
+check "graphics=other: a file of this version's Mullion that changed" [ "$(st graphics mullion_tree)" = other/other ]
+: >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?
+check "  Play refuses, says Repair, starts no Wine and leaves the engine as it is" eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error .*Click Repair" && ! grep -q "steam.exe" "$STANDIN_LOG" && has "$T/aarch64-windows/d3d11.dll" "something else"'
 watch_done
 replace_during_start() {
   local before owner steam start result
@@ -36,19 +36,14 @@ replace_during_start() {
 }
 replace_during_start repair
 check "repair exits 0, unpacking the engine again" eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again"'
-check "graphics=yes after repair, the engine as it ships with my DXMT in its tree" eval '[ "$(st graphics)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork'
-check "  repair says which DXMT draws the game" eval 'echo "$out" | grep -q "^@done Repaired: .* The game draws with my DXMT fork ("'
+check "graphics=yes after repair, the engine as it ships with Mullion in its tree" eval '[ "$(st graphics)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is mullion'
+check "  repair says what draws the game" eval 'echo "$out" | grep -q "^@done Repaired: .* The game draws with Mullion ("'
 check "  the Retina setting saved during the session is in the registry" reg "$ALL_MAC" RetinaMode n
 g set retina on >/dev/null
-g set dxmt engine >/dev/null
-rm "$T/aarch64-unix/winemetal.so" && echo "something else" >"$T/aarch64-unix/winemetal.so"
-check "graphics=other with another winemetal.so in the engine's own tree" [ "$(st graphics)" = other ]
-out=$(g set dxmt fork 2>&1)
-check "  set dxmt says Repair" eval 'echo "$out" | grep -q "^@warn .*Click Repair" && has "$T/aarch64-unix/winemetal.so" "something else"'
-g set dxmt engine >/dev/null
+rm "$T.engine/aarch64-unix/winemetal.so" && echo "something else" >"$T.engine/aarch64-unix/winemetal.so"
+check "graphics=other with another winemetal.so in the engine's own tree, which Mullion's is made from" [ "$(st graphics)" = other ]
 g repair >/dev/null 2>&1
-check "  repair puts the engine's own back" eval 'dxgi_is engine && [ "$(st graphics)" = yes ]'
-g set dxmt fork >/dev/null
+check "  repair puts both back" eval 'dxgi_is mullion && [ "$(st graphics)" = yes ]'
 # An ntdll.so that is neither the engine's own nor mine, and no engine's own next to it
 echo "something else" >"$NT/ntdll.so" && rm -f "$NT/ntdll.so.engine"
 check "wine_ready=other: an ntdll.so that is neither the engine's own nor mine, and none next to it" [ "$(st wine_ready wine_file)" = other/other ]
@@ -142,9 +137,10 @@ check "  the interface addon in the game folder for its import bodies, with the 
 watch_done
 cp "$SANDBOX/ui-dll.keep" "$COMP/ui-scale/version.dll"
 rm -f "$GD/version.dll" "$GD/gw2-ui-scale.ini"
-echo "shader" >"$DXMT_CACHE/shaders_320.db"
-mkdir -p "$DXMT_CACHE_ENGINE" && echo "shader" >"$DXMT_CACHE_ENGINE/shaders_320.db"
-check "reset-shaders empties DXMT's caches, my fork's and the engine's DXMT's" sh -c "'$G' reset-shaders | grep -q '@done' && [ -d '$DXMT_CACHE' ] && [ ! -e '$DXMT_CACHE/shaders_320.db' ] && [ ! -e '$DXMT_CACHE_ENGINE' ]"
+echo "shader" >"$MULLION_CACHE/Gw2-64.exe/shaders.db"
+mkdir -p "$CACHE/fork/dxmt/Gw2-64.exe" "$CACHE/dxmt/Gw2-64.exe"
+check "reset-shaders empties Mullion's caches, and removes DXMT's of an earlier version" \
+  eval 'g reset-shaders | grep -q "@done" && [ -z "$(find "$MULLION_CACHE" -type f)" ] && [ "$(ls "$MULLION_CACHE" | LC_ALL=C sort | tr "\n" "|")" = "Blish HUD.exe|CefHost.exe|Gw2-64.exe|steam|" ] && [ ! -e "$CACHE/fork" ] && [ ! -e "$CACHE/dxmt" ]'
 check "  and leaves the per-user cache folder's dxmt/ alone" other_dxmt_kept
 # The engine's archive from a browser, put into the downloads folder by hand: quarantined, and tar
 # copies the attribute onto every file it unpacks; the app takes it off the whole engine
@@ -153,16 +149,16 @@ xattr -w com.apple.quarantine "0083;6731f0a1;Safari;" "$QA"
 mkdir -p "$SANDBOX/tar-check" && tar -xJf "$QA" -C "$SANDBOX/tar-check"
 check "a quarantined archive: tar alone copies the attribute onto what it unpacks" sh -c "xattr -r '$SANDBOX/tar-check' | grep -q com.apple.quarantine"
 # An app copied out of a DMG downloaded in a browser (a dev build: ad hoc signed, not notarized):
-# its components are quarantined too, and the DXMT tree and version.dll are copied from them
-qc() { find "$COMP/dxmt" -type f; [ ! -d "$COMP/ntdll" ] || find "$COMP/ntdll" -type f; [ ! -d "$COMP/macdrv" ] || find "$COMP/macdrv" -type f; [ ! -d "$COMP/fex" ] || find "$COMP/fex" -type f; echo "$COMP/ui-scale/version.dll"; }
+# its components are quarantined too, and Mullion's tree and version.dll are copied from them
+qc() { find "$COMP/mullion" -type f; [ ! -d "$COMP/ntdll" ] || find "$COMP/ntdll" -type f; [ ! -d "$COMP/macdrv" ] || find "$COMP/macdrv" -type f; [ ! -d "$COMP/fex" ] || find "$COMP/fex" -type f; echo "$COMP/ui-scale/version.dll"; }
 qc | while IFS= read -r f; do xattr -w com.apple.quarantine "0083;6731f0a1;Safari;" "$f"; done
 cp -p "$COMP/ui-scale/version.dll" "$SANDBOX/cp-check"
 check "quarantined components: cp -p alone copies the attribute" sh -c "xattr '$SANDBOX/cp-check' | grep -q com.apple.quarantine"
 replace_during_start reinstall-engine
 check "reinstall-engine from it: the verified download, unpacked again" eval '[ "$rc" = 0 ] && echo "$out" | grep -q "^@done" && echo "$out" | grep -q "using the verified download"'
-check "  no file of the engine has the quarantine attribute (my DXMT tree, ntdll.so and winemac.so, copied from the components, included)" sh -c "! xattr -r '$ENG' | grep -q com.apple.quarantine"
-check "  graphics=yes after it, the engine as it ships with my DXMT in its tree, the ntdll.so and winemac.so Settings asks for and the engine's own FEX" \
-  eval '[ "$(st graphics)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork && ntdll_is $MYWINE && winemac_is $MYDRV && win32u_is engine && fex_is engine && kk_is $(kkb && echo mine || echo engine)'
+check "  no file of the engine has the quarantine attribute (Mullion's tree, ntdll.so and winemac.so, copied from the components, included)" sh -c "! xattr -r '$ENG' | grep -q com.apple.quarantine"
+check "  graphics=yes after it, the engine as it ships with Mullion in its tree, the ntdll.so and winemac.so Settings asks for and the engine's own FEX" \
+  eval '[ "$(st graphics)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is mullion && ntdll_is $MYWINE && winemac_is $MYDRV && win32u_is engine && fex_is engine && kk_is $(kkb && echo mine || echo engine)'
 if fexb; then
   check "  set fex mine from quarantined components: none of FEX's files in the engine has the attribute" \
     eval 'g set fex mine >/dev/null && fex_is mine && ! xattr -r "$FW" | grep -q com.apple.quarantine && g set fex engine >/dev/null && fex_is engine'
@@ -259,17 +255,17 @@ check "  killed after the second rename, status commits the matching manifest" \
   eval '[ -x "$ENG/bin/wine" ] && [ "$(plutil -extract engine_sha256 raw -o - "$MF")" = "$OLD_SHA" ] && [ "$(st installed engine_installed)" = yes/yes ] && new_intact'
 echo "$OLD_SHA" >"$ENG/.gw2om-source"
 sed -i '' "s/$GW2_ON_MAC_ENGINE_SHA256/$OLD_SHA/g" "$MF"
-mv "$AD/dxmt.conf" "$SANDBOX/saved.conf"; mkdir "$AD/dxmt.conf"
+mv "$AD/mullion.conf" "$SANDBOX/saved.conf"; mkdir "$AD/mullion.conf"
 out=$(g repair 2>&1) && rc=0 || rc=$?
-rmdir "$AD/dxmt.conf"; mv "$SANDBOX/saved.conf" "$AD/dxmt.conf"
+rmdir "$AD/mullion.conf"; mv "$SANDBOX/saved.conf" "$AD/mullion.conf"
 check "  a bottle settings failure after replacement keeps the new engine and matching manifest" \
-  eval '[ "$rc" != 0 ] && has <(echo "$out") "dxmt.conf is a folder" && new_intact'
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "mullion.conf is a folder" && new_intact'
 rm -f "$AD/notes.new"
 echo "stale old engine rule" >"$AD/compatdb.rules"
 echo "$OLD_SHA" >"$ENG/.gw2om-source"
 out=$(g repair 2>&1) && rc=0 || rc=$?
 check "  repair once nothing runs: this app's engine replaces it, with my files and rules in it, saying so" \
-  eval '[ "$rc" = 0 ] && echo "$out" | grep -qxF "The engine here is Mach9 0.3.1 · Wine 11.21; Mach9 0.8.1 · Wine 12.0-rc2 replaces it" && [ "$(st installed engine_installed)" = yes/yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is fork && ntdll_is $MYWINE && winemac_is $MYDRV && [ "$(cat "$AD/compatdb.rules")" = "$(g rules)" ]'
+  eval '[ "$rc" = 0 ] && echo "$out" | grep -qxF "The engine here is Mach9 0.3.1 · Wine 11.21; Mach9 0.8.1 · Wine 12.0-rc2 replaces it" && [ "$(st installed engine_installed)" = yes/yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is mullion && ntdll_is $MYWINE && winemac_is $MYDRV && [ "$(cat "$AD/compatdb.rules")" = "$(g rules)" ]'
 mkdir "$AD/.lock"
 check "a second operation is refused while one runs (lock)" sh -c "'$G' repair 2>&1 | grep -q 'Another $APP_NAME'"
 rmdir "$AD/.lock"

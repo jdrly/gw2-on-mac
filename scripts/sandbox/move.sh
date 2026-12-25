@@ -119,6 +119,8 @@ settings_moved() {
   printf '%s\n' "$FROM01" | while read -r k how; do
     case " $OLD_SET " in *" $k="*) ;; *) echo "OLD_SET has no $k"; return 1 ;; esac
     want=$(printf '%s\n' $OLD_SET | sed -n "s/^$k=//p")
+    # (0.1's cap of 40 is no choice here: 45 is the nearest)
+    [ "$k=$want" != fpscap=40 ] || want=45
     got=$(kv "$now" "$k")
     case "$how" in
       kept) [ "$got" = "$want" ] || { echo "$k: $got, not $want"; return 1; } ;;
@@ -384,11 +386,11 @@ check "  the ReShade folder with the preset and shaders; its ini names this app'
 check "  no line of either ini names a folder of 0.1's" eval 'ini_clean "$GM/ReShade.ini" && ini_clean "$AD/ReShade/ReShade.ini"'
 check "  the larger interface: this app's version.dll, its ini from the settings" \
   eval 'same "$COMP/ui-scale/version.dll" "$GM/version.dll" && has "$GM/gw2-ui-scale.ini" "^scale=2.0\$"'
-check "  the settings, key by key as SETTINGS_FROM_01 says, at this version; Vsync, which 0.1 doesn't have, at its default" \
-  eval 'settings_moved && grep -q "^settings_version=" "$AD/settings.conf" && ! grep -q -e "^coolworkers=" -e "^gamemode=" "$AD/settings.conf" && [ "$(sett vsync)" = on ]'
+check "  the settings, key by key as SETTINGS_FROM_01 says, at this version; fpscap=40 as 45, no Shader warming" \
+  eval 'settings_moved && grep -q "^settings_version=" "$AD/settings.conf" && ! grep -q -e "^coolworkers=" -e "^gamemode=" -e "^warm=" "$AD/settings.conf"'
 check "  no DXMT or ReShade cache of 0.1's came along" eval '[ -z "$(find "$CACHE" -type f \( -name shaders.bin -o -name effect.bin \) 2>/dev/null)" ]'
 check "  the summary: what came along, what changed, Steam's login, 0.1 as it was" \
-  eval 'has <(mv_done) "^Your install moved from GW2 on Mac 0.1: Steam with Guild Wars 2 in its library (moved on this disk, no extra space), your game settings, your addons as they were (arcdps, ReShade with your presets, the larger interface) and your settings\. Changed from GW2 on Mac 0\.1: Cooler job workers isn.t a setting on this engine; Faster locks is on, this version.s default; Game Mode is always on here\. Steam may ask you to sign in once\. To play on GW2 on Mac 0\.1 again, choose Rollback to 0\.1\.4 in Settings › Troubleshooting\. Press Play\.$" || { mv_done; false; }'
+  eval 'has <(mv_done) "^Your install moved from GW2 on Mac 0.1: Steam with Guild Wars 2 in its library (moved on this disk, no extra space), your game settings, your addons as they were (arcdps, ReShade with your presets, the larger interface) and your settings\. Changed from GW2 on Mac 0\.1: Frame cap is 45: 40 isn.t a choice here; Shader warming isn.t a setting on this engine; Cooler job workers isn.t a setting on this engine; Faster locks is on, this version.s default; Game Mode is always on here\. Steam may ask you to sign in once\. To play on GW2 on Mac 0\.1 again, choose Rollback to 0\.1\.4 in Settings › Troubleshooting\. Press Play\.$" || { mv_done; false; }'
 check "  0.1's folders as they were, but for the Steam folder" o1_rest_same "$O1ST"
 c=$(play_cmd)
 check "  Play: Steam as crossover" eval 'every_wine_as crossover && [[ "$c" == *"steam.exe -applaunch 1284210"* ]]'

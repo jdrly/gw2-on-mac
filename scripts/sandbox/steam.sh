@@ -37,8 +37,8 @@ check "set retina off while it runs: saved" sh -c "'$G' set retina off | grep -q
 check "  but the registry waits (Wine reads it at the session's start)" reg "$ALL_MAC" RetinaMode y
 check "  and EmulateModeset=Y from an earlier 0.2 build stays until then, as Gw2-64.exe's own does" \
   eval 'reg "$ALL_X11" EmulateModeset Y && reg "$GW2_X11" EmulateModeset Y'
-check "set dxmt engine while it runs: saved, and the tree waits (the session's processes have it loaded)" \
-  eval '"$G" set dxmt engine | grep -q "after Steam has quit" && [ "$(sett dxmt)" = engine ] && dxgi_is fork && [ "$(st graphics)" = switch ]'
+! drv || check "set macdrv engine while it runs: saved, and the file waits (the session's processes have it loaded)" \
+  eval '"$G" set macdrv engine | grep -q "after Steam has quit" && [ "$(sett macdrv)" = engine ] && winemac_is mine && [ "$(st macdrv_ready)" = switch ]'
 check "set rawmouse off while it runs: saved, for the next game start with Steam still open (the rules are written at each)" \
   eval '[ "$("$G" set rawmouse off)" = "@done rawmouse=off. It takes effect the next time the game starts." ] && [ "$(sett rawmouse)" = off ] && g set rawmouse on >/dev/null'
 check "set nativefs on while it runs: refused, the setting and the registry kept" \
@@ -46,7 +46,7 @@ check "set nativefs on while it runs: refused, the setting and the registry kept
 check "set arcdps on while it runs: refused, nothing placed" eval '! "$G" set arcdps on >"$SANDBOX/arc.txt" 2>&1 && has "$SANDBOX/arc.txt" "Quit Guild Wars 2 and Steam first" && [ ! -e "$STEAM/steamapps/common/Guild Wars 2/d3d11.dll" ]'
 kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
 mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
-check "  once it has ended, the switch goes through" eval 'g set dxmt engine >/dev/null && dxgi_is engine && g set dxmt fork >/dev/null && dxgi_is fork'
+! drv || check "  once it has ended, the switch goes through" eval 'g set macdrv engine >/dev/null && winemac_is engine && g set macdrv mine >/dev/null && winemac_is mine'
 : >"$STANDIN_LOG"; GW2_ON_MAC_WATCH_GRACE=0 g play >/dev/null 2>&1; started
 check "  the next Play writes EmulateModeset=N" reg "$ALL_X11" EmulateModeset N
 check "    and leaves Gw2-64.exe's own Y alone (two values in all)" \
@@ -181,7 +181,7 @@ if fexb; then
     eval 'fex_is mine && echo "$out" | grep -q "^FEX: my FEX (jdrly/FEX ${MYFEX_COMMIT:0:11}) is in the engine, the engine.s own kept next to each" && has "$STANDIN_LOG" "^wine "'
   check "  the session's record: LIB_fex=mine, its commit and the sha256 of xtajit64.dll in the engine" \
     eval '[ "$(sed -n "s/^LIB_fex=//p" "$LOGS/session.env")" = "mine $MYFEX_COMMIT $(shasum -a 256 "$COMP/fex/aarch64-windows/libarm64ecfex.dll" | cut -d" " -f1)" ]'
-  printf 'info:  GW2 fork v0.80-441-ge02a4d6: DXMT_STATS=1 cpus=8 refresh=60\n' >"$LOGS/Gw2-64_d3d11.log"
+  printf 'info:  Using feature level D3D_FEATURE_LEVEL_11_1\n' >"$LOGS/Gw2-64_d3d11.log"
   out=$("$APP/Contents/Resources/session-report.sh" 2>&1)
   check "  the session report's FEX that ran names my commit, as the record does" \
     has <(echo "$out") "^FEX that ran: my FEX, jdrly/FEX ${MYFEX_COMMIT:0:11} (xtajit64.dll sha256 $(shasum -a 256 "$COMP/fex/aarch64-windows/libarm64ecfex.dll" | cut -c1-12))$"
@@ -221,7 +221,7 @@ check "  then the header through the peak, the three rwx/rwx regions, and the su
 check "  and no other region, nor the legend" eval '! grep -qE "(r--|rw-|---)/r|^Idle exit|^==== (regions|Legend)" "$vf"'
 cp -p "$LOGS/session.env" "$SANDBOX/session.env.keep"
 touch -t 202601010000 "$LOGS/session.env"
-[ -f "$LOGS/Gw2-64_d3d11.log" ] || printf 'info:  GW2 fork v0.80-441-ge02a4d6: DXMT_STATS=1 cpus=8 refresh=60\n' >"$LOGS/Gw2-64_d3d11.log"
+[ -f "$LOGS/Gw2-64_d3d11.log" ] || printf 'info:  Using feature level D3D_FEATURE_LEVEL_11_1\n' >"$LOGS/Gw2-64_d3d11.log"
 check "  the session report: the footprint, three buffers by size, two discards" \
   has <("$APP/Contents/Resources/session-report.sh" 2>&1) "^vmmap at [0-9.]* min (${vf##*/}): footprint 8.4G, peak 9.0G; code buffers 16M full, 32M full, 64M 25.4M resident; FEX has thrown its code away 2 times$"
 rm -f "$vf" "$SANDBOX/vmmap.args"

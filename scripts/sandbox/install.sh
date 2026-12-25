@@ -8,7 +8,7 @@ out=$(GW2_ON_MAC_DRY_RUN=1 g install steam 2>&1); rc=$?
 check "dry-run install steam exits 0" [ "$rc" = 0 ]
 check "dry-run install steam reaches phase 4" has <(echo "$out") "@phase 4"
 check "dry-run prints the game's environment" has <(echo "$out") "WINEPREFIX=$BOTTLE"
-check "  with my DXMT fork's variables (it goes into the engine)" eval 'echo "$out" | grep -qxF "[dry-run]   DXMT_CACHE_DIR=$CACHE/fork" && echo "$out" | grep -qxF "[dry-run]   DXMT_WARM=all" && echo "$out" | grep -q "^\[dry-run\] my DXMT fork (.*) as the engine.s DXMT tree"'
+check "  with Mullion, which goes into the engine" eval 'echo "$out" | grep -qxF "[dry-run]   MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/steam" && echo "$out" | grep -qxF "[dry-run] Mullion ($(head -1 "$COMP/mullion/VERSION")) in the engine" && ! echo "$out" | grep -q "DXMT_"'
 if mine; then
   check "  with my ntdll.so for the engine" has <(echo "$out") "^\[dry-run\] my ntdll.so (jdrly/wine ${MYWINE_COMMIT:0:11}) in the engine$"
 else
@@ -33,8 +33,8 @@ check "  with the rules file and no WINE_COMPATDB" eval 'echo "$out" | grep -qxF
 check "dry-run creates nothing" eval '[ -z "$(ad_list)" ] && [ ! -e "$CACHE" ]'
 check "fresh status: not installed" [ "$(st installed)" = no ]
 check "fresh status: no engine" [ "$(st engine_installed)" = no ]
-check "fresh status: the engine's pins (Mach9 0.8.1: Wine, FEX, DXMT commits)" \
-  [ "$(st engine engine_wine engine_fex engine_dxmt)" = mach9-v0.8.1/ba2c1c0c41e/a51beb137fe/1308b66e930 ]
+check "fresh status: the engine's pins (Mach9 0.8.1: Wine and FEX commits)" \
+  [ "$(st engine engine_wine engine_fex)" = mach9-v0.8.1/ba2c1c0c41e/a51beb137fe ]
 check "fresh status: gamemode=engine (the engine's loader)" [ "$(st gamemode)" = engine ]
 check "fresh status: disk_free is a number" [ "$(st disk_free)" -gt 0 ]
 out=$(env -u GW2_ON_MAC_ENGINE_URL -u GW2_ON_MAC_ENGINE_SHA256 -u GW2_ON_MAC_ENGINE_SIZE GW2_ON_MAC_DRY_RUN=1 "$G" install steam 2>&1)
@@ -102,10 +102,10 @@ check "the phases 1-4 in order" [ "$(echo "$out" | grep '^@phase' | tr '\n' ' ')
 check "@progress lines for the engine" has <(echo "$out") "@progress Wine engine"
 check "installed=yes" [ "$(st installed)" = yes ]
 check "engine_installed=yes" [ "$(st engine_installed)" = yes ]
-check "graphics=yes: my DXMT fork, as Settings asks by default" [ "$(st graphics dxmt dxmt_tree)" = yes/fork/fork ]
-check "  status names the fork's build and its release" eval 'ST_OUT=$(g status); [ "$(kv "$ST_OUT" dxmt_version)" = "$(head -1 "$COMP/dxmt/VERSION")" ] && [ -n "$(kv "$ST_OUT" dxmt_commit)" ] && [ -n "$(kv "$ST_OUT" dxmt_release)" ] && head -1 "$COMP/dxmt/VERSION" | grep -qF "v$(kv "$ST_OUT" dxmt_release)-"'
-check "  the install says so" has <(echo "$out") "^DXMT: my DXMT fork ($(head -1 "$COMP/dxmt/VERSION")) draws the game"
-check "  the engine's DXMT tree is mine, the engine's own next to it as it ships" dxgi_is fork
+check "graphics=yes: Mullion" [ "$(st graphics mullion_tree)" = yes/mullion ]
+check "  status names its build, release and commit" eval 'ST_OUT=$(g status); [ "$(kv "$ST_OUT" mullion_version)" = "$(head -1 "$COMP/mullion/VERSION")" ] && [ "$(kv "$ST_OUT" mullion_commit)" = "$(sed -n "s/^commit: //p" "$COMP/mullion/VERSION")" ] && [ -n "$(kv "$ST_OUT" mullion_release)" ] && head -1 "$COMP/mullion/VERSION" | grep -qF "v$(kv "$ST_OUT" mullion_release)" && ! echo "$ST_OUT" | grep -qi -e dxmt -e "^metal"'
+check "  the install says so" has <(echo "$out") "^Mullion ($(head -1 "$COMP/mullion/VERSION")) draws the game$"
+check "  the tree in use is Mullion's, the engine's own next to it as it ships" dxgi_is mullion
 if mine; then
   check "my ntdll.so in the engine, the engine's own next to it as ntdll.so.engine" ntdll_is mine
   check "  status names it, its commit and its Wine release" [ "$(st wine wine_ready wine_file wine_commit wine_build wine_release)" = "mine/yes/mine/$MYWINE_COMMIT/$MYWINE_COMMIT/12.0-rc2" ]
@@ -181,7 +181,7 @@ check "  no inherited compatdb variable reached any of the install's Wine starts
   sh -c "! grep -q -e WINE_COMPATDB= -e WINE_LARGE_ADDRESS_AWARE -e WINE_PROF_SERVICE '$STANDIN_LOG' && [ \"\$(grep WINE_COMPATDB_FILE '$STANDIN_LOG')\" = '  WINE_COMPATDB_FILE=$AD/compatdb.rules' ]"
 check "Steam started with the install page" has "$STANDIN_LOG" 'wine C:\\Program Files (x86)\\Steam\\steam.exe steam://install/1284210'
 check "  without WINEDLLPATH" sh -c "! grep -q WINEDLLPATH '$STANDIN_LOG'"
-check "logs/session.env written" has "$LOGS/session.env" "SETTING_warm=on"
+check "logs/session.env written" has "$LOGS/session.env" "SETTING_metalfx=off"
 check "the manifest" has "$AD/install-manifest.json" '"route": "steam"'
 check "install.log" has "$LOGS/install.log" "install steam"
 # (0.1.x's file name and bundle id, so a 0.1.x install takes 0.2 as its update, and the id the
@@ -208,4 +208,4 @@ out=$(g finish 2>&1) && rc=0 || rc=$?
 check "finish exits 0" [ "$rc" = 0 ]
 check "  phase 5" has <(echo "$out") "@phase 5"
 check "stage=finished" [ "$(st stage)" = finished ]
-check "DXMT's cache folder" [ -d "$DXMT_CACHE" ]
+check "Mullion's cache folders" [ "$(ls "$MULLION_CACHE" 2>/dev/null | LC_ALL=C sort | tr '\n' '|')" = "Blish HUD.exe|CefHost.exe|Gw2-64.exe|steam|" ]

@@ -7,14 +7,15 @@ out=$(WINE_HEAT_NO_AVX=1 g play 2>&1) && rc=0 || rc=$?
 started
 check "play exits 0" [ "$rc" = 0 ]
 check "Steam -applaunch 1284210 with the launch options" has "$STANDIN_LOG" 'steam.exe -applaunch 1284210 -maploadinfo'
-check "  with DXMT's config file and the rules file" eval 'has "$STANDIN_LOG" "DXMT_CONFIG_FILE=$AD/dxmt.conf" && grep -qxF "  WINE_COMPATDB_FILE=$AD/compatdb.rules" "$STANDIN_LOG"'
+check "  with the rules file and Mullion's variables for Steam: no options, the cache Steam's own, and no other MULLION_ or DXMT_ variable" \
+  eval 'grep -qxF "  WINE_COMPATDB_FILE=$AD/compatdb.rules" "$STANDIN_LOG" && [ "$(grep -E "^  (MULLION|DXMT)_" "$STANDIN_LOG" | LC_ALL=C sort -u | tr "\n" "|")" = "  MULLION_DIAG_PATH=$LOGS|  MULLION_LOG_LEVEL=$([ "$(sett debug)" = on ] && echo debug || echo info)|  MULLION_LOG_PATH=$LOGS|  MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/steam|" ]'
 check "  the engine's FEX drops inherited WINE_HEAT_NO_AVX even with disableavx in compatdb.local" \
   eval '! grep -q "WINE_HEAT_NO_AVX=" "$STANDIN_LOG" "$LOGS/session.env"'
 check "  play wrote compatdb.rules before it: the rules and compatdb.local" eval '[ "$(cat "$AD/compatdb.rules")" = "$(g rules)" ] && grep -q FEX_HOSTFEATURES "$AD/compatdb.rules"'
 check "  session.env records the engine, its commits, the settings, the environment and the rules" \
-  eval 'has "$LOGS/session.env" "^ENGINE=mach9-v0.8.1$" && has "$LOGS/session.env" "^ENGINE_FEX=" && has "$LOGS/session.env" "^SETTING_hud=off$" && has "$LOGS/session.env" "^SETTING_metal=3$" && has "$LOGS/session.env" "^WINE_COMPATDB_FILE=" && [ "$(sed -n "s/^RULE=//p" "$LOGS/session.env")" = "$(cat "$AD/compatdb.rules")" ]'
-check "  and which DXMT the session loads: my fork, its build" \
-  eval 'has "$LOGS/session.env" "^DXMT_TREE=fork$" && [ "$(sed -n "s/^DXMT_FORK=//p" "$LOGS/session.env")" = "$(head -1 "$COMP/dxmt/VERSION")" ] && has "$LOGS/session.env" "^SETTING_dxmt=fork$"'
+  eval 'has "$LOGS/session.env" "^ENGINE=mach9-v0.8.1$" && has "$LOGS/session.env" "^ENGINE_FEX=" && has "$LOGS/session.env" "^SETTING_hud=off$" && has "$LOGS/session.env" "^WINE_COMPATDB_FILE=" && [ "$(sed -n "s/^RULE=//p" "$LOGS/session.env")" = "$(cat "$AD/compatdb.rules")" ]'
+check "  and which Mullion the session loads" \
+  eval '[ "$(sed -n "s/^MULLION=//p" "$LOGS/session.env")" = "$(head -1 "$COMP/mullion/VERSION")" ] && has "$LOGS/session.env" "^MULLION_COMMIT=[0-9a-f]\{40\}$"'
 # (WINE_HEAT_APFLG when my ntdll.so names it, docs/adr/0039; launcher frames after them, with my
 # Mac driver: no row since #446)
 apflg_tail=""

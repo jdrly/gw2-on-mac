@@ -1,6 +1,6 @@
 # The present fences and the 128 MB code buffer are on in every build
 
-Decided 2026-11-27. Status: accepted. `arm64` only.
+Decided 2026-11-27. Status: accepted, `DXMT_MTL4_PRESENT_FENCES` superseded by ADR 0054. `arm64` only.
 
 Two lines of `dev-switches.conf` have earned a place in every build. A release reads none of that
 file, so until now neither reached a player.

@@ -1,6 +1,11 @@
 # The components build.sh bundles (prebuilt/), for a checkout without my development workspace:
 # https://github.com/jdrly/gw2-on-mac/releases/download/<tag>/<file>, a pre-release, made by
 # scripts/stage-components.sh --pack and fetched and checked by scripts/stage-components.sh.
+# Only its ui-scale/ is used: this archive is from before docs/adr/0054 and has my DXMT fork too, which
+# is dropped. Mullion, the D3D11 driver, is a download of its own that has to be here, mullion_url=
+# and mullion_sha256=: jdrly/mullion's asset
+# https://github.com/jdrly/mullion/releases/download/gw2-builds/mullion-gw2-<commit>.tar.xz and its
+# sha256, as GitHub reports it.
 # My ntdll.so is a download of its own when ntdll_url= and ntdll_sha256= are here: jdrly/wine's
 # asset https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-<commit>.tar.xz
 # and its sha256. My winemac.so the same with macdrv_url= and macdrv_sha256=, the asset
@@ -13,6 +18,8 @@
 tag=components-2026-12-23-v081e
 file=gw2-on-mac-components-2026-12-23-v081e.tar.xz
 sha256=c14baa2497a4528cefc0c7edf3033a1e6c530b28190b54d858f1de671c938900
+mullion_url=https://github.com/jdrly/mullion/releases/download/gw2-builds/mullion-gw2-b0b401d402806d0bfe2e417d633e1e2a40078220.tar.xz
+mullion_sha256=6377cd3f2e658cbf0214974884c4312e6017ffacdd563803443ede5d27642a69
 ntdll_url=https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-dd05963f45101887fe20bce402a8c0b6c8f20c4f.tar.xz
 ntdll_sha256=13968291596b4a2dd9bf80c7bbd5362474a0099f3b9fcfaca70b9bd3bc3279b1
 macdrv_url=https://github.com/jdrly/wine/releases/download/arm64-builds/macdrv-arm64-dd05963f45101887fe20bce402a8c0b6c8f20c4f.tar.xz

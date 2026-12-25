@@ -1,21 +1,21 @@
 # Dev build: a development build (X.Y.Z-dev.N) or release candidate (X.Y.Z-rc.N) of GW2 on Mac 0.2
-# (arm64) made on GitHub's runners and published as a pre-release v<version>, signed ad hoc and not
+# and 0.3 (arm64) made on GitHub's runners and published as a pre-release v<version>, signed ad hoc and not
 # notarized (no secret, no Developer ID). A release candidate is built and published exactly as a
 # development build is; only its name differs (docs/adr/0017). I download it with
 # `gh release download`, which sets no quarantine attribute.
 #
-#   plan        the DXMT commit (a full sha on jdrly/dxmt's gw2-on-mac, by default the newest whose
-#               GW2 run for its push ended success, printed with the branch head's state), the Wine
+#   plan        the Mullion commit (a full sha on jdrly/mullion's gw2-on-mac, by default the one
+#               prebuilt.lock's mullion_url names; docs/adr/0054), the Wine
 #               and Mac driver commits (full shas on jdrly/wine's gw2-on-mac, by default none), the
 #               FEX commit (a full sha on jdrly/FEX's gw2-on-mac, by default none), the KosmicKrisp
 #               commit (a full sha on jdrly/mesa's gw2-on-mac, by default the one prebuilt.lock's
 #               kosmickrisp_url names, or none) and the version (by default build.sh's DEV_VERSION)
-#   components  my DXMT fork's build of that commit: the release asset dxmt-arm64-<commit>.tar.xz of
-#               jdrly/dxmt's arm64-builds, checked against the digest GitHub reports, or else the
-#               artifact dxmt-arm64-<commit> of the fork's GW2 run for it, fetched with this run's
-#               own token. The interface addon built here by scripts/build-addon.sh. Both staged by
-#               scripts/stage-components.sh, which refuses another commit, another engine or a
-#               winemetal.so without a valid signature; the refusals are proved on copies. With a
+#   components  Mullion's build of that commit: the release asset mullion-gw2-<commit>.tar.xz of
+#               jdrly/mullion's gw2-builds, checked against the digest GitHub reports. The interface
+#               addon built here by scripts/build-addon.sh. Both staged by
+#               scripts/stage-components.sh, which refuses another commit, another engine, a file
+#               missing or one too many, or a winemetal.so without a valid signature; the refusals
+#               are proved on copies. With a
 #               Wine commit, my ntdll.so: the release asset ntdll-arm64-<commit>.tar.xz of
 #               jdrly/wine's arm64-builds, checked against the digest GitHub reports, which
 #               stage-components.sh refuses for another commit, another base or engine, a file its
@@ -43,14 +43,14 @@
 #               GW2-on-Mac-<version>.build.txt, and with publish the pre-release. Only this
 #               job may write to the repository. Its refusals are proved on copies first.
 #
-# Run by hand on arm64: gh workflow run devbuild.yml --ref arm64 [-f dxmt_commit=<sha>]
+# Run by hand on arm64: gh workflow run devbuild.yml --ref arm64 [-f mullion_commit=<sha>]
 # [-f wine_commit=<sha>] [-f macdrv_commit=<sha>] [-f fex_commit=<sha>] [-f kosmickrisp_commit=<sha>]
 # [-f version=X.Y.Z-dev.N|X.Y.Z-rc.N]
 # [-f publish=false]. A pull request that changes this workflow or scripts/release.sh runs it with
 # publish false and no wine_commit, macdrv_commit or fex_commit; a dry run keeps the DMG and the
 # record as an artifact for 7 days. Checks runs every group on the same commit, and renders when
 # the change can reach them (docs/adr/0013), so the dry run proves what Checks can't
-# (docs/adr/0022): the plan, my real DXMT staged with its refusals, the build from it and the
+# (docs/adr/0022): the plan, the real Mullion staged with its refusals, the build from it and the
 # package. A run by hand, with publish false or not, runs every group and renders, unless Checks has
 # passed on that commit, or on the pull request squashed into it with the same files (the plan job's
 # last step).
@@ -59,8 +59,8 @@ name: Dev build
 on:
   workflow_dispatch:
     inputs:
-      dxmt_commit:
-        description: A full sha on jdrly/dxmt's gw2-on-mac; empty is the newest whose GW2 run passed
+      mullion_commit:
+        description: A full sha on jdrly/mullion's gw2-on-mac; empty is the one prebuilt.lock pins
         type: string
         default: ""
       wine_commit:
@@ -109,8 +109,8 @@ defaults:
     shell: bash
 
 env:
-  DXMT_REPO: jdrly/dxmt
-  DXMT_BRANCH: gw2-on-mac
+  MULLION_REPO: jdrly/mullion
+  MULLION_BRANCH: gw2-on-mac
   WINE_REPO: jdrly/wine
   WINE_BRANCH: gw2-on-mac
   FEX_REPO: jdrly/FEX
@@ -128,7 +128,7 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      dxmt_commit: ${{ steps.plan.outputs.dxmt_commit }}
+      mullion_commit: ${{ steps.plan.outputs.mullion_commit }}
       wine_commit: ${{ steps.plan.outputs.wine_commit }}
       macdrv_commit: ${{ steps.plan.outputs.macdrv_commit }}
       fex_commit: ${{ steps.plan.outputs.fex_commit }}
@@ -141,11 +141,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: The DXMT, Wine, Mac driver, FEX and KosmicKrisp commits and the version
+      - name: The Mullion, Wine, Mac driver, FEX and KosmicKrisp commits and the version
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          DXMT_COMMIT: ${{ inputs.dxmt_commit }}
+          MULLION_COMMIT: ${{ inputs.mullion_commit }}
           WINE_COMMIT: ${{ inputs.wine_commit }}
           MACDRV_COMMIT: ${{ inputs.macdrv_commit }}
           FEX_COMMIT: ${{ inputs.fex_commit }}
@@ -162,28 +162,13 @@ jobs:
             status="$(gh api "repos/$2/compare/$4...$3" --jq .status)" || fail "$2 has no commit $4"
             case "$status" in ahead|identical) ;; *) fail "$4 is not on $2's $3 ($status)" ;; esac
           }
-          # Without dxmt_commit: the newest commit on the branch whose GW2 run for its push ended
-          # success (the runs come newest first, one per push), not a head whose run is still going
-          if [ -z "$DXMT_COMMIT" ]; then
-            runs="repos/$DXMT_REPO/actions/workflows/gw2.yml/runs"
-            out="$(gh api "$runs?branch=$DXMT_BRANCH&event=push&status=success&per_page=1" \
-              --jq '.workflow_runs[0] | [.head_sha, .html_url] | @tsv')" || fail "Could not read $DXMT_REPO's GW2 runs"
-            IFS=$'\t' read -r DXMT_COMMIT url <<<"$out"
-            [ -n "$DXMT_COMMIT" ] || fail "$DXMT_REPO's $DXMT_BRANCH has no GW2 run that ended success"
-            # (why, for the notice: the head and its run's state; a failed read only shortens it)
-            head="$(gh api "repos/$DXMT_REPO/branches/$DXMT_BRANCH" --jq .commit.sha)" || head=""
-            if [ "$head" = "$DXMT_COMMIT" ]; then
-              why="the branch's head"
-            elif [ -z "$head" ]; then
-              why="the branch's head couldn't be read"
-            else
-              state="$(gh api "$runs?head_sha=$head&event=push&per_page=1" --jq '.workflow_runs[0] // empty
-                | "is \(if .status == "completed" then .conclusion else .status end), \(.html_url)"')" || state=""
-              why="not the branch's head $head, whose GW2 run ${state:-is missing or unread}"
-            fi
-            echo "::notice title=DXMT::$DXMT_COMMIT, the newest commit on $DXMT_BRANCH whose GW2 run passed ($url); $why"
+          # Without mullion_commit: the commit of the asset prebuilt.lock pins, which a release bundles
+          if [ -z "$MULLION_COMMIT" ]; then
+            MULLION_COMMIT="$(sed -n 's|^mullion_url=.*/mullion-gw2-\([0-9a-f]\{40\}\)\.tar\.xz$|\1|p' prebuilt.lock)"
+            [ -n "$MULLION_COMMIT" ] || fail "prebuilt.lock pins no Mullion"
+            echo "::notice title=Mullion::$MULLION_COMMIT, the one prebuilt.lock pins"
           fi
-          on_branch dxmt_commit "$DXMT_REPO" "$DXMT_BRANCH" "$DXMT_COMMIT"
+          on_branch mullion_commit "$MULLION_REPO" "$MULLION_BRANCH" "$MULLION_COMMIT"
           [ -z "$WINE_COMMIT" ] || on_branch wine_commit "$WINE_REPO" "$WINE_BRANCH" "$WINE_COMMIT"
           [ -z "$MACDRV_COMMIT" ] || on_branch macdrv_commit "$WINE_REPO" "$WINE_BRANCH" "$MACDRV_COMMIT"
           [ -z "$FEX_COMMIT" ] || on_branch fex_commit "$FEX_REPO" "$FEX_BRANCH" "$FEX_COMMIT"
@@ -209,7 +194,7 @@ jobs:
             [ "$PUBLISH" != true ] || fail "The tag v$VERSION already exists; give a higher version"
             echo "::notice title=Version::The tag v$VERSION already exists; a publishing run would refuse this version"
           fi
-          { echo "dxmt_commit=$DXMT_COMMIT"; echo "wine_commit=$WINE_COMMIT"; echo "macdrv_commit=$MACDRV_COMMIT"
+          { echo "mullion_commit=$MULLION_COMMIT"; echo "wine_commit=$WINE_COMMIT"; echo "macdrv_commit=$MACDRV_COMMIT"
             echo "fex_commit=$FEX_COMMIT"; echo "kosmickrisp_commit=$KK_COMMIT"; echo "version=$VERSION"; echo "publish=$PUBLISH"; } | tee -a "$GITHUB_OUTPUT"
 
       # checked=true: Checks has passed on this commit's files, so the checks job runs settings and
@@ -287,7 +272,7 @@ jobs:
       mmdevapi_commit: ${{ steps.wine.outputs.mmdevapi_commit }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      DXMT_COMMIT: ${{ needs.plan.outputs.dxmt_commit }}
+      MULLION_COMMIT: ${{ needs.plan.outputs.mullion_commit }}
       WINE_COMMIT: ${{ needs.plan.outputs.wine_commit }}
       MACDRV_COMMIT: ${{ needs.plan.outputs.macdrv_commit }}
       FEX_COMMIT: ${{ needs.plan.outputs.fex_commit }}
@@ -298,75 +283,50 @@ jobs:
           persist-credentials: false
 
       # Unpacked where stage-components.sh looks with the checkout as the workspace
-      # (work/dxmt-arm64/install; work/ is ignored by git)
-      - name: DXMT for the commit
+      # (work/mullion-arm64/install; work/ is ignored by git)
+      - name: Mullion for the commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           fail() { echo "::error::$*"; exit 1; }
-          name="dxmt-arm64-$DXMT_COMMIT" dl="$RUNNER_TEMP/dxmt" dir=work/dxmt-arm64/install
+          name="mullion-gw2-$MULLION_COMMIT" dl="$RUNNER_TEMP/mullion" dir=work/mullion-arm64/install
           mkdir -p "$dl" "$dir"
-          # The release asset, if the fork has published it (jdrly/dxmt#194)
-          asset=""
-          if out="$(gh api "repos/$DXMT_REPO/releases/tags/arm64-builds" \
-            --jq ".assets[] | select(.name == \"$name.tar.xz\") | [.browser_download_url, .digest] | @tsv" 2>&1)"; then
-            asset="$out"
-          elif ! grep -q 'HTTP 404' <<<"$out"; then
-            fail "Could not read $DXMT_REPO's arm64-builds release: $out"
-          fi
-          if [ -n "$asset" ]; then
-            IFS=$'\t' read -r url digest <<<"$asset"
-            [[ $digest == sha256:* ]] || fail "GitHub reports no sha256 for $url"
-            curl -fL --retry 3 --no-progress-meter -o "$dl/$name.tar.xz" "$url"
-            sha="$(shasum -a 256 "$dl/$name.tar.xz" | cut -d' ' -f1)"
-            [ "sha256:$sha" = "$digest" ] || fail "$url is $sha, GitHub reports $digest"
-            tar -xJf "$dl/$name.tar.xz" -C "$dir"
-            from="$DXMT_REPO $DXMT_COMMIT, release asset $url"
-          else
-            # The artifact of the fork's GW2 run for the push of that commit
-            IFS=$'\t' read -r run status conclusion html < <(gh api \
-              "repos/$DXMT_REPO/actions/workflows/gw2.yml/runs?head_sha=$DXMT_COMMIT&event=push&per_page=1" \
-              --jq '.workflow_runs[0] | select(.) | [.id, .status, .conclusion // "none", .html_url] | @tsv') || true
-            [ -n "$run" ] || fail "$DXMT_REPO has no release asset $name.tar.xz and no GW2 run for the push of $DXMT_COMMIT"
-            [ "$status" = completed ] || fail "The GW2 run for $DXMT_COMMIT, $html, is $status. Start this again when it has finished."
-            [ "$conclusion" = success ] || fail "The GW2 run for $DXMT_COMMIT, $html, ended $conclusion"
-            IFS=$'\t' read -r id digest expired < <(gh api "repos/$DXMT_REPO/actions/runs/$run/artifacts?name=$name" \
-              --jq '.artifacts[0] | select(.) | [.id, .digest // "none", .expired] | @tsv') || true
-            [ -n "$id" ] || fail "$html has no artifact $name"
-            [ "$expired" = false ] || fail "The artifact $name of $html has expired; the release asset (jdrly/dxmt#194) has to come first"
-            [[ $digest == sha256:* ]] || fail "GitHub reports no sha256 for the artifact $name of $html"
-            if ! gh api "repos/$DXMT_REPO/actions/artifacts/$id/zip" >"$dl/$name.zip" 2>"$dl/error.txt"; then
-              fail "GitHub refused this run's token for $DXMT_REPO's artifact $name ($(cat "$dl/error.txt")). The release asset (jdrly/dxmt#194) has to come first."
-            fi
-            echo "::notice title=DXMT::This run's own token downloaded $DXMT_REPO's artifact $name"
-            sha="$(shasum -a 256 "$dl/$name.zip" | cut -d' ' -f1)"
-            [ "sha256:$sha" = "$digest" ] || fail "The artifact $name is $sha, GitHub reports $digest"
-            unzip -q "$dl/$name.zip" -d "$dir"
-            from="$DXMT_REPO $DXMT_COMMIT, artifact $name of $html"
-          fi
+          asset="$(gh api "repos/$MULLION_REPO/releases/tags/gw2-builds" \
+            --jq ".assets[] | select(.name == \"$name.tar.xz\") | [.browser_download_url, .digest] | @tsv")" ||
+            fail "Could not read $MULLION_REPO's gw2-builds release"
+          [ -n "$asset" ] || fail "$MULLION_REPO's gw2-builds has no asset $name.tar.xz"
+          IFS=$'\t' read -r url digest <<<"$asset"
+          [[ $digest == sha256:* ]] || fail "GitHub reports no sha256 for $url"
+          curl -fL --retry 3 --no-progress-meter -o "$dl/$name.tar.xz" "$url"
+          sha="$(shasum -a 256 "$dl/$name.tar.xz" | cut -d' ' -f1)"
+          [ "sha256:$sha" = "$digest" ] || fail "$url is $sha, GitHub reports $digest"
+          tar -xJf "$dl/$name.tar.xz" -C "$dir"
           find "$dir" -type f | LC_ALL=C sort
           cat "$dir/VERSION"
-          { echo "DXMT_FROM=$from"; echo "DXMT_ARCHIVE_SHA256=$sha"; } >>"$GITHUB_ENV"
+          { echo "MULLION_FROM=$MULLION_REPO $MULLION_COMMIT, release asset $url"; echo "MULLION_ARCHIVE_SHA256=$sha"; } >>"$GITHUB_ENV"
 
       # The commit and engine checks run before stage-components.sh writes anything
-      - name: stage-components.sh refuses another commit and another engine
+      - name: stage-components.sh refuses a Mullion of another commit or engine, a missing or an extra file, or no valid signature
         run: |
-          refuse() { # <message> <dxmt dir>
-            if GW2_ON_MAC_WORKSPACE="$PWD" DXMT_BUILD="$2" scripts/stage-components.sh >"$RUNNER_TEMP/stage.txt" 2>&1; then
-              echo "::error::stage-components.sh took a DXMT whose $1"; exit 1
+          refuse() { # <message> <dir> <what it took>
+            if GW2_ON_MAC_WORKSPACE="$PWD" MULLION_BUILD="$2" scripts/stage-components.sh >"$RUNNER_TEMP/stage.txt" 2>&1; then
+              echo "::error::stage-components.sh took a Mullion $3"; exit 1
             fi
             cat "$RUNNER_TEMP/stage.txt"
+            grep -qF "$1" "$RUNNER_TEMP/stage.txt"
           }
-          other="$RUNNER_TEMP/other-commit"
-          cp -R work/dxmt-arm64/install "$other"
-          sed -i '' "s/^commit: .*/commit: 0000000000000000000000000000000000000000/" "$other/VERSION"
-          refuse "VERSION names another commit" "$other"
-          grep -q "is not commit $DXMT_COMMIT" "$RUNNER_TEMP/stage.txt"
-          other="$RUNNER_TEMP/other-engine"
-          cp -R work/dxmt-arm64/install "$other"
-          sed -i '' -E "s/^(engine: .*sha256 )[0-9a-f]{64}/\10000000000000000000000000000000000000000000000000000000000000000/" "$other/VERSION"
-          refuse "VERSION names another engine" "$other"
-          grep -q 'names another engine than ENGINE_DEV_SHA256' "$RUNNER_TEMP/stage.txt"
+          copy() { rm -rf "$RUNNER_TEMP/mullion-copy" && cp -R work/mullion-arm64/install "$RUNNER_TEMP/mullion-copy" && echo "$RUNNER_TEMP/mullion-copy"; }
+          zero=0000000000000000000000000000000000000000
+          c="$(copy)"; sed -i '' "s/^commit: .*/commit: $zero/" "$c/VERSION"
+          refuse "is not commit $MULLION_COMMIT" "$c" "whose VERSION names another commit"
+          c="$(copy)"; sed -i '' -E "s/^(engine: .*sha256 )[0-9a-f]{64}/\1$zero${zero:0:24}/" "$c/VERSION"
+          refuse "names another engine than ENGINE_DEV_SHA256" "$c" "whose VERSION names another engine"
+          c="$(copy)"; rm "$c/i386-windows/dxgi.dll"
+          refuse "missing $c/i386-windows/dxgi.dll" "$c" "without its i386 dxgi.dll"
+          c="$(copy)"; echo extra >"$c/aarch64-windows/d3d12.dll"
+          refuse "has other files than a Mullion build's" "$c" "with a file too many"
+          c="$(copy)"; codesign --remove-signature "$c/aarch64-unix/winemetal.so"
+          refuse "has no valid signature" "$c" "with a winemetal.so that codesign --verify rejects"
 
       # Unpacked where stage-components.sh looks (work/ntdll-arm64/install,
       # work/mmdevapi-arm64/install, work/macdrv-arm64/install); with WINE_COMMIT or MACDRV_COMMIT
@@ -469,7 +429,7 @@ jobs:
           scripts/build-addon.sh
           echo "MINGW=$(x86_64-w64-mingw32-gcc --version | head -1)" >>"$GITHUB_ENV"
 
-      # On copies, with the addon there: stage-components.sh checks my Wine builds after the DXMT and
+      # On copies, with the addon there: stage-components.sh checks my Wine builds after Mullion and
       # the addon, and before it writes anything
       - name: stage-components.sh refuses an ntdll.so, mmdevapi.dll or winemac.so of another commit, base or engine, another file or no valid signature
         if: env.WINE_COMMIT != '' || env.MACDRV_COMMIT != ''
@@ -514,7 +474,7 @@ jobs:
           [ -z "${MMDEVAPI_COMMIT:-}" ] || refusals mmdevapi mmdevapi.dll MMDEVAPI_BUILD "$MMDEVAPI_COMMIT"
           [ -z "$MACDRV_COMMIT" ] || refusals macdrv winemac.so MACDRV_BUILD "$MACDRV_COMMIT"
 
-      # The same on copies of my FEX, after the DXMT, the addon and my Wine builds
+      # The same on copies of my FEX, after Mullion, the addon and my Wine builds
       - name: stage-components.sh refuses a FEX of another commit, base or engine, another file or a .so without a valid signature
         if: env.FEX_COMMIT != ''
         run: |
@@ -569,12 +529,12 @@ jobs:
           refuse "has no valid signature" "$c" "with a $f that codesign --verify rejects"
       - name: Stage
         run: |
-          GW2_ON_MAC_WORKSPACE="$PWD" STAGED_FROM="$DXMT_FROM; ${WINE_FROM:+$WINE_FROM; }${MMDEVAPI_FROM:+$MMDEVAPI_FROM; }${MACDRV_FROM:+$MACDRV_FROM; }${FEX_FROM:+$FEX_FROM; }${KK_FROM:+$KK_FROM; }the addon built on this runner" scripts/stage-components.sh
+          GW2_ON_MAC_WORKSPACE="$PWD" STAGED_FROM="$MULLION_FROM; ${WINE_FROM:+$WINE_FROM; }${MMDEVAPI_FROM:+$MMDEVAPI_FROM; }${MACDRV_FROM:+$MACDRV_FROM; }${FEX_FROM:+$FEX_FROM; }${KK_FROM:+$KK_FROM; }the addon built on this runner" scripts/stage-components.sh
           mkdir -p "$RUNNER_TEMP/components"
           tar -cf "$RUNNER_TEMP/components/prebuilt.tar" prebuilt
-          { echo "dxmt $DXMT_COMMIT"
-            echo "dxmt from $DXMT_FROM"
-            echo "dxmt archive sha256 $DXMT_ARCHIVE_SHA256"
+          { echo "mullion $MULLION_COMMIT"
+            echo "mullion from $MULLION_FROM"
+            echo "mullion archive sha256 $MULLION_ARCHIVE_SHA256"
             if [ -n "$WINE_COMMIT" ]; then
               echo "wine $WINE_COMMIT"
               echo "wine from $WINE_FROM"
@@ -642,7 +602,7 @@ jobs:
       contents: write
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      DXMT_COMMIT: ${{ needs.plan.outputs.dxmt_commit }}
+      MULLION_COMMIT: ${{ needs.plan.outputs.mullion_commit }}
       WINE_COMMIT: ${{ needs.plan.outputs.wine_commit }}
       MMDEVAPI_COMMIT: ${{ needs.components.outputs.mmdevapi_commit }}
       MACDRV_COMMIT: ${{ needs.plan.outputs.macdrv_commit }}
@@ -681,7 +641,7 @@ jobs:
           echo "BUILD_KIND=$kind" >>"$GITHUB_ENV"
 
       # release-notes/<version>.md when the commit has it, otherwise notes in its form: the commits,
-      # the DXMT fork's changes since the DXMT of the previous dev build or release candidate that
+      # Mullion's changes since the Mullion of the previous dev build or release candidate that
       # has a record, and the commits of my ntdll.so, my winemac.so and my FEX, or none
       - name: Release notes
         env:
@@ -691,7 +651,7 @@ jobs:
           if [ ! -f "$notes" ]; then
             notes="$RUNNER_TEMP/notes.md"
             app="$(git rev-parse HEAD)"
-            short="${DXMT_COMMIT:0:7}" wshort="${WINE_COMMIT:0:7}" mshort="${MACDRV_COMMIT:0:7}"
+            short="${MULLION_COMMIT:0:7}" wshort="${WINE_COMMIT:0:7}" mshort="${MACDRV_COMMIT:0:7}"
             changes=""
             if [ -n "$WINE_COMMIT" ]; then
               wine=" and my \`ntdll.so\` at \`$wshort\`"
@@ -731,20 +691,20 @@ jobs:
             prev="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,isPrerelease \
               --jq '[.[] | select(.isPrerelease and (.tagName | test("-(dev|rc)\\.")))][0].tagName // ""')"
             if [ -n "$prev" ] && gh release download "$prev" --repo "$GITHUB_REPOSITORY" --pattern '*.build.txt' --output "$RUNNER_TEMP/prev.build.txt" 2>/dev/null; then
-              old="$(sed -n 's/^dxmt \([0-9a-f]\{40\}\)$/\1/p' "$RUNNER_TEMP/prev.build.txt")"
-              if [ -n "$old" ] && [ "$old" != "$DXMT_COMMIT" ]; then
-                changes=" Its changes since $prev: [\`${old:0:7}...$short\`](https://github.com/$DXMT_REPO/compare/$old...$DXMT_COMMIT)."
-              elif [ "$old" = "$DXMT_COMMIT" ]; then
-                changes=" $prev has the same DXMT."
+              old="$(sed -n 's/^mullion \([0-9a-f]\{40\}\)$/\1/p' "$RUNNER_TEMP/prev.build.txt")"
+              if [ -n "$old" ] && [ "$old" != "$MULLION_COMMIT" ]; then
+                changes=" Its changes since $prev: [\`${old:0:7}...$short\`](https://github.com/$MULLION_REPO/compare/$old...$MULLION_COMMIT)."
+              elif [ "$old" = "$MULLION_COMMIT" ]; then
+                changes=" $prev has the same Mullion."
               fi
             fi
             cat >"$notes" <<EOF
           ## $APP_NAME $VERSION ($BUILD_KIND)
 
-          The app at \`${app:0:7}\` with my DXMT fork at \`$short\`$wine, built on GitHub's runners.
+          The app at \`${app:0:7}\` with Mullion at \`$short\`$wine, built on GitHub's runners.
 
-          ### My DXMT fork at \`$short\`
-          [\`$short\`](https://github.com/$DXMT_REPO/commit/$DXMT_COMMIT) of the fork's \`$DXMT_BRANCH\`.$changes
+          ### Mullion at \`$short\`
+          [\`$short\`](https://github.com/$MULLION_REPO/commit/$MULLION_COMMIT) of \`$MULLION_REPO\`'s \`$MULLION_BRANCH\`, the driver that draws the game.$changes
 
           ### My ntdll.so
           $ntdll
@@ -790,7 +750,7 @@ jobs:
             echo
             echo "prebuilt/STAGED:"; cat prebuilt/STAGED
             echo
-            echo "prebuilt/dxmt/SHA256SUMS:"; cat prebuilt/dxmt/SHA256SUMS
+            echo "prebuilt/mullion/SHA256SUMS:"; cat prebuilt/mullion/SHA256SUMS
             echo
             if [ -f prebuilt/ntdll/SHA256SUMS ]; then echo "prebuilt/ntdll/SHA256SUMS:"; cat prebuilt/ntdll/SHA256SUMS; echo; fi
             if [ -f prebuilt/macdrv/SHA256SUMS ]; then echo "prebuilt/macdrv/SHA256SUMS:"; cat prebuilt/macdrv/SHA256SUMS; echo; fi
@@ -803,7 +763,7 @@ jobs:
 
       # On a copy of the scripts and the app; a stand-in gh that knows the tag, so nothing reaches
       # GitHub and no token is passed
-      - name: release.sh refuses the stand-in DXMT, ntdll.so, winemac.so, FEX and KosmicKrisp, a version below build.sh's DEV_VERSION and a tag that exists, and says why hdiutil failed
+      - name: release.sh refuses a stand-in Mullion, ntdll.so, winemac.so, FEX and KosmicKrisp, a version below build.sh's DEV_VERSION and a tag that exists, and says why hdiutil failed
         run: |
           copy="$RUNNER_TEMP/copy"
           mkdir -p "$copy" "$RUNNER_TEMP/fake-gh"
@@ -815,10 +775,12 @@ jobs:
             cat "$RUNNER_TEMP/release.txt"
             grep -qF "$2" "$RUNNER_TEMP/release.txt"
           }
-          v="$copy/dist/$APP_NAME.app/Contents/Resources/components/dxmt/VERSION"
+          v="$copy/dist/$APP_NAME.app/Contents/Resources/components/mullion/VERSION"
           cp "$v" "$RUNNER_TEMP/VERSION"
-          echo "stand-in v0.80-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$v"
-          refuse "the stand-in DXMT" "bundles the stand-in DXMT" --adhoc --no-release
+          rm "$v"
+          refuse "an app without Mullion" "bundles no Mullion or a stand-in" --adhoc --no-release
+          echo "stand-in v0.5-0-g0000000" >"$v"
+          refuse "a stand-in Mullion" "bundles no Mullion or a stand-in" --adhoc --no-release
           cp "$RUNNER_TEMP/VERSION" "$v"
           # (a build may have no ntdll.so of mine, but never the stand-in's)
           n="$copy/dist/$APP_NAME.app/Contents/Resources/components/ntdll"

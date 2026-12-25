@@ -54,7 +54,6 @@ extension Installer {
     // the watcher still follows the session (a restart's grace included): keep polling
     var watching: Bool { values["watching"] == "yes" }
     var quitsSteam: Bool { values["quit_steam"] == "yes" }
-    var limiterHint: Bool { values["limiter_hint"] == "yes" }
 
     // The stages the panel lists: Steam's (the optional ones once they happened) and the game's
     var stages: [Stage] {
@@ -123,7 +122,7 @@ extension Installer {
   }
 
   // session-status for the current session: a Play's own time, so its stages count from it, also
-  // when it joined a running session (its Steam log lines, DXMT's log, the elapsed time)
+  // when it joined a running session (its Steam log lines, Mullion's log, the elapsed time)
   var sessionStatusArguments: [String] {
     guard let s = session, s.fromPlay else { return ["session-status"] }
     return ["session-status", "--since", String(Int(s.started.timeIntervalSince1970))]
@@ -188,9 +187,6 @@ extension Installer {
       }
     }
   }
-
-  // The frame-limiter hint's "Don't show again"
-  static let limiterHintDismissedKey = "limiterHintDismissed"
 }
 
 // MARK: - Panels
@@ -364,12 +360,11 @@ struct StageRow: View {
   }
 }
 
-// Playing: Bring to Front, the secondary actions, a tip, and the frame-limiter hint
+// Playing: Bring to Front, the secondary actions, and a tip
 struct PlayingPanel: View {
   let installer: Installer
   let session: Installer.LaunchSession
   let actions: PanelActions
-  @AppStorage(Installer.limiterHintDismissedKey) private var hintDismissed = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -394,46 +389,11 @@ struct PlayingPanel: View {
       if session.quitsSteam {
         PanelTip(icon: "store", text: "Steam will close automatically when you quit the game.")
       }
-      if session.limiterHint && !hintDismissed {
-        LimiterHint(value: session.values["limiter_value"] ?? "") { hintDismissed = true }
-      }
     }
     .padding(.top, 14)
     .padding(.horizontal, 16)
     .padding(.bottom, 16)
     .brandPanel()
-  }
-}
-
-// The game's own Frame Limiter with vsync lands just under the display's rate under Wine
-struct LimiterHint: View {
-  let value: String
-  let dismiss: () -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 8) {
-        LucideIcon(name: "gauge", size: 15).foregroundStyle(Brand.gold)
-        Text("Smoother frame rate").font(.body(13.5, .bold)).bodyBox(13.5).foregroundStyle(Brand.fg)
-      }
-      Text(text).font(.body(12.5)).bodyBox(12.5, 1.3).foregroundStyle(Brand.fg2)
-        .fixedSize(horizontal: false, vertical: true)
-      Button("Don't show again", action: dismiss)
-        .buttonStyle(QuietButtonStyle(color: Brand.accent))
-        .font(.body(12.5, .bold)).bodyBox(12.5)
-    }
-    .padding(.vertical, 10).padding(.horizontal, 12)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Brand.goldSoft, in: .rect(cornerRadius: 8))
-    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Brand.gold, lineWidth: 1))
-  }
-
-  private var text: String {
-    value == "60"
-      ? "The in-game Frame Limiter is set to 60 with Vsync on, which runs at about 58 FPS. Set "
-        + "Options › Graphics › Frame Limiter to Unlimited for a steady 60."
-      : "The in-game Frame Limiter is set to \(value) with Vsync on, which can dip below your display rate. "
-        + "Set Options › Graphics › Frame Limiter to Unlimited for smoother frames."
   }
 }
 

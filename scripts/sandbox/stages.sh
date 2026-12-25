@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2034,SC2154
-# The session's stages and the frame-limiter hint. Slice stages, group sessions.
+# The session's stages. Slice stages, group sessions.
 
 section "The session's stages (session-status: stand-in processes, fixture logs)"
 sessions_reset
@@ -98,12 +98,12 @@ check "no account name, Steam ID or log line in the output" eval '! printf "%s" 
 cp "$SANDBOX/sleeper" "$ENG/bin/Gw2-64.exe"
 "$ENG/bin/Gw2-64.exe" 120 & gp=$!
 sleep 0.3
-check "Gw2-64.exe up, no DXMT log yet: starting_game, game=yes" eval '[ "$(ss stage)/$(ss game)" = starting_game/yes ]'
+check "Gw2-64.exe up, no Mullion log yet: starting_game, game=yes" eval '[ "$(ss stage)/$(ss game)" = starting_game/yes ]'
 printf 'info:  Found config file: x\ninfo:  Using feature level D3D_FEATURE_LEVEL_11_1\n' >"$LOGS/Gw2-64_d3d11.log"
 touch -t "$(date -r $((T0 - 600)) '+%Y%m%d%H%M.%S')" "$LOGS/Gw2-64_d3d11.log"
-check "  a DXMT log from before the session doesn't count" [ "$(ss stage)" = starting_game ]
+check "  a Mullion log from before the session doesn't count" [ "$(ss stage)" = starting_game ]
 touch "$LOGS/Gw2-64_d3d11.log"
-check "DXMT's device is there (the engine's DXMT logs nothing per frame): playing, with the game's pid" eval '[ "$(ss stage)/$(ss game_pid)" = "playing/$gp" ]'
+check "Mullion's device is there: playing, with the game's pid" eval '[ "$(ss stage)/$(ss game_pid)" = "playing/$gp" ]'
 check "  game_elapsed from the game process (the watcher hasn't seen it yet)" eval 'e=$(ss game_elapsed); [ -n "$e" ] && [ "$e" -le 5 ]'
 GS=$(($(date +%s) - 72)) session_file playing
 check "  game_elapsed from the watcher's game_started" eval 'e=$(ss game_elapsed); [ "$e" -ge 72 ] && [ "$e" -le 75 ]'
@@ -158,25 +158,3 @@ check "show-steam with Steam running, no watcher: steam.exe steam://open/main th
 kill $sp $hp 2>/dev/null; wait $sp $hp 2>/dev/null
 check "show-steam without Steam: refused" eval '! g show-steam >/dev/null 2>&1 && has <(g show-steam) "@error Steam isn.t running"'
 rm -rf "$AD/session" "$AD/session.req" "$AD/.session.lock" "$ENG/bin/steam.exe" "$ENG/bin/steamwebhelper.exe" "$LOGS/Gw2-64_d3d11.log"
-
-section "The frame-limiter hint (the game's GFXSettings, only read)"
-GFX="$BOTTLE/drive_c/users/$BUSER/AppData/Roaming/Guild Wars 2/GFXSettings.Gw2-64.exe.xml"
-mkdir -p "$(dirname "$GFX")"
-gfx() { printf '<?xml version="1.0" encoding="UTF-8"?>\n<GSA_SDK Version="2.1.18431650.0">\n    <GAMESETTINGS>\n        <OPTION Name="frameLimit" Registered="True" Type="Enum" Value="%s">\n            <ENUM EnumValue="unlimited"/>\n            <ENUM EnumValue="60"/>\n        </OPTION>\n        <OPTION Name="charModelLimit" Registered="True" Type="Enum" Value="highest">\n        </OPTION>\n        <OPTION Name="verticalSync" Registered="True" Type="Bool" Value="%s"/>\n    </GAMESETTINGS>\n</GSA_SDK>\n' "$1" "$2" >"$GFX"; }
-gfx 60 true
-check "Frame Limiter 60 with vsync: limiter_hint=yes, limiter_value=60" eval '[ "$(ss limiter_hint)/$(ss limiter_value)" = yes/60 ]'
-g set vsync off >/dev/null
-check "  and the Vsync row off: no (the steady 60 is my DXMT fork's display sync)" [ "$(ss limiter_hint)" = no ]
-g set vsync on >/dev/null
-gfx 120 true
-check "  120 with vsync: yes (120)" eval '[ "$(ss limiter_hint)/$(ss limiter_value)" = yes/120 ]'
-gfx unlimited true
-check "  Unlimited with vsync: no" [ "$(ss limiter_hint)" = no ]
-gfx 60 false
-check "  60 without vsync: no" [ "$(ss limiter_hint)" = no ]
-sum=$(shasum "$GFX")
-g session-status >/dev/null
-check "  the file is only read" [ "$(shasum "$GFX")" = "$sum" ]
-rm -f "$GFX"
-check "  no settings file: no" [ "$(ss limiter_hint)" = no ]
-

@@ -141,7 +141,7 @@ out=$(GW2_ON_MAC_WATCH_GRACE=0 nodl play 2>&1); started
 check "  the next Play: arcdps at the chain path, no dxgi.dll, keys on, its settings stay, the game starts" eval '[ "$(lay)" = "reshade arcdps" ] && keys_ok && has "$GD/addons/arcdps/arcdps.ini" "the player" && has "$LOGS/install.log" "arcdps: dxgi.dll renamed to $CH" && has "$STANDIN_LOG" "^wine "'
 watch_done
 # Collect Logs with both in, after that session
-printf 'info:  GW2 fork v0.80-441-ge02a4d6: DXMT_STATS=1 cpus=8 refresh=60\ninfo:  STATS fps=60.0 ms=16.7/24.8 cb=1.1 rp=31.7(+0.0 merged) encode=0.23+1.03/10.3\n' >"$LOGS/Gw2-64_d3d11.log"
+echo "info:  Using feature level D3D_FEATURE_LEVEL_11_1" >"$LOGS/Gw2-64_d3d11.log"
 collect
 check "  Collect Logs: system-info names ReShade as d3d11.dll and arcdps at the chain path" \
   eval 'has "$Z/system-info.txt" "^  d3d11.dll addon: ReShade, " && has "$Z/system-info.txt" "^  $CH addon: arcdps, " && grep -qxF "ReShade: on, 6.8.0 as d3d11.dll; arcdps on as $CH" "$Z/system-info.txt"'

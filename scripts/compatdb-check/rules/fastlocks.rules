@@ -1,3 +1,3 @@
-exe=Gw2-64.exe;env=DXMT_SHADER_CACHE_PATH=/Users/me/Library/Caches/GW2 on Mac arm64/fork/dxmt/Gw2-64.exe;env=WINE_MAC_APP_NAME=Guild Wars 2;env=DXMT_METAL4=0;env=WINE_HEAT_SPIN=lock=20:game,event=30:game
-exe=CefHost.exe;env=DXMT_SHADER_CACHE_PATH=;env=WINE_MAC_APP_NAME=;env=DXMT_METAL4=;env=WINE_HEAT_SPIN=
+exe=Gw2-64.exe;env=MULLION_CONFIG_FILE=/Users/me/Library/Application Support/GW2 on Mac arm64/mullion.conf;env=MULLION_SHADER_CACHE_PATH=/Users/me/Library/Caches/GW2 on Mac arm64/mullion/Gw2-64.exe;env=WINE_MAC_APP_NAME=Guild Wars 2;env=WINE_HEAT_SPIN=lock=20:game,event=30:game
+exe=CefHost.exe;env=MULLION_CONFIG_FILE=;env=MULLION_SHADER_CACHE_PATH=/Users/me/Library/Caches/GW2 on Mac arm64/mullion/CefHost.exe;env=WINE_MAC_APP_NAME=;env=WINE_HEAT_SPIN=
 exe=*;emulate_modeset=false

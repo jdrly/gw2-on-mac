@@ -13,7 +13,7 @@ They're changes to Wine, so they're under Wine's LGPL-2.1-or-later. Three are mi
 carries them.
 
 The app bundles a few components and downloads the Wine engine at install time. On this line it
-bundles my DXMT fork built for the engine and, in builds that have them, three files of Wine, my
+bundles Mullion built for the engine and, in builds that have them, three files of Wine, my
 `ntdll.so`, my Mac driver's `winemac.so` and my `mmdevapi.dll`, my build of FEX's x86_64 half and
 my build of KosmicKrisp, the engine's Vulkan driver, all built for the engine. ReShade and its
 effects, and Microsoft's shader compiler when the game has none, are
@@ -27,7 +27,7 @@ or from ArenaNet's own installer, which you download from ArenaNet's site.
 
 | Component | Where in the app | License | License text in the app |
 |---|---|---|---|
-| **DXMT**, my fork [jdrly/dxmt](https://github.com/jdrly/dxmt) of [3Shain/dxmt](https://github.com/3Shain/dxmt), built for Mach9 0.8.1's engine (`aarch64-windows`, `i386-windows`, `aarch64-unix/winemetal.so`); `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's DXMT tree | `Contents/Resources/components/dxmt` | LGPL-2.1-or-later | `Resources/Licenses/dxmt/COPYING.LIB`, `LICENSE`, `VERSION` |
+| **Mullion**, the Direct3D 11 driver, [jdrly/mullion](https://github.com/jdrly/mullion), my fork of [3Shain/dxmt](https://github.com/3Shain/dxmt), built for Mach9 0.8.1's engine (`aarch64-windows`, `i386-windows`, `aarch64-unix/winemetal.so`); `VERSION` names the commit, whose source is the complete corresponding source. `NOTICES` has the licences of the code it includes. `gw2om.sh` puts it into the engine's `lib/wine/dxgi/dxmt`, the engine's own tree kept next to it | `Contents/Resources/components/mullion` | LGPL-2.1-or-later, with the licences in `NOTICES` | `Resources/Licenses/mullion/LICENSE`, `NOTICES`, `VERSION` |
 | **Wine's `ntdll.so`**, my build from my fork [jdrly/wine](https://github.com/jdrly/wine) of [athei/wine](https://github.com/athei/wine), the Wine Mach9 0.8.1's engine is built from, for that engine; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/wine/aarch64-unix`, the engine's own kept next to it | `Contents/Resources/components/ntdll` | LGPL-2.1-or-later | `Resources/Licenses/wine/COPYING.LIB`, `LICENSE`, `VERSION` |
 | **Wine's Mac driver, `winemac.so`**, my build from the same fork for the same engine; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/wine/aarch64-unix`, the original kept next to it | `Contents/Resources/components/macdrv` | LGPL-2.1-or-later | `Resources/Licenses/macdrv/COPYING.LIB`, `LICENSE`, `VERSION` |
 | **Wine's `mmdevapi.dll`**, my ARM64X PE build from the same fork for the same engine; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/wine/aarch64-windows` with the `wine` setting, the engine's own kept next to it | `Contents/Resources/components/mmdevapi` | LGPL-2.1-or-later | `Resources/Licenses/mmdevapi/COPYING.LIB`, `LICENSE`, `VERSION` |
@@ -51,11 +51,12 @@ The artwork is my design's own, made for GW2 on Mac. That's the ink strokes behi
 the painting, the launcher's background and logo made from them and Cinzel
 ([`src/art/ART.md`](src/art/ART.md)), and the app icon's ensō. The app has no ArenaNet or NCSOFT logo, font or art in it.
 
-DXMT's, `ntdll.so`'s, `winemac.so`'s, `mmdevapi.dll`'s, FEX's, KosmicKrisp's and the addon's binaries aren't in this repository.
+Mullion's, `ntdll.so`'s, `winemac.so`'s, `mmdevapi.dll`'s, FEX's, KosmicKrisp's and the addon's binaries aren't in this repository.
 `scripts/stage-components.sh` copies them from my development workspace's `work/` folder into the
 ignored `prebuilt/`, or takes them from the downloads that `prebuilt.lock` pins. The workspace is
-`GW2_ON_MAC_WORKSPACE`, by default `../gw2-on-mac`. DXMT is the fork's CI build for this engine,
-and its source is the fork's commit that `VERSION` names. `ntdll.so` is my Wine fork's CI build,
+`GW2_ON_MAC_WORKSPACE`, by default `../gw2-on-mac`. Mullion is its CI build for this
+engine, the release asset `mullion-gw2-<commit>.tar.xz` of jdrly/mullion's `gw2-builds`, and its
+source is the commit its `VERSION` names. `ntdll.so` is my Wine fork's CI build,
 the release asset `ntdll-arm64-<commit>.tar.xz` of jdrly/wine's `arm64-builds`, and its source is
 the commit its `VERSION` names. `winemac.so` is the same, from the asset
 `macdrv-arm64-<commit>.tar.xz`, and `mmdevapi.dll` from `mmdevapi-arm64-<commit>.tar.xz`. FEX is my FEX fork's CI build, the release asset
@@ -79,11 +80,11 @@ onto your Mac from their publishers:
 The runtime archive already excludes Mach9's SDK (shipped separately as `-dev.tar.xz`); the
 installer takes the quarantine attribute off what it unpacks and verifies `wine.app` before
 changing anything. Then it moves the
-engine's DXMT tree, `lib/wine/dxgi/dxmt`, aside unchanged as `dxmt.engine` and puts my DXMT fork's
-tree in its place, moves the engine's `lib/wine/aarch64-unix/ntdll.so` and `winemac.so` aside
+engine's DXMT tree, `lib/wine/dxgi/dxmt`, aside unchanged as `dxmt.engine` and puts a copy with
+Mullion's files in its place, with no setting, moves the engine's `lib/wine/aarch64-unix/ntdll.so` and `winemac.so` aside
 unchanged as `ntdll.so.engine` and `winemac.so.engine` and puts mine in their place, and moves
 `lib/wine/aarch64-windows/mmdevapi.dll` aside as `mmdevapi.dll.engine` and puts mine in its place;
-a setting switches back to each. After `set fex mine` it does the same with FEX's
+settings switch back to these three. After `set fex mine` it does the same with FEX's
 `lib/wine/aarch64-windows/xtajit64.dll`, `libarm64ecfex.dll` and
 `lib/wine/aarch64-unix/libarm64ecfex.so`. In a build that carries my KosmicKrisp it moves the
 engine's `lib/external/libvulkan_kosmickrisp.dylib` aside unchanged as

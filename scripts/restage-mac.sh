@@ -114,7 +114,7 @@ if [ "$IDENTITY" != "-" ]; then
     "$R/helpers/procpaths" \
     "$R/helpers/sessionlock" \
     "$R/helpers/callsites" \
-    "$R/components/dxmt/aarch64-unix/winemetal.so" \
+    "$R/components/mullion/aarch64-unix/winemetal.so" \
     "$R/components/ntdll/ntdll.so" \
     "$R/components/macdrv/winemac.so" \
     "$R/components/macdrv/win32u.so" \
