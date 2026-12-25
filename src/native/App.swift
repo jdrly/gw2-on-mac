@@ -73,8 +73,9 @@ final class Installer {
   }
   struct Progress: Equatable { var label: String; var done: Int64; var total: Int64 }
 
-  // imported: the game's files come from the Mac (a clone or a copy) instead of a download
-  static func installSteps(_ route: Route, interface: Bool, imported: Bool = false) -> [Step] {
+  // imported: the game's files come from the Mac (a clone or a copy) instead of a download;
+  // downloaded: from ArenaNet with its client alone, without its installer (install arenanet --download)
+  static func installSteps(_ route: Route, interface: Bool, imported: Bool = false, downloaded: Bool = false) -> [Step] {
     let finishingDetail = interface ? "Interface scaling and shader cache" : "Shader cache and final setup"
     let finishing = Step(id: 5, title: "Finishing up", detail: finishingDetail)
     let common = [
@@ -99,6 +100,12 @@ final class Installer {
       return common + [
         Step(id: 3, title: "Steam", detail: "Installing Steam from Valve"),
         Step(id: 4, title: "Install Guild Wars 2", detail: "Sign in to Steam and install the game"),
+        finishing,
+      ]
+    case .arenanet where downloaded:
+      return common + [
+        Step(id: 3, title: "ArenaNet", detail: "Getting ArenaNet's download ready"),
+        Step(id: 4, title: "Install Guild Wars 2", detail: "Downloading the whole game from ArenaNet"),
         finishing,
       ]
     case .arenanet:
@@ -149,6 +156,8 @@ final class Installer {
     }
   }
   var setupFile: URL?
+  // ArenaNet's route: the app downloads the game itself, or runs the installer in setupFile
+  var downloadSetup = true
   var setupCheck: SetupCheck?
   enum SetupCheck: Equatable { case checking, ok(String), bad(String) }
   // Existing game files: what gw2om.sh scan found (and folders chosen), the one chosen, and
@@ -224,6 +233,10 @@ final class Installer {
   // the release the macOS gate offers below MACOS_MIN, and its DMG (gw2om.sh's MACOS_FALLBACKS)
   var fallbackVersion: String { status["fallback_version"] ?? "" }
   var fallbackDMG: URL? { URL(string: status["fallback_dmg"] ?? "") }
+  // ArenaNet's download was paused or cut short: Install picks it up (gw2om.sh install arenanet --download)
+  var downloadPaused: Bool { status["stage"] == "image" }
+  // that download runs now
+  var downloading: Bool { phase == .working(.install) && route == .arenanet && downloadSetup && stepIndex == 3 }
   var appVersion: String { credits["version"] ?? "?" }
   var installedVersion: String { status["installed_version"] ?? appVersion }
   var installedOtherVersion: Bool { installed && installedVersion != appVersion }
@@ -248,7 +261,7 @@ final class Installer {
     if case .working(.install) = phase {
       return route == .existing
         ? Installer.installSteps(chosenGame?.route ?? .steam, interface: interface, imported: true)
-        : Installer.installSteps(route, interface: interface)
+        : Installer.installSteps(route, interface: interface, downloaded: downloadSetup)
     }
     return Installer.installSteps(installedRoute ?? (route == .existing ? chosenGame?.route ?? .steam : route),
                                   interface: interface, imported: imported)
@@ -325,7 +338,7 @@ final class Installer {
     if !macosOK {
       return "\(appName) requires macOS \(status["macos_min"] ?? "27.0") or later. This Mac is running macOS \(status["macos"] ?? "?")."
     }
-    if route == .arenanet {
+    if route == .arenanet && !downloadSetup {
       switch setupCheck {
       case .ok: break
       case .checking: return "Checking Gw2Setup-64.exe…"
@@ -540,6 +553,7 @@ final class Installer {
   // Checks a dropped installer (PE x86_64, signed by ArenaNet) with gw2om.sh check-setup
   func choose(setup url: URL) {
     route = .arenanet
+    downloadSetup = false
     setupFile = url
     setupCheck = .checking
     Task {
@@ -615,7 +629,9 @@ final class Installer {
         if !bringSettings || !game.hasSettings { arguments.append("--no-settings") }
       } else {
         arguments.append(route == .existing ? Route.steam.rawValue : route.rawValue)
-        if route == .arenanet, let setupFile { arguments.append(setupFile.path) }
+        if route == .arenanet {
+          if downloadSetup { arguments.append("--download") } else if let setupFile { arguments.append(setupFile.path) }
+        }
       }
     }
     let process = Process()
@@ -655,7 +671,8 @@ final class Installer {
     }
   }
 
-  // Cancel: the script stops and rolls back what this run created (SIGTERM, its trap)
+  // Cancel: the script stops and rolls back what this run created (SIGTERM, its trap). Pause, while
+  // ArenaNet's download runs, is the same signal: there the script keeps everything
   func cancel() {
     if phase == .waitingForGame { stopWaiting() } else { process?.terminate() }
   }
@@ -696,7 +713,8 @@ final class Installer {
     if status == 0 {
       phase = .succeeded(operation, doneMessage ?? "Done.")
     } else if status == 143 || status == 15 {
-      phase = .failed(operation, "Cancelled. Partial files were removed.")
+      // (a paused download says so itself)
+      phase = doneMessage.map { .succeeded(operation, $0) } ?? .failed(operation, "Cancelled. Partial files were removed.")
     } else {
       phase = .failed(operation, lastError ?? "Something went wrong (code \(status)). Check the log for details.")
     }
@@ -1105,7 +1123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard isBusy else { return .terminateNow }
     let alert = NSAlert()
     alert.messageText = "\(appName) is still working"
-    alert.informativeText = installer.isBusy ? "Wait for the current task to finish, or click Cancel in the window first."
+    alert.informativeText = installer.isBusy ? "Wait for the current task to finish, or stop it in the window first."
       : "Wait for the current task to finish."
     alert.runModal()
     // (closing the window asks to quit too)

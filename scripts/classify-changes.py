@@ -50,7 +50,7 @@ GROUPS = {"settings": 19, "sessions": 24, "addons": 24, "rest": 28, "move": 20}
 SLICES = {
     "limit": 25, "install": 45, "settings": 145, "uiscale": 65, "arcdps": 35, "rules": 120, "play": 25,
     "logs": 55, "steam": 105, "watch": 230, "stages": 60, "repair": 110, "loader": 80, "reshade": 115,
-    "addons": 145, "presets": 50, "blishhud": 60, "mullion": 60, "uninstall": 50, "import": 70, "move": 180,
+    "addons": 145, "presets": 50, "blishhud": 60, "mullion": 60, "uninstall": 50, "arenanet": 90, "import": 70, "move": 180,
     "dev-switches": 250,
 }
 CORE = "core-smoke"
@@ -98,6 +98,8 @@ for _slices, _functions in (
     ("repair steam", "libs_other"),
     ("repair watch", "cmd_reinstall_engine"),
     ("uninstall", "cmd_stop_waiting"),
+    ("arenanet", """der_pos issued_by_ca cmd_check_setup setup_checked setup_place setup_fetch image_client
+        image_bytes image_pass install_image"""),
     ("uninstall move", "uninstall_files"),
     ("import", """wine_places source_label game_route_of settings_source game_at game_line
         cmd_scan cmd_check_game import_game import_settings install_imported"""),

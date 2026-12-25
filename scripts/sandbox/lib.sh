@@ -512,6 +512,9 @@ case "${1:-}" in
     mkdir -p "$WINEPREFIX/drive_c/Program Files (x86)/Steam/steamapps" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/AppData/Local/Steam"
     echo "stand-in steam" >"$WINEPREFIX/drive_c/Program Files (x86)/Steam/steam.exe"
     echo "a new Steam's" >"$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/AppData/Local/Steam/htmlcache.txt" ;;
+  # ArenaNet's client downloading the game: what the area arenanet wrote for it
+  *'\Gw2-64.exe')
+    [ "${2:-}" != -image ] || { d=$(dirname "$STANDIN_LOG"); . "$d/image.sh"; } ;;
   # Wine Mono's installer (fails with msiexec.fail; with msiexec.foreign a Blish HUD of the player's
   # comes meanwhile)
   msiexec)
@@ -569,7 +572,7 @@ GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256="$(shasum -a 256 "$S/lib/wine/aarch64-windows/
 export GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256
 export GW2_ON_MAC_STEAMSETUP_URL="file://$SANDBOX/SteamSetup.exe"
 export GW2_ON_MAC_MACOS=27.0
-unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER GW2_ON_MAC_MACOS_MIN GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256 GW2_ON_MAC_FEX_SWITCHES
+unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER GW2_ON_MAC_MACOS_MIN GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256 GW2_ON_MAC_FEX_SWITCHES GW2_ON_MAC_SIGNER_CAS GW2_ON_MAC_ARENANET_URL GW2_ON_MAC_ARENANET_CA
 # the session's watcher (play starts it), with its times shortened: a 2 s grace, 2 s for Steam to
 # quit, a look every 0.2 s (the 15 minutes for the game to appear only in the timeout check). A
 # Play whose checks end before Wine starts, with no Steam and no second Play after it, runs with

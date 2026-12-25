@@ -177,6 +177,26 @@ func installer(_ state: String) -> Installer {
     i.route = .arenanet
     i.setupFile = URL(fileURLWithPath: "/Users/you/Downloads/Gw2Setup-64.exe")
     i.setupCheck = .ok("Gw2Setup-64.exe · signed by ArenaNet, LLC")
+    i.downloadSetup = false
+  case "arenanet-download", "arenanet-failed":
+    // the app downloads the game from ArenaNet; its address couldn't be reached
+    st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no",
+                     "stage": "none", "steam": "no", "route": ""]) { $1 }
+    i.route = .arenanet
+    if state == "arenanet-failed" {
+      i.phase = .failed(.install, "ArenaNet's installer couldn't be downloaded (curl status 28). Check your internet connection and try again, "
+                        + "or drop a Gw2Setup-64.exe you downloaded yourself.")
+    }
+  case "arenanet-downloading", "arenanet-paused":
+    st["route"] = "arenanet"; st["steam"] = "no"; st["stage"] = "image"; st["game_bytes"] = "21400000000"
+    i.route = .arenanet
+    i.operation = .install
+    if state == "arenanet-downloading" {
+      st["game"] = "no"
+      i.phase = .working(.install)
+      i.stepIndex = 3
+      i.progress = .init(label: "Guild Wars 2", done: 21_400_000_000, total: 0)
+    }
   case "installing":
     st["game"] = "no"; st["stage"] = "none"; st["route"] = ""
     i.operation = .install
@@ -361,6 +381,7 @@ func checkInstaller() {
     "session-steam-update": .starting,
     "move-waiting": .installing, "moving": .installing, "move-failed": .installing, "moved": .ready,
     "rolled-back": .rolledBack, "moving-in": .rolledBack,
+    "arenanet-downloading": .installing, "arenanet-paused": .choose,
     "engine-waiting": .installing, "engine-updating": .installing, "engine-failed": .ready]
   // what the window does about the move from 0.1 for a status (a model check): start it, wait for
   // 0.1, or nothing (installed, no move, a Mac below the engine's macOS, a move that failed or was
@@ -904,6 +925,44 @@ func checkStage() async {
     b.remove()
   }
 
+  // ArenaNet's download: Pause keeps what is there and Resume runs the same install, a failure of it
+  // offers the same, and a dropped installer goes in its place
+  do {
+    let paused = ready.merging(["route": "arenanet", "stage": "image", "steam": "no", "game_bytes": "21400000000"]) { $1 }
+    let b = FakeBackend(empty, ["install": #"""
+      trap 'cp "$d/after" "$d/status"; echo "@done The download is paused."; exit 143' TERM
+      echo "@phase 4"
+      echo "@progress Guild Wars 2 21400000000 0"
+      hold
+      """#, "check-setup": #"echo "@done Gw2Setup-64.exe · signed by ArenaNet LLC""#])
+    b.set(paused, file: "after")
+    b.installer.route = .arenanet
+    b.stage.button("Install")()
+    await b.until("the download from ArenaNet") { b.installer.progress != nil }
+    guard b.stage.buttons.map(\.title) == ["Downloading…", "Pause"], b.stage.screen.stage.progress?.detail == "Guild Wars 2 · 21 GB so far" else {
+      stageFail("ArenaNet's download shows \(b.stage.buttons.map(\.title)), \(b.stage.screen.stage.progress?.detail ?? "")")
+    }
+    b.stage.button("Pause")()
+    await b.until("Pause") { b.installer.downloadPaused && !b.installer.isBusy }
+    guard b.stage.screen.stage.status.label == "Paused", b.stage.buttons.map(\.title) == ["Resume", "Uninstall…", "Repair"], b.calls("stop-waiting").isEmpty else {
+      stageFail("a paused download: \(b.stage.screen.stage.status.label), \(b.stage.buttons.map(\.title))")
+    }
+    b.stage.button("Resume")()
+    await b.until("Resume") { b.installer.downloading }
+    b.stage.button("Pause")()
+    await b.until("the second Pause") { b.installer.downloadPaused && !b.installer.isBusy }
+    b.installer.choose(setup: URL(fileURLWithPath: "/x/Gw2Setup-64.exe"))
+    await b.until("the file's check") { b.installer.setupCheck == .ok("Gw2Setup-64.exe · signed by ArenaNet LLC") }
+    b.stage.button("Install")()
+    await b.until("the dropped installer") { b.calls("install").count == 3 }
+    guard b.calls("install") == ["install arenanet --download", "install arenanet --download", "install arenanet /x/Gw2Setup-64.exe"] else {
+      stageFail("ArenaNet's installs ran as \(b.calls("install"))")
+    }
+    b.stage.button("Cancel")()
+    await b.until("the end") { !b.installer.isBusy }
+    b.remove()
+  }
+
   // Play with an engine of another release: it waits for Steam, updates, and plays once, however
   // often Play was pressed
   do {
@@ -999,7 +1058,9 @@ func checkStage() async {
   // Every state's status and buttons
   let quiet = ["Uninstall…", "Repair"]
   let states: [(String, String, [String])] = [
-    ("fresh", "Not installed", ["Install"]), ("arenanet", "Not installed", ["Install"]), ("existing", "Not installed", ["Install"]),
+    ("fresh", "Not installed", ["Install"]), ("arenanet", "Not installed", ["Install"]),
+    ("arenanet-download", "Not installed", ["Install"]), ("arenanet-failed", "Stopped", ["Install"]),
+    ("arenanet-downloading", "Downloading", ["Downloading…", "Pause"]), ("arenanet-paused", "Paused", ["Resume"] + quiet), ("existing", "Not installed", ["Install"]),
     ("failed", "Stopped", ["Install"]), ("fresh-old-macos-26-5", "Can't run here", ["Download 0.2.4", "Quit"]),
     ("installing", "Working", ["Installing…", "Cancel"]), ("importing", "Working", ["Installing…", "Cancel"]),
     ("waiting", "Downloading", ["Downloading…", "Stop waiting"]), ("waiting-no-steam", "Paused", ["Play", "Stop waiting"]),
@@ -1240,7 +1301,15 @@ func renderStage(_ dir: URL) async {
     ("choose", "choose", large, { _ in }),
     ("choose-small", "choose", small, { _ in }),
     ("arenanet", "arenanet", large, { _ in }),
-    ("arenanet-drop", "arenanet", large, { $0.flow.installer.setupCheck = nil }),
+    ("arenanet-download", "arenanet-download", large, { _ in }),
+    ("arenanet-download-small", "arenanet-download", small, { _ in }),
+    ("arenanet-bad-file", "arenanet", large, { $0.flow.installer.setupCheck = .bad("This program is not signed. Download Gw2Setup-64.exe again from ArenaNet's site.") }),
+    ("arenanet-failed", "arenanet-failed", large, { _ in }),
+    ("arenanet-failed-small", "arenanet-failed", small, { _ in }),
+    ("arenanet-downloading", "arenanet-downloading", large, { _ in }),
+    ("arenanet-downloading-small", "arenanet-downloading", small, { _ in }),
+    ("arenanet-paused", "arenanet-paused", large, { _ in }),
+    ("arenanet-paused-small", "arenanet-paused", small, { _ in }),
     ("existing", "existing", large, { _ in }),
     ("existing-small", "existing", small, { _ in }),
     ("existing-none", "existing-none", large, { _ in }),

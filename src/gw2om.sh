@@ -23,6 +23,12 @@
 #                              (status: stage=waiting_game) and runs finish once it is complete
 #   gw2om.sh install arenanet <Gw2Setup-64.exe>
 #                              the same with ArenaNet's installer (checked first, check-setup)
+#   gw2om.sh install arenanet --download
+#                              ArenaNet's installer from its own address, over https alone and checked
+#                              as a dropped one, then the whole game with it (Gw2-64.exe -image) and
+#                              the finishing touches in one run (install_image). A stop while the game
+#                              downloads keeps everything (status: stage=image), and the same command
+#                              picks it up
 #   gw2om.sh install import <game folder> --copy --confirm-path <path> --confirm-bytes <n> [--no-settings]
 #                              uses game files the Mac already has (another Wine app's Guild Wars
 #                              2): engine, bottle (and Steam, if the folder is Steam's), then the
@@ -131,7 +137,8 @@
 #                              ReShade folder's ReShade.ini, nothing else of it), while no session
 #                              runs
 #   gw2om.sh check-setup FILE  is FILE ArenaNet's Gw2Setup-64.exe: a PE x86_64 executable with a
-#                              valid Authenticode signature by ArenaNet ("@done <what>")
+#                              valid Authenticode signature by ArenaNet, its certificate from an
+#                              authority ArenaNet uses ("@done <what>")
 #   gw2om.sh check-engine DIR [installed]
 #                              is the unpacked engine in DIR this app's, by its files' sha256 and
 #                              its signatures (engine_matches; it starts nothing): fresh, or with
@@ -171,6 +178,9 @@
 #   GW2_ON_MAC_MACOS_MIN       another MACOS_MIN (for testing fallback tiers below MACOS_MIN)
 #   GW2_ON_MAC_STEAMSETUP_URL  another SteamSetup.exe
 #   GW2_ON_MAC_SIGNER          the signer check-setup accepts (default ArenaNet)
+#   GW2_ON_MAC_SIGNER_CAS      the authorities it accepts (default SIGNER_CAS)
+#   GW2_ON_MAC_ARENANET_URL, GW2_ON_MAC_ARENANET_CA   another https address for ArenaNet's installer,
+#                              and the certificate to trust it by
 #   GW2_ON_MAC_ARCDPS_URL      another place for arcdps's d3d11.dll and d3d11.dll.md5sum (a
 #                              fixture: file://...)
 #   GW2_ON_MAC_RESHADE_URL, GW2_ON_MAC_RESHADE_SIZE, GW2_ON_MAC_RESHADE_SHA256,
@@ -288,6 +298,18 @@ MACOS_MIN=27.0
 # goes to the log)
 STEAM_SETUP_URL=https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe
 GW2_APPID=1284210
+# ArenaNet's installer (its download page's link, which leads to its CDN; the address answers a GET
+# only). ARENANET_SETUP_MAX: the most bytes it may have (it had 29,340,840 in December 2026)
+ARENANET_SETUP_URL=https://account.arena.net/content/download/gw2/win/64
+ARENANET_SETUP_MAX=200000000
+ARENANET_CA=""
+# The authorities that issued ArenaNet's signing certificates, by their own certificate's sha256:
+# "thawte SHA256 Code Signing CA" (the installer's) and "DigiCert Trusted G4 Code Signing RSA4096
+# SHA384 2021 CA1" (the game's since 2024).
+SIGNER_CAS="c4d18e0a58e4effd17ed77c840b613ef15f551076ea92c2b77f6609a6c2557c7 46011ede1c147eb2bc731a539b7c047b7ee93e48b9d3c3ba710ce132bbdfac6b"
+# install_image: a pass of -image that added less than IMAGE_SLACK bytes found nothing left to
+# download; no whole Gw2.dat is under IMAGE_LEAST (mine had 94 GB in December 2026); the most passes
+IMAGE_SLACK=100000000 IMAGE_LEAST=40000000000 IMAGE_PASSES=4
 # Guild Wars 2 needs about 75 GB (the window warns below that)
 DISK_NEEDED=75000000000
 FETCH_TRIES=3
@@ -325,6 +347,9 @@ if [ -n "$ROOT" ]; then
   MACOS_MIN="${GW2_ON_MAC_MACOS_MIN:-$MACOS_MIN}"
   STEAM_SETUP_URL="${GW2_ON_MAC_STEAMSETUP_URL:-$STEAM_SETUP_URL}"
   SIGNER="${GW2_ON_MAC_SIGNER:-ArenaNet}"
+  SIGNER_CAS="${GW2_ON_MAC_SIGNER_CAS:-$SIGNER_CAS}"
+  ARENANET_SETUP_URL="${GW2_ON_MAC_ARENANET_URL:-$ARENANET_SETUP_URL}"
+  ARENANET_CA="${GW2_ON_MAC_ARENANET_CA:-}"
   SYS_APPS="$ROOT/Applications"
   IMPORT_COPY="${GW2_ON_MAC_IMPORT_COPY:-}"
   FREE_KB="${GW2_ON_MAC_FREE_KB:-}"
@@ -345,7 +370,7 @@ ENG="$APPDIR/engine"                  # the unpacked engine, as it ships
 SWAP="$APPDIR/.engine-swap"
 BOTTLE="$APPDIR/bottle"               # the game's Wine prefix (Steam and the game live in it)
 SETTINGS="$APPDIR/settings.conf"
-STATE="$APPDIR/state"                 # route, stage (none|waiting_game|finished), game_dir,
+STATE="$APPDIR/state"                 # route, stage (none|waiting_game|image|finished), game_dir,
                                       # origin (download|import|move, moved after the first
                                       # Play of a move)
 MANIFEST="$APPDIR/install-manifest.json"
@@ -6326,17 +6351,45 @@ cmd_move_in() {
 # --- check-setup: ArenaNet's Gw2Setup-64.exe, checked without new tools (macOS's own openssl):
 # a PE x86_64 executable with an Authenticode signature that is valid (the signer's signature over
 # its signed attributes; their message digest over the SpcIndirectData content), covers this very
-# file (its PE hash, recomputed here) and was made with a certificate issued to ArenaNet. The
-# certificate chain ends in Windows' roots, which macOS doesn't have: it is not checked.
+# file (its PE hash, recomputed here) and was made with a certificate issued to ArenaNet by one of
+# SIGNER_CAS. Those stand for the chain, which ends in roots macOS doesn't have; nor are its dates
+# checked (the installer was signed in 2016 and carries a timestamp of then).
 
 le32() { od -An -tu4 -j "$2" -N4 "$1" | tr -d ' '; }   # <file> <offset>
 le16() { od -An -tu2 -j "$2" -N2 "$1" | tr -d ' '; }
 bytes() { dd if="$1" bs=1 skip="$2" count="$3" 2>/dev/null; }   # <file> <offset> <count>
 setup_bad() { echo "@error $*"; exit 1; }
+# der_pos <asn1parse line>: its "<offset> <header length> <length>"
+der_pos() { echo "$1" | sed -n 's/^ *\([0-9]*\):d=[0-9]* *hl=\([0-9]*\) *l= *\([0-9]*\).*/\1 \2 \3/p'; }
+# issued_by_ca <certificate> <folder with cert*.pem>: one of those certificates is in SIGNER_CAS, and
+# its key signed this one
+issued_by_ca() {
+  local t=$2 ca sum alg
+  /usr/bin/openssl x509 -in "$1" -outform DER -out "$t/leaf.der" 2>/dev/null || return 1
+  /usr/bin/openssl asn1parse -inform DER -in "$t/leaf.der" >"$t/leaf.txt" 2>/dev/null || return 1
+  # (a certificate: what is signed, the algorithm, and the signature, a BIT STRING whose first byte
+  # counts its unused bits)
+  # shellcheck disable=SC2046 # (three numbers, split on purpose)
+  set -- $(der_pos "$(sed -n 2p "$t/leaf.txt")"); [ $# = 3 ] || return 1
+  bytes "$t/leaf.der" "$1" $(($2 + $3)) >"$t/tbs.der"
+  # shellcheck disable=SC2046
+  set -- $(der_pos "$(grep 'd=1 .*BIT STRING' "$t/leaf.txt" | tail -1)"); [ $# = 3 ] || return 1
+  bytes "$t/leaf.der" $(($1 + $2 + 1)) $(($3 - 1)) >"$t/leaf.sig"
+  for ca in "$t"/cert*.pem; do
+    sum=$(/usr/bin/openssl x509 -in "$ca" -outform DER 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
+    in_list "$sum" "$SIGNER_CAS" || continue
+    /usr/bin/openssl x509 -in "$ca" -pubkey -noout >"$t/ca.key" 2>/dev/null || continue
+    for alg in sha256 sha384 sha512; do
+      ! /usr/bin/openssl dgst -$alg -verify "$t/ca.key" -signature "$t/leaf.sig" "$t/tbs.der" >/dev/null 2>&1 || return 0
+    done
+  done
+  return 1
+}
 cmd_check_setup() {
   local f=${1:-} pe opt cs dd certoff certlen size t line o hl l alg want got md attrs sigline ok="" cert subject
   # (its pipes stop reading early on purpose: grep -m1, head -c)
   set +o pipefail
+  [ ! -L "$f" ] || setup_bad "That is a link to a file. Use Gw2Setup-64.exe itself."
   [ -f "$f" ] || setup_bad "That file is not there."
   size=$(stat -f %z "$f")
   [ "$(head -c 2 "$f")" = MZ ] || setup_bad "This is not a Windows program."
@@ -6351,19 +6404,19 @@ cmd_check_setup() {
   certlen=$(le32 "$f" $((dd + 4)))
   [ "$certoff" -gt 0 ] && [ "$certlen" -gt 8 ] && [ $((certoff + certlen)) -le "$size" ] ||
     setup_bad "This program is not signed. Download Gw2Setup-64.exe again from ArenaNet's site."
+  # (nothing after the signature, which the PE hash below doesn't cover)
+  [ $((certoff + certlen)) = "$size" ] || setup_bad "This file was changed after it was signed. Download Gw2Setup-64.exe again from ArenaNet's site."
   t=$(mktemp -d "${TMPDIR:-/tmp}/gw2om-check.XXXXXX"); CHECK_TMP=$t
   trap 'safe_rm --quiet "$CHECK_TMP" || true' EXIT
   # WIN_CERTIFICATE: dwLength, wRevision, wCertificateType, then the PKCS#7 SignedData (DER)
   bytes "$f" $((certoff + 8)) $((certlen - 8)) >"$t/sig.der"
   /usr/bin/openssl asn1parse -inform DER -in "$t/sig.der" >"$t/asn1.txt" 2>/dev/null ||
     setup_bad "The signature of this file can't be read. Download Gw2Setup-64.exe again from ArenaNet's site."
-  # "<offset> <header length> <length>" of an asn1parse line
-  pos() { echo "$1" | sed -n 's/^ *\([0-9]*\):d=[0-9]* *hl=\([0-9]*\) *l= *\([0-9]*\).*/\1 \2 \3/p'; }
   # the SpcIndirectDataContent: its digest algorithm and the PE hash it carries
   line=$(grep -n ':1.3.6.1.4.1.311.2.1.4$' "$t/asn1.txt" | head -1 | cut -d: -f1)
   [ -n "$line" ] || setup_bad "This is not an Authenticode signature."
-  # shellcheck disable=SC2046 # (pos prints three numbers, split on purpose)
-  set -- $(pos "$(sed -n "$((line + 2))p" "$t/asn1.txt")"); o=$1 hl=$2 l=$3
+  # shellcheck disable=SC2046 # (der_pos prints three numbers, split on purpose)
+  set -- $(der_pos "$(sed -n "$((line + 2))p" "$t/asn1.txt")"); o=$1 hl=$2 l=$3
   bytes "$t/sig.der" $((o + hl)) "$l" >"$t/spc.bin"
   alg=$(sed -n "$((line + 2)),\$p" "$t/asn1.txt" | grep -m1 -oE ':(sha1|sha256|sha384|sha512)$' | tr -d :)
   want=$(sed -n "$((line + 2)),\$p" "$t/asn1.txt" | grep -m1 'OCTET STRING' | sed 's/.*\[HEX DUMP\]://' | tr 'A-F' 'a-f')
@@ -6380,14 +6433,14 @@ cmd_check_setup() {
     /:messageDigest$/ { print c[d - 2]; exit }' "$t/asn1.txt")
   [ -n "$attrs" ] || setup_bad "The signature has no signed attributes."
   # shellcheck disable=SC2046
-  set -- $(pos "$attrs"); o=$1 hl=$2 l=$3
+  set -- $(der_pos "$attrs"); o=$1 hl=$2 l=$3
   { printf '\061'; bytes "$t/sig.der" $((o + 1)) $((hl + l - 1)); } >"$t/attrs.der"
   md=$(grep -A2 ':messageDigest$' "$t/asn1.txt" | grep -m1 'OCTET STRING' | sed 's/.*\[HEX DUMP\]://' | tr 'A-F' 'a-f')
   [ "$md" = "$(shasum -a "${alg#sha}" "$t/spc.bin" | cut -d' ' -f1)" ] || setup_bad "The signature of this file is not valid."
   # the signature: the OCTET STRING after the signed attributes' end
   sigline=$(awk -v end=$((o + hl + l)) '{ split($1, a, ":"); if (a[1] + 0 >= end && /OCTET STRING/) { print; exit } }' "$t/asn1.txt")
   # shellcheck disable=SC2046
-  set -- $(pos "$sigline"); bytes "$t/sig.der" $(($1 + $2)) "$3" >"$t/sig.bin"
+  set -- $(der_pos "$sigline"); bytes "$t/sig.der" $(($1 + $2)) "$3" >"$t/sig.bin"
   # the certificate whose key made it, and its organisation
   /usr/bin/openssl pkcs7 -inform DER -in "$t/sig.der" -print_certs >"$t/certs.pem" 2>/dev/null || true
   awk -v d="$t" '/-----BEGIN CERTIFICATE-----/ { n++ } n { print > (d "/cert" n ".pem") }' "$t/certs.pem"
@@ -6399,9 +6452,12 @@ cmd_check_setup() {
     fi
   done
   [ -n "$ok" ] || setup_bad "The signature of this file is not valid. Download Gw2Setup-64.exe again from ArenaNet's site."
-  subject=$(/usr/bin/openssl x509 -in "$ok" -noout -subject 2>/dev/null | sed -n 's/.*O *= *\([^,/]*\).*/\1/p' | sed 's/ *$//')
+  subject=$(/usr/bin/openssl x509 -in "$ok" -noout -subject -nameopt multiline 2>/dev/null | sed -n 's/^ *organizationName *= *//p' | head -1)
   case "$subject" in
-    *"$SIGNER"*) echo "@done $(basename "$f") · signed by $subject" ;;
+    "$SIGNER"|"$SIGNER "*|"$SIGNER,"*)
+      issued_by_ca "$ok" "$t" ||
+        setup_bad "The certificate that signed this file isn't from an authority ArenaNet uses. Use Gw2Setup-64.exe from ArenaNet's official site."
+      echo "@done $(basename "$f") · signed by $subject" ;;
     *) setup_bad "This file is signed by ${subject:-someone else}, not by $SIGNER. Use Gw2Setup-64.exe from ArenaNet's official site." ;;
   esac
 }
@@ -6833,6 +6889,7 @@ on_install_exit() {
   local st=$? c kept="" w
   if [ $st -ne 0 ] && [ -z "$DRY" ]; then
     if [ -n "${FETCH_PID:-}" ]; then kill "$FETCH_PID" 2>/dev/null || true; fi
+    if [ -n "${SETUP_TMP:-}" ]; then safe_rm --quiet "$SETUP_TMP" || true; fi
     if there "$SWAP"; then
       settle_engine || log "The engine change needs recovery ($SWAP)"
     elif [ "${1:-}" != busy ]; then
@@ -6868,6 +6925,9 @@ on_install_exit() {
     rm -f "$APPDIR"/*.new.$$ 2>/dev/null || true
     identity_orphan
     [ -n "$kept" ] || rm -f "$MOVE_UNDO"
+    # (a -image client that Wine hadn't shown yet when its session was ended)
+    [ -z "${IMAGE_PID:-}" ] || kill -KILL "$IMAGE_PID" 2>/dev/null || true
+    if [ -n "${IMAGING:-}" ] && [ $st = 143 ]; then echo "@done The download is paused. Resume picks it up where it stopped."; fi
     log "install failed (status $st)"
   fi
   unlock
@@ -7370,9 +7430,9 @@ cmd_watch_session() {
 }
 
 cmd_install() {
-  local route=${1:-} setup=${2:-} want src="" with_settings=yes moving="" a copy="" cpath="" cbytes="" bytes
-  CREATED="" FETCH_PID="" IMPORT_DST="" IMPORT_ACF="" MOVE_MADE="" MOVING=""
-  case "$route" in steam|arenanet|import|move) ;; *) echo "@error Usage: gw2om.sh install steam | install arenanet <Gw2Setup-64.exe> | install import <game folder> --copy --confirm-path <path> --confirm-bytes <n> [--no-settings] | install move"; exit 2 ;; esac
+  local route=${1:-} setup=${2:-} want src="" with_settings=yes moving="" image="" a copy="" cpath="" cbytes="" bytes
+  CREATED="" FETCH_PID="" IMPORT_DST="" IMPORT_ACF="" MOVE_MADE="" MOVING="" SETUP_TMP="" IMAGING="" IMAGE_PID=""
+  case "$route" in steam|arenanet|import|move) ;; *) echo "@error Usage: gw2om.sh install steam | install arenanet <Gw2Setup-64.exe>|--download | install import <game folder> --copy --confirm-path <path> --confirm-bytes <n> [--no-settings] | install move"; exit 2 ;; esac
   if [ "$route" = move ]; then
     old_install || { echo "@error There is no $OLD_LABEL install to move: $OLD_APPDIR has no bottle with a complete Guild Wars 2 in it."; exit 2; }
     old_busy
@@ -7421,7 +7481,9 @@ cmd_install() {
     route=$(game_route_of "$src")
     if game_runs_anywhere; then echo "@error Guild Wars 2 is running. Quit it first (in every app), so its files don't change while they are copied."; exit 1; fi
   fi
-  if [ "$route" = arenanet ] && [ -z "$src" ] && [ -z "$moving" ]; then
+  if [ "$route" = arenanet ] && [ "$setup" = --download ]; then
+    setup="" image=yes
+  elif [ "$route" = arenanet ] && [ -z "$src" ] && [ -z "$moving" ]; then
     [ -n "$setup" ] || { echo "@error Drop Gw2Setup-64.exe from ArenaNet's site first."; exit 2; }
     want=$(cmd_check_setup "$setup") || true
     want=$(echo "$want" | tail -1)
@@ -7466,6 +7528,11 @@ cmd_install() {
     move_target
     [ -n "$DRY" ] || move_journal install "$MOVE_SRC" "$MOVE_DST" "$MOVE_GAME" "$MOVE_ADDONS" 7>&- 8>&-
   fi
+  # (before the engine: an address that can't be reached leaves nothing to undo)
+  if [ -n "$image" ]; then
+    step "ArenaNet's installer"
+    setup_place ""
+  fi
   step "The Wine engine"
   install_engine 7>&- 8>&-
   if [ "$SESSION_LOCKED" = install ]; then
@@ -7493,13 +7560,15 @@ cmd_install() {
     return
   fi
   phase 3
+  if [ -n "$image" ]; then
+    install_image
+    return
+  fi
   if [ "$route" = steam ]; then
     install_steam
   else
     step "ArenaNet's installer"
-    say "$(echo "$want" | sed 's/^@done //')"
-    run mkdir -p "$CACHE/downloads"
-    run cp "$setup" "$CACHE/downloads/Gw2Setup-64.exe"
+    setup_place "$setup"
   fi
   [ -n "$DRY" ] || { set_state route "$route"; set_state origin download; }
   write_manifest
@@ -7518,6 +7587,147 @@ cmd_install() {
     log "install: waiting for the game (ArenaNet's installer)"
     echo "@done ArenaNet's installer is starting. Let it download the game; this window follows it."
   fi
+}
+
+# --- install arenanet --download: the whole game with ArenaNet's own client (docs/adr/0056)
+#
+# Gw2Setup-64.exe is the game's client: under its own name it shows ArenaNet's installer, and as
+# Gw2-64.exe in the game's folder with -image it downloads the whole game, replaces itself with the
+# newest client (which starts again as its child) and quits once nothing is left to download.
+
+# setup_checked <file>: check-setup accepts it; SETUP_SAYS has its line
+setup_checked() {
+  SETUP_SAYS=$(cmd_check_setup "$1" | tail -1) || true
+  case "$SETUP_SAYS" in "@done "*) return 0 ;; esac
+  return 1
+}
+
+# setup_place <file>: ArenaNet's installer, checked, as Gw2Setup-64.exe in the downloads: that file, or
+# with none given the one already there if it still passes, else ArenaNet's. It gets that name only
+# once it has passed, out of a folder only this run knows
+setup_place() {
+  local dir="$CACHE/downloads" f="$CACHE/downloads/Gw2Setup-64.exe"
+  if [ -n "$DRY" ]; then echo "[dry-run] ${1:-$ARENANET_SETUP_URL}, checked, to $f"; return; fi
+  mkdir -p "$dir"
+  real_dir "$dir" || die "$dir is a link, so $APP_NAME doesn't put ArenaNet's installer there."
+  if [ -z "$1" ] && setup_checked "$f"; then
+    say "${SETUP_SAYS#@done }"
+    return
+  fi
+  SETUP_TMP=$(mktemp -d "$dir/.setup.XXXXXX")
+  if [ -n "$1" ]; then run cp "$1" "$SETUP_TMP/Gw2Setup-64.exe"; else setup_fetch "$SETUP_TMP/Gw2Setup-64.exe"; fi
+  setup_checked "$SETUP_TMP/Gw2Setup-64.exe" || die "${SETUP_SAYS#@error }"
+  # (removed first: mv follows a link to a folder)
+  rm -f "$f" && mv "$SETUP_TMP/Gw2Setup-64.exe" "$f" || die "$APP_NAME couldn't put ArenaNet's installer into $dir."
+  safe_rm --quiet "$SETUP_TMP" || true
+  SETUP_TMP=""
+  say "${SETUP_SAYS#@done }"
+  log "$f: sha256 $(sha256 "$f")"
+}
+
+# setup_fetch <file>: ArenaNet's installer into <file>, over https at every redirect, without the
+# player's curl settings (a .curlrc may turn the certificate check off)
+setup_fetch() {
+  local pid rc=0 got=0 total=0
+  say "Downloading ArenaNet's installer from $ARENANET_SETUP_URL"
+  curl -q -fsSL --proto =https --proto-redir =https --max-redirs 5 --connect-timeout 20 --max-time 900 \
+    --speed-limit 1024 --speed-time 60 --retry 2 --max-filesize "$ARENANET_SETUP_MAX" ${ARENANET_CA:+--cacert "$ARENANET_CA"} \
+    -D "$1.headers" -o "$1" "$ARENANET_SETUP_URL" 2>>"$LOGFILE" &
+  pid=$!
+  FETCH_PID=$pid
+  while kill -0 "$pid" 2>/dev/null; do
+    total=$(tr -d '\r' <"$1.headers" 2>/dev/null | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }') || total=0
+    echo "@progress Gw2Setup-64.exe $(stat -f %z "$1" 2>/dev/null || echo 0) $total"
+    sleep 1
+  done
+  wait "$pid" || rc=$?
+  FETCH_PID=
+  got=$(stat -f %z "$1" 2>/dev/null || echo 0)
+  log "ArenaNet's installer: curl status $rc, $got bytes"
+  [ "$rc" = 0 ] && [ "$got" -gt 0 ] && [ "$got" -le "$ARENANET_SETUP_MAX" ] ||
+    die "ArenaNet's installer couldn't be downloaded (curl status $rc). Check your internet connection and try again, or drop a Gw2Setup-64.exe you downloaded yourself."
+}
+
+# image_client: Gw2-64.exe in the game's folder (GAME_DIR, GAME_EXE) is a client check-setup accepts.
+# One that isn't (none yet, a link, an update cut short) is replaced by the checked installer
+image_client() {
+  local dir exe
+  game_state
+  dir=${GAME_DIR:-$BOTTLE/drive_c/Program Files/Guild Wars 2}
+  exe=${dir#"$BOTTLE/drive_c/"}
+  GAME_DIR=$dir GAME_EXE="C:\\${exe//\//\\}\\Gw2-64.exe"
+  if [ -n "$DRY" ]; then echo "[dry-run] $CACHE/downloads/Gw2Setup-64.exe as $dir/Gw2-64.exe"; return; fi
+  mkdir -p "$dir"
+  # (a folder really in the bottle, with no link on the way)
+  [ "$(cd "$dir" && pwd -P)" = "$(cd "$BOTTLE/drive_c" && pwd -P)/$exe" ] ||
+    die "The game's folder ($dir) is a link or outside the bottle, so $APP_NAME doesn't download the game there."
+  exe="$dir/Gw2-64.exe"
+  if [ -e "$exe" ] || [ -L "$exe" ]; then
+    ! setup_checked "$exe" || return 0
+    log "$exe isn't a client to start (${SETUP_SAYS#@error }); ArenaNet's installer takes its place"
+  fi
+  run cp "$CACHE/downloads/Gw2Setup-64.exe" "$exe.new.$$"
+  setup_checked "$exe.new.$$" || { rm -f "$exe.new.$$"; die "${SETUP_SAYS#@error }"; }
+  rm -f "$exe" && mv "$exe.new.$$" "$exe" || die "$APP_NAME couldn't put ArenaNet's client into $dir."
+}
+
+image_bytes() { stat -f %z "$GAME_DIR/Gw2.dat" 2>/dev/null || echo 0; }
+
+# image_pass: one run of the client with -image, to the end of the client that takes its place too
+# (WATCH_GRACE, as a session's). IMAGE_RC: the status of the one it started
+image_pass() {
+  local LAUNCH_WAIT=yes LAUNCH_PID="" last
+  IMAGE_RC=0
+  launch "$GAME_EXE" -image
+  [ -z "$DRY" ] || return 0
+  IMAGE_PID=$LAUNCH_PID
+  while kill -0 "$IMAGE_PID" 2>/dev/null; do
+    echo "@progress Guild Wars 2 $(image_bytes) 0"
+    sleep "$WATCH_POLL"
+  done
+  wait "$IMAGE_PID" || IMAGE_RC=$?
+  IMAGE_PID="" last=$SECONDS
+  while [ $((SECONDS - last)) -lt "$WATCH_GRACE" ]; do
+    if has_kind game "$(proc_list)"; then last=$SECONDS; fi
+    echo "@progress Guild Wars 2 $(image_bytes) 0"
+    sleep "$WATCH_POLL"
+  done
+  stop_wine
+}
+
+# install_image: phases 3 to 5, with the installer in the downloads (setup_place). From the first pass
+# on nothing goes back on a failure or a Cancel: Resume is the same install again. The client leaves no
+# record that it is done, so the game is complete once a pass ends well, finds nothing left to
+# download, and the archive isn't a mere part (a window the player closed ends well too)
+install_image() {
+  local n=0 before after
+  step "ArenaNet's client"
+  [ -n "$DRY" ] || { set_state route arenanet; set_state origin download; set_state stage image; }
+  write_manifest
+  own_rules
+  CREATED="" IMAGING=yes
+  phase 4
+  step "ArenaNet's client downloads the game"
+  while :; do
+    n=$((n + 1))
+    image_client
+    before=$(image_bytes)
+    image_pass
+    [ -z "$DRY" ] || break
+    after=$(image_bytes)
+    log "-image, pass $n: status $IMAGE_RC, Gw2.dat $before to $after bytes"
+    if [ $((after - before)) -lt "$IMAGE_SLACK" ]; then
+      [ "$IMAGE_RC" != 0 ] || [ "$after" -lt "$IMAGE_LEAST" ] || break
+      die "The download stopped before the game was complete ($((after / 1000000000)) GB so far). Resume picks it up from there."
+    fi
+    [ "$n" -lt "$IMAGE_PASSES" ] || die "The download isn't complete yet ($((after / 1000000000)) GB so far). Resume picks it up from there."
+  done
+  registry_unlock
+  phase 5
+  step "Finishing touches"
+  finish_touches
+  log "install arenanet complete"
+  echo "@done Guild Wars 2 is ready. Press Play."
 }
 
 # mullion_caches: a cache folder for each program Mullion draws for
@@ -7544,6 +7754,7 @@ cmd_finish() {
   phase 5
   step "Finishing touches"
   game_state
+  [ "$(state stage)" != image ] || die "The game's download isn't complete yet. Resume picks it up where it stopped."
   [ "$GAME" = yes ] || [ -n "$DRY" ] || die "Guild Wars 2 is not installed yet."
   lock
   trap 'unlock' EXIT
