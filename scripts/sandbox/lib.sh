@@ -662,18 +662,27 @@ IMAGE_ALL='mkfile -n 50g "$gd/Gw2.dat"'
 image "$IMAGE_ALL"
 images() { grep -c '^wine .*Gw2-64.exe -image$' "$STANDIN_LOG"; }
 # Steam for Mac as gw2-steam-probe finds it: probe <exit code> [<reason>] sets what the stand-in
-# answers (0: ready), and probe.args has what it was called with
+# answers (0: ready), and probe.args has what it was called with. probes "<exit code> <reason>"...: one
+# answer after the other, the last one from then on. steam.opened: each `open` that would start Steam
 export GW2_ON_MAC_STEAM_PROBE="$SANDBOX/bin/gw2-steam-probe"
-probe() { printf 'mode=preflight\nticket_requested=no\nreason=%s\nexit=%s\n' "${2:-ok}" "$1" >"$SANDBOX/probe.says"; }
+probe() { probes "$1 ${2:-ok}"; }
+probes() { printf '%s\n' "$@" >"$SANDBOX/probe.says"; }
 probe 0
 cat >"$GW2_ON_MAC_STEAM_PROBE" <<EOF
 #!/bin/bash
 echo "\$*" >>"$SANDBOX/probe.args"
 [ ! -e "$SANDBOX/probe.hang" ] || exec sleep 60
-cat "$SANDBOX/probe.says"
-exit "\$(sed -n 's/^exit=//p' "$SANDBOX/probe.says")"
+read -r code reason <"$SANDBOX/probe.says"
+[ "\$(wc -l <"$SANDBOX/probe.says")" -le 1 ] || sed -i '' 1d "$SANDBOX/probe.says"
+printf 'mode=preflight\nticket_requested=no\nreason=%s\nexit=%s\n' "\$reason" "\$code"
+exit "\$code"
 EOF
-chmod 755 "$GW2_ON_MAC_STEAM_PROBE"
+export GW2_ON_MAC_STEAM_OPEN="$SANDBOX/bin/steam-open"
+cat >"$GW2_ON_MAC_STEAM_OPEN" <<EOF
+#!/bin/bash
+echo "\$*" >>"$SANDBOX/steam.opened"
+EOF
+chmod 755 "$GW2_ON_MAC_STEAM_PROBE" "$GW2_ON_MAC_STEAM_OPEN"
 
 # (a stand-in for macOS's vmmap, $ROOT/bin/vmmap: it notes the pid it was given and prints an
 # excerpt of the first 0.2 session's, with FEX's three code buffers among other regions)

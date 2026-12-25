@@ -80,11 +80,12 @@
 #                              its compatdb rules (compatdb.rules), and the session's watcher
 #                              (watch-session). With a Steam account (account=steam, unless the launch
 #                              options have -provider Portal) it asks Steam for Mac first, as
-#                              steam-status, and starts the game with -provider Steam. --buy-gems
+#                              steam-status, starts it hidden if it's the only thing missing
+#                              (steam_ready), and starts the game with -provider Steam. --buy-gems
 #                              gives that one session Steam's overlay, where the Gem Store's
 #                              purchases open
 #   gw2om.sh steam-status      can Steam for Mac sign the game in now: steam_status=ok, not_installed,
-#                              not_running, not_signed_in, not_subscribed, untrusted or error, and
+#                              not_setup, not_running, not_signed_in, not_subscribed, untrusted or error, and
 #                              steam_reason=<what to do> (gw2-steam-probe, which asks for no ticket).
 #                              status prints steam_status too
 #   gw2om.sh watch-session     follows the session Play started (the file `session`): waits for
@@ -176,6 +177,10 @@
 #   GW2_ON_MAC_MACOS           the macOS version preflight sees
 #   GW2_ON_MAC_MACOS_MIN       another MACOS_MIN (for testing fallback tiers below MACOS_MIN)
 #   GW2_ON_MAC_STEAM_PROBE     a stand-in for gw2-steam-probe. Without it a sandbox asks no Steam
+#   GW2_ON_MAC_STEAM_OPEN      a stand-in for the `open` that starts Steam for Mac. Without it a
+#                              sandbox starts no Steam
+#   GW2_ON_MAC_STEAM_WAIT=<n>  how long Play waits for the Steam it started (seconds, 45)
+#   GW2_ON_MAC_STEAM_GRACE=<n> how long that Steam may say nobody is signed in (seconds, 10)
 #   GW2_ON_MAC_SIGNER          the signer check-setup accepts (default ArenaNet)
 #   GW2_ON_MAC_SIGNER_CAS      the authorities it accepts (default SIGNER_CAS)
 #   GW2_ON_MAC_ARENANET_URL, GW2_ON_MAC_ARENANET_CA   another https address for ArenaNet's installer,
@@ -3621,13 +3626,21 @@ steamclient_settle() {
 
 STEAM_PROBE="$RES/helpers/gw2-steam-probe"
 [ -z "$ROOT" ] || STEAM_PROBE="${GW2_ON_MAC_STEAM_PROBE:-}"
+STEAM_OPEN=/usr/bin/open
+[ -z "$ROOT" ] || STEAM_OPEN="${GW2_ON_MAC_STEAM_OPEN:-}"
+STEAM_WAIT=45
+[ -z "$ROOT" ] || STEAM_WAIT="${GW2_ON_MAC_STEAM_WAIT:-$STEAM_WAIT}"
+STEAM_GRACE=10
+[ -z "$ROOT" ] || STEAM_GRACE="${GW2_ON_MAC_STEAM_GRACE:-$STEAM_GRACE}"
 # steam_check <seconds>: asks Steam for Mac whether it can sign the game in (gw2-steam-probe
 # --preflight: Valve's signatures, the running Steam, the login, the subscription; no ticket).
-# STEAM_STATUS: ok, not_installed, not_running, not_signed_in, not_subscribed, untrusted or error, by
-# the probe's exit code and reason; STEAM_WHY: what to do about it. After <seconds> it gets TERM, and
-# KILL 2 s later
+# STEAM_STATUS: ok, not_installed, not_setup, not_running, not_signed_in, not_subscribed, untrusted or
+# error, by the probe's exit code and reason (STEAM_WORD); STEAM_WHY: what to do about it. After
+# <seconds> it gets TERM, and KILL 2 s later. (not_running is exit 13 alone, which the probe gives only
+# once the app and its libraries have passed Valve's signature checks: steam_ready starts that one)
 steam_check() {
-  local out rc=0 word
+  local out rc=0
+  STEAM_WORD=""
   STEAM_STATUS=error STEAM_WHY="$APP_NAME's Steam helper is missing. Reinstall $APP_NAME."
   [ -n "$STEAM_PROBE" ] && [ -x "$STEAM_PROBE" ] || return 0
   # shellcheck disable=SC2016
@@ -3637,13 +3650,13 @@ steam_check() {
     my $late = 0; $SIG{ALRM} = sub { kill($late++ ? "KILL" : "TERM", $p); alarm 2 }; alarm $s;
     1 while waitpid($p, 0) < 0 && $!{EINTR};
     exit($late || $? & 127 ? 124 : $? >> 8)' "$1" "$STEAM_PROBE" --preflight --allow-breakpad-crlf-exception </dev/null 2>/dev/null) || rc=$?
-  word=$(printf '%s\n' "$out" | sed -n 's/^reason=\([a-z0-9_]*\)$/\1/p' | tail -1)
-  log "gw2-steam-probe: status $rc${word:+, $word}"
-  case "$rc/$word" in
+  STEAM_WORD=$(printf '%s\n' "$out" | sed -n 's/^reason=\([a-z0-9_]*\)$/\1/p' | tail -1)
+  log "gw2-steam-probe: status $rc${STEAM_WORD:+, $STEAM_WORD}"
+  case "$rc/$STEAM_WORD" in
     0/*) STEAM_STATUS=ok STEAM_WHY="Steam is ready." ;;
     10/app_missing_or_not_canonical) STEAM_STATUS=not_installed
       STEAM_WHY="Steam for Mac isn't in the Applications folder. Install it from store.steampowered.com/about, sign in, then try again." ;;
-    10/library_dir_missing_or_not_canonical|10/library_missing) STEAM_STATUS=not_running
+    10/library_dir_missing_or_not_canonical|10/library_missing) STEAM_STATUS=not_setup
       STEAM_WHY="Steam hasn't finished setting itself up. Open Steam, let it update and sign in, then try again." ;;
     10/changed_during_check) STEAM_WHY="Steam is updating itself. Try again in a moment." ;;
     10/*) STEAM_STATUS=untrusted
@@ -3653,14 +3666,40 @@ steam_check() {
     17/*) STEAM_STATUS=not_subscribed
       STEAM_WHY="The account signed in to Steam doesn't have Guild Wars 2. Add it to your library in Steam, or sign in with the account that has it." ;;
     24/worker_timeout|124/*) STEAM_WHY="Steam didn't answer. Quit Steam and open it again, then try again." ;;
-    *) STEAM_WHY="$APP_NAME can't use this version of Steam (${word:-status $rc}). Update Steam and $APP_NAME, then try again." ;;
+    *) STEAM_WHY="$APP_NAME can't use this version of Steam (${STEAM_WORD:-status $rc}). Update Steam and $APP_NAME, then try again." ;;
   esac
 }
-# steam_ready: Steam for Mac can sign the game in, or the command ends with what to do. (The probe
+# steam_open: starts Steam for Mac hidden and in the background
+steam_open() { [ -n "$STEAM_OPEN" ] && "$STEAM_OPEN" -g -j -a /Applications/Steam.app --args -silent; }
+# steam_ready: Steam for Mac can sign the game in, or the command ends with what to do. A Steam that
+# passed Valve's signature checks and only isn't running is started, once, and waited for. (The probe
 # ends by itself within 30 s)
 steam_ready() {
+  local opened="" end grace=""
   if [ -n "$DRY" ]; then echo "[dry-run] gw2-steam-probe --preflight"; return; fi
   steam_check 35
+  end=$((SECONDS + STEAM_WAIT))
+  while :; do
+    case "$STEAM_STATUS" in
+      not_running)
+        # (exit 13 also means a Steam that runs and doesn't take connections yet: opening that one
+        # again would bring up its window)
+        if [ -z "$opened" ] && [ "$STEAM_WORD" = steam_not_running ]; then
+          step "Starting Steam in the background"
+          steam_open || die "$STEAM_WHY"
+          opened=yes
+        fi
+        [ "$SECONDS" -lt "$end" ] || die "Steam didn't get ready in time. Open Steam, sign in if it asks you to, then try again." ;;
+      not_signed_in)
+        # (a Steam that has just started says so until its saved login has connected)
+        [ -n "$opened" ] || break
+        [ -n "$grace" ] || grace=$((SECONDS + STEAM_GRACE))
+        [ "$SECONDS" -lt "$grace" ] && [ "$SECONDS" -lt "$end" ] || break ;;
+      *) break ;;
+    esac
+    sleep 1
+    steam_check 35
+  done
   [ "$STEAM_STATUS" = ok ] || die "$STEAM_WHY"
 }
 cmd_steam_status() {

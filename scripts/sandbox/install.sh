@@ -94,10 +94,11 @@ check "steam-status: ready" says_steam 0 ok ok "Steam is ready"
 check "  it asks for a preflight alone" [ "$(sort -u "$SANDBOX/probe.args")" = "--preflight --allow-breakpad-crlf-exception" ]
 check "  status names it too" [ "$(st steam_status account)" = ok/steam ]
 check "  Steam missing, not finished setting up, not running, nobody signed in, without the game" \
-  eval 'says_steam 10 app_missing_or_not_canonical not_installed "Install it from" && says_steam 10 library_missing not_running "Open Steam" && says_steam 13 steam_not_running not_running "Open Steam" && says_steam 16 not_logged_on not_signed_in "Sign in there" && says_steam 17 not_subscribed not_subscribed "have Guild Wars 2"'
+  eval 'says_steam 10 app_missing_or_not_canonical not_installed "Install it from" && says_steam 10 library_missing not_setup "Open Steam" && says_steam 13 steam_not_running not_running "Open Steam" && says_steam 16 not_logged_on not_signed_in "Sign in there" && says_steam 17 not_subscribed not_subscribed "have Guild Wars 2"'
 check "  a Steam Valve didn't sign: untrusted; one it can't use or that is updating: error" \
   eval 'says_steam 10 signature_invalid untrusted "Install Steam again" && says_steam 10 changed_during_check error "updating itself" && says_steam 12 interface_missing error "interface_missing"'
 check "  a Steam that doesn't answer the helper: quit it and open it again" says_steam 24 worker_timeout error "Steam didn.t answer"
+check "  and it never starts Steam" [ ! -e "$SANDBOX/steam.opened" ]
 touch "$SANDBOX/probe.hang"
 t0=$(date +%s); out=$(st steam_status)
 check "  a helper that hangs: status gives up on it after 3 s" eval '[ "$out" = error ] && [ $(($(date +%s) - t0)) -lt 20 ]'
