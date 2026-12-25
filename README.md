@@ -877,7 +877,7 @@ checks differs per component:
 - The addon's `version.dll` and `gw2-ui-scale.ini` must be there, and the DLL must carry the
   addon's marker string.
 
-**Without the workspace.** A checkout without my workspace, like a GitHub runner, can't copy
+**Without the workspace.** A checkout without my workspace, like a CI runner, can't copy
 anything, so `stage-components.sh` downloads the same `prebuilt/` as one archive instead. It does
 that when `GW2_ON_MAC_WORKSPACE` doesn't exist, or with `--fetch`. The archive is a pre-release of
 this repository, tagged `components-<date>`. [`prebuilt.lock`](prebuilt.lock) pins its tag, file
@@ -954,8 +954,9 @@ renders a review sheet of every appearance and size.
 Tests never touch a real install, and never run while Wine, Steam or the game is open on my screen.
 
 **On GitHub.** The Checks workflow ([`.github/workflows/checks.yml`](.github/workflows/checks.yml))
-runs on every pull request and every push to `main`, on GitHub's runners, so none of it needs my
-Mac. It has read-only access and no secrets, and its actions are pinned by commit.
+runs on every pull request and every push to `main`, the macOS jobs on NoMac's runners (macOS 26,
+Xcode 27.2) and the rest on GitHub's, so none of it needs my Mac. It has read-only access and no
+secrets, and its actions are pinned by commit.
 
 - `lint`: `shellcheck -S warning` on the bash scripts and `actionlint` on the workflows
 - `build`: `bash -n` (macOS's 3.2) on the scripts, `stage-components.sh --fetch`, `./build.sh`,
@@ -975,7 +976,7 @@ which has Sparkle's key and my Developer ID), building the components themselves
 route's and the real arcdps's checks, and playing.
 
 `scripts/test-sandbox.sh` tests the backend of a built app end to end in `work/app-sandbox/test`,
-with 786 checks on GitHub's runner, which skips the few that need my workspace or more CPUs. It
+with about 800 checks on the runner, which skips the few that need my workspace. It
 uses a stand-in engine archive whose `bin/wine` only pretends, plays Steam's and
 ArenaNet's downloads itself, and uses a clone of the game's own ArenaNet-signed `Gw2-64.exe` as the
 installer to check. That's `SIGNED_PE`, by default the copy in my development workspace's bottle.
