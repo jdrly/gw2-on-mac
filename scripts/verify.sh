@@ -177,7 +177,7 @@ run_lint() {
     fi
   fi
   if actionlint -version >/dev/null 2>&1; then
-    actionlint -color
+    actionlint -color .github/workflows/*.yml .depot/workflows/*.yml
   else
     echo "verify: [lint] note: actionlint not runnable; skipped actionlint" >&2
   fi

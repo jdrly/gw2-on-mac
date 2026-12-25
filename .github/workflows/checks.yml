@@ -1,6 +1,7 @@
 # Checks every pull request and every push to main on GitHub's and NoMac's runners, so none of it runs
 # on my Mac: the scripts and workflows lint clean, the app builds, the sandbox suite passes on the built
-# app and the windows render. No secrets and read-only access. Signing with my Developer ID,
+# app and the windows render. The interface addon's job is on Depot CI (.depot/workflows/addon.yml),
+# since it needs macOS 27. No secrets and read-only access. Signing with my Developer ID,
 # notarizing and releasing stay on my Mac (scripts/release.sh); dev builds are devbuild.yml.
 #
 # A pull request runs the jobs its files can reach (the changes job). Everything else runs all of
@@ -89,7 +90,7 @@ jobs:
             "https://github.com/rhysd/actionlint/releases/download/v$v/actionlint_${v}_linux_amd64.tar.gz"
           echo "$sha  $RUNNER_TEMP/actionlint.tgz" | sha256sum -c --quiet
           tar -xzf "$RUNNER_TEMP/actionlint.tgz" -C "$RUNNER_TEMP" actionlint
-          "$RUNNER_TEMP/actionlint" -color
+          "$RUNNER_TEMP/actionlint" -color .github/workflows/*.yml .depot/workflows/*.yml
 
   # The game's compatdb rules as gw2om.sh writes them (scripts/compatdb-check/rules, which
   # test-sandbox.sh pins), read strictly with the crate Mach9 0.8.1's compatdb.so is built from
@@ -112,16 +113,14 @@ jobs:
   # that script run everything, the sandbox as its five whole groups (ALL_JOBS, which the script's
   # self-test compares with its own).
   # A caller's groups picks from the five (devbuild.yml), and its renders false skips renders whatever
-  # changed (a pull request's dry run, ADR 0022). In a dev build the components job has run
-  # build-addon.sh on the same commit, so addon is 0, and a pull request's dry run leaves
-  # packaging-checks to Checks.
+  # changed (a pull request's dry run, ADR 0022). A pull request's dry run leaves packaging-checks to
+  # Checks. The script's addon line is for .depot/workflows/addon.yml, which asks it too.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       app: ${{ steps.look.outputs.app }}
       renders: ${{ steps.look.outputs.renders }}
-      addon: ${{ steps.look.outputs.addon }}
       packaging: ${{ steps.look.outputs.packaging }}
       sandbox_jobs: ${{ steps.look.outputs.sandbox_jobs }}
     env:
@@ -141,9 +140,9 @@ jobs:
         id: look
         run: |
           ALL_JOBS='[{"name":"sandbox (settings)","id":"settings","args":"--group settings","minutes":19,"signatures":true},{"name":"sandbox (sessions)","id":"sessions","args":"--group sessions","minutes":24,"signatures":false},{"name":"sandbox (addons)","id":"addons","args":"--group addons","minutes":24,"signatures":false},{"name":"sandbox (rest)","id":"rest","args":"--group rest","minutes":28,"signatures":false},{"name":"sandbox (move)","id":"move","args":"--group move","minutes":20,"signatures":false}]'
-          app=1 renders=1 addon=1 packaging=1 sandbox_jobs="$ALL_JOBS" read="everything"
+          app=1 renders=1 packaging=1 sandbox_jobs="$ALL_JOBS" read="everything"
           if [[ $DEV_BUILD == true ]]; then
-            addon=0 read="a dev build"
+            read="a dev build"
             if [[ $GITHUB_EVENT_NAME == pull_request ]]; then packaging=0; fi
           elif [[ $GITHUB_EVENT_NAME == pull_request && -n $HEAD_SHA ]]; then
             # (a pull request can't narrow its own run by changing what narrows it)
@@ -155,7 +154,6 @@ jobs:
                 case "$k" in
                   app) app=$v ;;
                   renders) renders=$v ;;
-                  addon) addon=$v ;;
                   packaging) packaging=$v ;;
                   sandbox_jobs) sandbox_jobs=$v ;;
                 esac
@@ -173,8 +171,8 @@ jobs:
             read="$read, groups input"
           fi
           if [[ $RENDERS == false ]]; then renders=0 read="$read, renders false"; fi
-          { echo "app=$app"; echo "renders=$renders"; echo "addon=$addon"; echo "packaging=$packaging"; echo "sandbox_jobs=$sandbox_jobs"; } >>"$GITHUB_OUTPUT"
-          echo "app=$app renders=$renders addon=$addon packaging=$packaging sandbox: $(jq -r 'map(.name) | join(", ")' <<<"$sandbox_jobs") ($read)" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "app=$app"; echo "renders=$renders"; echo "packaging=$packaging"; echo "sandbox_jobs=$sandbox_jobs"; } >>"$GITHUB_OUTPUT"
+          echo "app=$app renders=$renders packaging=$packaging sandbox: $(jq -r 'map(.name) | join(", ")' <<<"$sandbox_jobs") ($read)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   build:
     # build.sh needs the macOS 27 SDK. nomac is a clean Mac of NoMac's for each job, with macOS
@@ -912,75 +910,3 @@ jobs:
           path: ${{ runner.temp }}/renders/*.png
           if-no-files-found: error
           retention-days: 14
-
-  # The jobs above take the addon's version.dll prebuilt from the components archive, so on a pull
-  # request this is the one job that compiles addon/ui-scale and runs its native test
-  # (addon/ui-scale/test/test.c), with Homebrew's mingw-w64, the toolchain the shipped addon is
-  # built with, and the stress test of its import bodies (addon/ui-scale/test/stress.c) on the
-  # arm64 engine. It runs when the pull request touches addon/, scripts/build-addon.sh or this file,
-  # or the engine or FEX pin the stress test runs on (the changes job). A dev build's components job
-  # has run the same script on the same commit, but not the stress test.
-  addon:
-    needs: changes
-    if: needs.changes.outputs.addon != '0'
-    # Not nomac: the stress test starts Mach9's real wine, which is built for macOS 27.0 (minos), and
-    # dyld refuses it on NoMac's macOS 26.6 (exit 134). xcode-27 is GitHub's macOS 27 image, a public
-    # preview (actions/runner-images#14404). This moves too once NoMac has a macOS 27 image.
-    runs-on: xcode-27
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install mingw-w64
-        run: |
-          brew install mingw-w64
-          brew list --versions mingw-w64
-          x86_64-w64-mingw32-gcc --version
-
-      - name: build-addon.sh
-        run: OUT="$RUNNER_TEMP/addon" scripts/build-addon.sh
-
-      - name: The native test's log
-        run: cat "$RUNNER_TEMP/addon/test.log"
-
-      # imports.S's bodies (#404) under the engine the app installs: Mach9's release, by the URL and
-      # sha256 gw2om.sh pins, with my FEX from prebuilt.lock in the files the app puts it in
-      # (gw2om.sh's FEX_FILES), in a new prefix with Wine's crash dialog off, so a crash ends the run
-      # with winedbg's report instead of waiting for a click. 10 million rounds took 4 s on my rented
-      # M1. The program calls a thread that hasn't finished after 480 s a hang and exits; the step's
-      # limit is for a Wine that hangs before that. The modes are in addon/ui-scale/test/run-stress.sh,
-      # so a new one changes no workflow.
-      - name: The import bodies' stress test on the arm64 engine
-        timeout-minutes: 15
-        env:
-          STRESS: ${{ needs.changes.outputs.addon == 'smoke' && 'smoke' || 'full' }}
-        run: |
-          url=$(sed -n 's/^ENGINE_URL=//p' src/gw2om.sh | head -1)
-          sha=$(sed -n 's/^ENGINE_SHA256=//p' src/gw2om.sh | head -1)
-          fex_url=$(sed -n 's/^fex_url=//p' prebuilt.lock)
-          fex_sha=$(sed -n 's/^fex_sha256=//p' prebuilt.lock)
-          [ -n "$url" ] && [ -n "$sha" ] && [ -n "$fex_url" ] && [ -n "$fex_sha" ]
-          w="$RUNNER_TEMP/engine-run" e="$RUNNER_TEMP/engine-run/engine"
-          mkdir -p "$e" "$w/fex"
-          curl -fsSL --retry 3 -o "$w/engine.tar.xz" "$url"
-          echo "$sha  $w/engine.tar.xz" | shasum -a 256 -c -
-          tar -xJf "$w/engine.tar.xz" -C "$e" --strip-components 1
-          curl -fsSL --retry 3 -o "$w/fex.tar.xz" "$fex_url"
-          echo "$fex_sha  $w/fex.tar.xz" | shasum -a 256 -c -
-          tar -xJf "$w/fex.tar.xz" -C "$w/fex"
-          for n in libarm64ecfex.dll xtajit64.dll; do cp "$w/fex/aarch64-windows/libarm64ecfex.dll" "$e/lib/wine/aarch64-windows/$n"; done
-          cp "$w/fex/aarch64-unix/libarm64ecfex.so" "$e/lib/wine/aarch64-unix/libarm64ecfex.so"
-          export WINEPREFIX="$w/prefix" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
-          "$e/bin/wine" wineboot -i >/dev/null 2>&1 || echo "wineboot exited $?"
-          "$e/bin/wine" reg add 'HKCU\Software\Wine\WineDbg' /v ShowCrashDialog /t REG_DWORD /d 0 /f >/dev/null
-          "$e/bin/wineserver" -w
-          cp "$RUNNER_TEMP/addon/imports-stress.exe" "$w/"
-          cd "$w"
-          rc=0
-          "$GITHUB_WORKSPACE/addon/ui-scale/test/run-stress.sh" "$e/bin/wine" imports-stress.exe "$STRESS" || rc=$?
-          echo "--- gw2-ui-scale.log"
-          cat gw2-ui-scale.log || true
-          "$e/bin/wineserver" -k || true
-          exit "$rc"

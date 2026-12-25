@@ -1,6 +1,6 @@
 #!/bin/bash
-# Runs imports-stress.exe (stress.c) in each of its modes under an engine's Wine. Checks' addon job
-# calls it (.github/workflows/checks.yml), so a new mode is a line here and no change to a workflow,
+# Runs imports-stress.exe (stress.c) in each of its modes under an engine's Wine. The addon job
+# on Depot CI calls it (.depot/workflows/addon.yml), so a new mode is a line here and no change to a workflow,
 # which would run every other job too.
 #
 #   run-stress.sh <wine> <imports-stress.exe> [full|smoke]

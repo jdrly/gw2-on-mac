@@ -8,6 +8,13 @@ of NoMac's for each job (macOS 26.6, Xcode 27.2), so they no longer wait for Git
 stays on GitHub's `xcode-27`: it starts Mach9's real Wine, which is built for macOS 27.0 and exits
 134 on 26.6. It moves when NoMac has a macOS 27 image.
 
+Amended on 2026-12-25 (#674): `addon` runs on Depot CI's `depot-macos-27` (macOS 27.2), as
+`.depot/workflows/addon.yml`, so nothing on `arm64` waits for `xcode-27` any more. It asks the same
+`scripts/classify-changes.py`, and it also runs on every push to `arm64`. A change to that file runs
+`addon` alone, and one to `checks.yml` no longer runs it. The Dev build's pre-release is made by a
+`publish` job on GitHub's own runner, the one job that may write to the repository. `package`, on
+`nomac`, only reads.
+
 I measured my last 68 to 113 workflow runs. A pull request's Checks took 16.7 to 17.4 minutes in the
 median. It queued 6 to 10 `xcode-27` jobs, about 3,165 seconds of macOS runner time, and my account
 runs five macOS jobs at once. Every failure those runs caught was in the part the pull request had

@@ -10,7 +10,7 @@
 #                                                  game runs (read-only; a development tool)
 #                             imports-stress.exe   the stress test of imports.S's bodies
 #                                                  (addon/ui-scale/test/stress.c), for Wine:
-#                                                  Checks' addon job runs it on the arm64 engine
+#                                                  the addon job runs it on the arm64 engine
 #
 # Env: OUT (default work/ui-scale/build), GW2_EXE (the game's Gw2-64.exe, only read: the test
 #      also checks the cinema detour's patterns against its code; without it that part is skipped)
