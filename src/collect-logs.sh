@@ -147,31 +147,22 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       }
       return res s
     }
-    # key=value, key: value, "key":"value" with a secret or identifying key: value → REDACTED.
-    function secrets(s,    ls, res, p) {
+    # key=value, key: value, "key":"value" with a secret or identifying key, "Bearer value" and a
+    # URL?key=value: value → REDACTED. A value that is a name itself ("token: Bearer <token>",
+    # "Bearer auth-token: <token>") goes, and so does the one after it.
+    function secrets(s,    ls, res, p, m) {
       ls = tolower(s); res = ""
       while (match(ls, secret_key)) {
         p = RSTART + RLENGTH - 1
         res = res substr(s, 1, p); s = substr(s, p + 1); ls = substr(ls, p + 1)
-        if (match(ls, secret_value)) {
+        while (match(ls, secret_value)) {
+          m = substr(ls, 1, RLENGTH)
           res = res "REDACTED"; s = substr(s, RLENGTH + 1); ls = substr(ls, RLENGTH + 1)
+          if (!match(ls, "^" quotes "[:=]" quotes) && !(m ~ /([:=]\\*|bearer)$/ && match(ls, "^" quotes))) break
+          res = res substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1); ls = substr(ls, RLENGTH + 1)
         }
       }
       return res s
-    }
-    # GitHub tokens, the key and access_token of a URL and "Bearer <token>" (also with a name
-    # between: "Bearer token: <token>"). found_token knows the last two by the texts written here.
-    function tokens(s,    out) {
-      gsub(/(gh[pousr]|github_pat)_[A-Za-z0-9_.-]+/, "TOKEN", s)
-      out = ""
-      while (match(s, url_token)) {
-        out = out substr(s, 1, RSTART) (substr(s, RSTART + 1, 1) ~ /[Kk]/ ? "key" : "access_token") "=REDACTED"
-        s = substr(s, RSTART + RLENGTH)
-      }
-      # (last: its match can go on into a URL after it, "Bearer <token>= https://...?key=")
-      s = out s
-      gsub(bearer_token, "Bearer REDACTED", s)
-      return s
     }
     # "-set <key> <value>" pairs on a command line (as SWTOR'"'"'s launcher passes its account):
     # every -set value goes.
@@ -235,7 +226,11 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       s = ipv6(s)
       # (Blish HUD logs an API key it switches to, and the characters a key belongs to)
       gsub(/API (key|token).*/, "API REDACTED", s)
+      # (a token with .1234 in it is no account name: cut there, its end would stay)
+      gsub(/(gh[pousr]|github_pat)_[A-Za-z0-9_-]*\.[0-9][0-9][0-9][0-9][A-Za-z0-9_.-]*/, "TOKEN", s)
+      gsub(/[Bb][Ee][Aa][Rr][Ee][Rr] +/, "Bearer\t", s)
       s = gw2_accounts(s)
+      gsub(/Bearer\t/, "Bearer ", s)
       return s
     }
     # GW2 account names (arcdps logs them): a name of letters, digits, spaces or underscores, a dot
@@ -251,13 +246,11 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       return out s
     }
     BEGIN {
-      secret_key = "(password|passwd|pwd|username|user_name|accountname|account|email|token|ticket|session|" \
-        "crashreporterkey|deviceidentifierforvendor|bootsessionuuid|sleepwakeuuid|steamid|accountid|personaname)[\"\047]?[ \t]*[:=][ \t]*[\"\047]?"
+      quotes = "[\"\047\\\\ \t]*"
+      secret_key = "((password|passwd|pwd|username|user_name|accountname|account|email|token|ticket|session|" \
+        "crashreporterkey|deviceidentifierforvendor|bootsessionuuid|sleepwakeuuid|steamid|accountid|personaname)" quotes "[:=]" quotes \
+        "|bearer([[:space:]:=+\"\047\\\\]|%20)+|[?&]key=[\"\047\\\\]*)"
       secret_value = "^[^\"\047&,; \t}]+"
-      token_value = "[^[:space:]\"\047\\\\&,;<>(){}]+"
-      bearer = "[Bb][Ee][Aa][Rr][Ee][Rr]"
-      bearer_token = bearer "([[:space:]:=+\"\047\\\\]|%20|" bearer "|[A-Za-z0-9_.-]+[\"\047 \t]*[:=])+" token_value
-      url_token = "[?&]([Kk][Ee][Yy]|[Aa][Cc][Cc][Ee][Ss][Ss]_[Tt][Oo][Kk][Ee][Nn])=[\"\047\\\\]*" token_value
       home = ENVIRON["SOM_HOME_PATH"]; rhome = ENVIRON["SOM_ROOT_HOME"]
       whome = ENVIRON["SOM_WHOME"]; wrhome = ENVIRON["SOM_WROOT_HOME"]
       jhome = ENVIRON["SOM_JHOME"]; jrhome = ENVIRON["SOM_JROOT_HOME"]
@@ -278,7 +271,6 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       if (line ~ /serial number|hardware uuid|provisioning udid/) next
       s = $0
       gsub(apikey, "TOKEN", s)
-      s = tokens(s)
       # (the home folder as Wine writes it only after Z:, where Wine puts the root of the Mac.
       # C:\users\<name> is the bottle user, named after the Mac user on this line: USER below; and
       # in JSON, \/Users\/<name> and Z:\\Users\\<name>)
@@ -316,10 +308,9 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       gsub("--session=\\\\*\047[^\047]*\047", "--session=REDACTED", s)
       gsub("--session=[^ \t\"\047\\\\]+", "--session=REDACTED", s)
       gsub(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?/, "TOKEN", s)
-      # (again: a rule above may have changed a marker, "?key=REDACTED Name.1234" to "?key=ACCOUNT")
-      s = tokens(s)
       s = setargs(s)
       s = secrets(s)
+      gsub(/(gh[pousr]|github_pat)_[A-Za-z0-9_.-]+/, "TOKEN", s)
       print emails(s)
     }'
 }
@@ -814,10 +805,10 @@ eyJ[A-Za-z0-9_-]{8}
 (gh[pousr]|github_pat)_[A-Za-z0-9_.-]
 EOF
 # (Bearer and URL tokens, in any case. No marker is let through here, as a dump's token may begin
-# like one: found_token takes out the texts redact's tokens() writes, for the redacted files)
+# like one: found_token takes redact's REDACTED out first, for the redacted files)
 cat >"$work/token-patterns" <<'EOF'
-bearer([[:space:]:=+"'\\]|%20)+[^[:space:]"'\\&,;<>(){}]
-[?&](key|access_token)=["'\\]*[^[:space:]"'\\&,;<>(){}]
+bearer([[:space:]:=+"'\\]|%20)+[^[:space:]:=+"'\\%&,;}]
+[?&](key|access_token)=["'\\]*[^[:space:]"'\\&,;}]
 EOF
 # found <grep options>: a match, or grep failed (the check fails closed); found_name: the same
 # on the file without this script's own markers, also inside words (a name "Name" is not found
@@ -828,9 +819,12 @@ found_name() {  # <file> <grep options>
   LC_ALL=C sed -E 's/NAME|ACCOUNT|USER|REDACTED|TOKEN|EMAIL|MAC-ADDRESS|IP6|IP//g' "$f" | LC_ALL=C grep -q "$@"
   [ $? != 1 ]
 }
-found_token() {  # <file>
-  LC_ALL=C sed -E 's/Bearer REDACTED|[?&](key|access_token)=REDACTED/-/g' "$1" |
-    LC_ALL=C grep -q -i -E -f "$work/token-patterns"
+# found_token <file>: a Bearer or URL token in a redacted file. A REDACTED value counts as redacted
+# only where it ends (the , for it is in no pattern).
+found_token() {
+  LC_ALL=C tr '[:upper:]' '[:lower:]' <"$1" | LC_ALL=C sed -E -e :a \
+    -e "s/(bearer([[:space:]:=+\"'\\]|%20)+|[?&](key|access_token)=[\"'\\]*)redacted([[:space:]\"'&,;}]|\$)/,\\4/" -e ta |
+    LC_ALL=C grep -q -E -f "$work/token-patterns"
   [ $? != 1 ]
 }
 # found_raw <file> <grep options>: found, with found_name's arguments

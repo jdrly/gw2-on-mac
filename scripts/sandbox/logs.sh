@@ -132,13 +132,24 @@ mkdir -p "$ARC/logs" && : >"$ARC/logs/$(id -un)-boss.zevtc" && : >"$ARC/logs/$(i
 printf '2026-11-13 13:42:41.000: info: loaded Z:%s\\d3d11.dll for %s\n' "$(winf "$GD")" "$(id -un)" >>"$ARC/arcdps.log"
 # (synthetic tokens: in arcdps.log as programs write them, next to what must stay or was redacted
 # before; and Taimi's folders. leak665 is in every one)
-printf '%s\n' '#665 Authorization: Bearer leak665.aaa-1/x+y==' '#665 {"Authorization":"bearer leak665b","n":1}' \
-    '#665 token: Bearer Bearer leak665c' '#665 Bearer token: leak665d' '#665 Bearer auth-token: leak665e' \
-    '#665 {"token_type":"Bearer","access_token":"leak665f"}' '#665 git ghp_leak665g gho_leak665 ghu_leak665 ghs_leak665.x-y ghr_leak665 end' \
-    '#665 github_pat_leak665h_x end' '#665 GET https://a.example/v2?key=leak665i&lang=en' '#665 GET /v2?lang=en&key=REDleak665j Zz Arc.1234' \
-    '#665 GET /v2?access_token=leak665k&lang=en' '#665 GET /v2?a=1&Access_Token=leak665l' \
-    '#665 Bearer leak665m= https://a.example/?access_token="leak665n"' '#665 the standard bearer, keyframe=7 monkey=8 highs' >>"$ARC/arcdps.log"
-echo 'Authorization: Bearer leak665o' >>"$LOGS/wine.log"
+cat >>"$ARC/arcdps.log" <<'EOF'
+#665 Authorization: Bearer leak665.aaa-1/x+y==
+#665 Bearer leak665.1234x
+#665 {"Authorization":"bearer leak665\/x+y==","url":"https:\/\/a.example\/v2?key=leak665\/x=="}
+#665 token: Bearer Bearer leak665
+#665 Bearer token: <leak665> Bearer password : (leak665)
+#665 Bearer auth-token: leak665
+#665 Bearer x= https://a.example/?access_token="leak665"
+#665 {"token_type":"Bearer","access_token":"leak665"}
+#665 git ghp_leak665 gho_leak665 ghu_leak665 ghs_leak665.1234x ghr_leak665 github_pat_leak665_x end
+#665 GET https://a.example/v2?key=leak665&lang=en
+#665 GET /v2?lang=en&key=REDleak665 Zz Arc.1234
+#665 GET /v2?key=password=(leak665)
+#665 GET /v2?key=&Access_Token=leak665&lang=en
+#665 GET /v2?Access_Token=<leak665>
+#665 the standard bearer, keyframe=7 monkey=8 highs
+EOF
+echo 'Authorization: Bearer leak665' >>"$LOGS/wine.log"
 for f in "$GD/addons/Taimi" "$ARC/Taimi"; do
   mkdir -p "$f/anet/account" && echo '{"secret_id":"leak665"}' | tee "$f/boot.json" >"$f/anet/account/zz-taimi.json"
   echo leak665 >"$f/taimi.log"
@@ -435,18 +446,19 @@ check "  arcdps's crash log, with the game's assertion and the bottle user's fol
 check "  arcdps.log, the GW2 account name gone" eval '[ -f "$Z/game-logs/arcdps/arcdps.log" ] && ! grep -rq "Arc Acct" "$Z"'
 cat >"$SANDBOX/tokens.want" <<'EOF'
 #665 Authorization: Bearer REDACTED
-#665 {"Authorization":"Bearer REDACTED","n":1}
-#665 token: REDACTED REDACTED
 #665 Bearer REDACTED
-#665 Bearer REDACTED
+#665 {"Authorization":"Bearer REDACTED","url":"https:\/\/a.example\/v2?key=REDACTED"}
+#665 token: REDACTED REDACTED REDACTED
+#665 Bearer REDACTED REDACTED Bearer REDACTED : REDACTED
+#665 Bearer REDACTED REDACTED
+#665 Bearer REDACTED REDACTED"REDACTED"
 #665 {"token_type":"Bearer","access_token":"REDACTED"}
-#665 git TOKEN TOKEN TOKEN TOKEN TOKEN end
-#665 TOKEN end
+#665 git TOKEN TOKEN TOKEN TOKEN TOKEN TOKEN end
 #665 GET https://a.example/v2?key=REDACTED&lang=en
 #665 GET /v2?lang=en&key=REDACTED
-#665 GET /v2?access_token=REDACTED&lang=en
-#665 GET /v2?a=1&access_token=REDACTED
-#665 Bearer REDACTED"
+#665 GET /v2?key=REDACTED
+#665 GET /v2?key=&Access_Token=REDACTED&lang=en
+#665 GET /v2?Access_Token=REDACTED
 #665 the standard bearer, keyframe=7 monkey=8 highs
 EOF
 check "  arcdps.log: Bearer, GitHub and URL tokens redacted, the rest of their lines kept" \
