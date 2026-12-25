@@ -75,11 +75,14 @@ sign_item() {
   codesign --force --timestamp --options runtime --sign "$IDENTITY" "$@"
 }
 
+# sign_if_needed <file> [<codesign's options>...]
 sign_if_needed() {
-  if already_signed "$1"; then
+  local target=$1
+  shift
+  if already_signed "$target"; then
     return 1
   fi
-  sign_item "$1"
+  sign_item "$@" "$target"
   return 0
 }
 
@@ -118,11 +121,13 @@ if [ "$IDENTITY" != "-" ]; then
     "$R/components/ntdll/ntdll.so" \
     "$R/components/macdrv/winemac.so" \
     "$R/components/macdrv/win32u.so" \
+    "$R/components/gw2steamclient/gw2steamclient.so" \
     "$R/components/fex/aarch64-unix/libarm64ecfex.so" \
     "$R/components/kosmickrisp/libvulkan_kosmickrisp.dylib"; do
     [ -f "$f" ] || continue
     sign_if_needed "$f" || true
   done
+  sign_if_needed "$R/helpers/gw2-steam-probe" --entitlements "$ROOT/src/entitlements/steam-probe.plist" || true
   fw_dirty=0
   if sign_if_needed "$FW/Versions/B/Autoupdate"; then fw_dirty=1; fi
   if sign_if_needed "$FW/Versions/B/Updater.app"; then fw_dirty=1; fi

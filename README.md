@@ -921,8 +921,8 @@ At `switch`, Play puts Mullion in first, and while Steam still runs it asks you 
 `other`, Play refuses and asks for Repair, which unpacks the engine again and puts Mullion in.
 `status` also prints `mullion_tree` (`mullion`, `old`, `engine`, `other` or `none`, the tree in
 place) and this app's build: `mullion_version` (its `VERSION`'s first line, such as
-`v0.5-alpha.3-1137-g06ef151e`), `mullion_release` (`0.5-alpha.3`) and `mullion_commit`. The *This
-Mac* panel's Graphics cell shows `Mullion 0.5-alpha.3 · 06ef151`, or says `at the next Play` or
+`v0.5-alpha.3-1139-gddbfa920`), `mullion_release` (`0.5-alpha.3`) and `mullion_commit`. The *This
+Mac* panel's Graphics cell shows `Mullion 0.5-alpha.3 · ddbfa92`, or says `at the next Play` or
 `needs Repair`.
 To tell whether the tree is this app's, the script compares every file of `components/mullion` with
 it. Play and `status` do that once and reuse the answer for the rest of the command, until a switch
@@ -1814,7 +1814,8 @@ scripts/stage-components.sh    # copy Mullion, my ntdll.so, winemac.so and FEX a
 ```
 
 On this branch the app bundles Mullion and the interface addon, and, when there is one of each, my
-`ntdll.so`, `winemac.so`, `mmdevapi.dll`, FEX and KosmicKrisp, all built for the arm64 engine. 0.1.x's Wine pieces stay on
+`ntdll.so`, `winemac.so`, `mmdevapi.dll`, `gw2steamclient`, FEX and KosmicKrisp, all built
+for the arm64 engine. 0.1.x's Wine pieces stay on
 `main`; `build.sh` doesn't need them and `stage-components.sh` doesn't stage them.
 
 Every build of this branch, a dev build and a release candidate too, is `GW2 on Mac.app` with the
@@ -1868,6 +1869,16 @@ publishes it as `mmdevapi-arm64-<commit>.tar.xz` (#387, #388): `mmdevapi.dll` (A
 to be absent for older Wine commits without the asset; `MMDEVAPI_COMMIT` requires it. `build.sh`
 refuses a `prebuilt/mmdevapi` that doesn't match its record.
 
+**Where my gw2steamclient comes from.** The same workflow builds my Steam adapter and publishes it
+as `gw2steamclient-arm64-<commit>.tar.xz` (#652): `gw2steamclient.dll` (ARM64X PE),
+`gw2steamclient.so`, `VERSION`, `COPYING.LIB` and `LICENSE`. `VERSION` has `commit:`, `engine:` and
+a `<sha256>  <file>` line for each file, and no `base:` line. Staging takes them from
+`work/gw2steamclient-arm64/install` (`GW2STEAMCLIENT_BUILD`) into `prebuilt/gw2steamclient` and
+refuses another engine, a file that isn't the one its `VERSION` names or a `.so` without a valid
+signature. `WINE_COMMIT` checks its commit when it's there, and `GW2STEAMCLIENT_COMMIT` requires it.
+The app carries it in `components/gw2steamclient`, and `gw2om.sh` doesn't use it yet: Steam still
+runs in Wine.
+
 **Where my FEX comes from.** My FEX fork's `GW2` workflow builds it for this engine (#109) and
 publishes each push to its `gw2-on-mac` as the asset `fex-arm64-<commit>.tar.xz` of jdrly/FEX's
 pre-release `arm64-builds`: `aarch64-windows/` with `libarm64ecfex.dll` and `libwow64fex.dll`,
@@ -1907,24 +1918,27 @@ pin, with `mullion_url=` and `mullion_sha256=`, and the commit in its name is th
 has to name. My `ntdll.so` is another: with `ntdll_url=` and
 `ntdll_sha256=` in `prebuilt.lock`, the script fetches jdrly/wine's asset, checks its sha256 the
 same way and stages it as from the workspace. My `winemac.so` is the same with `macdrv_url=` and
-`macdrv_sha256=`, my `mmdevapi.dll` with `mmdevapi_url=` and `mmdevapi_sha256=`, my FEX with
+`macdrv_sha256=`, my `mmdevapi.dll` with `mmdevapi_url=` and `mmdevapi_sha256=`, my `gw2steamclient`
+with `gw2steamclient_url=` and `gw2steamclient_sha256=`, my FEX with
 `fex_url=` and `fex_sha256=`, and my KosmicKrisp with `kosmickrisp_url=` and `kosmickrisp_sha256=`.
-`prebuilt.lock` pins all seven today:
+`prebuilt.lock` pins all eight today:
 `components-2026-12-23-v081e` (`ui-scale` `version.dll`
 `db34d4783f51` with `imports-only`, `launcher-size`, `barge_cs`, `fast_qpc`, `queue_probe` and
-`queue_lockfree`, #555), Mullion at jdrly/mullion `06ef151e3e4`, my `ntdll.so` and
-`winemac.so` at jdrly/wine `50dc5aec5ca`, my `mmdevapi.dll` at jdrly/wine `dd05963f451`, my FEX at
+`queue_lockfree`, #555), Mullion at jdrly/mullion `ddbfa920212`, my `ntdll.so`,
+`winemac.so` and `gw2steamclient` at jdrly/wine `50dc5aec5ca`, my `mmdevapi.dll` at jdrly/wine
+`dd05963f451`, my FEX at
 jdrly/FEX `24838156f30`, and my KosmicKrisp at jdrly/mesa `cde48b051b6`. `build.sh` checks `prebuilt/` like any other build.
 
 Before I sign a stable release, `scripts/release.sh` runs `scripts/stage-components.sh --verify-release`
-on the app's copy of `components/`. It unpacks the seven pinned archives separately, checks their
+on the app's copy of `components/`. It unpacks the eight pinned archives separately, checks their
 SHA-256 hashes, component records and engine compatibility, and compares every bundled file byte
 for byte with the pinned copy, including Mullion and the interface addon. Signing changes Mach-O
 bytes, so I check the signatures afterwards. Dev builds and release candidates keep their own
 component choices.
 
 `--pack <tag>` makes such an archive from `prebuilt/`, with `ui-scale/` alone, and writes
-`prebuilt.lock` for it, keeping its `mullion_`, `ntdll_`, `macdrv_`, `mmdevapi_`, `fex_` and
+`prebuilt.lock` for it, keeping its `mullion_`, `ntdll_`, `macdrv_`, `mmdevapi_`, `gw2steamclient_`,
+`fex_` and
 `kosmickrisp_` lines; README.md on
 `main` says how I publish one.
 
@@ -1962,8 +1976,8 @@ string in the bundled `version.dll`. `imports`, `barge_cs`, `fast_qpc`, `queue_l
 and of the queue's probe and pool (`addon/ui-scale/test/stress.c`), which Checks runs under the
 arm64 engine in the modes `addon/ui-scale/test/run-stress.sh` lists.
 
-**What build.sh does.** It checks `prebuilt/` again, compiles `src/native/*.swift` for arm64 and the
-`procpaths` and `sessionlock` helpers, and bundles Mullion, my `ntdll.so` and `winemac.so` if
+**What build.sh does.** It checks `prebuilt/` again, compiles `src/native/*.swift`, the
+`procpaths` and `sessionlock` helpers and the Steam probe for arm64, and bundles Mullion, my Wine builds if
 staged, the addon, the window's art and licences. It
 downloads Sparkle at a pinned version and sha256, compiles in the launcher kit's sources from
 [jdrly/onmac-io](https://github.com/jdrly/onmac-io) (`scripts/onmac-kit.sh` fetches the release
@@ -1998,7 +2012,8 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
 
 - `lint`: `shellcheck -S warning` on the bash scripts, `actionlint` on the workflows, and
   `scripts/check-safe-rm.sh`: `gw2om.sh` has no recursive `rm` outside its `safe_rm`, and
-  `scripts/classify-changes.py --self-test`, the tests of what picks a pull request's jobs
+  `scripts/classify-changes.py --self-test`, the tests of what picks a pull request's jobs,
+  and the Steam probe's tests under ASan and UBSan
 - `compatdb`: `scripts/compatdb-check`, a small Rust program, reads each rules text the sandbox
   suite pins with Mach9 0.8.1's `compatdb-core` (`Table::parse_strict`) and checks that it writes
   back byte for byte. It needs `cargo`, so it runs only there, never in the app's build.
@@ -2006,7 +2021,7 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
   then the build's `VERSIONS` and component hashes in the run's summary. `build.sh` writes
   `dist/<name>.files`, every file's sha256, which a dev build's DMG is compared with.
   `stage-components.sh --standin` adds a stand-in for any component `prebuilt.lock` does not pin (a
-  no-op while `prebuilt.lock` pins all five).
+  no-op while `prebuilt.lock` pins all six).
 - `packaging-checks`: checks that `build.sh` refuses a Mullion file, an `ntdll.so` or
   a `winemac.so` that doesn't match its record, a file the record doesn't name, a changed
   `version.dll` and an addon older than its source, and `stage-components.sh` a changed archive. It stages an `ntdll.so` and a
@@ -2014,11 +2029,13 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
   built on the runner, as `file://` URLs), refuses each under another sha256, refuses a lock
   without a Mullion pin and a Mullion archive of another sha256, commit or engine or with a file
   missing or one too many, and refuses a Mac
-  driver archive that carries or declares a `win32u.so`. It also tests `build.sh --fast` and what
+  driver archive that carries or declares a `win32u.so`. It also tests `build.sh --fast`,
+  that the app's Steam probe has no ticket mode, and what
   `release.sh` refuses, that `build.sh` refuses a changed launcher kit and builds again for
   another pin, and that a stopped script removes its cache lock once (`scripts/test-cache-lock.sh`).
   It builds the app itself, and a pull request runs it only when it changes one
-  of those three scripts, `onmac-kit.lock` or the kit's scripts, or a workflow.
+  of those three scripts, the job's own tests (`test-cache-lock.sh`, `test-appcast.sh`), the Steam
+  probe, `onmac-kit.lock` or the kit's scripts, or a workflow.
 - `sandbox (settings)`, `sandbox (sessions)`, `sandbox (addons)`, `sandbox (rest)` and
   `sandbox (move)`: `test-sandbox.sh` on that build, its five groups (below) as five jobs
   side by side. Without my workspace, the checks of ArenaNet's real client and the real arcdps are skipped, and each
@@ -2246,8 +2263,9 @@ deliberate test only. The full list of test variables is at the top of
 ## Releasing
 
 `scripts/release.sh` comes from SWTOR on Mac. It signs with Developer ID from the inside out: the
-bundled Mach-O components, `procpaths` and `sessionlock`, Sparkle, then the app with
-`src/entitlements/app.plist`. It builds and notarizes the DMG, then builds the Sparkle feed with
+bundled Mach-O components, the helpers (the Steam probe with
+`src/entitlements/steam-probe.plist`, since it loads Steam's own library), Sparkle, then the app
+with `src/entitlements/app.plist`. It builds and notarizes the DMG, then builds the Sparkle feed with
 delta updates and checks it with `scripts/check-appcast.swift`.
 
 - Every mode that creates or changes a GitHub release stops unless `GW2_ON_MAC_PUBLISH=1`. The
@@ -2339,6 +2357,7 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
   GitHub's digest. A commit that isn't on the branch or has no asset is refused. When
   `arm64-builds` also has `mmdevapi-arm64-<commit>.tar.xz` for that commit, the run fetches and
   stages it too; older commits without that asset leave the engine's own `mmdevapi.dll` in place.
+  `gw2steamclient-arm64-<commit>.tar.xz` is the same, so the adapter always matches `ntdll.so`.
   Without `wine_commit` the app has no `ntdll.so` or `mmdevapi.dll` of mine and leaves the
   engine's own in place.
 - My `winemac.so` comes only with `macdrv_commit`, the same way: the asset
@@ -2394,6 +2413,9 @@ src/gw2om.sh               the backend, bash 3.2
 src/collect-logs.sh        Collect Logs…
 src/helpers/procpaths.c    every process's real executable, for gw2om.sh's busy checks
 src/helpers/sessionlock.c  the kernel lock (flock) for the game session and the install lock's claim
+src/helpers/steam-probe/   gw2-steam-probe, whether the Steam for Mac that is running can serve the
+                           game: --inspect and --preflight alone. Nothing starts it yet. Its Linux
+                           tests: make -C src/helpers/steam-probe test-asan
 src/fonts/, src/art/, src/AppIcon.icon, src/make-icon.swift, src/Info.plist
 addon/ui-scale/            the interface addon's source (version.dll) and its native test
 patches/                   the patches to Wine in the bundled ntdll.so, wineserver and Mac driver

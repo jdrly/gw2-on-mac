@@ -21,7 +21,9 @@
 #               stage-components.sh refuses for another commit, another base or engine, a file its
 #               VERSION doesn't name or no valid signature, proved on copies too; and my
 #               mmdevapi.dll (mmdevapi-arm64-<commit>.tar.xz) when arm64-builds has it for that
-#               commit, checked the same way (no signature check: it is a PE DLL). Without one the
+#               commit, checked the same way (no signature check: it is a PE DLL), and my gw2steamclient
+#               (gw2steamclient-arm64-<commit>.tar.xz) the same way, so it always matches ntdll.so.
+#               Without one the
 #               app has no ntdll.so or mmdevapi.dll of mine and leaves the engine's own in place. The same for my
 #               winemac.so with a Mac driver commit: the asset macdrv-arm64-<commit>.tar.xz. With a
 #               FEX commit, my FEX: the release asset fex-arm64-<commit>.tar.xz of jdrly/FEX's
@@ -64,7 +66,7 @@ on:
         type: string
         default: ""
       wine_commit:
-        description: A full sha on jdrly/wine's gw2-on-mac for my ntdll.so (and mmdevapi.dll when published); empty is none (the engine's own)
+        description: A full sha on jdrly/wine's gw2-on-mac for my ntdll.so (and mmdevapi.dll and gw2steamclient when published); empty is none (the engine's own)
         type: string
         default: ""
       macdrv_commit:
@@ -270,6 +272,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       mmdevapi_commit: ${{ steps.wine.outputs.mmdevapi_commit }}
+      gw2steamclient_commit: ${{ steps.wine.outputs.gw2steamclient_commit }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       MULLION_COMMIT: ${{ needs.plan.outputs.mullion_commit }}
@@ -329,10 +332,10 @@ jobs:
           refuse "has no valid signature" "$c" "with a winemetal.so that codesign --verify rejects"
 
       # Unpacked where stage-components.sh looks (work/ntdll-arm64/install,
-      # work/mmdevapi-arm64/install, work/macdrv-arm64/install); with WINE_COMMIT or MACDRV_COMMIT
-      # set it stages those builds or fails (mmdevapi is optional for older Wine commits without
-      # the asset)
-      - name: My ntdll.so, mmdevapi.dll and winemac.so for their commits
+      # work/mmdevapi-arm64/install, work/gw2steamclient-arm64/install, work/macdrv-arm64/install);
+      # with WINE_COMMIT or MACDRV_COMMIT set it stages those builds or fails (mmdevapi and
+      # gw2steamclient are optional for older Wine commits without the asset)
+      - name: My ntdll.so, mmdevapi.dll, gw2steamclient and winemac.so for their commits
         id: wine
         if: env.WINE_COMMIT != '' || env.MACDRV_COMMIT != ''
         env:
@@ -348,7 +351,7 @@ jobs:
               fail "Could not read $WINE_REPO's arm64-builds release"
             if [ -z "$asset" ]; then
               if [ "${5:-}" = optional ]; then
-                echo "::notice title=$1::$WINE_REPO's arm64-builds has no asset $name.tar.xz; leaving the engine's own $3 in place"
+                echo "::notice title=$1::$WINE_REPO's arm64-builds has no asset $name.tar.xz; this app has no $3 of mine"
                 return 1
               fi
               fail "$WINE_REPO's arm64-builds has no asset $name.tar.xz"
@@ -364,15 +367,19 @@ jobs:
             grep -E "^(wine-|commit:|file:|switches:|base:|engine:|$3:)" "$dir/VERSION"
             { echo "$4_FROM=$WINE_REPO $2, release asset $url"; echo "$4_ARCHIVE_SHA256=$sha"; } >>"$GITHUB_ENV"
           }
-          mm=""
+          mm="" sc=""
           if [ -n "$WINE_COMMIT" ]; then
             fetch ntdll "$WINE_COMMIT" ntdll.so WINE
             if fetch mmdevapi "$WINE_COMMIT" mmdevapi.dll MMDEVAPI optional; then
               mm="$WINE_COMMIT"
               echo "MMDEVAPI_COMMIT=$mm" >>"$GITHUB_ENV"
             fi
+            if fetch gw2steamclient "$WINE_COMMIT" gw2steamclient GW2STEAMCLIENT optional; then
+              sc="$WINE_COMMIT"
+              echo "GW2STEAMCLIENT_COMMIT=$sc" >>"$GITHUB_ENV"
+            fi
           fi
-          echo "mmdevapi_commit=$mm" >>"$GITHUB_OUTPUT"
+          { echo "mmdevapi_commit=$mm"; echo "gw2steamclient_commit=$sc"; } >>"$GITHUB_OUTPUT"
           [ -z "$MACDRV_COMMIT" ] || fetch macdrv "$MACDRV_COMMIT" winemac.so MACDRV
 
       # Unpacked where stage-components.sh looks (work/fex-arm64/install); with FEX_COMMIT set it
@@ -431,7 +438,7 @@ jobs:
 
       # On copies, with the addon there: stage-components.sh checks my Wine builds after Mullion and
       # the addon, and before it writes anything
-      - name: stage-components.sh refuses an ntdll.so, mmdevapi.dll or winemac.so of another commit, base or engine, another file or no valid signature
+      - name: stage-components.sh refuses an ntdll.so, mmdevapi.dll, gw2steamclient or winemac.so of another commit, base or engine, another file or no valid signature
         if: env.WINE_COMMIT != '' || env.MACDRV_COMMIT != ''
         run: |
           zero=0000000000000000000000000000000000000000
@@ -447,13 +454,16 @@ jobs:
           copy() { rm -rf "$RUNNER_TEMP/$1-copy" && cp -R "work/$1-arm64/install" "$RUNNER_TEMP/$1-copy" && echo "$RUNNER_TEMP/$1-copy"; }
           # refusals <kind> <file> <its build's variable> <commit>
           refusals() {
-            local c
+            local c old
             c="$(copy "$1")"
             sed -i '' "s/^commit: .*/commit: $zero/" "$c/VERSION"
             refuse "is not commit $4" "$3" "$c" "whose VERSION names another commit"
-            c="$(copy "$1")"
-            sed -i '' "s/^base: .*/base: $zero/" "$c/VERSION"
-            refuse "names another base than ENGINE_WINE" "$3" "$c" "whose VERSION names another base"
+            # (gw2steamclient's VERSION names no base)
+            if [ "$1" != gw2steamclient ]; then
+              c="$(copy "$1")"
+              sed -i '' "s/^base: .*/base: $zero/" "$c/VERSION"
+              refuse "names another base than ENGINE_WINE" "$3" "$c" "whose VERSION names another base"
+            fi
             c="$(copy "$1")"
             sed -i '' -E "s/^(engine: .*sha256 )[0-9a-f]{64}/\1$zero${zero:0:24}/" "$c/VERSION"
             refuse "names another engine than ENGINE_SHA256" "$3" "$c" "whose VERSION names another engine"
@@ -465,13 +475,17 @@ jobs:
               *.dll) ;;
               *)
                 c="$(copy "$1")"
+                old="$(shasum -a 256 "$c/$2" | cut -d' ' -f1)"
                 codesign --remove-signature "$c/$2"
-                sed -i '' "s/^$2: sha256 .*/$2: sha256 $(shasum -a 256 "$c/$2" | cut -d' ' -f1)/" "$c/VERSION"
+                sed -i '' "s/$old/$(shasum -a 256 "$c/$2" | cut -d' ' -f1)/" "$c/VERSION"
                 refuse "has no valid signature" "$3" "$c" "with a $2 that codesign --verify rejects" ;;
             esac
           }
           [ -z "$WINE_COMMIT" ] || refusals ntdll ntdll.so NTDLL_BUILD "$WINE_COMMIT"
           [ -z "${MMDEVAPI_COMMIT:-}" ] || refusals mmdevapi mmdevapi.dll MMDEVAPI_BUILD "$MMDEVAPI_COMMIT"
+          if [ -n "${GW2STEAMCLIENT_COMMIT:-}" ]; then
+            for f in gw2steamclient.dll gw2steamclient.so; do refusals gw2steamclient "$f" GW2STEAMCLIENT_BUILD "$GW2STEAMCLIENT_COMMIT"; done
+          fi
           [ -z "$MACDRV_COMMIT" ] || refusals macdrv winemac.so MACDRV_BUILD "$MACDRV_COMMIT"
 
       # The same on copies of my FEX, after Mullion, the addon and my Wine builds
@@ -529,7 +543,7 @@ jobs:
           refuse "has no valid signature" "$c" "with a $f that codesign --verify rejects"
       - name: Stage
         run: |
-          GW2_ON_MAC_WORKSPACE="$PWD" STAGED_FROM="$MULLION_FROM; ${WINE_FROM:+$WINE_FROM; }${MMDEVAPI_FROM:+$MMDEVAPI_FROM; }${MACDRV_FROM:+$MACDRV_FROM; }${FEX_FROM:+$FEX_FROM; }${KK_FROM:+$KK_FROM; }the addon built on this runner" scripts/stage-components.sh
+          GW2_ON_MAC_WORKSPACE="$PWD" STAGED_FROM="$MULLION_FROM; ${WINE_FROM:+$WINE_FROM; }${MMDEVAPI_FROM:+$MMDEVAPI_FROM; }${GW2STEAMCLIENT_FROM:+$GW2STEAMCLIENT_FROM; }${MACDRV_FROM:+$MACDRV_FROM; }${FEX_FROM:+$FEX_FROM; }${KK_FROM:+$KK_FROM; }the addon built on this runner" scripts/stage-components.sh
           mkdir -p "$RUNNER_TEMP/components"
           tar -cf "$RUNNER_TEMP/components/prebuilt.tar" prebuilt
           { echo "mullion $MULLION_COMMIT"
@@ -548,6 +562,13 @@ jobs:
               echo "mmdevapi archive sha256 $MMDEVAPI_ARCHIVE_SHA256"
             else
               echo "mmdevapi none: the engine's own mmdevapi.dll"
+            fi
+            if [ -n "${GW2STEAMCLIENT_COMMIT:-}" ]; then
+              echo "gw2steamclient $GW2STEAMCLIENT_COMMIT"
+              echo "gw2steamclient from $GW2STEAMCLIENT_FROM"
+              echo "gw2steamclient archive sha256 $GW2STEAMCLIENT_ARCHIVE_SHA256"
+            else
+              echo "gw2steamclient none"
             fi
             if [ -n "$MACDRV_COMMIT" ]; then
               echo "macdrv $MACDRV_COMMIT"
@@ -605,6 +626,7 @@ jobs:
       MULLION_COMMIT: ${{ needs.plan.outputs.mullion_commit }}
       WINE_COMMIT: ${{ needs.plan.outputs.wine_commit }}
       MMDEVAPI_COMMIT: ${{ needs.components.outputs.mmdevapi_commit }}
+      GW2STEAMCLIENT_COMMIT: ${{ needs.components.outputs.gw2steamclient_commit }}
       MACDRV_COMMIT: ${{ needs.plan.outputs.macdrv_commit }}
       FEX_COMMIT: ${{ needs.plan.outputs.fex_commit }}
       KK_COMMIT: ${{ needs.plan.outputs.kosmickrisp_commit }}
@@ -755,6 +777,7 @@ jobs:
             if [ -f prebuilt/ntdll/SHA256SUMS ]; then echo "prebuilt/ntdll/SHA256SUMS:"; cat prebuilt/ntdll/SHA256SUMS; echo; fi
             if [ -f prebuilt/macdrv/SHA256SUMS ]; then echo "prebuilt/macdrv/SHA256SUMS:"; cat prebuilt/macdrv/SHA256SUMS; echo; fi
             if [ -f prebuilt/mmdevapi/SHA256SUMS ]; then echo "prebuilt/mmdevapi/SHA256SUMS:"; cat prebuilt/mmdevapi/SHA256SUMS; echo; fi
+            if [ -f prebuilt/gw2steamclient/SHA256SUMS ]; then echo "prebuilt/gw2steamclient/SHA256SUMS:"; cat prebuilt/gw2steamclient/SHA256SUMS; echo; fi
             if [ -f prebuilt/fex/SHA256SUMS ]; then echo "prebuilt/fex/SHA256SUMS:"; cat prebuilt/fex/SHA256SUMS; echo; fi
             if [ -f prebuilt/kosmickrisp/SHA256SUMS ]; then echo "prebuilt/kosmickrisp/SHA256SUMS:"; cat prebuilt/kosmickrisp/SHA256SUMS; echo; fi
             echo "VERSIONS:"; cat "$app/Contents/Resources/VERSIONS"
@@ -763,7 +786,7 @@ jobs:
 
       # On a copy of the scripts and the app; a stand-in gh that knows the tag, so nothing reaches
       # GitHub and no token is passed
-      - name: release.sh refuses a stand-in Mullion, ntdll.so, winemac.so, FEX and KosmicKrisp, a version below build.sh's DEV_VERSION and a tag that exists, and says why hdiutil failed
+      - name: release.sh refuses a stand-in Mullion, ntdll.so, winemac.so, gw2steamclient, FEX and KosmicKrisp, a version below build.sh's DEV_VERSION and a tag that exists, and says why hdiutil failed
         run: |
           copy="$RUNNER_TEMP/copy"
           mkdir -p "$copy" "$RUNNER_TEMP/fake-gh"
@@ -798,6 +821,11 @@ jobs:
           mkdir -p "$n" && echo "stand-in wine-12.0-rc2-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
           refuse "the stand-in mmdevapi.dll" "bundles the stand-in mmdevapi.dll" --adhoc --no-release
           rm -rf "$n" && if [ -d "$RUNNER_TEMP/mmdevapi" ]; then cp -R "$RUNNER_TEMP/mmdevapi" "$n"; fi
+          n="$copy/dist/$APP_NAME.app/Contents/Resources/components/gw2steamclient"
+          rm -rf "$RUNNER_TEMP/gw2steamclient" && if [ -d "$n" ]; then cp -R "$n" "$RUNNER_TEMP/gw2steamclient"; fi
+          mkdir -p "$n" && echo "stand-in wine-12.0-rc2-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"
+          refuse "the stand-in gw2steamclient" "bundles the stand-in gw2steamclient" --adhoc --no-release
+          rm -rf "$n" && if [ -d "$RUNNER_TEMP/gw2steamclient" ]; then cp -R "$RUNNER_TEMP/gw2steamclient" "$n"; fi
           n="$copy/dist/$APP_NAME.app/Contents/Resources/components/fex"
           rm -rf "$RUNNER_TEMP/fex" && if [ -d "$n" ]; then cp -R "$n" "$RUNNER_TEMP/fex"; fi
           mkdir -p "$n" && echo "stand-in FEX-2610-0-g0000000 (not a build: scripts/stage-components.sh --standin)" >"$n/VERSION"

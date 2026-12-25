@@ -77,6 +77,10 @@ jobs:
       - name: classify-changes.py's unit tests
         run: scripts/classify-changes.py --self-test
 
+      # The Steam probe against a made-up Steam library and codesign, under ASan and UBSan (Linux only)
+      - name: The Steam probe's tests
+        run: make -C src/helpers/steam-probe -j4 test-asan
+
       - name: actionlint
         run: |
           v=1.7.12
@@ -199,8 +203,8 @@ jobs:
         run: scripts/stage-components.sh --fetch
 
       # Stand-ins in the layout of any component prebuilt.lock does not pin (ntdll/,
-      # macdrv/, mmdevapi/, fex/, kosmickrisp/), for the sandbox; never a release (scripts/release.sh
-      # refuses them). When prebuilt.lock pins all five, this is a no-op.
+      # macdrv/, mmdevapi/, gw2steamclient/, fex/, kosmickrisp/), for the sandbox; never a release
+      # (scripts/release.sh refuses them). When prebuilt.lock pins all six, this is a no-op.
       - name: Stand-ins for the components prebuilt.lock doesn't pin
         if: inputs.components == ''
         run: scripts/stage-components.sh --standin
@@ -352,6 +356,30 @@ jobs:
           GW2_ON_MAC_VERSION: ${{ inputs.version }}
         run: ./build.sh
 
+      # The helper the app carries: started without Steam on the runner, it says so and exits, and it
+      # has no ticket mode. Its one entitlement is the library validation it needs off.
+      - name: The Steam probe only inspects and preflights, under the hardened runtime
+        run: |
+          apps=(dist/*.app); p="${apps[0]}/Contents/Resources/helpers/gw2-steam-probe"
+          out="$RUNNER_TEMP/probe.txt"
+          [ "$(lipo -archs "$p")" = arm64 ]
+          codesign --verify --strict "$p"
+          codesign -dv "$p" 2>&1 | grep -E '^CodeDirectory .*flags=.*runtime'
+          [ "$(codesign -d --entitlements - --xml "$p" 2>/dev/null | plutil -convert json -o - -)" = '{"com.apple.security.cs.disable-library-validation":true}' ]
+          for a in --ticket-test --worker-ticket-test; do
+            rc=0; "$p" "$a" >"$out" 2>&1 || rc=$?
+            cat "$out"
+            [ "$rc" = 64 ]
+            if grep -q ticket "$out"; then echo "the probe's usage names a ticket mode"; exit 1; fi
+          done
+          if strings - "$p" | grep -e ticket-test; then echo "the probe still has the ticket mode"; exit 1; fi
+          for a in --inspect --preflight; do
+            rc=0; "$p" "$a" >"$out" 2>&1 || rc=$?
+            cat "$out"
+            [ "$rc" = 10 ]
+            grep -qx 'reason=app_missing_or_not_canonical' "$out"
+          done
+
       - name: release.sh checks the pinned components before signing a stable release
         if: inputs.components == ''
         run: |
@@ -485,6 +513,13 @@ jobs:
             if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took an mmdevapi.dll that isn't its record's"; exit 1; fi
             grep 'prebuilt/mmdevapi does not match its record' "$RUNNER_TEMP/build.txt"
             rm -rf prebuilt/mmdevapi && cp -R "$RUNNER_TEMP/mmdevapi" prebuilt/mmdevapi
+          fi
+          if [ -d prebuilt/gw2steamclient ]; then
+            cp -R prebuilt/gw2steamclient "$RUNNER_TEMP/gw2steamclient"
+            printf x >>prebuilt/gw2steamclient/gw2steamclient.so
+            if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a gw2steamclient that isn't its record's"; exit 1; fi
+            grep 'prebuilt/gw2steamclient does not match its record' "$RUNNER_TEMP/build.txt"
+            rm -rf prebuilt/gw2steamclient && cp -R "$RUNNER_TEMP/gw2steamclient" prebuilt/gw2steamclient
           fi
           if [ -d prebuilt/fex ]; then
             cp -R prebuilt/fex "$RUNNER_TEMP/fex"
@@ -676,6 +711,28 @@ jobs:
             sum="$(sum "$mu/$what/mullion-gw2-$commit.tar.xz")"
             [ "$what" != sha ] || sum="$other"
             no_mullion "file://$mu/$what/mullion-gw2-$commit.tar.xz" "$sum" "$want"
+          done
+          # My gw2steamclient's archive under another sha256, and ones pinned by their own whose VERSION
+          # names another engine, or with a file VERSION doesn't name or a .so without a valid signature
+          sc="$RUNNER_TEMP/gw2steamclient-asset"
+          for what in sha engine dll so signature; do
+            rm -rf "$sc/odd" && mkdir -p "$sc/$what" && cp -R prebuilt/gw2steamclient "$sc/odd" && rm "$sc/odd/SHA256SUMS"
+            case "$what" in
+              sha) want="does not match the sha256 in prebuilt.lock" ;;
+              engine) sed -i '' -E "s/^(engine: .*sha256 )[0-9a-f]{64}/\1$other/" "$sc/odd/VERSION"; want="names another engine than ENGINE_SHA256" ;;
+              dll|so) printf x >>"$sc/odd/gw2steamclient.$what"; want="gw2steamclient.$what is not the file its VERSION names" ;;
+              signature)
+                old="$(sum "$sc/odd/gw2steamclient.so")"
+                codesign --remove-signature "$sc/odd/gw2steamclient.so"
+                sed -i '' "s/$old/$(sum "$sc/odd/gw2steamclient.so")/" "$sc/odd/VERSION"; want="gw2steamclient.so has no valid signature" ;;
+            esac
+            old="$sc/$what/gw2steamclient-arm64-$commit.tar.xz"
+            tar -cJf "$old" -C "$sc/odd" .
+            sum="$(sum "$old")"
+            [ "$what" != sha ] || sum="$other"
+            { grep -v '^gw2steamclient_' "$RUNNER_TEMP/prebuilt.lock"; printf 'gw2steamclient_url=file://%s\ngw2steamclient_sha256=%s\n' "$old" "$sum"; } >prebuilt.lock
+            if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a gw2steamclient that should fail: $what"; exit 1; fi
+            grep -F "$want" "$RUNNER_TEMP/stage.txt"
           done
           ma="$RUNNER_TEMP/macdrv-asset"
           for what in record payload; do
