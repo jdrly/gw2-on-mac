@@ -130,6 +130,19 @@ echo "profile" >"$LOGS/heat-prof-9404.log"
 mkdir -p "$ARC/logs" && : >"$ARC/logs/$(id -un)-boss.zevtc" && : >"$ARC/logs/$(id -un)_boss.zevtc"
 # (arcdps.log also with the game folder as Wine writes it, and the user name)
 printf '2026-11-13 13:42:41.000: info: loaded Z:%s\\d3d11.dll for %s\n' "$(winf "$GD")" "$(id -un)" >>"$ARC/arcdps.log"
+# (synthetic tokens: in arcdps.log as programs write them, next to what must stay or was redacted
+# before; and Taimi's folders. leak665 is in every one)
+printf '%s\n' '#665 Authorization: Bearer leak665.aaa-1/x+y==' '#665 {"Authorization":"bearer leak665b","n":1}' \
+    '#665 token: Bearer Bearer leak665c' '#665 Bearer token: leak665d' '#665 Bearer auth-token: leak665e' \
+    '#665 {"token_type":"Bearer","access_token":"leak665f"}' '#665 git ghp_leak665g gho_leak665 ghu_leak665 ghs_leak665.x-y ghr_leak665 end' \
+    '#665 github_pat_leak665h_x end' '#665 GET https://a.example/v2?key=leak665i&lang=en' '#665 GET /v2?lang=en&key=REDleak665j Zz Arc.1234' \
+    '#665 GET /v2?access_token=leak665k&lang=en' '#665 GET /v2?a=1&Access_Token=leak665l' \
+    '#665 Bearer leak665m= https://a.example/?access_token="leak665n"' '#665 the standard bearer, keyframe=7 monkey=8 highs' >>"$ARC/arcdps.log"
+echo 'Authorization: Bearer leak665o' >>"$LOGS/wine.log"
+for f in "$GD/addons/Taimi" "$ARC/Taimi"; do
+  mkdir -p "$f/anet/account" && echo '{"secret_id":"leak665"}' | tee "$f/boot.json" >"$f/anet/account/zz-taimi.json"
+  echo leak665 >"$f/taimi.log"
+done
 rm -f "$SANDBOX/vmmap.args"
 collect
 check "collect-logs makes a zip" [ -f "$zip" ]
@@ -420,6 +433,30 @@ check "  the session report: ReShade and arcdps off as the session started, no c
 check "  arcdps's crash log, with the game's assertion and the bottle user's folder as USER" \
   eval 'has "$Z/game-logs/arcdps/arcdps_lastcrash.log" "error: intercepted gw2 assertion \"frameId\"" && has "$Z/game-logs/arcdps/arcdps_lastcrash.log" "C:.users.USER.AppData.Local.Temp" && ! has "$Z/game-logs/arcdps/arcdps_lastcrash.log" "users.$BUSER.AppData"'
 check "  arcdps.log, the GW2 account name gone" eval '[ -f "$Z/game-logs/arcdps/arcdps.log" ] && ! grep -rq "Arc Acct" "$Z"'
+cat >"$SANDBOX/tokens.want" <<'EOF'
+#665 Authorization: Bearer REDACTED
+#665 {"Authorization":"Bearer REDACTED","n":1}
+#665 token: REDACTED REDACTED
+#665 Bearer REDACTED
+#665 Bearer REDACTED
+#665 {"token_type":"Bearer","access_token":"REDACTED"}
+#665 git TOKEN TOKEN TOKEN TOKEN TOKEN end
+#665 TOKEN end
+#665 GET https://a.example/v2?key=REDACTED&lang=en
+#665 GET /v2?lang=en&key=REDACTED
+#665 GET /v2?access_token=REDACTED&lang=en
+#665 GET /v2?a=1&access_token=REDACTED
+#665 Bearer REDACTED"
+#665 the standard bearer, keyframe=7 monkey=8 highs
+EOF
+check "  arcdps.log: Bearer, GitHub and URL tokens redacted, the rest of their lines kept" \
+  diff "$SANDBOX/tokens.want" <(grep '^#665' "$Z/game-logs/arcdps/arcdps.log")
+check "  wine.log: a Bearer token redacted" grep -qxF "Authorization: Bearer REDACTED" "$Z/logs/wine.log"
+check "  none of the tokens anywhere in the zip, and no text file left out for one" \
+  eval '! grep -rqi leak665 "$Z" && ! grep "^  " "$Z/left-out.txt" | grep -qv "^  crash-dumps/"'
+check "  nothing of addons/Taimi or addons/arcdps/Taimi, not even a name" \
+  eval '[ -s "$Z/game-logs/addon-files.txt" ] && ! grep -rqi taimi "$Z" && [ -z "$(find "$Z" -iname "*taimi*" -o -name boot.json)" ]'
+rm -f "$SANDBOX/tokens.want"
 check "  the session report's crash line, from arcdps's crash log" \
   has "$Z/session-report.txt" '^The last session ended in a crash: arcdps intercepted gw2 assertion "frameId", file "D:.Perforce.Live.NAEU.v2.Code.Gw2.Engine.Frame.FrApi.cpp", line 2289 (arcdps_lastcrash.log, 2026-11-13 13:42:39.573)$'
 check "  Steam's assert dump byte for byte, the game folder's and the game's AppData folder's" \
@@ -485,7 +522,21 @@ rm -rf "$GD/addons" "$GD/d3d11.dll" "$AD/compatdb.local" "$STEAM/dumps" "$GD/Cra
   "$BOTTLE/drive_c/library" "$SANDBOX/outside" \
   "$H/decoy.dmp" "$BOTTLE/drive_c/decoy.dmp" "$H/Library/Logs/DiagnosticReports/Gw2-64.exe.dmp" \
   "$DR"/*.ips "$DR"/*.hang
+# (a dump for each kind of token, two beginning like redact's marker, one in UTF-16, and one without)
+mkdir -p "$STEAM/dumps"
+for f in bearer:'Authorization: Bearer REDACTEDleak665' ghp:ghp_leak665 pat:github_pat_leak665 key:'/v2?key=REDACTEDleak665' access:'/v2?a=1&access_token=leak665'; do
+  printf 'MDMP\0\0\0\0%s\0' "${f#*:}" >"$STEAM/dumps/token_${f%%:*}.dmp"
+done
+{ printf 'MDMP\0\0\0'; printf 'Bearer leak665' | iconv -f ASCII -t UTF-16LE; } >"$STEAM/dumps/token_utf16.dmp"
+printf 'MDMP\0\0\0\0forbearer, keyframe=7 a?monkey=8\0' >"$STEAM/dumps/token_none.dmp"
 collect
+for f in bearer ghp pat key access utf16; do
+  check "the dump with a token ($f) left out by the leak check" \
+    eval '[ ! -e "$Z/crash-dumps/steam/token_$f.dmp" ] && has "$Z/left-out.txt" "crash-dumps/steam/token_$f.dmp"'
+done
+check "  not the dump without one, and no token in the zip" \
+  eval 'same "$STEAM/dumps/token_none.dmp" "$Z/crash-dumps/steam/token_none.dmp" && ! grep -rqia leak665 "$Z"'
+rm -rf "$STEAM/dumps"
 check "no ReShade folder and nothing in the game folder: Collect Logs works and says ReShade is off" \
   eval '[ ! -e "$AD/ReShade" ] && [ -f "$Z/system-info.txt" ] && grep -qxF "ReShade: off; arcdps off" "$Z/system-info.txt" && grep -qxF "  ReShade folder: none" "$Z/system-info.txt" && [ ! -e "$Z/reshade" ] && [ ! -e "$Z/game-logs/addon-files.txt" ]'
 

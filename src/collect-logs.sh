@@ -24,8 +24,9 @@
 #                  taken out), arcdps's arcdps.log and arcdps_lastcrash.log (addons/arcdps;
 #                  GW2 account names, Name.1234, taken out) when they are recent (see RECENT), and
 #                  addon-files.txt (the names, sizes and times of d3d11.dll, dxgi.dll and the files
-#                  under addons/arcdps). While Blish HUD is on or in the bottle, blishhud/: its
-#                  newest 3 logs (what they say of API keys and the characters of an account taken
+#                  under addons/arcdps). Never anything of addons/Taimi or addons/arcdps/Taimi
+#                  (Taimi keeps GW2 API tokens there). While Blish HUD is on or in the bottle,
+#                  blishhud/: its newest 3 logs (what they say of API keys and the characters of an account taken
 #                  out) and modules.txt, the names of its module files. Never Blish HUD's
 #                  settings.json (GW2 API keys), Local.dat (the game's saved login), Steam's config
 #                  or its login, connection or account logs, nor anything else of the bottle.
@@ -48,7 +49,8 @@
 # Z:\Users\...) → ~, user and full name →
 # USER and NAME, Steam account and persona names (read from the bottle's Steam loginusers.vdf, only
 # the names) → ACCOUNT, e-mail addresses → EMAIL, password/user name/token settings → REDACTED,
-# GW2 API keys → TOKEN, Steam IDs → STEAMID, serial numbers and device identifiers left out, the Mac's names → NAME.
+# GW2 API keys and GitHub tokens → TOKEN, "Bearer <token>" and a URL's key= and access_token= →
+# REDACTED, Steam IDs → STEAMID, serial numbers and device identifiers left out, the Mac's names → NAME.
 # Then a leak check: a file that still has one of those names, a home folder path (/ or \), a Steam
 # ID or a token is left out of the zip (named in left-out.txt).
 #
@@ -157,6 +159,20 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       }
       return res s
     }
+    # GitHub tokens, the key and access_token of a URL and "Bearer <token>" (also with a name
+    # between: "Bearer token: <token>"). found_token knows the last two by the texts written here.
+    function tokens(s,    out) {
+      gsub(/(gh[pousr]|github_pat)_[A-Za-z0-9_.-]+/, "TOKEN", s)
+      out = ""
+      while (match(s, url_token)) {
+        out = out substr(s, 1, RSTART) (substr(s, RSTART + 1, 1) ~ /[Kk]/ ? "key" : "access_token") "=REDACTED"
+        s = substr(s, RSTART + RLENGTH)
+      }
+      # (last: its match can go on into a URL after it, "Bearer <token>= https://...?key=")
+      s = out s
+      gsub(bearer_token, "Bearer REDACTED", s)
+      return s
+    }
     # "-set <key> <value>" pairs on a command line (as SWTOR'"'"'s launcher passes its account):
     # every -set value goes.
     function setargs(s,    res) {
@@ -238,6 +254,10 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       secret_key = "(password|passwd|pwd|username|user_name|accountname|account|email|token|ticket|session|" \
         "crashreporterkey|deviceidentifierforvendor|bootsessionuuid|sleepwakeuuid|steamid|accountid|personaname)[\"\047]?[ \t]*[:=][ \t]*[\"\047]?"
       secret_value = "^[^\"\047&,; \t}]+"
+      token_value = "[^[:space:]\"\047\\\\&,;<>(){}]+"
+      bearer = "[Bb][Ee][Aa][Rr][Ee][Rr]"
+      bearer_token = bearer "([[:space:]:=+\"\047\\\\]|%20|" bearer "|[A-Za-z0-9_.-]+[\"\047 \t]*[:=])+" token_value
+      url_token = "[?&]([Kk][Ee][Yy]|[Aa][Cc][Cc][Ee][Ss][Ss]_[Tt][Oo][Kk][Ee][Nn])=[\"\047\\\\]*" token_value
       home = ENVIRON["SOM_HOME_PATH"]; rhome = ENVIRON["SOM_ROOT_HOME"]
       whome = ENVIRON["SOM_WHOME"]; wrhome = ENVIRON["SOM_WROOT_HOME"]
       jhome = ENVIRON["SOM_JHOME"]; jrhome = ENVIRON["SOM_JROOT_HOME"]
@@ -258,6 +278,7 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       if (line ~ /serial number|hardware uuid|provisioning udid/) next
       s = $0
       gsub(apikey, "TOKEN", s)
+      s = tokens(s)
       # (the home folder as Wine writes it only after Z:, where Wine puts the root of the Mac.
       # C:\users\<name> is the bottle user, named after the Mac user on this line: USER below; and
       # in JSON, \/Users\/<name> and Z:\\Users\\<name>)
@@ -295,6 +316,8 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       gsub("--session=\\\\*\047[^\047]*\047", "--session=REDACTED", s)
       gsub("--session=[^ \t\"\047\\\\]+", "--session=REDACTED", s)
       gsub(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?/, "TOKEN", s)
+      # (again: a rule above may have changed a marker, "?key=REDACTED Name.1234" to "?key=ACCOUNT")
+      s = tokens(s)
       s = setargs(s)
       s = secrets(s)
       print emails(s)
@@ -527,13 +550,13 @@ if arc=$(in_bottle "$GAME_DIR/addons/arcdps"); then
 fi
 # the names, sizes and times of the game folder's d3d11.dll and dxgi.dll and of the files under
 # addons/arcdps, when the game folder is inside the bottle (in_bottle; the first ADDON_FILES; no
-# contents, and find doesn't follow links)
+# contents, and find doesn't follow links). Not Taimi's folder, not even its names
 ADDON_FILES=2000
 if gd=$(in_bottle "$GAME_DIR"); then
   ( cd "$gd" || exit 0
     set -- d3d11.dll dxgi.dll
     [ -L addons ] || set -- "$@" addons/arcdps
-    find "$@" -type f -exec stat -f '%Sm %z %N' -t '%F %T' {} + ) 2>/dev/null | LC_ALL=C sort -k4 >"$work/addon-files"
+    find "$@" -ipath addons/arcdps/taimi -prune -o -type f -exec stat -f '%Sm %z %N' -t '%F %T' {} + ) 2>/dev/null | LC_ALL=C sort -k4 >"$work/addon-files"
   if [ -s "$work/addon-files" ]; then
     nfiles=$(wc -l <"$work/addon-files" | tr -d ' ')
     mkdir -p "$out/game-logs"
@@ -788,6 +811,13 @@ cat >"$work/leak-patterns" <<'EOF'
 --session=REDACTED\\*["'][A-Za-z0-9]
 eyJ[A-Za-z0-9_-]{8}
 [0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{20}
+(gh[pousr]|github_pat)_[A-Za-z0-9_.-]
+EOF
+# (Bearer and URL tokens, in any case. No marker is let through here, as a dump's token may begin
+# like one: found_token takes out the texts redact's tokens() writes, for the redacted files)
+cat >"$work/token-patterns" <<'EOF'
+bearer([[:space:]:=+"'\\]|%20)+[^[:space:]"'\\&,;<>(){}]
+[?&](key|access_token)=["'\\]*[^[:space:]"'\\&,;<>(){}]
 EOF
 # found <grep options>: a match, or grep failed (the check fails closed); found_name: the same
 # on the file without this script's own markers, also inside words (a name "Name" is not found
@@ -796,6 +826,11 @@ found() { LC_ALL=C grep -q "$@"; [ $? != 1 ]; }
 found_name() {  # <file> <grep options>
   local f=$1; shift
   LC_ALL=C sed -E 's/NAME|ACCOUNT|USER|REDACTED|TOKEN|EMAIL|MAC-ADDRESS|IP6|IP//g' "$f" | LC_ALL=C grep -q "$@"
+  [ $? != 1 ]
+}
+found_token() {  # <file>
+  LC_ALL=C sed -E 's/Bearer REDACTED|[?&](key|access_token)=REDACTED/-/g' "$1" |
+    LC_ALL=C grep -q -i -E -f "$work/token-patterns"
   [ $? != 1 ]
 }
 # found_raw <file> <grep options>: found, with found_name's arguments
@@ -827,7 +862,9 @@ full_name="$(id -F 2>/dev/null)"
        -e "$(jsonform "$HOME")\\/" -e "$(jsonform "$H")\\/" -e "\\/Users\\/$(id -un)\\/" \
        -e "$(jsonwin "$HOME")\\\\" -e "$(jsonwin "$H")\\\\" -e "\\\\Users\\\\$(id -un)\\\\" "$c" ||
      found -E -f "$work/leak-patterns" "$c" ||
-     { [ "$c" != "$f" ] && { found -i -F -f "$work/dump-names" "$c" ||
+     { [ "$c" = "$f" ] && found_token "$c"; } ||
+     { [ "$c" != "$f" ] && { found -i -E -f "$work/token-patterns" "$c" ||
+       found -i -F -f "$work/dump-names" "$c" ||
        found -E -e '[A-Za-z][A-Za-z0-9_ ]*[.][0-9]{4}([^0-9.]|$)' "$c"; }; }; then
     rm -f "$f"
     echo "$rel"
