@@ -1121,6 +1121,9 @@ func checkSettings() async {
     let s = drawer(extra)
     guard s.row(id)?.error == why, !s.press(id), s.flow.question == nil else { fail("\(id) with \(extra): \(s.row(id)?.error ?? "no reason")") }
   }
+  // (its row shows only with Direct mouse input on, which takes that reason away)
+  let speed = drawer(["mousespeed_state": "off:Needs Direct mouse input, which is off."]).row("mousespeed")
+  guard let speed, speed.error == nil, !speed.dimmed else { fail("Camera speed: \(speed?.error ?? "no row")") }
 
   // From its disk image the app changes nothing
   let onImage = gw2Stage(installer("ready"), settings: settings(), place: .diskImage)

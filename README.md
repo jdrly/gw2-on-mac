@@ -1549,7 +1549,7 @@ It leaves Steam alone when:
 
 - Steam was running before Play
 - Steam's window showed, before the first sign-in or with *Open Steam in background* off
-- *Quit Steam when the game quits* is off
+- *Quit Steam with game* is off
 - someone brought Steam's window up during the session
 - the game never started, by the timeout or because Steam closed first
 
