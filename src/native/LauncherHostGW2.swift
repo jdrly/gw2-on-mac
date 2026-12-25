@@ -1,5 +1,5 @@
 // The app's window: the launcher kit's shell around GW2Stage, and what the stage shows of its own
-// under the kit's parts: the drop zone for ArenaNet's installer, the game folders on this Mac, and a
+// under the kit's parts: ArenaNet's download or its installer dropped, the game folders on this Mac, and a
 // failure's log.
 
 import AppKit
@@ -59,6 +59,8 @@ struct StageExtras: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
+      // (above the log: after a failed download, what to do instead fits the default window)
+      if route == .arenanet { StageArenaNet(installer: installer) }
       if let showLog {
         HStack(spacing: 18) {
           StageLink("Show log", "doc.plaintext", action: showLog)
@@ -66,11 +68,7 @@ struct StageExtras: View {
             .disabled(logs.busy)
         }
       }
-      switch route {
-      case .arenanet: StageSetupDrop(installer: installer)
-      case .existing: StageGameFolders(installer: installer)
-      default: EmptyView()
-      }
+      if route == .existing { StageGameFolders(installer: installer) }
     }
   }
 }
@@ -115,44 +113,68 @@ private struct StageBox: ViewModifier {
   }
 }
 
-private struct StageSetupDrop: View {
+// Download from ArenaNet, or the installer the player already has
+private struct StageArenaNet: View {
   static let officialDownload = URL(string: "https://account.arena.net/welcome")!
 
   let installer: Installer
   @State private var targeted = false
   @Environment(\.launcherPalette) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Button(action: installer.chooseSetupFile) {
-        HStack(spacing: 10) {
+    let download = installer.downloadSetup
+    VStack(spacing: 0) {
+      row(selected: download, action: { installer.downloadSetup = true }) {
+        line(download ? "largecircle.fill.circle" : "circle", download ? palette.accent : palette.textMuted, "Download from ArenaNet")
+      }
+      .background(download ? palette.accent.opacity(0.14) : .clear)
+      Rectangle().fill(palette.hairline(increasedContrast: contrast == .increased)).frame(height: 1)
+      HStack(spacing: 0) {
+        row(selected: !download, action: useSetupFile) {
           switch installer.setupCheck {
           case .ok(let what): line("checkmark.circle", palette.good, what)
           case .bad(let why): line("exclamationmark.triangle", palette.danger, why)
           case .checking:
             LauncherSpinnerView(size: 14, color: palette.accent)
             text("Checking Gw2Setup-64.exe…")
-          case nil: line("square.and.arrow.down", palette.textMuted, "Drop Gw2Setup-64.exe here")
+          case nil: line("square.and.arrow.down", palette.textMuted, "Or drop Gw2Setup-64.exe here")
           }
         }
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-        .contentShape(.rect)
+        .accessibilityHint("Chooses the installer from ArenaNet's site")
+        Link(destination: StageArenaNet.officialDownload) {
+          Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.textPrimary)
+            .frame(width: 40, height: 40)
+            .contentShape(.rect)
+        }
+        .pointerStyle(.link)
+        .help("Official download")
+        .accessibilityLabel("Official download")
       }
-      .buttonStyle(.plain)
-      .modifier(StageBox(targeted: targeted))
-      .accessibilityHint("Chooses the installer from ArenaNet's site")
-      .dropDestination(for: URL.self) { urls, _ in
-        guard let url = urls.first(where: \.isFileURL) else { return false }
-        installer.choose(setup: url)
-        return true
-      } isTargeted: { targeted = $0 }
-      Link(destination: StageSetupDrop.officialDownload) {
-        Label("Official download", systemImage: "arrow.up.right")
-          .font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.textPrimary)
-      }
-      .pointerStyle(.link)
+      .background(download ? .clear : palette.accent.opacity(0.14))
     }
+    .modifier(StageBox(targeted: targeted))
+    .dropDestination(for: URL.self) { urls, _ in
+      guard let url = urls.first(where: \.isFileURL) else { return false }
+      installer.choose(setup: url)
+      return true
+    } isTargeted: { targeted = $0 }
+  }
+
+  // A file checked before is chosen again, else the panel asks for one
+  private func useSetupFile() {
+    if installer.downloadSetup, case .ok = installer.setupCheck { installer.downloadSetup = false } else { installer.chooseSetupFile() }
+  }
+
+  private func row(selected: Bool, action: @escaping () -> Void, @ViewBuilder _ label: () -> some View) -> some View {
+    Button(action: action) {
+      HStack(spacing: 10, content: label)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+        .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 
   @ViewBuilder private func line(_ symbol: String, _ color: Color, _ what: String) -> some View {

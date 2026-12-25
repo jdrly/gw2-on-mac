@@ -81,7 +81,8 @@ struct GW2Stage {
     ]
     let hint: String? = switch installer.route {
     case .steam: "Downloads Steam from Valve. Sign in there and install Guild Wars 2."
-    case .arenanet: "Get Gw2Setup-64.exe from ArenaNet's site, then drop it below."
+    case .arenanet:
+      installer.downloadSetup ? "Downloads the whole game from ArenaNet." : "Opens ArenaNet's own installer."
     case .existing: nil
     }
     let free = Installer.gigabytes(installer.diskFree)
@@ -91,10 +92,17 @@ struct GW2Stage {
       : LauncherSummaryChip(id: "disk", symbolName: "internaldrive",
                             text: installer.diskFree > 0 ? "\(free) free" : "Disk space unknown")
     let failed = result?.failed == true
+    let paused = installer.downloadPaused && installer.route == .arenanet && installer.downloadSetup
+    let bytes = Int64(installer.status["game_bytes"] ?? "") ?? 0
+    let soFar = "\(Installer.gigabytes(bytes)) downloaded so far."
+    let install: LauncherPrimaryAction = .button(paused ? "Resume" : "Install", icon: .init("arrow.down.to.line"),
+                                                 enabled: !installer.isBusy, action: flow.askInstall)
     return (LauncherStageState(
-              status: failed ? .init(label: "Stopped", tone: .danger) : .init(indicator: .dash, label: "Not installed", tone: .muted),
+              status: failed ? .init(label: "Stopped", tone: .danger)
+                : paused ? .init(indicator: .dash, label: "Paused", tone: .warning, badge: "ArenaNet")
+                : .init(indicator: .dash, label: "Not installed", tone: .muted),
               header: .heading("Install from"),
-              bodyText: result?.text ?? hint,
+              bodyText: failed ? result?.text : paused ? soFar : installer.downloadPaused ? hint : result?.text ?? hint,
               bodyTone: failed ? .danger : .muted,
               summaryChips: [.init(id: "macos", symbolName: "checkmark", text: "macOS \(installer.status["macos"] ?? "?")"), disk],
               sourceCards: cards.map { route, title, symbol in
@@ -103,8 +111,8 @@ struct GW2Stage {
                 }
               },
               customContent: extras(route: installer.route)),
-            LauncherActionBar(primary: .button("Install", icon: .init("arrow.down.to.line"), enabled: !installer.isBusy,
-                                               action: flow.askInstall)))
+            // (what is there of a paused install can be repaired or removed)
+            installer.downloadPaused ? withSetup(install) : LauncherActionBar(primary: install))
   }
 
   private var installing: Screen {
@@ -129,7 +137,7 @@ struct GW2Stage {
     } else if stalled {
       status = .init(indicator: .dash, label: "Paused", tone: .warning, badge: routeName)
     } else {
-      status = .init(indicator: .spinner, label: waiting ? "Waiting" : phase == .waitingForGame ? "Downloading" : "Working",
+      status = .init(indicator: .spinner, label: waiting ? "Waiting" : phase == .waitingForGame || installer.downloading ? "Downloading" : "Working",
                      badge: routeName)
     }
 
@@ -138,7 +146,7 @@ struct GW2Stage {
     case .waitingForGame: installer.waitingNote
     case .waitingForOld: installer.status["move_wait"]
     case .waitingForEngine: installer.engineWaitMessage
-    default: nil
+    default: installer.downloading ? "The whole game is a large download. Keep ArenaNet's window open. You can pause and go on later." : nil
     }
     let footnote: String? = stalled ? "Steam isn't running. Play opens it to finish the download."
       : installer.updatingEngine && installer.playAfterEngineUpdate ? "Guild Wars 2 starts once the update finishes." : nil
@@ -170,6 +178,8 @@ struct GW2Stage {
                         ? .button("Play", icon: .init("play.fill"), enabled: !installer.launching, action: installer.resumeDownload)
                         : .busy("Downloading…"),
                       secondary: .init(title: "Stop waiting", action: installer.cancel))
+    case _ where installer.downloading:
+      actions = .init(primary: .busy("Downloading…"), secondary: .init(title: "Pause", action: installer.cancel))
     default:
       actions = .init(primary: .busy(title + "…"),
                       secondary: installer.operation == .uninstall ? nil : .init(title: "Cancel", action: installer.cancel))

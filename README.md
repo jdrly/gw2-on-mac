@@ -79,11 +79,17 @@ opens Steam's install page for Guild Wars 2. You sign in to Steam and the downlo
 login stays in Steam. The window follows the download and finishes the setup on its own when
 Steam reports the game complete.
 
-**ArenaNet's installer.** Download `Gw2Setup-64.exe` from ArenaNet's site and drop it into the
-window. Before it changes anything, the app checks that the file is ArenaNet's, with a valid
-signature over this exact file. Then the engine and bottle go in and the installer runs. The
-installer leaves no record of when it's done, so the app treats the game as installed once
-`Gw2.dat` is larger than 1 GB and neither the installer nor `Gw2-64.exe` is running.
+**ArenaNet.** *Download from ArenaNet* fetches ArenaNet's installer from its own address and downloads
+the whole game with it, so the first Play starts a complete game. ArenaNet's own window may show while
+it downloads, so leave it open. *Pause* keeps what is there, and so does quitting the app or losing
+the connection. *Resume* goes on from it. If the installer can't be downloaded, nothing on your Mac
+has changed yet, and the other ways in are still there.
+
+You can also download `Gw2Setup-64.exe` from ArenaNet's site yourself and drop it into the window. Its
+own installer then runs. It leaves no record of when it's done, so the app treats the game as
+installed once `Gw2.dat` is larger than 1 GB and neither the installer nor `Gw2-64.exe` is running.
+Either way, before it runs anything the app checks that the file is ArenaNet's, with a valid signature
+over this exact file.
 
 **My files.** If you already play in CrossOver, Whisky or an app wrapper, the
 app can copy that game instead of downloading 75 GB again. It looks in these places:
@@ -132,8 +138,9 @@ first Play.
 
 If the first install fails or you cancel it, it removes the engine, the bottle, the settings,
 Mullion's options, the game's rules and the install state it created, and any game files it
-copied. Other files it made on the way can stay, such as cached downloads and logs. You can quit
-the app during a Steam or ArenaNet download. The window picks the download up again when you open
+copied. Other files it made on the way can stay, such as cached downloads and logs. Once the app is
+downloading the game from ArenaNet, everything stays instead, for *Resume*. You can quit
+the app while Steam or an installer you dropped downloads the game. The window picks the download up again when you open
 it, and *Stop waiting* stops following it but keeps the engine and the bottle.
 
 ## Moving from GW2 on Mac 0.1
@@ -735,9 +742,10 @@ Storage, stays where it is, and so do Blish HUD's settings and modules in your M
   it ships, and I haven't tested a D3D12 program with it. Guild Wars 2, Steam and their CEF windows
   are D3D11.
 - I've installed and played through the app since 2026-11-04, on the Steam route with my existing
-  game files imported, and I now play on the published 0.1.1. A fresh Steam download and
-  ArenaNet's installer haven't had a real install yet, so the Steam route's `StateFlags` check and
-  the ArenaNet route's 1 GB rule are still unchecked against a real download.
+  game files imported, and I now play on the published 0.1.1. A fresh Steam download, the download
+  from ArenaNet and ArenaNet's installer haven't had a real install yet, so the Steam route's
+  `StateFlags` check, the end of a `-image` download and the installer's 1 GB rule are still unchecked
+  against a real download.
 - Raw mouse-look comes from SWTOR on Mac, where people have used it for a long time. In Guild
   Wars 2 this Mac driver build has had one in-game test so far, on 2026-11-08.
 - I've played with arcdps on this engine, and it works. I haven't tested the Nexus loader.
@@ -1085,12 +1093,19 @@ files it made can stay, such as cached downloads and logs.
    `/S`. ArenaNet's installer goes through `gw2om.sh check-setup` first, which uses only macOS's
    `/usr/bin/openssl`. The file must be a PE x86_64 executable. Its Authenticode signature must be
    valid, with the message digest covering the SpcIndirectData content. The signed PE hash must
-   match the file, recomputed. The signer's certificate must be ArenaNet's. The chain up to
-   Windows' root certificates isn't checked, because macOS doesn't have them.
-4. **The game's download.** Steam opens `steam://install/1284210`, or ArenaNet's installer starts.
+   match the file, recomputed, with nothing after the signature. The signer's certificate must be
+   ArenaNet's and issued by one of the two authorities ArenaNet has used, which I pin
+   (`SIGNER_CAS`). The chain up to Windows' root certificates isn't checked, because macOS doesn't
+   have them. `install arenanet --download` fetches the installer before the engine, over https at
+   every redirect and at most 200 MB, into a folder of its own, and it gets its name in the cache only
+   once it has passed ([ADR 0056](docs/adr/0056-arenanets-own-client-downloads-the-whole-game.md)).
+4. **The game's download.** With `--download`, the checked installer runs as `Gw2-64.exe -image` in the
+   game's folder until a run finds nothing left to download, and the same command goes on to the
+   finishing touches. A stop keeps everything (`stage=image`), and running it again resumes. Otherwise
+   Steam opens `steam://install/1284210`, or ArenaNet's installer starts.
    The command ends with `stage=waiting_game` and the window follows the download. For Steam it
    reads `BytesDownloaded` and `BytesToDownload` in `appmanifest_1284210.acf` and waits for
-   `StateFlags` 4. For ArenaNet it waits for the 1 GB `Gw2.dat` rule.
+   `StateFlags` 4. For a dropped installer it waits for the 1 GB `Gw2.dat` rule.
 5. **Finishing touches.** `gw2om.sh finish` creates Mullion's cache folders, puts the interface addon
    in if it's on, writes the registry settings, records `stage=finished`, and the window shows
    Ready.
@@ -2005,7 +2020,7 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
   of those three scripts, `onmac-kit.lock` or the kit's scripts, or a workflow.
 - `sandbox (settings)`, `sandbox (sessions)`, `sandbox (addons)`, `sandbox (rest)` and
   `sandbox (move)`: `test-sandbox.sh` on that build, its five groups (below) as five jobs
-  side by side. Without my workspace, the ArenaNet route and the real arcdps are skipped, and each
+  side by side. Without my workspace, the checks of ArenaNet's real client and the real arcdps are skipped, and each
   skip shows as a notice on the run. `settings` also runs `gw2om.sh check-engine` on Mach9's
   pinned release, with and without a file of mine in it and inside my signed loader from my 0.2.4
   release, and it has to refuse a changed `Info.plist`. It starts nothing of either.
@@ -2033,14 +2048,16 @@ The Dev build workflow calls the same jobs with the Mullion I name and the addon
 runner instead of the archive and the stand-in ([Releasing](#releasing)).
 
 What still needs my Mac is signing with my Developer ID, notarizing and publishing a release
-(`scripts/release.sh`, which has Sparkle's key and my Developer ID), the ArenaNet route's and the
-real arcdps's checks, and playing.
+(`scripts/release.sh`, which has Sparkle's key and my Developer ID), the checks of ArenaNet's real
+client and the real arcdps, and playing.
 
 `scripts/test-sandbox.sh` tests the backend of a built app end to end in `work/app-sandbox/test`.
 It uses a stand-in engine archive whose `bin/wine` only pretends, plays Steam's and
 ArenaNet's downloads itself, and uses a clone of the game's own ArenaNet-signed `Gw2-64.exe` as the
 installer to check. That's `SIGNED_PE`, by default the copy in my development workspace's bottle.
-Without one, those checks are skipped. It covers:
+Without one, those checks are skipped. The download from ArenaNet has stand-ins of its own, a
+program signed by a certificate the run makes and an https server on localhost
+(`scripts/sandbox/arenanet-fixture.py`). It covers:
 
 - dry runs, both routes, finish, every setting and its effect, and the addon
 - Mullion in the engine's tree with the engine's own next to it as it ships, its link left alone. 0.2.x's
@@ -2188,7 +2205,7 @@ The checks are in `scripts/sandbox/`, one file per area, with what all of them n
   in the environment does the same). `settings` is one Steam install's life from the dry runs to
   Collect Logs, then My loader and Metal's cache and the game's own bundle. `sessions` is Steam in the
   background to Repair and Settings › Help, and `addons` ReShade to Uninstall, then the ArenaNet route,
-  a failed install and Stop waiting. Those two make an install of their own first (`fixture_install`).
+  a failed install, Stop waiting and the download from ArenaNet. Those two make an install of their own first (`fixture_install`).
   `rest` is the `CALL_LIMIT` self-test, existing game files and a development build's switches. `move`
   is the move of GW2 on Mac 0.1's install, which also starts from nothing.
 - `scripts/test-sandbox.sh --slice <area>[,<area>...]` runs an area alone, on an install its fixture
