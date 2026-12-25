@@ -216,7 +216,7 @@ struct GW2Stage {
     let note = installer.versionNote
     // (the kit sets the text beside this pill larger, and the move's summary doesn't fit then)
     let moved = if case .succeeded(.move, _) = installer.phase { true } else { false }
-    if let problem = installer.steamProblem, signsInWithSteam, !failed, !starting, !installer.gameRunning {
+    if installer.steamStopsPlay, let problem = installer.steamProblem, signsInWithSteam, !failed, !starting, !installer.gameRunning {
       return steamNeeded(problem, moved: moved)
     }
     let primary: LauncherPrimaryAction = starting ? .busy("Starting…")
@@ -238,7 +238,7 @@ struct GW2Stage {
   private func steamNeeded(_ problem: String, moved: Bool) -> Screen {
     let title = switch problem {
     case "not_installed": "Get Steam for Mac"
-    case "not_running": "Open Steam"
+    case "not_setup": "Open Steam"
     case "not_signed_in": "Sign in to Steam"
     case "not_subscribed": "Not on this account"
     case "untrusted": "Reinstall Steam"
@@ -282,7 +282,7 @@ struct GW2Stage {
   // Buy gems: the game with Steam's overlay, where the Gem Store's purchases open, for one session
   var canBuyGems: Bool {
     place == .fine && installer.loaded && !installer.gated && installer.panel == .ready && signsInWithSteam
-      && installer.steamProblem == nil && !installer.gameRunning && !installer.launching && !installer.playAfterEngineUpdate
+      && !installer.steamStopsPlay && !installer.gameRunning && !installer.launching && !installer.playAfterEngineUpdate
   }
   func askBuyGems() {
     flow.question = .init(id: "buy-gems", title: "Start the game to buy gems?",

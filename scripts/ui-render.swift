@@ -316,6 +316,7 @@ func installer(_ state: String) -> Installer {
 // What gw2om.sh steam-status says to do (steam_check)
 let steamReasons = [
   "not_installed": "Steam for Mac isn't in the Applications folder. Install it from store.steampowered.com/about, sign in, then try again.",
+  "not_setup": "Steam hasn't finished setting itself up. Open Steam, let it update and sign in, then try again.",
   "not_running": "Steam isn't running. Open Steam and sign in, then try again.",
   "not_signed_in": "Nobody is signed in to Steam. Sign in there, then try again.",
   "not_subscribed": "The account signed in to Steam doesn't have Guild Wars 2. Add it to your library in Steam, or sign in with the account that has it.",
@@ -975,6 +976,24 @@ func checkStage() async {
     b.remove()
   }
 
+  // Steam isn't running: Play is there and starts it (gw2om.sh play). A Play that fails since nobody is
+  // signed in turns the stage to that
+  do {
+    let b = FakeBackend(ready.merging(["steam_status": "not_running"]) { $1 }, [
+      "play": #"cp "$d/after" "$d/status"; echo "@error Sign in first.""#, "steam-status": #"cat "$d/steam""#,
+    ])
+    b.set(ready.merging(["steam_status": "not_signed_in"]) { $1 }, file: "after")
+    b.set(["steam_status": "not_signed_in", "steam_reason": "Sign in first."], file: "steam")
+    guard b.stage.canBuyGems else { stageFail("Steam isn't running: no Buy gems") }
+    b.stage.button("Play")()
+    await b.until("what Steam needs") { b.stage.screen.stage.bodyText == "Sign in first." }
+    guard b.stage.screen.stage.header == .heading("Sign in to Steam"), b.stage.buttons.first?.title == "Open Steam",
+          b.stage.flow.blocked?.message == "Sign in first.", b.calls("play") == ["play"] else {
+      stageFail("a Play with nobody signed in: \(b.stage.screen.stage.header), \(b.stage.buttons.map(\.title))")
+    }
+    b.remove()
+  }
+
   // Who signs in: the launch options' -provider Portal wins over the account, as in gw2om.sh
   for (extra, steam) in [([:], true), (["account": "arenanet"], false), (["launchopts": "-maploadinfo -Provider PORTAL"], false),
                          (["launchopts": "-provider Steam portal"], true), (["launchopts": "-provider"], true)] as [([String: String], Bool)] {
@@ -1149,7 +1168,8 @@ func checkStage() async {
     ("rolled-back", "Rolled back", ["Move it back"] + quiet), ("moving-in", "Moving in", ["Moving in…"] + quiet),
     ("engine-waiting", "Waiting", ["Waiting…"]), ("engine-updating", "Working", ["Updating engine…", "Cancel"]),
     ("engine-failed", "Ready to play", ["Play"] + quiet), ("ready", "Ready to play", ["Play"] + quiet),
-    ("not_installed", "Can't play yet", ["Get Steam", "Uninstall…", "Retry"]), ("not_running", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
+    ("not_installed", "Can't play yet", ["Get Steam", "Uninstall…", "Retry"]), ("not_setup", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
+    ("not_running", "Ready to play", ["Play"] + quiet),
     ("not_signed_in", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]), ("not_subscribed", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
     ("untrusted", "Can't play yet", ["Get Steam", "Uninstall…", "Retry"]), ("error", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
     ("session-starting", "Starting Guild Wars 2", ["Starting Guild Wars 2…"]), ("session-arenanet", "Starting Guild Wars 2", ["Starting Guild Wars 2…"]),
@@ -1428,7 +1448,7 @@ func renderStage(_ dir: URL) async {
     ("ready-repair-small", "ready-repair", small, { _ in }),
     ("engine-failed-small", "engine-failed", small, { _ in }),
     ("rolled-back-small", "rolled-back", small, { _ in }),
-    ("steam-checking", "not_running", large, { $0.flow.installer.retryingSteam = true }),
+    ("steam-checking", "not_setup", large, { $0.flow.installer.retryingSteam = true }),
     ("steam-moved", "moved", large, { needSteam($0, "not_installed") }),
     ("buy-gems", "ready", large, { $0.askBuyGems() }),
     ("buy-gems-small", "ready", small, { $0.askBuyGems() }),

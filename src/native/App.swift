@@ -230,15 +230,17 @@ final class Installer {
   var downloadPaused: Bool { status["stage"] == "image" }
   // it runs now
   var downloading: Bool { phase == .working(.install) && downloadsGame && stepIndex == 3 }
-  // Steam for Mac can't sign the game in now: gw2om.sh's word for why (not_installed, not_running,
-  // not_signed_in, not_subscribed, untrusted, error)
+  // Steam for Mac can't sign the game in now: gw2om.sh's word for why (not_installed, not_setup,
+  // not_running, not_signed_in, not_subscribed, untrusted, error)
   var steamProblem: String? { status["steam_status"].flatMap { $0 == "ok" || $0.isEmpty ? nil : $0 } }
+  // Play waits for the player to solve it. (A Steam that only isn't running, gw2om.sh play starts itself)
+  var steamStopsPlay: Bool { steamProblem != nil && steamProblem != "not_running" }
   var steamReason: String {
     if let answer = steamAnswer, answer.status == steamProblem { answer.reason } else { "Checking Steam…" }
   }
   // the stage shows that problem (GW2Stage, which knows the launch options too)
   private var asksSteam: Bool {
-    steamProblem != nil && (panel == .choose && route == .steam || panel == .ready && status["account"] != "arenanet")
+    steamProblem != nil && panel == .choose && route == .steam || steamStopsPlay && panel == .ready && status["account"] != "arenanet"
   }
   var appVersion: String { credits["version"] ?? "?" }
   var installedVersion: String { status["installed_version"] ?? appVersion }

@@ -37,7 +37,8 @@ same file, byte for byte, from Steam and from ArenaNet.
 - **The overlay is for buying gems, one session at a time.** `play --buy-gems` puts
   `WINE_MAC_STEAM_OVERLAY=1` in the rule of `Gw2-64.exe`, never in `CefHost.exe`'s. It isn't a setting,
   and the next Play is without it.
-- **Steam for Mac is the player's.** The app never starts it, waits for it to quit or quits it.
+- **Steam for Mac is the player's.** The app never waits for it to quit or quits it. It starts it in
+  one case only (amended for #682, below).
   `steambg`, `quitsteam` and `show-steam` still work as commands and do nothing, until the window
   loses their rows.
 - **I debug the rest live, on `0.3.x-dev` builds.** The login in the game, the guild roster, the
@@ -53,8 +54,24 @@ same file, byte for byte, from Steam and from ArenaNet.
 
 ## Consequences
 
-- A player with a Steam account needs Steam for Mac in the Applications folder, open and signed in.
+- A player with a Steam account needs Steam for Mac in the Applications folder, signed in.
 - Steam no longer updates the game in the bottle. The game's own launcher does, as on ArenaNet's route.
 - A bottle from 0.2.x keeps its Windows Steam folder, since the game is in it. Nothing there runs.
 - A build of the app without `gw2steamclient` can't play with a Steam account, and says so.
 - If something in the live tests fails, 0.2.4 and 0.1.x still play through the Windows Steam.
+
+## Amendment: Play starts Steam (2026-12-25, #682)
+
+Play used to stop with "Open Steam" when Steam was closed. Now it starts it hidden, with
+`open -g -j -a /Applications/Steam.app --args -silent`, and asks the probe again every second for up
+to 45 seconds. `install steam` asks the same way.
+
+- **Only after the probe's exit 13.** The app and its libraries have then passed Valve's signature
+  checks and only the running Steam is missing. A Steam that is missing, isn't as Valve signed it, or
+  hasn't finished setting itself up (`not_setup`, which was `not_running` before) is never started.
+- **Once.** Exit 13 with a Steam that runs and doesn't take connections yet is waited for, not opened
+  again.
+- **A Steam that Play started gets 10 seconds to sign in.** Its saved login may take a moment to
+  connect, and the probe says `not_signed_in` until then. With a Steam that already ran, that answer
+  ends Play at once, as every other one does in both cases.
+- **The window keeps Play on `not_running`.** Every other problem still takes its place.

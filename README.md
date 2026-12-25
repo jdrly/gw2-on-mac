@@ -263,11 +263,12 @@ and its caches.
 
 Once the game is installed, the window shows *Play*, *Repair* and *Uninstall…* (the bin).
 
-With a Steam account, open Steam for Mac and sign in before you press Play. Play asks Steam whether
-it runs, whether you're signed in and whether the account has Guild Wars 2, and says what's missing
-if something is. Then it starts the game, which signs in through Steam. With an ArenaNet account, or
-with `-provider Portal` in *Launch options*, Play leaves Steam alone and the game's launcher asks for
-your login.
+With a Steam account, sign in to Steam for Mac once before you press Play. If Steam isn't running,
+Play starts it hidden in the background and waits up to 45 seconds for it. Play asks Steam whether
+you're signed in and whether the account has Guild Wars 2, and says what's missing if something is.
+It never starts a Steam that isn't as Valve signed it or hasn't finished setting itself up. Then it
+starts the game, which signs in through Steam. With an ArenaNet account, or with `-provider Portal`
+in *Launch options*, Play leaves Steam alone and the game's launcher asks for your login.
 
 While the game starts, the window shows the stages as they happen, with the time so far:
 
@@ -275,8 +276,8 @@ While the game starts, the window shows the stages as they happen, with the time
 2. Playing
 
 Once the game is up, the window shows how long you've played and a *Bring to front* button. If you
-open the app while the game starts or runs, it picks the session up. The app never starts or quits
-Steam for Mac.
+open the app while the game starts or runs, it picks the session up. The app never quits Steam
+for Mac.
 
 To buy gems with your Steam account, the game needs Steam's overlay. *Buy gems…* in the window or in
 the *Game* menu starts the game with it for that one session, as `gw2om.sh play --buy-gems` does.
@@ -340,8 +341,9 @@ default) or the engine's own (`engine`), and `fex` picks my FEX
 with `gw2om.sh set`. The fourth, `imports` (on by default), is for a player with a problem:
 `gw2om.sh set imports off` takes out the interface addon's import bodies ([Larger
 interface](#larger-interface)). `steambg` and `quitsteam`, the old Steam rows, are still
-saved but do nothing: the app neither starts nor quits Steam for Mac. The rows that need one of my files are greyed while the engine's own is
-chosen. `gw2om.sh status` names the files in place.
+saved but do nothing: the app starts Steam for Mac only when Play needs it, and never quits it. The
+rows that need one of my files are greyed while the engine's own is chosen. `gw2om.sh status` names
+the files in place.
 
 | Tab | Setting | Key | Default | From 0.1 | What it does |
 |---|---|---|---|---|---|
@@ -1472,6 +1474,7 @@ sequenceDiagram
     participant X as Session watcher
     W->>P: Play
     P->>S: gw2-steam-probe --preflight, with a Steam account
+    P->>S: open it hidden, if it only isn't running, and ask again
     S-->>P: running, signed in, has the game
     P->>P: take the session lock
     P->>P: write registry, Mullion's options and compatdb rules
@@ -1504,11 +1507,17 @@ ticket. `status` prints `steam_status` too, and gives the helper 3 seconds.
 |---|---|
 | `ok` | Steam can serve the game |
 | `not_installed` | no Steam in the Applications folder |
-| `not_running` | Steam isn't open, or hasn't finished its first update |
+| `not_setup` | Steam hasn't finished its first update |
+| `not_running` | Steam is as Valve signed it, but isn't open or doesn't take connections yet |
 | `not_signed_in` | nobody is signed in |
 | `not_subscribed` | the account doesn't have Guild Wars 2 |
 | `untrusted` | the app there isn't as Valve signed it |
 | `error` | anything else, such as a Steam that doesn't answer |
+
+`play` and `install steam` need `ok`. On `not_running` they start Steam once, with
+`open -g -j -a /Applications/Steam.app --args -silent`, and ask again every second for up to 45
+seconds. A Steam they started may answer `not_signed_in` for 10 seconds, while its saved login
+connects. Every other answer ends the command at once with `steam_reason`.
 
 The game loads Steam's client library from the path in
 `HKCU\Software\Valve\Steam\ActiveProcess\SteamClientDll64`. For a Steam session Play puts my
@@ -2086,10 +2095,10 @@ localhost (`scripts/sandbox/arenanet-fixture.py`). It covers:
   with their `Z:\` paths, a dummy GW2 API key in the game's
   log, which must be nowhere in the zip, the session report's crash line, a release build's Collect Logs,
   uninstall, and a failed install's rollback
-- Steam for Mac: each answer of the probe and what the app makes of it, my `gw2steamclient` put in and
-  repaired, the registry value written, kept and put back, also after a killed watcher, the direct
-  start with both app ids, `--buy-gems` for one session, `-provider Portal`, an install with a Steam
-  account and 0.2.x's install played where it is
+- Steam for Mac: each answer of the probe and what the app makes of it, when Play starts Steam, my
+  `gw2steamclient` put in and repaired, the registry value written, kept and put back, also after a
+  killed watcher, the direct start with both app ids, `--buy-gems` for one session, `-provider
+  Portal`, an install with a Steam account and 0.2.x's install played where it is
 - the session's watcher, with stand-in game processes and shorter times (`GW2_ON_MAC_WATCH_TIMEOUT`,
   `GW2_ON_MAC_WATCH_GRACE`, `GW2_ON_MAC_WATCH_QUITWAIT`, `GW2_ON_MAC_WATCH_POLL`): the game
   quitting, a restart within the grace, the timeout, Play in the grace and while the session ends,

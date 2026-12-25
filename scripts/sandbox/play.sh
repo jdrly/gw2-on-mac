@@ -68,10 +68,35 @@ check "  a value from before is back after the session, the rest of the key as i
   eval 'watch_done && reg "$REG_STEAM" SteamClientDll64 "C:\\\\Program Files (x86)\\\\Steam\\\\steamclient64.dll" && has "$BOTTLE/user.reg" "^\"pid\"=dword:00000abc$" && has "$BOTTLE/user.reg" "^\"ActiveUser\"=dword:00000007$"'
 quick
 check "the next Play has no overlay" eval '[ "$rc" = 0 ] && ! grep -q "WINE_MAC_STEAM_OVERLAY=1" "$AD/compatdb.rules" && has "$LOGS/session.env" "^BUY_GEMS=off$" && watch_done'
-probe 13 steam_not_running
+check "  and a Steam that is ready is never opened" [ ! -e "$SANDBOX/steam.opened" ]
+probes "13 steam_not_running" "13 steam_not_running" "13 pipe_failed" "16 not_logged_on" "0 ok"
 quick
-check "Steam not running: refused, saying what to do, nothing started or changed" \
-  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error Steam isn.t running\. Open Steam" && ! has "$STANDIN_LOG" "^wine " && [ ! -e "$AD/steamclient-was" ]'
+check "Steam not running: started once, hidden and in the background, then the game once its login has connected" \
+  eval '[ "$rc" = 0 ] && [ "$(cat "$SANDBOX/steam.opened")" = "-g -j -a /Applications/Steam.app --args -silent" ] && has <(echo "$out") "^@step Starting Steam" && has "$STANDIN_LOG" "Gw2-64.exe -provider Steam" && watch_done'
+# refused <in the error> <times opened>: that Play ended with the error, with nothing started or changed
+refused() {
+  [ "$rc" != 0 ] && has <(echo "$out") "^@error $1" && ! has "$STANDIN_LOG" "^wine " && [ ! -e "$AD/steamclient-was" ] &&
+    [ "$(cat "$SANDBOX/steam.opened" 2>/dev/null | wc -l)" -eq "$2" ]
+}
+rm -f "$SANDBOX/steam.opened"; probes "13 steam_not_running" "16 not_logged_on"
+GW2_ON_MAC_STEAM_GRACE=1 quick
+check "  it comes up and nobody signs in: refused after the grace" refused "Nobody is signed in to Steam" 1
+rm -f "$SANDBOX/steam.opened"; probe 13 steam_not_running
+GW2_ON_MAC_STEAM_WAIT=2 quick
+check "  it doesn't come up: refused after the wait" refused "Steam didn.t get ready in time\. Open Steam" 1
+rm -f "$SANDBOX/steam.opened"; probe 13 pipe_failed
+GW2_ON_MAC_STEAM_WAIT=2 quick
+check "  one that runs without taking connections is waited for, not opened again" refused "Steam didn.t get ready in time" 0
+rm -f "$SANDBOX/steam.opened"; probes "13 steam_not_running" "17 not_subscribed" "0 ok"
+quick
+check "  it comes up without the game on the account: refused at once" refused "The account signed in to Steam" 1
+# (each would play if it were asked a second time)
+rm -f "$SANDBOX/steam.opened"
+for k in "10 signature_invalid" "10 library_missing" "10 app_missing_or_not_canonical" "16 not_logged_on" "17 not_subscribed" "12 interface_missing"; do
+  probes "$k" "0 ok"
+  quick
+  check "Steam answers $k: refused at once, and never opened" refused "" 0
+done
 rm -f "$SANDBOX/probe.args"
 g set launchopts "-maploadinfo -provider Portal" >/dev/null
 quick --buy-gems
