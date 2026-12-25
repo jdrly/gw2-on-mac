@@ -2537,7 +2537,8 @@ driver_tree() {
   first_line_into mark "$t/$DRIVER_MARK"
   case "$mark" in
     "Mullion $MULLION_VERSION $MULLION_COMMIT")
-      if [ "$(driver_tree "$DXGI/dxmt.engine")" = engine ] && driver_whole "$t" "$DXGI/dxmt.engine"; then echo mullion; else echo other; fi ;;
+      # (never dxmt.engine itself, which would ask about itself without end)
+      if [ "$t" != "$DXGI/dxmt.engine" ] && [ "$(driver_tree "$DXGI/dxmt.engine")" = engine ] && driver_whole "$t" "$DXGI/dxmt.engine"; then echo mullion; else echo other; fi ;;
     "Mullion "*|v[0-9]*|"stand-in "*) echo old ;;
     *) echo other ;;
   esac
@@ -6986,7 +6987,7 @@ launch() {
   [ -z "$dev" ] || log "dev-switches.conf: in the game's rule: $(printf '%s\n' "$dev" | sed -n 's/^in //p' | tr '\n' ' ')"
   printf '%s\n' "$dev" | sed -n 's/^out //p' | while IFS= read -r e; do log "dev-switches.conf: left out $e"; done
   [ -z "$hf" ] || log "$hf"
-  if [ -f "$RULES_LOCAL" ] && grep -qiE '^([^#].*;)?[[:space:]]*env=dxmt_' "$RULES_LOCAL"; then log "compatdb.local: its DXMT_ entries stay out of the rules, since Mullion draws the game"; fi
+  if [ -f "$RULES_LOCAL" ] && grep -qiE '^[[:space:]]*([^#[:space:]].*;)?[[:space:]]*env=dxmt_' "$RULES_LOCAL"; then log "compatdb.local: its DXMT_ entries stay out of the rules, since Mullion draws the game"; fi
   wine_allowed
   mkdir -p "$LOGS"
   if ! session_running; then

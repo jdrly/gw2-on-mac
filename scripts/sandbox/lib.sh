@@ -299,8 +299,10 @@ wait_at() { local i=0; until [ -e "$PAUSE.at" ] || [ $i -ge 100 ]; do sleep 0.1;
 wait_file() { local i=0; until [ -e "$1" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$1" ]; }
 LK="$APP/Contents/Resources/helpers/sessionlock"
 
-# apply_files: the app's files into the engine, as at any switch of one, with no setting changed
-apply_files() { g set macdrv "$(sett macdrv)"; }
+# apply_files: the app's files into the engine, as at any switch of one, with no setting changed.
+# FILES_KEY: the setting that does it, one whose files this app has; empty without any
+if drv; then FILES_KEY=macdrv; elif mine || mmb; then FILES_KEY=wine; elif fexb; then FILES_KEY=fex; else FILES_KEY=""; fi
+apply_files() { [ -z "$FILES_KEY" ] || g set "$FILES_KEY" "$(sett "$FILES_KEY")"; }
 # dxgi_is mullion|engine: the engine's driver trees as the app leaves them (lib/wine/dxgi). mullion:
 # dxmt is the stand-in engine's tree with every file of the app's components/mullion over it (its
 # winemetal.so a file of its own, not the engine's link) and the mark, and dxmt.engine the engine's

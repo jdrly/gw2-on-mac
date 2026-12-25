@@ -75,7 +75,7 @@ for at in driver-built driver-aside; do
   for from in "" engine; do
     old_fork "$from"
     touch "$P"; rm -f "$P.at"
-    GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=$at "$GW2OM" set macdrv "$(sett macdrv)" >"$SANDBOX/mullion-cut.txt" 2>&1 & kp=$!
+    GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=$at "$GW2OM" play >"$SANDBOX/mullion-cut.txt" 2>&1 & kp=$!
     wait_file "$P.at"
     kill -KILL $kp 2>/dev/null || true; wait $kp 2>/dev/null || true; rm -f "$P" "$P.at"
     check "killed at $at, from ${from:-my fork}: Mullion isn't in yet, its tree waits whole next to it" \
@@ -84,6 +84,13 @@ for at in driver-built driver-aside; do
     check "  the next Play finishes it and starts the game" eval '[ "$rc" = 0 ] && dxgi_is mullion && has "$STANDIN_LOG" "^wine "'
   done
 done
+
+# Mullion's mark in the engine's own tree, as after a swap by hand: an answer, and no call of
+# driver_tree in itself
+cp -p "$DXG/dxmt/.gw2om-dxmt" "$DXG/dxmt.engine/.gw2om-dxmt"
+check "Mullion's mark in dxmt.engine: status says other, for Repair, without running out of processes" \
+  eval '[ "$("$GW2OM" status 2>"$SANDBOX/mullion-status.txt" | sed -n "s/^graphics=//p")" = other ] && ! grep -qi fork "$SANDBOX/mullion-status.txt"'
+rm -f "$DXG/dxmt.engine/.gw2om-dxmt"
 
 # Steam open since before the update: its processes run on the old tree, so nothing changes under it
 old_fork

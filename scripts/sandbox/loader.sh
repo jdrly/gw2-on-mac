@@ -3,6 +3,7 @@
 
 # (alone, this group goes on from its own install as Collect Logs leaves it)
 section "My loader and Metal's cache (components/loader, docs/adr/0033)"
+[ -n "$FILES_KEY" ] || { echo "  skip   my loader (this app has no ntdll.so, winemac.so, mmdevapi.dll or FEX of mine to switch)"; return 0; }
 # A stand-in of my loader in the clone (the stand-in engine's loader with a line of its own, in a
 # bundle with my Info.plist and icon files), Metal's cache of the engine's loader in the per-user cache folder (a
 # file in each of its two parts, and the gpuarchiver that stays), and the stand-in engine's loader
@@ -131,7 +132,7 @@ watch_done
 rm -rf "$WA.engine"
 P="$SANDBOX/pause-loader"
 touch "$P"; rm -f "$P.at"
-GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-after-sharedsupport "$GW2OM" set macdrv "$(sett macdrv)" >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
+GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-after-sharedsupport "$GW2OM" set "$FILES_KEY" "$(sett "$FILES_KEY")" >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
 wait_file "$P.at"
 kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
 check "  killed in the loader's switch: SharedSupport in my bundle, none of my files in it yet" \
@@ -156,7 +157,7 @@ metal_fixture "$MO" warm
 MI=$(stat -f %i "$MO/com.apple.metal")
 P="$SANDBOX/pause-loader"
 touch "$P"; rm -f "$P.at"
-GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=metal-recorded "$GW2OM" set macdrv "$(sett macdrv)" >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
+GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=metal-recorded "$GW2OM" set "$FILES_KEY" "$(sett "$FILES_KEY")" >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
 wait_file "$P.at"
 kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
 check "a cache move killed once its folder is recorded as mine: my loader in, 0.1.x's folder aside as cz.jandrly.gw2onmac.game.0.1, the new folder not made yet, the cache not moved" \
@@ -170,7 +171,7 @@ watch_done
 # delete wine.app.new and MUST finish the switch with SharedSupport intact
 engine_loader_back
 touch "$P"; rm -f "$P.at"
-GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-after-sharedsupport "$GW2OM" set macdrv "$(sett macdrv)" >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
+GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-after-sharedsupport "$GW2OM" set "$FILES_KEY" "$(sett "$FILES_KEY")" >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
 wait_file "$P.at"
 kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
 check "a switch killed right after moving SharedSupport: wine.app without SharedSupport, wine.app.new holding SharedSupport" \
@@ -192,7 +193,7 @@ check "  status finishes it (recover), preserves SharedSupport as a real dir and
 # wine.app.engine stays untouched, SharedSupport preserved
 echo "# an earlier release's" >>"$WA/Contents/MacOS/wine"
 touch "$P"; rm -f "$P.at"
-GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-after-sharedsupport "$GW2OM" set macdrv "$(sett macdrv)" >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
+GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-after-sharedsupport "$GW2OM" set "$FILES_KEY" "$(sett "$FILES_KEY")" >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
 wait_file "$P.at"
 kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
 check "upgrading my earlier loader killed right after moving SharedSupport: status finishes it and preserves SharedSupport" \
@@ -200,7 +201,7 @@ check "upgrading my earlier loader killed right after moving SharedSupport: stat
 # Killed between the loader's two renames: wine.app isn't there, and bin/wine leads nowhere
 engine_loader_back
 touch "$P"; rm -f "$P.at"
-GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-between-renames "$GW2OM" set macdrv "$(sett macdrv)" >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
+GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=loader-between-renames "$GW2OM" set "$FILES_KEY" "$(sett "$FILES_KEY")" >"$SANDBOX/loader-cut.txt" 2>&1 & kp=$!
 wait_file "$P.at"
 kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
 check "a switch killed between the loader's two renames: no wine.app, my copy whole as wine.app.new with SharedSupport" \
@@ -310,7 +311,7 @@ watch_done
 rm -rf "$IA"; lsr_clear
 P="$SANDBOX/pause-identity"
 touch "$P"; rm -f "$P.at"
-GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=identity-in-place "$GW2OM" set macdrv "$(sett macdrv)" >/dev/null 2>&1 & kp=$!
+GW2_ON_MAC_TEST_PAUSE="$P" GW2_ON_MAC_TEST_PAUSE_AT=identity-in-place "$GW2OM" set "$FILES_KEY" "$(sett "$FILES_KEY")" >/dev/null 2>&1 & kp=$!
 wait_file "$P.at"
 kill -KILL $kp 2>/dev/null; wait $kp 2>/dev/null; rm -f "$P" "$P.at"
 check "killed between its rename and its registration: whole, and not registered" eval '[ -s "$IA/Contents/Resources/AppIcon.icns" ] && [ -d "$IA.old" ] && [ -z "$(lsr_calls)" ]'
