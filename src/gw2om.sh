@@ -3539,7 +3539,7 @@ apply_engine_files() {
     mmdevapi_restore
     fex_switch
     kk_switch
-    steamclient_so
+    steamclient_engine
   else
     log "Mullion, the unix libraries, FEX and KosmicKrisp wait until my loader is in the engine"
   fi
@@ -3550,13 +3550,16 @@ apply_engine_files() {
 #
 # With a Steam account the game signs in through the Steam that runs on the Mac. GW2's own Steam
 # library loads the DLL that SteamClientDll64 in the bottle's registry names, and that is my
-# gw2steamclient (components/gw2steamclient, jdrly/wine): the DLL in system32, its unix side in the
-# engine. Both are new names there, so nothing of the engine's is replaced. The value is written only
-# for a session that signs in with Steam. What was there before waits in STEAMCLIENT_WAS (the data as
-# user.reg spells it, or absent) and goes back once the session's Wine has ended: by the watcher, or
-# after a kill by the next install lock or Play. Steam's pid and ActiveUser stay out of it.
+# gw2steamclient (components/gw2steamclient, jdrly/wine): the DLL in system32, and the DLL and its
+# unix side in the engine. Wine takes a builtin DLL's .so only from next to the engine's own copy of
+# the DLL, so without that copy the one in system32 fails to load. All are new names there, so
+# nothing of the engine's is replaced. The value is written only for a session that signs in with
+# Steam. What was there before waits in STEAMCLIENT_WAS (the data as user.reg spells it, or absent)
+# and goes back once the session's Wine has ended: by the watcher, or after a kill by the next
+# install lock or Play. Steam's pid and ActiveUser stay out of it.
 STEAMCLIENT_COMP="$COMP/gw2steamclient"
 STEAMCLIENT_SO="$ENG/lib/wine/aarch64-unix/gw2steamclient.so"
+STEAMCLIENT_ENG_DLL="$ENG/lib/wine/aarch64-windows/gw2steamclient.dll"
 STEAMCLIENT_DLL="$BOTTLE/drive_c/windows/system32/gw2steamclient.dll"
 STEAMCLIENT_WAS="$APPDIR/steamclient-was"
 STEAMCLIENT_DATA='"C:\\windows\\system32\\gw2steamclient.dll"'
@@ -3571,14 +3574,18 @@ steamclient_put() {
   run mv -f "$2.new" "$2"
   say "${2##*/}: my build is in place"
 }
-steamclient_so() { steamclient_put "$STEAMCLIENT_COMP/${STEAMCLIENT_SO##*/}" "$STEAMCLIENT_SO"; }
+steamclient_engine() {
+  steamclient_put "$STEAMCLIENT_COMP/${STEAMCLIENT_SO##*/}" "$STEAMCLIENT_SO"
+  steamclient_put "$STEAMCLIENT_COMP/${STEAMCLIENT_ENG_DLL##*/}" "$STEAMCLIENT_ENG_DLL"
+}
 steamclient_dll() {
   [ -d "${STEAMCLIENT_DLL%/*}" ] || return 0
   steamclient_put "$STEAMCLIENT_COMP/${STEAMCLIENT_DLL##*/}" "$STEAMCLIENT_DLL"
 }
-# steamclient_in: both are there, and they are this app's
+# steamclient_in: all three are there, and they are this app's
 steamclient_in() {
   cmp -s "$STEAMCLIENT_COMP/${STEAMCLIENT_SO##*/}" "$STEAMCLIENT_SO" &&
+    cmp -s "$STEAMCLIENT_COMP/${STEAMCLIENT_ENG_DLL##*/}" "$STEAMCLIENT_ENG_DLL" &&
     cmp -s "$STEAMCLIENT_COMP/${STEAMCLIENT_DLL##*/}" "$STEAMCLIENT_DLL"
 }
 # steamclient_set and steamclient_restore: the registry value, and back (their callers hold the

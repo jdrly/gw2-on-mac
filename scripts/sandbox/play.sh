@@ -94,9 +94,20 @@ sed -i '' "s/^\"SteamClientDll64\"=.*/\"SteamClientDll64\"=\"$SC_ESC\"/" "$BOTTL
 g finish >/dev/null 2>&1
 check "a value a killed session left behind goes back at the next command that takes the install lock" \
   eval '[ "$(sed -n "s/^\"SteamClientDll64\"=//p" "$BOTTLE/user.reg")" = "$PAUSED" ] && [ ! -e "$AD/steamclient-was" ]'
-mv "$COMP/gw2steamclient" "$COMP/gw2steamclient.away"; rm -f "$SC_SO" "$SC_DLL"
+mv "$COMP/gw2steamclient" "$COMP/gw2steamclient.away"; rm -f "$SC_SO" "$SC_ENG" "$SC_DLL"
 quick
 check "an app without gw2steamclient: Play with Steam refused" eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error .*isn.t in this build of the app" && ! has "$STANDIN_LOG" "^wine "'
 mv "$COMP/gw2steamclient.away" "$COMP/gw2steamclient"
 quick
-check "  back with it, Play puts both files in again" eval '[ "$rc" = 0 ] && steamclient_is && watch_done'
+check "  back with it, Play puts its three files in again" eval '[ "$rc" = 0 ] && steamclient_is && watch_done'
+rm -f "$SC_ENG"
+quick
+check "  and the engine's DLL alone, which leads Wine to the .so" eval '[ "$rc" = 0 ] && steamclient_is && watch_done'
+# (a folder in its place: the copy lands inside it)
+rm -f "$SC_ENG"; mkdir "$SC_ENG"
+quick
+check "  an engine that doesn't get the DLL: Play with Steam refused" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error .*isn.t in place. Click Repair" && ! has "$STANDIN_LOG" "^wine "'
+rm -rf "$SC_ENG"
+quick
+check "  back in place, Play starts the game" eval '[ "$rc" = 0 ] && steamclient_is && watch_done'

@@ -375,11 +375,11 @@ kk_is() {
   fi
   same "$COMP/kosmickrisp/libvulkan_kosmickrisp.dylib" "$KKF" && same "$S/lib/external/libvulkan_kosmickrisp.dylib" "$KKF.engine"
 }
-# steamclient_is: my gw2steamclient's two files where the game's Wine finds them, and nothing unfinished
-SC_SO="$NT/gw2steamclient.so" SC_DLL="$BOTTLE/drive_c/windows/system32/gw2steamclient.dll"
+# steamclient_is: my gw2steamclient's three files where the game's Wine finds them, and nothing unfinished
+SC_SO="$NT/gw2steamclient.so" SC_ENG="$ENG/lib/wine/aarch64-windows/gw2steamclient.dll" SC_DLL="$BOTTLE/drive_c/windows/system32/gw2steamclient.dll"
 steamclient_is() {
-  same "$COMP/gw2steamclient/gw2steamclient.so" "$SC_SO" && same "$COMP/gw2steamclient/gw2steamclient.dll" "$SC_DLL" &&
-    [ ! -e "$SC_SO.new" ] && [ ! -e "$SC_DLL.new" ]
+  same "$COMP/gw2steamclient/gw2steamclient.so" "$SC_SO" && same "$COMP/gw2steamclient/gw2steamclient.dll" "$SC_ENG" &&
+    same "$COMP/gw2steamclient/gw2steamclient.dll" "$SC_DLL" && [ ! -e "$SC_SO.new" ] && [ ! -e "$SC_ENG.new" ] && [ ! -e "$SC_DLL.new" ]
 }
 MMDEVF="$ENG/lib/wine/aarch64-windows/mmdevapi.dll"
 fex_is() {
@@ -397,10 +397,10 @@ fex_is() {
 
 # (the engine as it ships: every file the stand-in's, minus the SDK, plus the app's record of the
 # archive; nothing of the app's in it but its driver trees, ntdll.so, winemac.so, win32u.so,
-# FEX's three files, KosmicKrisp and gw2steamclient.so, which dxgi_is, ntdll_is, winemac_is,
+# FEX's three files, KosmicKrisp and gw2steamclient's two, which dxgi_is, ntdll_is, winemac_is,
 # win32u_is, fex_is, kk_is and steamclient_is check)
 engine_diff() {
-  diff -rq --no-dereference -x dxgi -x 'ntdll.so*' -x 'winemac.so*' -x 'win32u.so*' -x 'xtajit64.dll*' -x 'libarm64ecfex.*' -x 'libvulkan_kosmickrisp.dylib*' -x 'gw2steamclient.so' "$S" "$ENG" 2>&1 | sed -e "s|$S|S|g" -e "s|$ENG|E|g" | LC_ALL=C sort | tr '\n' '|'
+  diff -rq --no-dereference -x dxgi -x 'ntdll.so*' -x 'winemac.so*' -x 'win32u.so*' -x 'xtajit64.dll*' -x 'libarm64ecfex.*' -x 'libvulkan_kosmickrisp.dylib*' -x 'gw2steamclient.*' "$S" "$ENG" 2>&1 | sed -e "s|$S|S|g" -e "s|$ENG|E|g" | LC_ALL=C sort | tr '\n' '|'
   # (FEX's three files as settings.conf asks, since the diff leaves them out)
   fex_as_set || printf 'FEX not as settings.conf asks|'
 }

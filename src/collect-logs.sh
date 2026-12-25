@@ -679,12 +679,13 @@ pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$RES/gw2om.sh"; }
   if [ -f "$E/$f" ] || [ -f "$E/$f.engine" ]; then
     echo "  KosmicKrisp ${f##*/}: $(sha12 "$E/$f")$([ ! -f "$E/$f.engine" ] || echo ", ${f##*/}.engine next to it $(sha12 "$E/$f.engine")") (the engine's own $(pin ENGINE_KK_SHA256 | cut -c1-12), this app's $([ -f "$RES/components/kosmickrisp/libvulkan_kosmickrisp.dylib" ] && sha12 "$RES/components/kosmickrisp/libvulkan_kosmickrisp.dylib" || echo none))"
   fi
-  # (my gw2steamclient, through which the game signs in with Steam for Mac: its unix side in the
-  # engine, its DLL in the bottle, and this app's)
+  # (my gw2steamclient, through which the game signs in with Steam for Mac: its unix side and
+  # its DLL in the engine, its DLL in the bottle, and this app's)
   s="$RES/components/gw2steamclient"
   echo "  gw2steamclient: this app's $([ -f "$s/VERSION" ] && echo "$(head -1 "$s/VERSION" | cut -d' ' -f1), jdrly/wine $(sed -n 's/^commit: //p' "$s/VERSION" | cut -c1-12), .so $(sha12 "$s/gw2steamclient.so"), .dll $(sha12 "$s/gw2steamclient.dll")" || echo none);" \
     "in place .so $([ -f "$E/lib/wine/aarch64-unix/gw2steamclient.so" ] && sha12 "$E/lib/wine/aarch64-unix/gw2steamclient.so" || echo none)," \
-    ".dll $([ -f "$BOTTLE/drive_c/windows/system32/gw2steamclient.dll" ] && sha12 "$BOTTLE/drive_c/windows/system32/gw2steamclient.dll" || echo none)"
+    "the engine's .dll $([ -f "$E/lib/wine/aarch64-windows/gw2steamclient.dll" ] && sha12 "$E/lib/wine/aarch64-windows/gw2steamclient.dll" || echo none)," \
+    "system32's .dll $([ -f "$BOTTLE/drive_c/windows/system32/gw2steamclient.dll" ] && sha12 "$BOTTLE/drive_c/windows/system32/gw2steamclient.dll" || echo none)"
   # (the setting, Steam for Mac's state in one word, and the last session's sign-in: no account)
   # ("Account:" would be redacted as a name)
   echo "Account mode: $(key account), Steam for Mac $(s=$(key steam_status); echo "${s:-not asked}")$([ ! -f "$LOGS/session.env" ] || echo "; the last session signed in with $(sed -n 's/^SIGN_IN=//p' "$LOGS/session.env" | head -1), Steam's overlay for buying gems $(sed -n 's/^BUY_GEMS=//p' "$LOGS/session.env" | head -1)")"
