@@ -1,5 +1,7 @@
-# GitHub-hosted labels actionlint 1.7.12 does not know yet: xcode-27 is GitHub's macOS 27
-# image with Xcode 27 (public preview, actions/runner-images#14404).
+# Labels actionlint 1.7.12 does not know: nomac is NoMac's Mac (macOS 26.6, Xcode 27.2), xcode-27 is
+# GitHub's macOS 27 image with Xcode 27 (public preview, actions/runner-images#14404), which only
+# checks.yml's addon job still needs.
 self-hosted-runner:
   labels:
+    - nomac
     - xcode-27

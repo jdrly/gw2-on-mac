@@ -3,6 +3,11 @@
 Decided 2026-12-24. Status: accepted. `arm64` only. Issue #567. Amends ADR 0011, ADR 0013, ADR 0015
 and ADR 0022.
 
+Amended on 2026-12-25 (#669): the macOS jobs of Checks and the Dev build run on `nomac`, a clean Mac
+of NoMac's for each job (macOS 26.6, Xcode 27.2), so they no longer wait for GitHub's five. `addon`
+stays on GitHub's `xcode-27`: it starts Mach9's real Wine, which is built for macOS 27.0 and exits
+134 on 26.6. It moves when NoMac has a macOS 27 image.
+
 I measured my last 68 to 113 workflow runs. A pull request's Checks took 16.7 to 17.4 minutes in the
 median. It queued 6 to 10 `xcode-27` jobs, about 3,165 seconds of macOS runner time, and my account
 runs five macOS jobs at once. Every failure those runs caught was in the part the pull request had
