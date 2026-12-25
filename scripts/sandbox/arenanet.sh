@@ -40,6 +40,18 @@ check "  another signer, and one with ArenaNet inside its name: refused" \
   eval 'says "$AN/www/other.exe" "error This file is signed by Someone Else" && says "$AN/named.exe" "error This file is signed by Not ArenaNet"'
 check "  unsigned, changed, with something after its signature, no program: refused" \
   eval 'says "$AN/www/unsigned.exe" "error This program is not signed" && says "$AN/www/changed.exe" "error This file was changed" && says "$AN/longer.exe" "error This file was changed" && says "$AN/www/page.html" "error This is not a Windows program"'
+# padded <hex> <answer>: what check-setup says with these bytes after the signature, in its table
+padded() {
+  /usr/bin/python3 -I "$FIX" pad "$1" "$AN/unsigned.exe" "$AN/leaf.pem" "$AN/leaf.key" "$AN/padded.exe" "$AN/ca.pem" &&
+    says "$AN/padded.exe" "$2"
+}
+UNREAD="error The signature of this file can't be read"
+check "  no zeros after its signature, or 7: accepted" \
+  eval 'padded "" "done padded.exe" && padded 00000000000000 "done padded.exe"'
+check "  something else there, inside the signature's own length: refused" padded 6d6f726520627974657320696e206974 "$UNREAD"
+check "  one byte of the 7 that isn't zero, the first or the last: refused" \
+  eval 'padded 01000000000000 "$UNREAD" && padded 00000000000010 "$UNREAD"'
+check "  8 zeros, more than align it: refused" padded 0000000000000000 "$UNREAD"
 check "  a link to it: refused" says "$AN/link.exe" "error That is a link"
 
 # (ArenaNet's own signature, taken off its installer and put on another program)

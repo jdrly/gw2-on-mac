@@ -3,6 +3,9 @@
 
   arenanet-fixture.py sign <pe> <certificate> <key> <out> [<more certificates>...]
       <pe> with an Authenticode signature (sha256) by <certificate>, the others next to it in there
+  arenanet-fixture.py pad <hex> <pe> <certificate> <key> <out> [<more certificates>...]
+      the same with these bytes after the signature, inside the certificate table and its length, in
+      place of the zeros that align it
   arenanet-fixture.py digest <pe>
       the digest such a signature carries
   arenanet-fixture.py graft content|attributes <pe> <certificate> <key> <other pe> <out> <carrier> [<more>...]
@@ -80,7 +83,7 @@ def message_digest(content):
     return tlv(48, oid("1.2.840.113549.1.9.4"), tlv(49, tlv(4, hashlib.sha256(content).digest())))
 
 
-def write(pe, out, key, certs, content, attrs, content_tag=48, attrs_tag=160, unsigned=b""):
+def write(pe, out, key, certs, content, attrs, content_tag=48, attrs_tag=160, unsigned=b"", padding=None):
     data, entry, _ = load(pe)
     certs = [openssl("x509", "-in", c, "-outform", "DER") for c in certs]
     signature = openssl("dgst", "-sha256", "-sign", key, data=tlv(49, attrs))
@@ -92,7 +95,7 @@ def write(pe, out, key, certs, content, attrs, content_tag=48, attrs_tag=160, un
                  tlv(48, oid("1.3.6.1.4.1.311.2.1.4"), tlv(160, tlv(content_tag, content))),
                  tlv(160, *certs), tlv(49, signer))
     table = tlv(48, oid("1.2.840.113549.1.7.2"), tlv(160, signed))
-    table += bytes(-len(table) % 8)
+    table += bytes(-len(table) % 8) if padding is None else padding
     struct.pack_into("<II", data, entry, len(data), len(table) + 8)
     with open(out, "wb") as f:
         f.write(bytes(data) + struct.pack("<IHH", len(table) + 8, 0x200, 2) + table)
@@ -102,9 +105,13 @@ def attributes(content):
     return tlv(48, oid("1.2.840.113549.1.9.3"), tlv(49, oid("1.3.6.1.4.1.311.2.1.4"))) + message_digest(content)
 
 
-def sign(pe, cert, key, out, *more):
+def sign(pe, cert, key, out, *more, padding=None):
     content = spc(load(pe)[2])
-    write(pe, out, key, (cert, *more), content, attributes(content))
+    write(pe, out, key, (cert, *more), content, attributes(content), padding=padding)
+
+
+def pad(padding, *args):
+    sign(*args, padding=bytes.fromhex(padding))
 
 
 def graft(kind, pe, cert, key, other, out, carrier, *more):
@@ -158,4 +165,4 @@ def serve(folder, cert, key):
     tls.serve_forever()
 
 
-{"sign": sign, "graft": graft, "digest": lambda pe: print(load(pe)[2].hex()), "serve": serve}[sys.argv[1]](*sys.argv[2:])
+{"sign": sign, "pad": pad, "graft": graft, "digest": lambda pe: print(load(pe)[2].hex()), "serve": serve}[sys.argv[1]](*sys.argv[2:])
