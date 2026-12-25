@@ -2,19 +2,49 @@
 // parts: the drop zone for ArenaNet's installer, the game folders on this Mac, and a failure's log.
 // Only scripts/ui-render.swift shows it so far; the app's window is MainWindow's.
 
+import AppKit
 import SwiftUI
 
 struct LauncherHostGW2: View {
   let stage: GW2Stage
   let offer: Updates.Offer
   let legal: LauncherLegalModel
+  // (what the snapshot says depends on the open drawer and its tab)
+  @ObservedObject private var navigation: LauncherNavigationState
+
+  init(stage: GW2Stage, offer: Updates.Offer, legal: LauncherLegalModel) {
+    self.stage = stage
+    self.offer = offer
+    self.legal = legal
+    _navigation = ObservedObject(wrappedValue: stage.navigation)
+  }
 
   var body: some View {
     let version = stage.flow.installer.appVersion
     LauncherShellView(profile: .gw2,
                       snapshot: stage.snapshot(legal: legal, releases: .gw2(installed: version, offered: offer.version)),
-                      navigation: stage.navigation)
+                      navigation: navigation)
       .follows(stage.flow, settings: stage.settings)
+      .onAppear {
+        if navigation.selectedSettingsTabID == nil { navigation.selectedSettingsTabID = SettingsTab.last().rawValue }
+      }
+      .onChange(of: navigation.selectedSettingsTabID) { _, tab in
+        UserDefaults.standard.set(tab, forKey: SettingsTab.lastKey)
+      }
+      .onChange(of: navigation.activeDrawer) { _, drawer in
+        guard drawer == .settings else { return }
+        stage.settings.error = nil
+        stage.settings.reload()
+      }
+      .onChange(of: stage.flow.installer.isBusy) { _, _ in stage.settings.reload() }
+      .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        stage.settings.reload()
+      }
+      .task(id: stage.settings.finished) {
+        guard stage.settings.finished != nil else { return }
+        try? await Task.sleep(for: .seconds(5))
+        if !Task.isCancelled { stage.settings.finished = nil }
+      }
   }
 }
 
@@ -140,6 +170,16 @@ private struct StageGameFolders: View {
   var body: some View {
     let hasSettings = installer.chosenGame?.hasSettings ?? false
     VStack(alignment: .leading, spacing: 10) {
+      // (above the list, which can be longer than the stage)
+      HStack(spacing: 18) {
+        StageLink("Choose folder…", "folder", action: installer.chooseGameFolder)
+        StageLink("Bring game settings", installer.bringSettings && hasSettings ? "checkmark.square.fill" : "square") {
+          installer.bringSettings.toggle()
+        }
+        .disabled(!hasSettings)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(installer.bringSettings && hasSettings ? "On" : "Off")
+      }
       VStack(spacing: 0) {
         if installer.gameFolders.isEmpty {
           HStack(spacing: 10) {
@@ -158,15 +198,6 @@ private struct StageGameFolders: View {
       .modifier(StageBox(targeted: targeted))
       if let problem = installer.folderProblem {
         Text(problem).font(.system(size: 12.5)).foregroundStyle(palette.danger).fixedSize(horizontal: false, vertical: true)
-      }
-      HStack(spacing: 18) {
-        StageLink("Choose folder…", "folder", action: installer.chooseGameFolder)
-        StageLink("Bring game settings", installer.bringSettings && hasSettings ? "checkmark.square.fill" : "square") {
-          installer.bringSettings.toggle()
-        }
-        .disabled(!hasSettings)
-        .accessibilityAddTraits(.isToggle)
-        .accessibilityValue(installer.bringSettings && hasSettings ? "On" : "Off")
       }
       if let game = installer.chosenGame {
         Text("\(game.sameDisk ? "Same disk, fast clone." : "Different disk, full copy.") Up to \(Installer.gigabytes(game.bytes)).")

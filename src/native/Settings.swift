@@ -14,15 +14,32 @@ import UniformTypeIdentifiers
 
 @MainActor @Observable
 final class GameSettings {
+  // What gw2om.sh settings printed last, with the changes it has yet to take on top: one it refuses
+  // goes by itself
   private(set) var values: [String: String] = [:]
+  private var saved: [String: String] = [:]
+  private var unsaved: [(id: Int, key: String, value: String)] = []
+  private var changes = 0
+  private var reloads = 0
+  // Everything that takes gw2om.sh's lock runs in the order it was asked for: a second one at the
+  // same time would be refused
+  private var last: Task<Void, Never>?
   var error: String?
-  var saving = false
+  // the setting or action error is about
+  private(set) var failed: String?
+  var saving: Bool { !unsaved.isEmpty }
   // Sparkle's automatic checks follow the "updates" setting (set by GW2onMacApp)
   var updates: Updates?
   // Troubleshooting's actions (reset the shader cache, reinstall the engine): running, and the
   // last one's answer
   var action: String?
   var actionResult: String?
+  // the last action that finished
+  var finished: String?
+  // The app's own setting (Installer.play reads it)
+  var quitAfterLaunch = UserDefaults.standard.bool(forKey: Installer.quitAfterLaunchKey) {
+    didSet { UserDefaults.standard.set(quitAfterLaunch, forKey: Installer.quitAfterLaunchKey) }
+  }
   // arcdps, ReShade and Blish HUD (gw2om.sh set arcdps|reshade|blishhud on|off): placing one means
   // downloads, whose progress its row shows. Whether arcdps is on comes from the game folder (arcdps,
   // arcdps_state); reshade and blishhud are the player's wish, reshade_state the game folder and
@@ -31,6 +48,12 @@ final class GameSettings {
     var working = false
     var progress: Installer.Progress?
     var result: String?
+    // (nil: not working; 0 until the first bytes)
+    var fraction: Double? {
+      guard working else { return nil }
+      guard let progress, progress.total > 0 else { return 0 }
+      return min(1, Double(progress.done) / Double(progress.total))
+    }
     // the game folder's addon state (addonState) the result was shown with
     fileprivate var resultState: String?
     fileprivate var process: Process?
@@ -49,23 +72,72 @@ final class GameSettings {
   var reshadeReport: String?
   var importedPreset: String?
 
-  private let script = Brand.resources.appendingPathComponent("gw2om.sh")
+  private let script: URL
+  // (the headless renders show made-up settings, or run a script of their own)
+  private let reads: Bool
+
+  init(script: URL? = nil) {
+    self.script = script ?? Brand.resources.appendingPathComponent("gw2om.sh")
+    reads = script != nil || ProcessInfo.processInfo.environment["GW2OM_RENDER"] == nil
+  }
 
   var loaded: Bool { !values.isEmpty }
   var installed: Bool { values["installed"] == "yes" }
   var running: Bool { values["running"] == "yes" }
 
   func reload() {
-    // (the headless renders show made-up settings)
-    guard ProcessInfo.processInfo.environment["GW2OM_RENDER"] == nil else { return }
+    guard reads else { return }
+    reloads += 1
+    let reload = reloads
     Task {
       let parsed = Installer.parseStatus(await Installer.capture(script: script, arguments: ["settings"]))
-      values = parsed
+      // (an older answer may come after a newer one)
+      guard reload == reloads else { return }
+      show(parsed)
       forgetStaleResults()
-      if let updates, let value = parsed["updates"], parsed["installed"] == "yes" {
+      if let updates, let value = values["updates"], parsed["installed"] == "yes" {
         updates.automaticChecks = value == "on"
       }
     }
+  }
+
+  private func show(_ values: [String: String]) {
+    saved = values
+    layer()
+  }
+
+  private func layer() {
+    values = saved.merging(unsaved.map { ($0.key, $0.value) }) { $1 }
+  }
+
+  private func change(_ key: String, _ value: String) -> Int {
+    changes += 1
+    unsaved.append((changes, key, value))
+    layer()
+    return changes
+  }
+
+  private func settle(_ id: Int, saved ok: Bool) {
+    if ok, let change = unsaved.first(where: { $0.id == id }) { saved[change.key] = change.value }
+    unsaved.removeAll { $0.id == id }
+    layer()
+  }
+
+  private func enqueue(_ work: @escaping @MainActor () async -> Void) {
+    let before = last
+    last = Task {
+      await before?.value
+      await work()
+    }
+  }
+
+  func fail(_ key: String, _ message: String) {
+    error = message
+    failed = key
+  }
+
+  private static func failure(in output: String) -> String? {
+    output.split(separator: "\n").first { $0.hasPrefix("@error ") }.map { String($0.dropFirst(7)) }
   }
 
   // A row's result line (an addon's last @done) describes the game folder as it was right after
@@ -88,7 +160,7 @@ final class GameSettings {
   }
 
   // For the renders: settings as gw2om.sh settings would print them
-  func preview(_ values: [String: String]) { self.values = values }
+  func preview(_ values: [String: String]) { show(values) }
 
   func toggle(_ key: String) -> Binding<Bool> {
     Binding(get: { self.values[key] == "on" }, set: { self.set(key, $0 ? "on" : "off") })
@@ -99,20 +171,18 @@ final class GameSettings {
   }
 
   func set(_ key: String, _ value: String) {
-    let previous = values[key]
-    values[key] = value
+    let id = change(key, value)
     error = nil
-    saving = true
     if key == "updates" { updates?.automaticChecks = value == "on" }
-    let script = script
-    Task {
+    enqueue { [self] in
       let output = await Installer.capture(script: script, arguments: ["set", key, value])
-      saving = false
-      if !output.contains("@done ") {
-        values[key] = previous
-        if key == "updates" { updates?.automaticChecks = previous == "on" }
-        error = output.split(separator: "\n").first { $0.hasPrefix("@error ") }.map { String($0.dropFirst(7)) }
-          ?? "Couldn't save this setting."
+      let ok = output.split(separator: "\n").contains { $0.hasPrefix("@done ") }
+      settle(id, saved: ok)
+      if !ok {
+        if key == "updates" { updates?.automaticChecks = values[key] == "on" }
+        let reason = Self.failure(in: output) ?? "Couldn't save this setting."
+        fail(key, key == "launchopts" && reason.hasPrefix("Unknown setting")
+             ? "Use up to 200 letters, digits, spaces and - _ . : = , / + only." : reason)
       }
       reload()
     }
@@ -133,10 +203,9 @@ final class GameSettings {
     guard !reshadeImporting, !reshade.working, !paths.isEmpty else { return }
     reshadeImporting = true
     error = nil
-    let script = script
-    Task {
-      let lines = await Installer.capture(script: script, arguments: ["reshade", "import"] + paths)
-        .split(separator: "\n").map(String.init)
+    enqueue { [self] in
+      let output = await Installer.capture(script: script, arguments: ["reshade", "import"] + paths)
+      let lines = output.split(separator: "\n").map(String.init)
       reshadeImporting = false
       if let done = lines.last(where: { $0.hasPrefix("@done ") }) {
         reshade.result = nil
@@ -144,7 +213,7 @@ final class GameSettings {
         let presets = lines.filter { $0.hasPrefix("@preset ") }.map { String($0.dropFirst(8)) }
         if presets.count == 1, !running { importedPreset = presets[0] }
       } else {
-        error = lines.first { $0.hasPrefix("@error ") }.map { String($0.dropFirst(7)) } ?? "Couldn't add the presets or shaders."
+        fail("reshade-import", Self.failure(in: output) ?? "Couldn't add the presets or shaders.")
       }
       reload()
     }
@@ -153,13 +222,12 @@ final class GameSettings {
   // A preset that came in as ReShade's current one (gw2om.sh reshade use): its answer goes after
   // the import's report
   func usePreset(_ name: String) {
-    let script = script
-    Task {
-      let lines = await Installer.capture(script: script, arguments: ["reshade", "use", name]).split(separator: "\n")
-      if let done = lines.last(where: { $0.hasPrefix("@done ") }) {
+    enqueue { [self] in
+      let output = await Installer.capture(script: script, arguments: ["reshade", "use", name])
+      if let done = output.split(separator: "\n").last(where: { $0.hasPrefix("@done ") }) {
         reshadeReport = [reshadeReport, String(done.dropFirst(6))].compactMap { $0 }.joined(separator: " ")
       } else {
-        error = lines.first { $0.hasPrefix("@error ") }.map { String($0.dropFirst(7)) } ?? "Couldn't set \(name) as the active preset."
+        fail("reshade-import", Self.failure(in: output) ?? "Couldn't set \(name) as the active preset.")
       }
     }
   }
@@ -168,10 +236,18 @@ final class GameSettings {
   // Without its @done the switch goes back.
   private func setAddon(_ job: ReferenceWritableKeyPath<GameSettings, AddonJob>, key: String, name: String, _ on: Bool) {
     guard !addonWorking else { return }
-    let previous = values[key]
-    values[key] = on ? "on" : "off"
+    let id = change(key, on ? "on" : "off")
     self[keyPath: job] = AddonJob(working: true)
     error = nil
+    enqueue { [self] in
+      await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
+        runAddon(job, key: key, name: name, on, change: id) { finished.resume() }
+      }
+    }
+  }
+
+  private func runAddon(_ job: ReferenceWritableKeyPath<GameSettings, AddonJob>, key: String, name: String, _ on: Bool,
+                        change id: Int, then: @escaping @MainActor () -> Void) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/bash")
     process.arguments = [script.path, "set", key, on ? "on" : "off"]
@@ -204,13 +280,12 @@ final class GameSettings {
       // (after the last lines: they are handled on the main actor in order)
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
         MainActor.assumeIsolated {
+          defer { then() }
           guard let self else { return }
           let finished = self[keyPath: job]
           self[keyPath: job] = AddonJob(result: finished.done)
-          if finished.done == nil {
-            self.values[key] = previous
-            self.error = finished.failure ?? "Couldn't turn \(name) \(on ? "on" : "off")."
-          }
+          self.settle(id, saved: finished.done != nil)
+          if finished.done == nil { self.fail(key, finished.failure ?? "Couldn't turn \(name) \(on ? "on" : "off").") }
           self.reload()
         }
       }
@@ -220,8 +295,9 @@ final class GameSettings {
       self[keyPath: job].process = process
     } catch {
       self[keyPath: job] = AddonJob()
-      values[key] = previous
-      self.error = "Couldn't turn \(name) \(on ? "on" : "off"). \(error.localizedDescription)"
+      settle(id, saved: false)
+      fail(key, "Couldn't turn \(name) \(on ? "on" : "off"). \(error.localizedDescription)")
+      then()
     }
   }
 
@@ -234,15 +310,76 @@ final class GameSettings {
     guard action == nil else { return }
     action = command
     actionResult = nil
-    let script = script
-    Task {
+    finished = nil
+    error = nil
+    enqueue { [self] in
       let output = await Installer.capture(script: script, arguments: [command] + extra)
-      let last = output.split(separator: "\n").last { $0.hasPrefix("@done ") || $0.hasPrefix("@error ") }
       action = nil
-      actionResult = last.map { String($0.drop { $0 != " " }.dropFirst()) } ?? "Done."
-      if command == "rollback", last?.hasPrefix("@done ") == true { rolledBack = true }
+      if let done = output.split(separator: "\n").last(where: { $0.hasPrefix("@done ") }) {
+        actionResult = String(done.dropFirst(6))
+        finished = command
+        if command == "rollback" { rolledBack = true }
+      } else {
+        fail(command, Self.failure(in: output) ?? "That didn't finish. Try again.")
+      }
       reload()
     }
+  }
+
+  // Go back to 0.1.x: while the game a move renamed in is in this app's bottle. Start fresh: over an
+  // install moved from GW2 on Mac 0.1, or before the move, while 0.1 has an install and neither a
+  // move nor Start fresh happened here
+  var canGoBack: Bool { installed && canStartFresh && values["move_game"] == "here" && !(values["rollback_version"] ?? "").isEmpty }
+  var canStartFresh: Bool {
+    installed ? ["move", "moved"].contains(values["origin"] ?? "")
+      : values["old_install"] == "yes" && (values["move_record"] ?? "").isEmpty
+  }
+
+  // on: always (it can be removed); off: only into an empty place, with the game installed and closed
+  var arcdpsCanSwitch: Bool {
+    guard !addonWorking, !running else { return false }
+    if values["arcdps"] == "on" { return true }
+    return values["arcdps_state"] == "off"
+  }
+
+  // As gw2om.sh refuses: off goes whenever the player's wish is on (it leaves another ReShade or
+  // another program's file alone); on only into an empty place, with the game installed and
+  // closed. Disabled in foreign, blocked and nogame unless the wish is still on.
+  var reshadeCanSwitch: Bool {
+    guard !addonWorking, !running else { return false }
+    let state = values["reshade_state"]
+    if values["reshade"] == "on" { return state != "nogame" }
+    return state == "off" || state == "on"
+  }
+
+  // As gw2om.sh refuses: off goes whenever the player's wish is on (it leaves a Blish HUD of the
+  // player's own alone); on not over that one, and only with the game installed and closed
+  var blishhudCanSwitch: Bool {
+    guard !addonWorking, !running else { return false }
+    let state = values["blishhud_state"]
+    if values["blishhud"] == "on" { return state != "nogame" }
+    return state == "off" || state == "on"
+  }
+
+  // The ReShade folder, once it exists (gw2om.sh prints it always): it stays when ReShade is off
+  var reshadeFolder: URL? {
+    guard let path = values["reshade_folder"], !path.isEmpty else { return nil }
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
+    return URL(fileURLWithPath: path, isDirectory: true)
+  }
+
+  // Add preset or shaders…: what a drop on the window takes (gw2om.sh refuses anything else, and
+  // says why)
+  func chooseReshadeFiles() {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = true
+    panel.allowsMultipleSelection = true
+    panel.allowedContentTypes = [.folder, .zip] + [UTType(filenameExtension: "ini")].compactMap { $0 }
+    panel.message = "Choose ReShade presets (.ini), shader folders, or zip files"
+    panel.prompt = "Add"
+    if panel.runModal() == .OK { importReshade(panel.urls) }
   }
 
   // Frame cap: Mullion's d3d11.preferredMaxFrameRate (gw2om.sh's FPS_CAPS)
@@ -540,29 +677,29 @@ struct SettingsView: View {
             if on { confirmInterface = true } else { settings.set("uiscale", "off") }
           }))
         }
-        GW2SettingRow("arcdps", arcdpsDescription, progress: addonFraction(settings.arcdps)) {
+        GW2SettingRow("arcdps", arcdpsDescription, progress: settings.arcdps.fraction) {
           InkSwitch(isOn: Binding(get: { settings.values["arcdps"] == "on" }, set: { on in
             if on { confirmArcdps = true } else { settings.setArcdps(false) }
           }))
-          .disabled(!arcdpsCanSwitch)
+          .disabled(!settings.arcdpsCanSwitch)
         }
-        GW2SettingRow("ReShade", reshadeDescription, progress: addonFraction(settings.reshade)) {
+        GW2SettingRow("ReShade", reshadeDescription, progress: settings.reshade.fraction) {
           InkSwitch(isOn: Binding(get: { settings.values["reshade"] == "on" }, set: { on in
             if on { confirmReshade = true } else { settings.setReshade(false) }
           }))
-          .disabled(!reshadeCanSwitch)
+          .disabled(!settings.reshadeCanSwitch)
         } buttons: {
-          if let folder = reshadeFolder {
+          if let folder = settings.reshadeFolder {
             SmallButton("Open ReShade folder", icon: "folder-open") { NSWorkspace.shared.open(folder) }
           }
-          SmallButton(settings.reshadeImporting ? "Adding…" : "Add preset or shaders…", icon: "file-down") { chooseReshadeFiles() }
+          SmallButton(settings.reshadeImporting ? "Adding…" : "Add preset or shaders…", icon: "file-down") { settings.chooseReshadeFiles() }
             .disabled(settings.reshadeImporting || settings.reshade.working)
         }
-        GW2SettingRow("Blish HUD", blishhudDescription, progress: addonFraction(settings.blishhud)) {
+        GW2SettingRow("Blish HUD", blishhudDescription, progress: settings.blishhud.fraction) {
           InkSwitch(isOn: Binding(get: { settings.values["blishhud"] == "on" }, set: { on in
             if on { confirmBlishhud = true } else { settings.setBlishhud(false) }
           }))
-          .disabled(!blishhudCanSwitch)
+          .disabled(!settings.blishhudCanSwitch)
         }
       }
       if let state = settings.values["uiscale_addon"], state != "off", state != "on" {
@@ -670,13 +807,10 @@ struct SettingsView: View {
       }
 
     case .troubleshooting:
-      // (Start fresh: over an install moved from GW2 on Mac 0.1, or before the move, while 0.1 has
-      // an install and neither a move nor Start fresh happened here)
-      if settings.installed ? ["move", "moved"].contains(settings.values["origin"] ?? "")
-          : settings.values["old_install"] == "yes" && (settings.values["move_record"] ?? "").isEmpty {
+      if settings.canStartFresh {
         SettingsGroup {
           // (Rollback: while the game a move renamed in is in this app's bottle)
-          if settings.installed && settings.values["move_game"] == "here" && !rollbackVersion.isEmpty {
+          if settings.canGoBack {
             GW2SettingRow("Rollback to \(rollbackVersion)", "Moves Guild Wars 2 back to GW2 on Mac 0.1 with no download, so you can install GW2 on Mac \(rollbackVersion) over this app.") {
               SmallButton(settings.action == "rollback" ? "Rolling back…" : "Rollback…", icon: "undo-2") {
                 confirmAction = "rollback"
@@ -749,19 +883,6 @@ struct SettingsView: View {
     return "Third-party addon by deltaconnected (auto-updates). Reads game memory, which ArenaNet doesn't support."
   }
 
-  private func addonFraction(_ job: GameSettings.AddonJob) -> Double? {
-    guard job.working else { return nil }
-    guard let p = job.progress, p.total > 0 else { return 0 }
-    return min(1, Double(p.done) / Double(p.total))
-  }
-
-  // on: always (it can be removed); off: only into an empty place, with the game installed and closed
-  private var arcdpsCanSwitch: Bool {
-    guard !settings.addonWorking, !settings.running else { return false }
-    if settings.values["arcdps"] == "on" { return true }
-    return settings.values["arcdps_state"] == "off"
-  }
-
   private var arcdpsStateNote: String? {
     if settings.arcdps.working { return nil }
     let foreign = names(settings.values["arcdps_foreign"]) ?? "d3d11.dll"
@@ -811,16 +932,6 @@ struct SettingsView: View {
     return "Post-processing shaders (ReShade\(version) from reshade.me). Press Home (fn + Left Arrow on a MacBook) in game to open its menu."
   }
 
-  // As gw2om.sh refuses: off goes whenever the player's wish is on (it leaves another ReShade or
-  // another program's file alone); on only into an empty place, with the game installed and
-  // closed. Disabled in foreign, blocked and nogame unless the wish is still on.
-  private var reshadeCanSwitch: Bool {
-    guard !settings.addonWorking, !settings.running else { return false }
-    let state = settings.values["reshade_state"]
-    if settings.values["reshade"] == "on" { return state != "nogame" }
-    return state == "off" || state == "on"
-  }
-
   private var reshadeStateNote: String? {
     if settings.reshade.working { return nil }
     switch settings.values["reshade_state"] {
@@ -851,15 +962,6 @@ struct SettingsView: View {
     return "Overlay with maps, timers, and modules (Blish HUD\(version) from GitHub). Starts and closes with the game. Turns off Native fullscreen."
   }
 
-  // As gw2om.sh refuses: off goes whenever the player's wish is on (it leaves a Blish HUD of the
-  // player's own alone); on not over that one, and only with the game installed and closed
-  private var blishhudCanSwitch: Bool {
-    guard !settings.addonWorking, !settings.running else { return false }
-    let state = settings.values["blishhud_state"]
-    if settings.values["blishhud"] == "on" { return state != "nogame" }
-    return state == "off" || state == "on"
-  }
-
   private var blishhudStateNote: String? {
     if settings.blishhud.working { return nil }
     switch settings.values["blishhud_state"] {
@@ -870,27 +972,6 @@ struct SettingsView: View {
     default:
       return settings.running && settings.loaded ? "Quit the game and Steam to change Blish HUD." : nil
     }
-  }
-
-  // Add preset or shaders…: what a drop on the window takes (gw2om.sh refuses anything else, and
-  // says why)
-  private func chooseReshadeFiles() {
-    let panel = NSOpenPanel()
-    panel.canChooseDirectories = true
-    panel.canChooseFiles = true
-    panel.allowsMultipleSelection = true
-    panel.allowedContentTypes = [.folder, .zip] + [UTType(filenameExtension: "ini")].compactMap { $0 }
-    panel.message = "Choose ReShade presets (.ini), shader folders, or zip files"
-    panel.prompt = "Add"
-    if panel.runModal() == .OK { settings.importReshade(panel.urls) }
-  }
-
-  // The ReShade folder, once it exists (gw2om.sh prints it always): it stays when ReShade is off
-  private var reshadeFolder: URL? {
-    guard let path = settings.values["reshade_folder"], !path.isEmpty else { return nil }
-    var isDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else { return nil }
-    return URL(fileURLWithPath: path, isDirectory: true)
   }
 
   private func interfaceStateNote(_ state: String) -> String {
