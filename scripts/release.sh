@@ -61,6 +61,8 @@
 #                                    MMDEVAPI_COMMIT, if set, the commit my bundled mmdevapi.dll's
 #                                    VERSION names, with its sha256 (and with WINE_COMMIT, any
 #                                    bundled mmdevapi.dll must match WINE_COMMIT),
+#                                    GW2STEAMCLIENT_COMMIT, if set, the commit my bundled
+#                                    gw2steamclient's VERSION names, with its files' sha256,
 #                                    FEX_COMMIT, if set, the commit my bundled
 #                                    FEX's VERSION names, with its DLL's sha256, and KK_COMMIT,
 #                                    if set, the commit my bundled KosmicKrisp's VERSION names,
@@ -552,6 +554,8 @@ package() {
     { echo "The app bundles the stand-in winemac.so (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/mmdevapi/VERSION" 2>/dev/null ||
     { echo "The app bundles the stand-in mmdevapi.dll (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
+  ! grep -q '^stand-in' "$APP/Contents/Resources/components/gw2steamclient/VERSION" 2>/dev/null ||
+    { echo "The app bundles the stand-in gw2steamclient (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
   ! grep -q '^stand-in' "$APP/Contents/Resources/components/fex/VERSION" 2>/dev/null ||
     { echo "The app bundles the stand-in FEX (scripts/stage-components.sh --standin); stage the real one or none" >&2; exit 1; }
   # From 0.2.2 on a release starts on my FEX (docs/adr/0025), so it has to carry it, of the commit
@@ -585,10 +589,11 @@ package() {
     echo "[release] ad hoc signature verified"
   else
     # Inside out: the process lister, the session's lock and the call-site scan
-    # (helpers/procpaths, sessionlock, callsites),
+    # (helpers/procpaths, sessionlock, callsites), the Steam probe (steam-probe.plist: it loads
+    # Steam's library),
     # Mullion's winemetal.so (gw2om.sh puts it into the engine's lib/wine/dxgi/dxmt, where Wine loads
     # it; every Mach-O of a notarized app is signed; the PE DLLs are not Mach-O), my ntdll.so,
-    # winemac.so, FEX's libarm64ecfex.so and my KosmicKrisp if the app has them (the engine's loader has
+    # winemac.so, gw2steamclient.so, FEX's libarm64ecfex.so and my KosmicKrisp if the app has them (the engine's loader has
     # library validation off, so it loads them with my signature too; the app tells each from the
     # engine's own by its bytes, not by the fork's hash), Sparkle in its
     # documented order (Autoupdate, Updater.app, the framework, each with the hardened runtime and
@@ -601,9 +606,11 @@ package() {
     sign "$APP/Contents/Resources/helpers/procpaths"
     sign "$APP/Contents/Resources/helpers/sessionlock"
     sign "$APP/Contents/Resources/helpers/callsites"
+    sign --entitlements "$ENT/steam-probe.plist" "$APP/Contents/Resources/helpers/gw2-steam-probe"
     sign "$APP/Contents/Resources/components/mullion/aarch64-unix/winemetal.so"
     [ ! -f "$APP/Contents/Resources/components/ntdll/ntdll.so" ] || sign "$APP/Contents/Resources/components/ntdll/ntdll.so"
     [ ! -f "$APP/Contents/Resources/components/macdrv/winemac.so" ] || sign "$APP/Contents/Resources/components/macdrv/winemac.so"
+    [ ! -f "$APP/Contents/Resources/components/gw2steamclient/gw2steamclient.so" ] || sign "$APP/Contents/Resources/components/gw2steamclient/gw2steamclient.so"
     [ ! -f "$APP/Contents/Resources/components/fex/aarch64-unix/libarm64ecfex.so" ] || sign "$APP/Contents/Resources/components/fex/aarch64-unix/libarm64ecfex.so"
     [ ! -f "$APP/Contents/Resources/components/kosmickrisp/libvulkan_kosmickrisp.dylib" ] || sign "$APP/Contents/Resources/components/kosmickrisp/libvulkan_kosmickrisp.dylib"
     fw="$APP/$FW_REL"
@@ -638,8 +645,9 @@ package() {
 
 # --adhoc: the app in the finished DMG is the one build.sh made, file for file, with a valid
 # signature, and it is a dev build of this app: its bundle id, the dev channel, no feed. With
-# MULLION_COMMIT, WINE_COMMIT, MACDRV_COMMIT, MMDEVAPI_COMMIT, FEX_COMMIT and KK_COMMIT, it bundles
-# those commits' Mullion, ntdll.so, winemac.so, mmdevapi.dll, FEX and KosmicKrisp.
+# MULLION_COMMIT, WINE_COMMIT, MACDRV_COMMIT, MMDEVAPI_COMMIT, GW2STEAMCLIENT_COMMIT,
+# FEX_COMMIT and KK_COMMIT, it bundles those commits' Mullion, ntdll.so, winemac.so, mmdevapi.dll,
+# gw2steamclient, FEX and KosmicKrisp.
 check_dmg() {
   local mnt a n err=""
   echo "[release] checking the app in the disk image"
@@ -674,6 +682,12 @@ check_dmg() {
     { grep -qx "commit: $WINE_COMMIT" "$n/VERSION" 2>/dev/null && [ -f "$n/mmdevapi.dll" ] &&
       grep -qx "mmdevapi.dll: sha256 $(shasum -a 256 "$n/mmdevapi.dll" | cut -d' ' -f1)" "$n/VERSION"; } ||
     err="The DMG's app bundles an mmdevapi.dll that is not commit $WINE_COMMIT with the sha256 its VERSION names"
+  n="$a/Contents/Resources/components/gw2steamclient"
+  [ -n "$err" ] || [ -z "${GW2STEAMCLIENT_COMMIT:-}" ] ||
+    { grep -qx "commit: $GW2STEAMCLIENT_COMMIT" "$n/VERSION" 2>/dev/null && [ -f "$n/gw2steamclient.dll" ] && [ -f "$n/gw2steamclient.so" ] &&
+      grep -qx "$(shasum -a 256 "$n/gw2steamclient.dll" | cut -d' ' -f1)  gw2steamclient.dll" "$n/VERSION" &&
+      grep -qx "$(shasum -a 256 "$n/gw2steamclient.so" | cut -d' ' -f1)  gw2steamclient.so" "$n/VERSION"; } ||
+    err="The DMG's app bundles no gw2steamclient of commit $GW2STEAMCLIENT_COMMIT with the sha256s its VERSION names"
   n="$a/Contents/Resources/components/fex"
   [ -n "$err" ] || [ -z "${FEX_COMMIT:-}" ] ||
     { grep -qx "commit: $FEX_COMMIT" "$n/VERSION" 2>/dev/null && [ -f "$n/aarch64-windows/libarm64ecfex.dll" ] &&

@@ -2,7 +2,7 @@
 
 My own code for GW2 on Mac is under the [zlib license](LICENSE), copyright (c) 2026 Jan Drlý.
 That covers the app in `src/native`, `gw2om.sh`, `collect-logs.sh`, `session-report.sh`,
-`procpaths`, `sessionlock`, the build, test and release scripts, and the interface addon
+`procpaths`, `sessionlock`, `gw2-steam-probe`, the build, test and release scripts, and the interface addon
 `version.dll` from [`addon/ui-scale`](addon/ui-scale).
 
 The patches to Wine in [`patches/`](patches) belong to 0.1.x. This app doesn't build or ship them.
@@ -14,7 +14,8 @@ carries them.
 
 The app bundles a few components and downloads the Wine engine at install time. On this line it
 bundles Mullion built for the engine and, in builds that have them, three files of Wine, my
-`ntdll.so`, my Mac driver's `winemac.so` and my `mmdevapi.dll`, my build of FEX's x86_64 half and
+`ntdll.so`, my Mac driver's `winemac.so` and my `mmdevapi.dll`, my Steam adapter `gw2steamclient`,
+my build of FEX's x86_64 half and
 my build of KosmicKrisp, the engine's Vulkan driver, all built for the engine. ReShade and its
 effects, and Microsoft's shader compiler when the game has none, are
 downloaded only when you turn ReShade on (below), and Blish HUD and Wine Mono only when you turn
@@ -31,6 +32,7 @@ or from ArenaNet's own installer, which you download from ArenaNet's site.
 | **Wine's `ntdll.so`**, my build from my fork [jdrly/wine](https://github.com/jdrly/wine) of [athei/wine](https://github.com/athei/wine), the Wine Mach9 0.8.1's engine is built from, for that engine; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/wine/aarch64-unix`, the engine's own kept next to it | `Contents/Resources/components/ntdll` | LGPL-2.1-or-later | `Resources/Licenses/wine/COPYING.LIB`, `LICENSE`, `VERSION` |
 | **Wine's Mac driver, `winemac.so`**, my build from the same fork for the same engine; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/wine/aarch64-unix`, the original kept next to it | `Contents/Resources/components/macdrv` | LGPL-2.1-or-later | `Resources/Licenses/macdrv/COPYING.LIB`, `LICENSE`, `VERSION` |
 | **Wine's `mmdevapi.dll`**, my ARM64X PE build from the same fork for the same engine; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/wine/aarch64-windows` with the `wine` setting, the engine's own kept next to it | `Contents/Resources/components/mmdevapi` | LGPL-2.1-or-later | `Resources/Licenses/mmdevapi/COPYING.LIB`, `LICENSE`, `VERSION` |
+| **`gw2steamclient`**, my Steam adapter for Wine, `gw2steamclient.dll` (ARM64X PE) and `gw2steamclient.so`, built from the same fork for the same engine; only in builds that have it. It contains no file or header of Valve's. `VERSION` names the commit, whose source is the complete corresponding source. The app doesn't use it yet | `Contents/Resources/components/gw2steamclient` | LGPL-2.1-or-later | `Resources/Licenses/gw2steamclient/COPYING.LIB`, `LICENSE`, `VERSION` |
 | **FEX**, my build from my fork [jdrly/FEX](https://github.com/jdrly/FEX) of [athei/FEX](https://github.com/athei/FEX), the FEX Mach9 0.8.1's engine is built from, for that engine: its x86_64 half, `libarm64ecfex.dll` and `libarm64ecfex.so`; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/wine` after `set fex mine` from Terminal, the engine's own kept next to it. It includes or links statically the code listed below this table | `Contents/Resources/components/fex` | MIT, with the licences below | `Resources/Licenses/fex/LICENSE`, `NOTICES`, `VERSION` |
 | **KosmicKrisp**, Mesa's Vulkan driver on Metal, my build from my fork [jdrly/mesa](https://github.com/jdrly/mesa) of [athei/mesa](https://github.com/athei/mesa), the Mesa Mach9 0.8.1's engine is built from, for that engine: `libvulkan_kosmickrisp.dylib`; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/external`, the engine's own kept next to it | `Contents/Resources/components/kosmickrisp` | MIT, and the other licences Mesa's `LICENSE.rst` lists | `Resources/Licenses/kosmickrisp/LICENSE.rst`, `VERSION` |
 | **Sparkle** 2.10.0, <https://sparkle-project.org> (app updates, off in builds without a feed; with bsdiff, sais, and other notices) | `Contents/Frameworks/Sparkle.framework` | MIT | `Resources/Licenses/sparkle/LICENSE` |
@@ -48,7 +50,7 @@ The artwork is my design's own, made for GW2 on Mac. That's the launcher's backg
 is set in [Cinzel](https://github.com/NDISCOVER/Cinzel) (SIL Open Font License 1.1,
 [`src/fonts`](src/fonts)), a font the app doesn't include. The app has no ArenaNet or NCSOFT logo, font or art in it.
 
-Mullion's, `ntdll.so`'s, `winemac.so`'s, `mmdevapi.dll`'s, FEX's, KosmicKrisp's and the addon's binaries aren't in this repository.
+Mullion's, `ntdll.so`'s, `winemac.so`'s, `mmdevapi.dll`'s, `gw2steamclient`'s, FEX's, KosmicKrisp's and the addon's binaries aren't in this repository.
 `scripts/stage-components.sh` copies them from my development workspace's `work/` folder into the
 ignored `prebuilt/`, or takes them from the downloads that `prebuilt.lock` pins. The workspace is
 `GW2_ON_MAC_WORKSPACE`, by default `../gw2-on-mac`. Mullion is its CI build for this
@@ -56,7 +58,8 @@ engine, the release asset `mullion-gw2-<commit>.tar.xz` of jdrly/mullion's `gw2-
 source is the commit its `VERSION` names. `ntdll.so` is my Wine fork's CI build,
 the release asset `ntdll-arm64-<commit>.tar.xz` of jdrly/wine's `arm64-builds`, and its source is
 the commit its `VERSION` names. `winemac.so` is the same, from the asset
-`macdrv-arm64-<commit>.tar.xz`, and `mmdevapi.dll` from `mmdevapi-arm64-<commit>.tar.xz`. FEX is my FEX fork's CI build, the release asset
+`macdrv-arm64-<commit>.tar.xz`, `mmdevapi.dll` from `mmdevapi-arm64-<commit>.tar.xz`, and `gw2steamclient` from
+`gw2steamclient-arm64-<commit>.tar.xz`. FEX is my FEX fork's CI build, the release asset
 `fex-arm64-<commit>.tar.xz` of jdrly/FEX's `arm64-builds`, and its source is the commit its
 `VERSION` names. KosmicKrisp is my Mesa fork's CI build, the release asset
 `kosmickrisp-arm64-<commit>.tar.xz` of jdrly/mesa's `arm64-builds`, and its source is the commit

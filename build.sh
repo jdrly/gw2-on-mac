@@ -14,7 +14,9 @@
 #                                      ntdll.so, jdrly/wine, built for the engine; only if staged),
 #                                      macdrv/ (my Mac driver's winemac.so; only if staged) and mmdevapi/
 #                                      (my mmdevapi.dll, jdrly/wine, ARM64X PE; only if staged),
-#                                      which it puts into the engine next to the engine's own, fex/ (my FEX,
+#                                      which it puts into the engine next to the engine's own,
+#                                      gw2steamclient/ (my Steam adapter, jdrly/wine; only if staged,
+#                                      and not used yet), fex/ (my FEX,
 #                                      jdrly/FEX, built for the engine; only if staged), which it
 #                                      puts there unless `fex` is `engine`, kosmickrisp/ (my
 #                                      KosmicKrisp, the Vulkan driver from jdrly/mesa, built for the
@@ -28,6 +30,8 @@
 #                                      src/helpers/sessionlock.c)
 #   Contents/Resources/helpers/callsites  finds a list's call sites in another game build by their
 #                                      patterns (gw2om.sh's callsite_list; src/helpers/callsites.c)
+#   Contents/Resources/helpers/gw2-steam-probe  whether the Steam for Mac that is running can serve
+#                                      the game (src/helpers/steam-probe; nothing starts it yet)
 #   Contents/Resources/callsites/      the hot call sites of a game build for my FEX's
 #                                      FEX_INLINECALLS in a development build, a list per build
 #                                      named by its Gw2-64.exe's sha256, and the patterns that find
@@ -147,7 +151,7 @@ sdk="$(xcrun --sdk macosx --show-sdk-version)"
 case "$sdk" in 2[7-9]*|[3-9]*) ;; *) echo "Needs the macOS 27 SDK (Xcode 27); found $sdk" >&2; exit 1 ;; esac
 
 # The bundled components (scripts/stage-components.sh): Mullion for the engine and, if staged,
-# my ntdll.so, my Mac driver's winemac.so and my mmdevapi.dll, each checked against the record
+# my ntdll.so, my Mac driver's winemac.so, my mmdevapi.dll and my gw2steamclient, each checked against the record
 # staging wrote (SHA256SUMS: every file, and nothing else), and the interface addon. 0.1.x's Wine
 # builds (prebuilt/heat, winemac) aren't used on this line. A build without prebuilt/ntdll,
 # prebuilt/macdrv or prebuilt/mmdevapi leaves the engine's own file in place.
@@ -186,22 +190,25 @@ for k in $keys; do
     { echo "$P/ui-scale/gw2-ui-scale.ini has no $k=: it is older than addon/ui-scale; restage it" >&2; exit 1; }
 done
 # My Wine builds, each optional: its VERSION names the fork's commit ("commit: <full sha>").
-# wine_build <dir> <file>: "<commit> <the file's sha256>", or nothing without <dir>
+# wine_build <dir> <file>...: "<commit> <each file's sha256>", or nothing without <dir>
 wine_build() {
-  local f commit
+  local f commit line
   [ -d "$P/$1" ] || return 0
-  for f in "$2" VERSION LICENSE COPYING.LIB SHA256SUMS; do
+  for f in "${@:2}" VERSION LICENSE COPYING.LIB SHA256SUMS; do
     [ -f "$P/$1/$f" ] || { echo "Missing $P/$1/$f; run scripts/stage-components.sh" >&2; exit 1; }
   done
   check_record "$P/$1"
   commit="$(sed -n 's/^commit: \([0-9a-f]\{40\}\)$/\1/p' "$P/$1/VERSION")"
   [ -n "$commit" ] || { echo "$P/$1/VERSION names no commit (a line commit: <full sha>)" >&2; exit 1; }
-  echo "$commit $(sha "$P/$1/$2")"
+  line="$commit"
+  for f in "${@:2}"; do line="$line $(sha "$P/$1/$f")"; done
+  echo "$line"
 }
 NTDLL_BUILD="$(wine_build ntdll ntdll.so)"
 MACDRV_BUILD="$(wine_build macdrv winemac.so)"
 MMDEVAPI_BUILD="$(wine_build mmdevapi mmdevapi.dll)"
-NTDLL_COMMIT="${NTDLL_BUILD%% *}" MACDRV_COMMIT="${MACDRV_BUILD%% *}" MMDEVAPI_COMMIT="${MMDEVAPI_BUILD%% *}"
+STEAMCLIENT_BUILD="$(wine_build gw2steamclient gw2steamclient.dll gw2steamclient.so)"
+NTDLL_COMMIT="${NTDLL_BUILD%% *}" MACDRV_COMMIT="${MACDRV_BUILD%% *}" MMDEVAPI_COMMIT="${MMDEVAPI_BUILD%% *}" STEAMCLIENT_COMMIT="${STEAMCLIENT_BUILD%% *}"
 # My FEX, optional too (prebuilt/fex: its ARM64EC half, VERSION, LICENSE, NOTICES): FEX_BUILD is
 # "<commit> <libarm64ecfex.dll's sha256>", or nothing
 FEX_FILES="aarch64-windows/libarm64ecfex.dll aarch64-unix/libarm64ecfex.so VERSION LICENSE NOTICES"
@@ -250,6 +257,7 @@ compute_fast_stamp() {
     {
       find src/native -maxdepth 1 -type f -name '*.swift'
       find src/helpers -maxdepth 1 -type f -name '*.c'
+      printf '%s\n' src/helpers/steam-probe/gw2-steam-probe.cpp src/helpers/steam-probe/steam_common.h src/entitlements/steam-probe.plist
       # (onmac-kit.lock pins the hash of the kit's MANIFEST.sha256, which names its every file)
       printf '%s\n' build.sh scripts/shared-cache.sh scripts/onmac-kit.sh onmac-kit.lock src/Info.plist
       find src/art src/AppIcon.icon -type f
@@ -265,7 +273,7 @@ FAST_HIT=0
 if [ "$FAST" = 1 ] && [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE" 2>/dev/null || true)" = "$FAST_STAMP" ] &&
   [ -x "$APP/Contents/MacOS/GW2onMac" ] && [ -f "$APP/Contents/Info.plist" ] &&
   [ -d "$APP/Contents/Frameworks/Sparkle.framework" ] &&
-  [ -x "$R/helpers/procpaths" ] && [ -x "$R/helpers/sessionlock" ] && [ -x "$R/helpers/callsites" ] &&
+  [ -x "$R/helpers/procpaths" ] && [ -x "$R/helpers/sessionlock" ] && [ -x "$R/helpers/callsites" ] && [ -x "$R/helpers/gw2-steam-probe" ] &&
   [ -f "$R/Assets.car" ] && [ -f "$R/AppIcon.icns" ] &&
   [ -f "$R/Licenses/sparkle/LICENSE" ] &&
   [ -f "$R/Fonts/BarlowCondensed-Bold.ttf" ] && [ -f "$R/Licenses/fonts/BarlowCondensed-OFL.txt" ] && [ -f "$R/Licenses/onmac-kit/LICENSE" ] &&
@@ -345,6 +353,9 @@ if [ "$FAST_HIT" = 0 ]; then
   compile_helper procpaths src/helpers/procpaths.c
   compile_helper sessionlock src/helpers/sessionlock.c
   compile_helper callsites src/helpers/callsites.c
+  # (PREFLIGHT_ONLY: --inspect and --preflight alone, with the code that asks Steam for a ticket left out)
+  clang++ -std=c++17 -O2 -Wall -Wextra -arch arm64 -mmacosx-version-min="$APP_MACOS_MIN" -DGW2_PROBE_PREFLIGHT_ONLY=1 \
+    -framework CoreFoundation -framework Security -o "$R/helpers/gw2-steam-probe" src/helpers/steam-probe/gw2-steam-probe.cpp
 
   # Sparkle's licence, and the launcher kit's font with its licences
   mkdir -p "$R/Licenses/sparkle"
@@ -400,6 +411,11 @@ if [ -n "$MMDEVAPI_COMMIT" ]; then
   cp "$P/mmdevapi/mmdevapi.dll" "$P/mmdevapi/VERSION" "$P/mmdevapi/LICENSE" "$P/mmdevapi/COPYING.LIB" "$C/mmdevapi/"
   chmod 644 "$C/mmdevapi/mmdevapi.dll" "$C/mmdevapi/VERSION" "$C/mmdevapi/LICENSE" "$C/mmdevapi/COPYING.LIB"
 fi
+if [ -n "$STEAMCLIENT_COMMIT" ]; then
+  mkdir -p "$C/gw2steamclient"
+  for f in gw2steamclient.dll gw2steamclient.so VERSION LICENSE COPYING.LIB; do cp "$P/gw2steamclient/$f" "$C/gw2steamclient/$f" && chmod 644 "$C/gw2steamclient/$f"; done
+  chmod 755 "$C/gw2steamclient/gw2steamclient.so"
+fi
 if [ -n "$FEX_BUILD" ]; then
   for f in $FEX_FILES; do mkdir -p "$C/fex/$(dirname "$f")" && cp "$P/fex/$f" "$C/fex/$f" && chmod 644 "$C/fex/$f"; done
   chmod 755 "$C/fex/aarch64-unix/libarm64ecfex.so"
@@ -413,7 +429,7 @@ fi
 # Licences: the app's own (zlib), the overview of what is bundled and what is downloaded
 # (THIRD_PARTY_NOTICES.md), and each component's
 L="$R/Licenses"
-rm -rf "$L/dxmt" "$L/mullion" "$L/wine" "$L/macdrv" "$L/mmdevapi" "$L/fex" "$L/kosmickrisp"
+rm -rf "$L/dxmt" "$L/mullion" "$L/wine" "$L/macdrv" "$L/mmdevapi" "$L/gw2steamclient" "$L/fex" "$L/kosmickrisp"
 mkdir -p "$L/mullion"
 cp LICENSE "$L/GW2-on-Mac-LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$L/THIRD_PARTY_NOTICES.md"
@@ -443,6 +459,16 @@ if [ -n "$MMDEVAPI_COMMIT" ]; then
 of athei/wine) for the engine below, https://github.com/jdrly/wine/tree/$MMDEVAPI_COMMIT:
 LGPL-2.1-or-later (mmdevapi/COPYING.LIB, mmdevapi/LICENSE). Its complete source is that commit of
 the fork."
+fi
+STEAMCLIENT_NOTE="This build has no gw2steamclient."
+if [ -n "$STEAMCLIENT_COMMIT" ]; then
+  mkdir -p "$L/gw2steamclient"
+  cp "$P/gw2steamclient/LICENSE" "$P/gw2steamclient/COPYING.LIB" "$P/gw2steamclient/VERSION" "$L/gw2steamclient/"
+  STEAMCLIENT_NOTE="components/gw2steamclient: gw2steamclient.dll (ARM64X PE) and gw2steamclient.so, my Steam adapter,
+built from my Wine fork jdrly/wine (a fork of athei/wine) for the engine below,
+https://github.com/jdrly/wine/tree/$STEAMCLIENT_COMMIT: LGPL-2.1-or-later
+(gw2steamclient/COPYING.LIB, gw2steamclient/LICENSE). Its complete source is that commit of the
+fork. The app doesn't use it yet."
 fi
 FEX_NOTE="This build has no FEX of mine: the engine's own stays in place."
 if [ -n "$FEX_BUILD" ]; then
@@ -480,6 +506,8 @@ $MACDRV_NOTE
 
 $MMDEVAPI_NOTE
 
+$STEAMCLIENT_NOTE
+
 $FEX_NOTE
 
 $KK_NOTE
@@ -510,9 +538,10 @@ EOF
 printf 'version=%s\nbuild=%s\nchannel=%s\nauthor=%s\ngithub=%s\nrepo=%s\nfeed=%s\n' "$APP_VERSION" "$BUNDLE_VERSION" \
   "$CHANNEL" "$APP_AUTHOR" "$GITHUB_URL" "$REPO_URL" "$(plutil -extract SUFeedURL raw "$APP/Contents/Info.plist" 2>/dev/null || true)" >"$R/app.properties"
 # (ntdll, macdrv, mmdevapi, fex and kosmickrisp: my ntdll.so's, my winemac.so's, my mmdevapi.dll's,
-# my libarm64ecfex.dll's and my libvulkan_kosmickrisp.dylib's commit and sha256 as built, or none)
-printf 'app %s\nmullion %s %s\nntdll %s\nmacdrv %s\nmmdevapi %s\nfex %s\nkosmickrisp %s\nengine %s wine %s fex %s dxmt %s mesa %s\nui-scale %s\nsparkle %s\nonmac-kit %s %s\nsdk %s\n' \
-  "$APP_VERSION" "$MULLION_COMMIT" "$MULLION_VERSION" "${NTDLL_BUILD:-none}" "${MACDRV_BUILD:-none}" "${MMDEVAPI_BUILD:-none}" "${FEX_BUILD:-none}" "${KK_BUILD:-none}" \
+# my libarm64ecfex.dll's and my libvulkan_kosmickrisp.dylib's commit and sha256 as built, or none;
+# gw2steamclient: its commit, its .dll's sha256 and its .so's)
+printf 'app %s\nmullion %s %s\nntdll %s\nmacdrv %s\nmmdevapi %s\ngw2steamclient %s\nfex %s\nkosmickrisp %s\nengine %s wine %s fex %s dxmt %s mesa %s\nui-scale %s\nsparkle %s\nonmac-kit %s %s\nsdk %s\n' \
+  "$APP_VERSION" "$MULLION_COMMIT" "$MULLION_VERSION" "${NTDLL_BUILD:-none}" "${MACDRV_BUILD:-none}" "${MMDEVAPI_BUILD:-none}" "${STEAMCLIENT_BUILD:-none}" "${FEX_BUILD:-none}" "${KK_BUILD:-none}" \
   "$ENGINE_NAME" "$(engine_pin ENGINE_WINE)" "$(engine_pin ENGINE_FEX)" "$(engine_pin ENGINE_DXMT)" "$(engine_pin ENGINE_MESA)" \
   "$(sha "$P/ui-scale/version.dll" | cut -c1-12)" "$SPARKLE_VERSION" "$ONMAC_KIT_VERSION" "$ONMAC_KIT_COMMIT" "$sdk" >"$R/VERSIONS"
 
@@ -525,6 +554,7 @@ if [ "$FAST_HIT" = 0 ]; then
   codesign --force --sign - "$R/helpers/procpaths"
   codesign --force --sign - "$R/helpers/sessionlock"
   codesign --force --sign - "$R/helpers/callsites"
+  codesign --force --options runtime --entitlements src/entitlements/steam-probe.plist --sign - "$R/helpers/gw2-steam-probe"
 fi
 codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"

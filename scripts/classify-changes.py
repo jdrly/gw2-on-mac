@@ -16,8 +16,8 @@ renders: 0 when every changed file is one the pictures and the Swift model can't
   to one of those runs it too.
 addon: 1 for addon/, scripts/build-addon.sh, checks.yml, or the engine's or my FEX's pin; smoke, the
   short stress test, when prebuilt.lock changed alone (or with docs) and a fex_ line in it did.
-packaging: build.sh, release.sh, stage-components.sh, the launcher kit's pin and scripts, and the
-  workflows.
+packaging: build.sh, release.sh, stage-components.sh, the launcher kit's pin and scripts, the Steam
+  probe, the packaging job's own tests (PACKAGING_TESTS, which reach nothing else), and the workflows.
 sandbox: the five groups, unless every changed line is in a place this file knows. A changed line of
   src/gw2om.sh counts for the function it is in (the comment right above a function is its own). The
   function's slices are those OWN gives it and those of every function that calls it, up to the
@@ -41,6 +41,8 @@ BACKEND = "src/gw2om.sh"
 
 # The launcher kit compiled into the app and the pictures: its pin and what fetches it
 KIT = "onmac-kit.lock scripts/onmac-kit.sh scripts/shared-cache.sh"
+# What only the packaging-checks job runs
+PACKAGING_TESTS = "scripts/test-cache-lock.sh scripts/test-appcast.sh"
 
 # The groups' jobs with their minutes. (Conservative limits, from slow dev-build runners: runs
 # 44464935469 and 44448554814)
@@ -311,8 +313,11 @@ def classify(files, patch, texts):
         doc = match(f, "docs/* release-notes/* *.md") and f != "THIRD_PARTY_NOTICES.md"
         if match(f, "addon/* scripts/build-addon.sh .github/workflows/checks.yml"):
             out["addon"] = 1
-        if match(f, "build.sh scripts/release.sh scripts/stage-components.sh .github/workflows/* " + KIT):
+        if match(f, """build.sh scripts/release.sh scripts/stage-components.sh .github/workflows/*
+                src/helpers/steam-probe/* src/entitlements/steam-probe.plist """ + KIT + " " + PACKAGING_TESTS):
             out["packaging"] = 1
+        if match(f, PACKAGING_TESTS):
+            continue
         if match(f, "scripts/compatdb-check/* src/gw2om.sh .github/workflows/checks.yml"):
             out["compatdb"] = 1
         if f == "prebuilt.lock":
@@ -563,6 +568,11 @@ def self_test():
     for f in words(KIT):
         jobs(f, run([f]), 1, 1, 0, 1)
         check(f + ": no sandbox", run([f])["sandbox_jobs"] == [])
+    for f in words(PACKAGING_TESTS):
+        jobs(f, run([f]), 0, 0, 0, 1)
+        check(f + ": no sandbox", run([f])["sandbox_jobs"] == [])
+    for f in words("src/helpers/steam-probe/steam_common.h src/entitlements/steam-probe.plist"):
+        check(f + ": packaging", run([f])["packaging"] == 1)
     jobs("a sandbox area", run(["scripts/sandbox/rules.sh"]), 1, 0, 0, 0)
     pins = "@@ -3 +3 @@\n-%s=1\n+%s=2\n"
     jobs("the pins with a FEX line", run(["prebuilt.lock", "docs/x.md"], patches={"prebuilt.lock": pins % ("fex_url", "fex_url")}), 1, 0, "smoke", 0)

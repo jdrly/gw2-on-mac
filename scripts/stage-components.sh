@@ -26,6 +26,11 @@
 #                       and SHA256SUMS. gw2om.sh puts it into the engine's lib/wine/aarch64-windows
 #                       with the wine setting, the engine's own kept next to it. Optional, as
 #                       ntdll/ is.
+#   prebuilt/gw2steamclient/  my Steam adapter (jdrly/wine, LGPL-2.1-or-later) built for this line's
+#                       engine (#652): gw2steamclient.dll (ARM64X PE), gw2steamclient.so, VERSION
+#                       ("commit:", "engine:" and a "<sha256>  <file>" line for each, no "base:"
+#                       line), LICENSE and COPYING.LIB, and SHA256SUMS. The app carries it and
+#                       gw2om.sh doesn't use it yet. Optional, as ntdll/ is.
 #   prebuilt/fex/       my FEX (jdrly/FEX, MIT, with the notices of what it links) built for
 #                       this line's engine (#110), its ARM64EC half in the engine's layout:
 #                       aarch64-windows/libarm64ecfex.dll and aarch64-unix/libarm64ecfex.so, with
@@ -54,7 +59,8 @@
 # without it no ntdll/), MACDRV_BUILD=work/macdrv-arm64/install (its asset
 # macdrv-arm64-<commit>.tar.xz, unpacked; without it no macdrv/),
 # MMDEVAPI_BUILD=work/mmdevapi-arm64/install (its asset mmdevapi-arm64-<commit>.tar.xz, unpacked;
-# without it no mmdevapi/),
+# without it no mmdevapi/), GW2STEAMCLIENT_BUILD=work/gw2steamclient-arm64/install (its asset
+# gw2steamclient-arm64-<commit>.tar.xz, unpacked; without it no gw2steamclient/),
 # FEX_BUILD=work/fex-arm64/install (jdrly/FEX's asset fex-arm64-<commit>.tar.xz, unpacked; without
 # it no fex/), KK_BUILD=work/kosmickrisp-arm64/install (jdrly/mesa's asset
 # kosmickrisp-arm64-<commit>.tar.xz, unpacked; without it no kosmickrisp/) and
@@ -63,13 +69,13 @@
 # missing or one too many, a Wine build, a
 # FEX build or a KosmicKrisp build of mine for another engine than src/gw2om.sh's ENGINE_SHA256
 # (its VERSION's engine: line; without one, Mach9 0.3.1), a Wine
-# build on another base than its ENGINE_WINE, a FEX build on another base than its ENGINE_FEX, a
+# build on another base than its ENGINE_WINE (gw2steamclient's VERSION names none), a FEX build on another base than its ENGINE_FEX, a
 # KosmicKrisp build on another base than its ENGINE_MESA,
-# a winemetal.so, ntdll.so, winemac.so, libarm64ecfex.so or libvulkan_kosmickrisp.dylib without a valid signature, an ntdll.so, winemac.so, mmdevapi.dll, FEX or KosmicKrisp file that isn't the file its VERSION
-# names, and, with MULLION_COMMIT, WINE_COMMIT (ntdll.so, and mmdevapi.dll when present), MMDEVAPI_COMMIT
-# (mmdevapi.dll), MACDRV_COMMIT (winemac.so), FEX_COMMIT or
+# a winemetal.so, ntdll.so, winemac.so, gw2steamclient.so, libarm64ecfex.so or libvulkan_kosmickrisp.dylib without a valid signature, an ntdll.so, winemac.so, mmdevapi.dll, gw2steamclient, FEX or KosmicKrisp file that isn't the file its VERSION
+# names, and, with MULLION_COMMIT, WINE_COMMIT (ntdll.so, and mmdevapi.dll and gw2steamclient
+# when present), MMDEVAPI_COMMIT (mmdevapi.dll), GW2STEAMCLIENT_COMMIT (gw2steamclient), MACDRV_COMMIT (winemac.so), FEX_COMMIT or
 # KK_COMMIT set, a build of another commit (or, for ntdll, macdrv, mmdevapi with MMDEVAPI_COMMIT,
-# FEX and KosmicKrisp, none). STAGED_FROM replaces "the development workspace" in the first line of
+# gw2steamclient with GW2STEAMCLIENT_COMMIT, FEX and KosmicKrisp, none). STAGED_FROM replaces "the development workspace" in the first line of
 # prebuilt/STAGED (the dev build workflow names the commits and where their files came from).
 #
 # Without the workspace (GitHub's runners), or with --fetch, it downloads the files instead, each
@@ -77,15 +83,16 @@
 # pre-release of this repository pinned by tag, file name and sha256, of which only ui-scale/ is
 # kept (the archives up to 2026-12-23 have a dxmt/ too, which is dropped), Mullion's, pinned by
 # mullion_url and mullion_sha256, which prebuilt.lock has to have, and the archives of
-# my ntdll.so, my Mac driver, my mmdevapi.dll, my FEX and my KosmicKrisp, pinned by ntdll_url and
-# ntdll_sha256, macdrv_url and macdrv_sha256, mmdevapi_url and mmdevapi_sha256, fex_url and
+# my ntdll.so, my Mac driver, my mmdevapi.dll, my gw2steamclient, my FEX and my KosmicKrisp, pinned
+# by ntdll_url and ntdll_sha256, macdrv_url and macdrv_sha256, mmdevapi_url and mmdevapi_sha256,
+# gw2steamclient_url and gw2steamclient_sha256, fex_url and
 # fex_sha256, kosmickrisp_url and kosmickrisp_sha256 when prebuilt.lock has them, checked as above.
 # --pack <tag> makes that one archive from prebuilt/ as staged, ui-scale/ and STAGED alone, into
 # release/<tag>/, and writes prebuilt.lock for it, keeping its mullion_, ntdll_, macdrv_, mmdevapi_,
-# fex_ and kosmickrisp_ lines;
+# gw2steamclient_, fex_ and kosmickrisp_ lines;
 # README.md (Building) says how I publish it.
 #
-# --standin adds a stand-in for each of ntdll/, macdrv/, mmdevapi/, fex/ and kosmickrisp/ that prebuilt/ lacks (files
+# --standin adds a stand-in for each of ntdll/, macdrv/, mmdevapi/, gw2steamclient/, fex/ and kosmickrisp/ that prebuilt/ lacks (files
 # in the layout of the fork's build that only name themselves, and a VERSION whose engine: line
 # names src/gw2om.sh's engine, as gw2om.sh asks of my files before they go into it), for the
 # checks and the sandbox until prebuilt.lock pins the real ones. build.sh takes them;
@@ -107,18 +114,27 @@ MULLION_FILES="aarch64-windows/d3d11.dll aarch64-windows/dxgi.dll aarch64-window
 i386-windows/d3d11.dll i386-windows/dxgi.dll i386-windows/d3d10core.dll i386-windows/winemetal.dll
 aarch64-unix/winemetal.so VERSION LICENSE NOTICES"
 # My Wine builds, each an archive of jdrly/wine with its files at the root: ntdll (ntdll.so),
-# macdrv (my Mac driver, winemac.so) and mmdevapi
-# (mmdevapi.dll, ARM64X PE)
-WINE_KINDS="ntdll macdrv mmdevapi"
-# wine_kind <kind>: WK_FILE, the library; WK_COMMIT, the commit checked when the build is present;
-# WK_REQ, the commit that requires the build to exist (WINE_COMMIT allows mmdevapi to be absent for
-# older Wine commits without the asset, while MMDEVAPI_COMMIT requires it); WK_BUILD, the unpacked
+# macdrv (my Mac driver, winemac.so), mmdevapi
+# (mmdevapi.dll, ARM64X PE) and gw2steamclient (my Steam adapter, an ARM64X PE and its .so)
+WINE_KINDS="ntdll macdrv mmdevapi gw2steamclient"
+# wine_kind <kind>: WK_FILES, the libraries; WK_COMMIT, the commit checked when the build is present;
+# WK_REQ, the commit that requires the build to exist (WINE_COMMIT allows mmdevapi and
+# gw2steamclient to be absent for older Wine commits without the asset, while MMDEVAPI_COMMIT and
+# GW2STEAMCLIENT_COMMIT require them); WK_BUILD, the unpacked
 # build in the workspace
 wine_kind() {
   case "$1" in
-    ntdll) WK_FILE=ntdll.so WK_COMMIT="${WINE_COMMIT:-}" WK_REQ="${WINE_COMMIT:-}" WK_BUILD="${NTDLL_BUILD:-work/ntdll-arm64/install}" ;;
-    macdrv) WK_FILE=winemac.so WK_COMMIT="${MACDRV_COMMIT:-}" WK_REQ="${MACDRV_COMMIT:-}" WK_BUILD="${MACDRV_BUILD:-work/macdrv-arm64/install}" ;;
-    mmdevapi) WK_FILE=mmdevapi.dll WK_COMMIT="${MMDEVAPI_COMMIT:-${WINE_COMMIT:-}}" WK_REQ="${MMDEVAPI_COMMIT:-}" WK_BUILD="${MMDEVAPI_BUILD:-work/mmdevapi-arm64/install}" ;;
+    ntdll) WK_FILES=ntdll.so WK_COMMIT="${WINE_COMMIT:-}" WK_REQ="${WINE_COMMIT:-}" WK_BUILD="${NTDLL_BUILD:-work/ntdll-arm64/install}" ;;
+    macdrv) WK_FILES=winemac.so WK_COMMIT="${MACDRV_COMMIT:-}" WK_REQ="${MACDRV_COMMIT:-}" WK_BUILD="${MACDRV_BUILD:-work/macdrv-arm64/install}" ;;
+    mmdevapi) WK_FILES=mmdevapi.dll WK_COMMIT="${MMDEVAPI_COMMIT:-${WINE_COMMIT:-}}" WK_REQ="${MMDEVAPI_COMMIT:-}" WK_BUILD="${MMDEVAPI_BUILD:-work/mmdevapi-arm64/install}" ;;
+    gw2steamclient) WK_FILES="gw2steamclient.dll gw2steamclient.so" WK_COMMIT="${GW2STEAMCLIENT_COMMIT:-${WINE_COMMIT:-}}" WK_REQ="${GW2STEAMCLIENT_COMMIT:-}" WK_BUILD="${GW2STEAMCLIENT_BUILD:-work/gw2steamclient-arm64/install}" ;;
+  esac
+}
+# hash_line <kind> <dir> <file>: the line that names the file in its VERSION
+hash_line() {
+  case "$1" in
+    gw2steamclient) echo "$(sha "$2/$3")  $3" ;;
+    *) echo "$3: sha256 $(sha "$2/$3")" ;;
   esac
 }
 
@@ -164,26 +180,32 @@ check_wine() {
   if [ "$1" = macdrv ] && { [ -n "$(find "$2" -name win32u.so -print)" ] || grep -Eq '^[[:space:]]*(file:[[:space:]]*)?win32u\.so([:[:space:]]|$)' "$2/VERSION"; }; then
     die "$2 contains or names win32u.so from before jdrly/wine#60"
   fi
-  need "$2/$WK_FILE" "$2/VERSION" "$2/LICENSE" "$2/COPYING.LIB"
+  for f in $WK_FILES VERSION LICENSE COPYING.LIB; do need "$2/$f"; done
   check_engine "$2/VERSION"
-  grep -q "^base: $engine_wine" "$2/VERSION" || die "$2/VERSION names another base than ENGINE_WINE ($engine_wine)"
+  [ "$1" = gw2steamclient ] || grep -q "^base: $engine_wine" "$2/VERSION" || die "$2/VERSION names another base than ENGINE_WINE ($engine_wine)"
   [ -z "$WK_COMMIT" ] || grep -qx "commit: $WK_COMMIT" "$2/VERSION" || die "$2/VERSION is not commit $WK_COMMIT"
-  grep -qxF "$WK_FILE: sha256 $(sha "$2/$WK_FILE")" "$2/VERSION" || die "$2/$WK_FILE is not the file its VERSION names"
-  case "$WK_FILE" in
-    *.dll) ;;
-    *) codesign --verify "$2/$WK_FILE" || die "$2/$WK_FILE has no valid signature" ;;
-  esac
+  for f in $WK_FILES; do
+    grep -qxF "$(hash_line "$1" "$2" "$f")" "$2/VERSION" || die "$2/$f is not the file its VERSION names"
+    case "$f" in
+      *.dll) ;;
+      *) codesign --verify "$2/$f" || die "$2/$f has no valid signature" ;;
+    esac
+  done
 }
 # copy_wine <kind> <from> <to>: its files and their record
 copy_wine() {
+  local f
   wine_kind "$1"
   mkdir -p "$3"
-  cp "$2/$WK_FILE" "$2/VERSION" "$2/LICENSE" "$2/COPYING.LIB" "$3/"
+  for f in $WK_FILES VERSION LICENSE COPYING.LIB; do cp "$2/$f" "$3/"; done
   record "$3"
 }
 wine_line() {
+  local f line
   wine_kind "$1"
-  echo "$1 $(sed -n 's/^commit: //p' "$2/VERSION") $WK_FILE $(sha "$2/$WK_FILE")"
+  line="$1 $(sed -n 's/^commit: //p' "$2/VERSION")"
+  for f in $WK_FILES; do line="$line $f $(sha "$2/$f")"; done
+  echo "$line"
 }
 # My FEX: its ARM64EC half from jdrly/FEX's archive (the WoW64 half isn't staged), and the record
 FEX_FILES="aarch64-windows/libarm64ecfex.dll aarch64-unix/libarm64ecfex.so"
@@ -356,7 +378,7 @@ if [ "${1:-}" = --pack ]; then
   file="gw2-on-mac-$tag.tar.xz"
   mkdir -p "$ROOT/release/$tag"
   # (Mullion, my Wine builds, my FEX and my KosmicKrisp are downloads of their own: their lines stay)
-  pin_lines="$(grep -E '^(mullion|ntdll|macdrv|mmdevapi|fex|kosmickrisp)_' "$LOCK" 2>/dev/null || true)"
+  pin_lines="$(grep -E '^(mullion|ntdll|macdrv|mmdevapi|gw2steamclient|fex|kosmickrisp)_' "$LOCK" 2>/dev/null || true)"
   COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs --uid 0 --gid 0 --uname root --gname wheel \
     -cJf "$ROOT/release/$tag/$file" -C "$P" STAGED ui-scale
   { sed -n '/^#/p' "$LOCK" 2>/dev/null || true
@@ -376,7 +398,7 @@ if [ "${1:-}" = --standin ]; then
     [ ! -d "$P/$k" ] || continue
     wine_kind "$k"
     rm -rf "$P/$k.new" && mkdir -p "$P/$k.new"
-    for f in $WK_FILE VERSION LICENSE COPYING.LIB; do echo "stand-in $f" >"$P/$k.new/$f"; done
+    for f in $WK_FILES VERSION LICENSE COPYING.LIB; do echo "stand-in $f" >"$P/$k.new/$f"; done
     { echo "stand-in wine-12.0-rc2-0-g0000000 (not a build: scripts/stage-components.sh --standin)"
       echo "commit: 0000000000000000000000000000000000000000"
       echo "$engine_line"
@@ -384,7 +406,7 @@ if [ "${1:-}" = --standin ]; then
         ntdll) echo "switches: WINE_HEAT_ALERT_PARK WINE_HEAT_APFLG WINE_HEAT_COUNT WINE_HEAT_DUMP_MS WINE_HEAT_EVPOOL WINE_HEAT_EXE WINE_HEAT_GAME_PRIO WINE_HEAT_LOG WINE_HEAT_NO_AVX WINE_HEAT_PROF WINE_HEAT_PROF_FEX WINE_HEAT_PROF_HZ WINE_HEAT_PROF_THREADS WINE_HEAT_SEM_ONE_SPIN WINE_HEAT_SPIN WINE_HEAT_SPIN_ISB WINE_HEAT_SPIN_PAUSE WINE_HEAT_WAKE" ;;
         macdrv) echo "switches: WINE_MACDRV_MOUSE_SCALE WINE_MACDRV_SURFACE" ;;
       esac
-      echo "$WK_FILE: sha256 $(sha "$P/$k.new/$WK_FILE")"; } >"$P/$k.new/VERSION"
+      for f in $WK_FILES; do hash_line "$k" "$P/$k.new" "$f"; done; } >"$P/$k.new/VERSION"
     record "$P/$k.new"
     mv "$P/$k.new" "$P/$k"
     echo "$k stand-in by scripts/stage-components.sh --standin" >>"$P/STAGED"
@@ -511,7 +533,7 @@ if [ "${1:-}" = --fetch ] || [ "${1:-}" = --verify-release ] || [ ! -d "$WS" ]; 
   cat "$P/STAGED"
   for k in $WINE_KINDS; do
     wine_kind "$k"
-    [ -d "$P/$k" ] || echo "stage-components: prebuilt.lock pins no $WK_FILE; scripts/stage-components.sh --standin adds a stand-in" >&2
+    [ -d "$P/$k" ] || echo "stage-components: prebuilt.lock pins no $WK_FILES; scripts/stage-components.sh --standin adds a stand-in" >&2
   done
   [ -d "$P/fex" ] || echo "stage-components: prebuilt.lock pins no FEX of mine; scripts/stage-components.sh --standin adds a stand-in" >&2
   [ -d "$P/kosmickrisp" ] || echo "stage-components: prebuilt.lock pins no KosmicKrisp of mine; scripts/stage-components.sh --standin adds a stand-in" >&2
@@ -528,14 +550,14 @@ KK_BUILD="$(in_ws "${KK_BUILD:-work/kosmickrisp-arm64/install}")"
 check_mullion "$MULLION_BUILD"
 need "$UISCALE_BUILD/version.dll" "$UISCALE_BUILD/gw2-ui-scale.ini"
 grep -aq 'gw2-on-mac ui-scale' "$UISCALE_BUILD/version.dll" || die "$UISCALE_BUILD/version.dll is not the ui-scale addon"
-# My ntdll.so, my Mac driver and my mmdevapi.dll, each if there is a build of it (WINE_COMMIT,
-# MACDRV_COMMIT and MMDEVAPI_COMMIT ask for one; WINE_COMMIT allows mmdevapi to be absent for
+# My Wine builds, each if there is a build of it (WINE_COMMIT, MACDRV_COMMIT, MMDEVAPI_COMMIT and
+# GW2STEAMCLIENT_COMMIT ask for one; WINE_COMMIT allows mmdevapi and gw2steamclient to be absent for
 # older Wine commits without the asset)
 for k in $WINE_KINDS; do
   wine_kind "$k"
   b="$(in_ws "$WK_BUILD")"
   if [ -e "$b" ]; then check_wine "$k" "$b"
-  elif [ -n "$WK_REQ" ]; then die "no $WK_FILE build at $b for commit $WK_REQ"
+  elif [ -n "$WK_REQ" ]; then die "no $WK_FILES build at $b for commit $WK_REQ"
   fi
 done
 # My FEX, if there is a build of it (FEX_COMMIT asks for one)
@@ -566,8 +588,10 @@ rel() { echo "${1#"$WS"/}"; }
     b="$(in_ws "$WK_BUILD")"
     if [ -e "$b" ]; then
       echo "$(wine_line "$k" "$b") from $(rel "$b")"
+    elif [ "$k" = gw2steamclient ]; then
+      echo "$k none (no $(rel "$b"))"
     else
-      echo "$k none (no $(rel "$b")): the app leaves the engine's own $WK_FILE in place"
+      echo "$k none (no $(rel "$b")): the app leaves the engine's own $WK_FILES in place"
     fi
   done
   if [ -e "$FEX_BUILD" ]; then echo "$(fex_line "$FEX_BUILD") from $(rel "$FEX_BUILD")"
