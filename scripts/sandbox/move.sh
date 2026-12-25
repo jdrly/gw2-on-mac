@@ -232,7 +232,7 @@ check "dry-run install move: exits 0, makes nothing; every Wine call as crossove
 # a failure at each step, and a cancel after the rename: Steam's folder back in 0.1's bottle (the
 # same inode), with the addon files 0.1 had; nothing of the move stays, 0.1 as it was
 O1INO=$(ino "$O1ST")
-for p in engine settings bottle steam files profile reshade finish; do
+for p in engine settings bottle files profile reshade finish; do
   out=$(GW2_ON_MAC_MOVE_FAIL=$p g install move 2>&1) && rc=0 || rc=$?
   check "the move failing at $p leaves nothing, and 0.1 as it was" \
     eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error The move failed at $p" && nothing_made && o1_same && [ "$(ino "$O1ST")" = "$O1INO" ] && [ "$(st move)" = yes ]'
@@ -360,12 +360,12 @@ done
 : >"$STANDIN_LOG"
 out=$(g install move 2>&1) && rc=0 || rc=$?
 GM="$GD" U="$BOTTLE/drive_c/users/crossover"
-check "install move (Steam, ReShade with arcdps) exits 0, the phases 1-5" \
-  eval '[ "$rc" = 0 ] && [ "$(echo "$out" | grep "^@phase" | tr "\n" " ")" = "@phase 1 @phase 2 @phase 3 @phase 4 @phase 5 " ]'
-check "  installed, route=steam origin=move stage=finished game=yes; the move is done and won't start again" \
-  [ "$(st installed route origin stage game move move_record)" = yes/steam/move/finished/yes/no/moved ]
+check "install move (Steam, ReShade with arcdps) exits 0, the phases 1, 2, 4 and 5" \
+  eval '[ "$rc" = 0 ] && [ "$(echo "$out" | grep "^@phase" | tr "\n" " ")" = "@phase 1 @phase 2 @phase 4 @phase 5 " ]'
+check "  installed, route=steam account=steam origin=move stage=finished game=yes; the move is done and won't start again" \
+  [ "$(st installed route account origin stage game move move_record)" = yes/steam/steam/move/finished/yes/no/moved ]
 check "  every Wine call as crossover, and the bottle's user is crossover" eval 'every_wine_as crossover && [ -d "$U" ] && [ -d "$BOTTLE/drive_c/users/Default" ]'
-check "  0.1's Steam folder renamed into the new bottle in place of Valve's (the same inode, not inside it), gone from 0.1's" \
+check "  0.1's Steam folder renamed into the new bottle (the same inode, not inside it), gone from 0.1's" \
   eval '[ ! -e "$O1ST" ] && [ "$(ino "$STEAM")" = "$O1INO" ] && [ "$(ino "$GM/Gw2.dat")" = "$GDINO" ] && [ ! -e "$STEAM/Steam" ]'
 check "  in it steam.exe, the login, config, userdata, the record of the game, the game's files" \
   eval 'has "$STEAM/steam.exe" "0.1.s steam" && has "$STEAM/config/loginusers.vdf" RememberPassword && has "$STEAM/config/config.vdf" "0.1.s config" && has "$STEAM/userdata/12345/config/localconfig.vdf" "0.1.s localconfig" && has "$STEAM/steamapps/appmanifest_1284210.acf" 1284210 && [ "$(stat -f %z "$GM/Gw2.dat")" = 1153433600 ] && has "$GM/Gw2-64.exe" "stand-in game"'
@@ -389,11 +389,11 @@ check "  the larger interface: this app's version.dll, its ini from the settings
 check "  the settings, key by key as SETTINGS_FROM_01 says, at this version; fpscap=40 as 45, no Shader warming" \
   eval 'settings_moved && grep -q "^settings_version=" "$AD/settings.conf" && ! grep -q -e "^coolworkers=" -e "^gamemode=" -e "^warm=" "$AD/settings.conf"'
 check "  no DXMT or ReShade cache of 0.1's came along" eval '[ -z "$(find "$CACHE" -type f \( -name shaders.bin -o -name effect.bin \) 2>/dev/null)" ]'
-check "  the summary: what came along, what changed, Steam's login, 0.1 as it was" \
-  eval 'has <(mv_done) "^Your install moved from GW2 on Mac 0.1: Steam with Guild Wars 2 in its library (moved on this disk, no extra space), your game settings, your addons as they were (arcdps, ReShade with your presets, the larger interface) and your settings\. Changed from GW2 on Mac 0\.1: Frame limit is 45: 40 isn.t a choice here; Shader warming isn.t a setting on this engine; Cooler job workers isn.t a setting on this engine; Faster locks is on, this version.s default; Game Mode is always on here\. Steam may ask you to sign in once\. To play on GW2 on Mac 0\.1 again, choose Go back to 0\.1\.4 in Settings › Help\. Press Play\.$" || { mv_done; false; }'
+check "  the summary: what came along, what changed, the way back, 0.1 as it was" \
+  eval 'has <(mv_done) "^Your install moved from GW2 on Mac 0.1: The Windows Steam folder with Guild Wars 2 (moved on this disk, no extra space), your game settings, your addons as they were (arcdps, ReShade with your presets, the larger interface) and your settings\. Changed from GW2 on Mac 0\.1: Frame limit is 45: 40 isn.t a choice here; Shader warming isn.t a setting on this engine; Cooler job workers isn.t a setting on this engine; Faster locks is on, this version.s default; Game Mode is always on here\. To play on GW2 on Mac 0\.1 again, choose Go back to 0\.1\.4 in Settings › Help\. Press Play\.$" || { mv_done; false; }'
 check "  0.1's folders as they were, but for the Steam folder" o1_rest_same "$O1ST"
 c=$(play_cmd)
-check "  Play: Steam as crossover" eval 'every_wine_as crossover && [[ "$c" == *"steam.exe -applaunch 1284210"* ]]'
+check "  Play: the game itself with Steam's sign-in, as crossover" eval 'every_wine_as crossover && [[ "$c" == *"common\Guild Wars 2\Gw2-64.exe -provider Steam"* ]]'
 sessions_reset
 # Steam moved the game to another library in this app's bottle: Rollback (and with it Start fresh)
 # refuses, the game stays where Steam put it
@@ -457,11 +457,8 @@ check "  the summary names Cooler job workers and the CPUs, not Faster locks, on
 check "  Blish HUD with its settings and modules, on, and Wine Mono installed for it; Native fullscreen off with it" \
   eval '[ "$(sett blishhud blishhud_state nativefs)" = on/on/off ] && has "$BH/Content/mine.txt" "0.1.s" && [ -d "$MONO" ] && diff -r "$O1U/$BHD" "$U/$BHD" >/dev/null && has <(mv_done) "(arcdps, .*Blish HUD)"'
 c=$(play_cmd)
-check "  the first Play shows Steam's window though Steam remembers a login" \
-  eval '[[ "$c" == *"steam.exe -applaunch 1284210"* && "$c" != *-silent* ]] && [ "$(st origin)" = moved ]'
-sessions_reset
-c=$(play_cmd)
-check "  the next goes silent again" eval '[[ "$c" == *"steam.exe -silent -applaunch 1284210"* ]]'
+check "  Play starts the game itself, though Steam's login came along" \
+  eval '[[ "$c" == *"common\Guild Wars 2\Gw2-64.exe -provider Steam"* ]] && [ "$(st origin)" = moved ]'
 sessions_reset
 check "  0.1's folders as they were, but for the Steam folder" o1_rest_same "$O1ST"
 # Go back to 0.1.4 (Settings › Help): refused while this app's Wine runs
@@ -500,8 +497,8 @@ check "Rollback killed after its rename: the next status renames it in again, th
 out=$(g rollback 2>&1) && rc=0 || rc=$?
 check "Rollback: Steam's folder back in 0.1's bottle (the same inode), with the addon files 0.1 had: 0.1 as it was" \
   eval '[ "$rc" = 0 ] && [ "$(ino "$O1ST")" = "$O1INO" ] && o1_same'
-check "  this app stays installed, without Steam and the game; the summary says how to go back to 0.1.4" \
-  eval '[ "$(st installed steam game move_game move)" = yes/no/no/01/no ] && has <(echo "$out") "^@done Guild Wars 2 is back in GW2 on Mac 0.1.s folder\. To play on it, download GW2 on Mac 0\.1\.4, quit GW2 on Mac, and drag GW2 on Mac 0\.1\.4 to Applications over it\.$"'
+check "  this app stays installed, without the game; the summary says how to go back to 0.1.4" \
+  eval '[ "$(st installed game move_game move)" = yes/no/01/no ] && has <(echo "$out") "^@done Guild Wars 2 is back in GW2 on Mac 0.1.s folder\. To play on it, download GW2 on Mac 0\.1\.4, quit GW2 on Mac, and drag GW2 on Mac 0\.1\.4 to Applications over it\.$"'
 out=$(g rollback 2>&1) && rc=0 || rc=$?
 check "  a second Rollback changes nothing" eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error There is no game moved from" && o1_same'
 out=$(g move-in 2>&1) && rc=0 || rc=$?
@@ -543,7 +540,7 @@ check "uninstall after a move keeps the move's record: no second move by itself"
 out=$(g install move 2>&1) && rc=0 || rc=$?
 check "  install move refused with the record there, nothing else made" \
   eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error GW2 on Mac doesn.t move GW2 on Mac 0.1.s install again: it was moved here before" && { [ "$(ad_list)" = moved-from-0.1 ] || { echo "    the app folder holds: $(ad_list)"; false; }; } && o1_same'
-g install steam >/dev/null 2>&1
+GW2_ON_MAC_WATCH_GRACE=0 g install steam >/dev/null 2>&1
 out=$(g start-fresh --moved 2>&1) && rc=0 || rc=$?
 check "  Start fresh over an install made after it (not the moved one): refused, the install stays" \
   eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error This install isn.t the one moved from GW2 on Mac 0.1" && [ "$(st installed move_record)" = yes/moved ]'
@@ -555,8 +552,8 @@ O1SNAP=$(o1snap) O1INO=$(ino "$O1GAME")
 : >"$STANDIN_LOG"
 out=$(g install move 2>&1) && rc=0 || rc=$?
 GA="$BOTTLE/drive_c/Program Files/Guild Wars 2"
-check "install move (ArenaNet, ReShade with arcdps) exits 0, the phases 1-4, no Steam" \
-  eval '[ "$rc" = 0 ] && [ "$(echo "$out" | grep "^@phase" | tr "\n" " ")" = "@phase 1 @phase 2 @phase 3 @phase 4 " ] && [ "$(st steam)" = no ] && ! grep -q SteamSetup "$STANDIN_LOG"'
+check "install move (ArenaNet, ReShade with arcdps) exits 0, the phases 1-4, no Windows Steam" \
+  eval '[ "$rc" = 0 ] && [ "$(echo "$out" | grep "^@phase" | tr "\n" " ")" = "@phase 1 @phase 2 @phase 3 @phase 4 " ] && [ "$(st account)" = arenanet ] && [ ! -e "$STEAM" ]'
 check "  route=arenanet origin=move game=yes, the game in Program Files" \
   eval 'ST_OUT=$(g status); [ "$(kv "$ST_OUT" route origin game)" = arenanet/move/yes ] && [ "$(kv "$ST_OUT" game_dir)" = "$GA" ] && [ "$(stat -f %z "$GA/Gw2.dat")" = 1153433600 ]'
 check "  the game's settings; no Steam files in the profile" \
@@ -586,17 +583,17 @@ rm -rf "$AD" "$O1" "$OC"
 check "no 0.1 install: status offers no move" [ "$(st old_install move)" = no/no ]
 # Uninstall takes a game with the bottle only when no move is recorded: Start fresh's record counts
 # as none only as exactly the one line "skipped" (a NUL in it, say, makes it a move's)
-g install steam >/dev/null 2>&1
-# Play while the install waits for Steam's download and no Steam runs starts Steam; a start that
-# hangs is ended (SIGKILL, reaped) at the time limit before the session's lock goes
-SD=$(dirname "$STANDIN_LOG")
-rm -f "$SD/steam.delay.pid" && touch "$SD/steam.delay"
+GW2_ON_MAC_WATCH_GRACE=0 g install steam >/dev/null 2>&1
+# A start of the game that hangs is ended (SIGKILL, reaped) at the time limit before the session's
+# lock goes
+rm -f "$SANDBOX/wine.delay.pid" && touch "$SANDBOX/wine.delay"
 out=$(GW2_ON_MAC_LAUNCH_WAIT=20 g play 2>&1) && rc=0 || rc=$?
-DP=$(cat "$SD/steam.delay.pid" 2>/dev/null || true)
-check "Play in waiting_game with a Steam start that hangs: it reached the hang, refused at the limit, that start ended, the session's lock free" \
-  eval '[ "$(st stage)" = waiting_game ] && [ -n "$DP" ] && [ "$rc" != 0 ] && has <(echo "$out") "^@error Steam didn.t start" && ! kill -0 "$DP" 2>/dev/null && ! "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock"'
+DP=$(cat "$SANDBOX/wine.delay.pid" 2>/dev/null || true)
+check "Play with a start that hangs: it reached the hang, refused at the limit, that start ended, the session's lock free" \
+  eval '[ -n "$DP" ] && [ "$rc" != 0 ] && has <(echo "$out") "^@error Wine didn.t start" && ! kill -0 "$DP" 2>/dev/null && ! "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock"'
 [ -z "$DP" ] || kill -KILL "$DP" 2>/dev/null || true
-rm -f "$SD/steam.delay" "$SD/steam.delay.pid"
+rm -f "$SANDBOX/wine.delay" "$SANDBOX/wine.delay.pid"
+rm -rf "$AG"
 mkdir -p "$BOTTLE/drive_c/games" && echo "a game" >"$BOTTLE/drive_c/games/Gw2.dat"
 printf 'skipped\0\n' >"$AD/moved-from-0.1"
 out=$(g uninstall 2>&1) && rc=0 || rc=$?

@@ -198,7 +198,9 @@ comments_ok() {
 mkdir -p "$DAD"
 printf 'version=0\n\n%s\n%s\n' "$OUTCOMMENT" "$OUTEX" >"$DEVF"
 : >"$STANDIN_LOG"
-out=$(dg install steam 2>&1) && rc=0 || rc=$?
+out=$(GW2_ON_MAC_WATCH_GRACE=0 dg install steam 2>&1) && rc=0 || rc=$?
+# (the checks here bring game folders of their own)
+rm -rf "$DAD/bottle/drive_c/Program Files/Guild Wars 2"
 check "a development build's fresh install: dev-switches.conf, version= first, every switch of the table on, in its order, after my line" \
   eval '[ "$rc" = 0 ] && [ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && [ "$(grep "^[A-Z]" "$DEVF" | grep -v "^version=")" = "$(printf "%s\n" "$OUTEX" "$DEVTABLE" | cut -d" " -f2)" ]'
 check "  each under a comment that names its piece and its issue and says played or unplayed" comments_ok "$DEVF"
@@ -264,9 +266,9 @@ check "  a dry run of Play prints that rule, and each line it leaves out with wh
 check "  and doesn't write the file again" eval '! grep -q "dev-switches.conf: version" <<<"$out"'
 check "status lists the lines in the rule, and those left out" \
   eval 'ST_OUT=$(dg status); [ "$(kv "$ST_OUT" dev_switches)" = "$(dev_expect | tr "\n" " " | sed "s/ \$//")" ] && kv "$ST_OUT" dev_switches_out | grep -qF "$OUTEX ($OUTWHY)"'
-check "the install's start of Steam: session.env names the lines in the rule, install.log those left out" \
+check "the install's start of the client: session.env names the lines in the rule, install.log those left out" \
   eval '[ "$(sed -n "s/^DEV_SWITCHES=//p" "$DLOGS/session.env")" = "$(dev_expect | tr "\n" " " | sed "s/ \$//")" ] && grep -qF "dev-switches.conf: left out $OUTEX ($OUTWHY)" "$DLOGS/install.log"'
-check "  and that no call-site list ran (CALLSITES=none, as status's callsites=): no game yet" grep -qx CALLSITES=none "$DLOGS/session.env"
+check "  and that no call-site list ran (CALLSITES=none, as status's callsites=): no list for that client" grep -qx CALLSITES=none "$DLOGS/session.env"
 echo "info:  Using feature level D3D_FEATURE_LEVEL_11_1" >"$DLOGS/Gw2-64_d3d11.log"
 # (the report to a file first: a grep -q on its pipe would end it with a broken pipe, which
 # pipefail counts as the check's failure)
@@ -1174,7 +1176,8 @@ check "  upgrading version 33: DXMT's three lines and their comments gone, sayin
   eval '[ "$DEVVER" = 34 ] && grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE34" <<<"$out" && same "$DEVF" "$SANDBOX/devf.now33"'
 
 # A release: no file, its defaults; a file there anyway changes nothing
-out=$(rg install steam 2>&1) && rc=0 || rc=$?
+out=$(GW2_ON_MAC_WATCH_GRACE=0 rg install steam 2>&1) && rc=0 || rc=$?
+rm -rf "$RAD/bottle/drive_c/Program Files/Guild Wars 2"
 check "a release's install: no dev-switches.conf, the rows at their defaults (fex mine), no dev_version" \
   eval '[ "$rc" = 0 ] && [ ! -e "$RDEVF" ] && grep -qx fastlocks=on "$RAD/settings.conf" && ! grep -q "^launcherframes=" "$RAD/settings.conf" && grep -qx fex=mine "$RAD/settings.conf" && ! grep -q "^dev_version=" "$RAD/settings.conf"'
 check "  Native fullscreen off: nativefs=off, NativeFullscreen=n for Gw2-64.exe, MonitorBelowHousing=n" \

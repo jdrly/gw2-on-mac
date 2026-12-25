@@ -1,13 +1,21 @@
 # shellcheck shell=bash disable=SC2034,SC2154
-# Play with Steam. Slice play, group settings.
+# Play with a Steam account, and with ArenaNet's. Slice play, group settings.
 
 section "Play"
+GW2W='C:\Program Files (x86)\Steam\steamapps\common\Guild Wars 2\Gw2-64.exe'
 : >"$STANDIN_LOG"
 out=$(WINE_HEAT_NO_AVX=1 g play 2>&1) && rc=0 || rc=$?
 started
 check "play exits 0" [ "$rc" = 0 ]
-check "Steam -applaunch 1284210 with the launch options" has "$STANDIN_LOG" 'steam.exe -applaunch 1284210 -maploadinfo'
-check "  with the rules file and Mullion's variables for Steam: no options, the cache Steam's own, and no other MULLION_ or DXMT_ variable" \
+check "the game itself with Steam's sign-in and the launch options, no Windows Steam" \
+  eval '[ "$(grep "^wine " "$STANDIN_LOG")" = "wine $GW2W -provider Steam -maploadinfo" ]'
+check "  Steam's app id for it, no overlay" \
+  eval '[ "$(grep -E "^  (Steam|WINE_MAC_STEAM)" "$STANDIN_LOG" | sort | tr "\n" "|")" = "  SteamAppId=1284210|  SteamGameId=1284210|" ] && ! grep -q STEAM_OVERLAY "$AD/compatdb.rules"'
+check "  my gw2steamclient in place, and the registry leads the game to it, with no pid or user made up" \
+  eval 'steamclient_is && reg "$REG_STEAM" SteamClientDll64 "$SC_DATA" && ! grep -qiE "^\"(pid|ActiveUser)\"=" "$BOTTLE/user.reg"'
+check "  session.env has the sign-in and the build that runs it" \
+  eval 'has "$LOGS/session.env" "^SIGN_IN=steam$" && has "$LOGS/session.env" "^BUY_GEMS=off$" && has "$LOGS/session.env" "^LIB_gw2steamclient=mine $MYSC_COMMIT [0-9a-f]\{64\}$"'
+check "  with the rules file and Mullion's variables: no options, the cache of a program without a rule, and no other MULLION_ or DXMT_ variable" \
   eval 'grep -qxF "  WINE_COMPATDB_FILE=$AD/compatdb.rules" "$STANDIN_LOG" && [ "$(grep -E "^  (MULLION|DXMT)_" "$STANDIN_LOG" | LC_ALL=C sort -u | tr "\n" "|")" = "  MULLION_DIAG_PATH=$LOGS|  MULLION_LOG_LEVEL=$([ "$(sett debug)" = on ] && echo debug || echo info)|  MULLION_LOG_PATH=$LOGS|  MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/steam|" ]'
 check "  the engine's FEX drops inherited WINE_HEAT_NO_AVX even with disableavx in compatdb.local" \
   eval '! grep -q "WINE_HEAT_NO_AVX=" "$STANDIN_LOG" "$LOGS/session.env"'
@@ -49,3 +57,53 @@ check "  and Native fullscreen: SETTING_nativefs=off, no nativefs channel in its
 check "  and which KosmicKrisp: $(kkb && echo mine || echo "the engine's own"), with its commit and the sha256 of the file in the engine" \
   eval '[ "$(sed -n "s/^LIB_kosmickrisp=//p" "$LOGS/session.env")" = "$(kkb && echo "mine $MYKK_COMMIT" || echo "engine $ENGINE_MESA") $(shasum -a 256 "$KKF" | cut -d" " -f1)" ]'
 
+check "  the watcher puts the registry value back once the session has ended, here to none" \
+  eval 'watch_done && noreg "$REG_STEAM" SteamClientDll64 && [ ! -e "$AD/steamclient-was" ]'
+
+section "Play: how it signs in"
+# quick <option...>: a Play whose watcher gives up at its first look
+quick() { : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 "$G" play "$@" 2>&1) && rc=0 || rc=$?; [ "$rc" != 0 ] || started; }
+# (a value a Windows Steam wrote before, instead of the empty key the session above left)
+sed -i '' '/^\[Software.*ActiveProcess\]/d' "$BOTTLE/user.reg"
+printf '\n[Software\\\\Valve\\\\Steam\\\\ActiveProcess] 1700000000\n"ActiveUser"=dword:00000007\n"SteamClientDll64"="C:\\\\Program Files (x86)\\\\Steam\\\\steamclient64.dll"\n"pid"=dword:00000abc\n' >>"$BOTTLE/user.reg"
+quick --buy-gems
+check "play --buy-gems: Steam's overlay for Gw2-64.exe alone, taken from CefHost.exe" \
+  eval '[ "$rc" = 0 ] && [ "$(grep -c "WINE_MAC_STEAM_OVERLAY=1" "$AD/compatdb.rules")" = 1 ] && grep "WINE_MAC_STEAM_OVERLAY=1" "$AD/compatdb.rules" | grep -q "^exe=Gw2-64.exe;" && grep "^exe=CefHost.exe;" "$AD/compatdb.rules" | grep -q "env=WINE_MAC_STEAM_OVERLAY=\(;\|$\)"'
+check "  and never in the environment of Wine itself, nor in the settings; session.env says so" \
+  eval '! grep -q "^  WINE_MAC_STEAM" "$STANDIN_LOG" && ! grep -qi "overlay\|gems" "$AD/settings.conf" && has "$LOGS/session.env" "^BUY_GEMS=on$"'
+check "  a value from before is back after the session, the rest of the key as it was" \
+  eval 'watch_done && reg "$REG_STEAM" SteamClientDll64 "C:\\\\Program Files (x86)\\\\Steam\\\\steamclient64.dll" && has "$BOTTLE/user.reg" "^\"pid\"=dword:00000abc$" && has "$BOTTLE/user.reg" "^\"ActiveUser\"=dword:00000007$"'
+quick
+check "the next Play has no overlay" eval '[ "$rc" = 0 ] && ! grep -q "WINE_MAC_STEAM_OVERLAY=1" "$AD/compatdb.rules" && has "$LOGS/session.env" "^BUY_GEMS=off$" && watch_done'
+probe 13 steam_not_running
+quick
+check "Steam not running: refused, saying what to do, nothing started or changed" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error Steam isn.t running\. Open Steam" && ! has "$STANDIN_LOG" "^wine " && [ ! -e "$AD/steamclient-was" ]'
+rm -f "$SANDBOX/probe.args"
+g set launchopts "-maploadinfo -provider Portal" >/dev/null
+quick --buy-gems
+check "-provider Portal in the launch options: ArenaNet's sign-in, Steam not asked, no overlay and no app id" \
+  eval '[ "$rc" = 0 ] && [ ! -e "$SANDBOX/probe.args" ] && [ "$(grep "^wine " "$STANDIN_LOG")" = "wine $GW2W -maploadinfo -provider Portal" ] && ! grep -q "^  Steam" "$STANDIN_LOG" && ! grep -q STEAM_OVERLAY=1 "$AD/compatdb.rules" && has <(echo "$out") "^@notice You sign in with ArenaNet" && has "$LOGS/session.env" "^SIGN_IN=arenanet$"'
+check "  and the registry value stays the player's" eval 'watch_done && reg "$REG_STEAM" SteamClientDll64 "C:\\\\Program Files (x86)\\\\Steam\\\\steamclient64.dll"'
+g set launchopts -maploadinfo >/dev/null
+g set account arenanet >/dev/null
+quick
+check "account=arenanet: the same without the option" \
+  eval '[ "$rc" = 0 ] && [ ! -e "$SANDBOX/probe.args" ] && [ "$(grep "^wine " "$STANDIN_LOG")" = "wine $GW2W -maploadinfo" ] && ! grep -q "^  Steam" "$STANDIN_LOG" && watch_done'
+check "  only steam and arenanet are accounts" eval '! g set account portal >/dev/null 2>&1 && [ "$(sett account)" = arenanet ]'
+g set account steam >/dev/null
+probe 0
+# (a session killed with its watcher: the next install lock puts the value back)
+PAUSED=$(sed -n "s/^\"SteamClientDll64\"=//p" "$BOTTLE/user.reg")
+printf '%s\n' "$PAUSED" >"$AD/steamclient-was"
+SC_ESC='C:\\\\windows\\\\system32\\\\gw2steamclient.dll'
+sed -i '' "s/^\"SteamClientDll64\"=.*/\"SteamClientDll64\"=\"$SC_ESC\"/" "$BOTTLE/user.reg"
+g finish >/dev/null 2>&1
+check "a value a killed session left behind goes back at the next command that takes the install lock" \
+  eval '[ "$(sed -n "s/^\"SteamClientDll64\"=//p" "$BOTTLE/user.reg")" = "$PAUSED" ] && [ ! -e "$AD/steamclient-was" ]'
+mv "$COMP/gw2steamclient" "$COMP/gw2steamclient.away"; rm -f "$SC_SO" "$SC_DLL"
+quick
+check "an app without gw2steamclient: Play with Steam refused" eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error .*isn.t in this build of the app" && ! has "$STANDIN_LOG" "^wine "'
+mv "$COMP/gw2steamclient.away" "$COMP/gw2steamclient"
+quick
+check "  back with it, Play puts both files in again" eval '[ "$rc" = 0 ] && steamclient_is && watch_done'

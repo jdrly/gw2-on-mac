@@ -10,7 +10,7 @@ check "  settings.conf of a fresh install: settings_version=4, fastlocks on, win
 
 check "default: Steam in the background on" [ "$(kv "$SET_OUT" steambg)" = on ]
 check "default: Quit Steam with game on" [ "$(kv "$SET_OUT" quitsteam)" = on ]
-check "settings: a state for each of the 25 keys" [ "$(printf '%s\n' "$SET_OUT" | grep -cE '^[a-z_]+_state=(ok|off:.+)$')" = 25 ]
+check "settings: a state for each of the 26 keys" [ "$(printf '%s\n' "$SET_OUT" | grep -cE '^[a-z_]+_state=(ok|off:.+)$')" = 26 ]
 # Launcher frames left Settings in #446 (docs/adr/0035): a settings.conf with its key reads as
 # before, and the next write drops the line
 cp "$AD/settings.conf" "$SANDBOX/settings.lf"
@@ -376,7 +376,7 @@ check "set retina off while a Play holds the session's lock: saved" sh -c "'$G' 
 check "  but the registry is left alone" reg "$ALL_MAC" RetinaMode y
 check "  and the lock is still the Play's" "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock"
 check "set nativefs on while a Play holds the session's lock: refused, the setting and the registry kept" \
-  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 and Steam first: Fullscreen in its own Space" && [ "$(sett nativefs)" = off ] && nfreg n'
+  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 first: Fullscreen in its own Space" && [ "$(sett nativefs)" = off ] && nfreg n'
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
 check "  once it's free, a setting writes the registry and lets the lock go" sh -c "'$G' set retina off >/dev/null && ! '$APP/Contents/Resources/helpers/sessionlock' held '$AD/.session.lock'"
 check "  RetinaMode=n" reg "$ALL_MAC" RetinaMode n
@@ -385,5 +385,5 @@ check "set launchopts -maploadinfo" g set launchopts "-maploadinfo"
 check "launchopts with a ; refused" sh -c "! '$G' set launchopts '-x; rm -rf /' >/dev/null"
 check "unknown value refused (exit 2)" sh -c "'$G' set fpscap 50 >/dev/null; [ \$? = 2 ]"
 check "unknown key refused" sh -c "! '$G' set colour red >/dev/null"
-check "settings.conf has every key and settings_version" [ "$(grep -c '=' "$AD/settings.conf")" = 28 ]
+check "settings.conf has every key and settings_version" [ "$(grep -c '=' "$AD/settings.conf")" = 29 ]
 

@@ -1,13 +1,12 @@
 #!/bin/bash
 # End-to-end test of the backend (Resources/gw2om.sh of a built app) in a sandbox, without the real
 # Wine and without touching anything outside the sandbox: GW2_ON_MAC_ROOT puts every path the app
-# uses under $SANDBOX, and the engine is a stand-in archive whose bin/wine only pretends (it makes
-# a bottle's files for wineboot, "installs" Steam for SteamSetup.exe /S and logs every start with
-# its environment). Steam's and ArenaNet's downloads of the game are played by this script
-# (Steam's appmanifest, the game folder). Processes for the busy checks are copies of /bin/sleep
-# at the engine's paths. The ArenaNet installer is a clone of a file signed by ArenaNet (by
-# default the game's own Gw2-64.exe from my development workspace's bottle, only read; without
-# one, those checks are skipped).
+# uses under $SANDBOX, and the engine is a stand-in archive whose bin/wine only pretends (it makes a
+# bottle's files for wineboot, plays ArenaNet's client for -image and logs every start with its
+# environment). Steam for Mac is a stand-in for its probe (GW2_ON_MAC_STEAM_PROBE). Processes for
+# the busy checks are copies of /bin/sleep at the engine's paths. The ArenaNet installer is a clone
+# of a file signed by ArenaNet (by default the game's own Gw2-64.exe from my development workspace's
+# bottle, only read; without one, those checks are skipped).
 #
 #   scripts/test-sandbox.sh [--group <group> | --slice <area>[,<area>...]] [path/to/the app]
 #   scripts/test-sandbox.sh --areas      the areas, each with its group
@@ -22,7 +21,7 @@
 #            environment does the same.
 #   --slice  one area alone, in a sandbox and on an install of its own (its fixture, below), for a
 #            change that reaches only that area. Several run one after another, each as a run of its
-#            own. core-smoke is one more: a dry run, an install through Steam and a Play. A slice is
+#            own. core-smoke is one more: a dry run, an install with a Steam account and a Play. A slice is
 #            never a pass of its group.
 #
 # Env: SANDBOX (default work/app-sandbox/test in this repository, or slice-<area> there for a slice;

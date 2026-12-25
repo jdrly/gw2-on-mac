@@ -265,8 +265,8 @@ check "compatdb.local is appended as it is" eval 'R=$(g rules); [ "$(printf "%s\
 cp "$AD/settings.conf" "$SANDBOX/settings.keep"
 sed -i '' -e 's/^metalfx=.*/metalfx=on/' -e 's/^hud=.*/hud=on/' -e 's/^debug=.*/debug=on/' "$AD/settings.conf"
 out=$(GW2_ON_MAC_DRY_RUN=1 g play 2>&1)
-check "dry-run play: the bottle's user, the engine's variables, the app's files, Mullion's and the CPUs, nothing else" \
-  eval '[ "$(echo "$out" | sed -n "s/^\[dry-run\]   //p" | grep -v ^WINENCPU= | tr "\n" "|")" = "USER=crossover|WINEPREFIX=$BOTTLE|WINEDEBUG=$WINEDEBUG_ON|WINEDLLOVERRIDES=winemenubuilder.exe=d|WINEMSYNC=1|MULLION_LOG_PATH=$LOGS|MULLION_DIAG_PATH=$LOGS|MULLION_LOG_LEVEL=debug|MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/steam|WINE_COMPATDB_FILE=$AD/compatdb.rules|" ] && echo "$out" | grep -q "^\[dry-run\]   WINENCPU="'
+check "dry-run play: the bottle's user, the engine's variables, the app's files, Mullion's, the CPUs and Steam's app id, nothing else" \
+  eval '[ "$(echo "$out" | sed -n "s/^\[dry-run\]   //p" | grep -v ^WINENCPU= | tr "\n" "|")" = "USER=crossover|WINEPREFIX=$BOTTLE|WINEDEBUG=$WINEDEBUG_ON|WINEDLLOVERRIDES=winemenubuilder.exe=d|WINEMSYNC=1|MULLION_LOG_PATH=$LOGS|MULLION_DIAG_PATH=$LOGS|MULLION_LOG_LEVEL=debug|MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/steam|WINE_COMPATDB_FILE=$AD/compatdb.rules|SteamAppId=1284210|SteamGameId=1284210|" ] && echo "$out" | grep -q "^\[dry-run\]   WINENCPU="'
 check "  none of 0.1.x's Wine variables in the environment (my ntdll.so's switches are in the rules)" \
   eval '! echo "$out" | sed -n "s/^\[dry-run\]   //p" | grep -qE "WINE_HEAT_|ROSETTA_X87_PATH|WINEDLLPATH|WINE_COMPATDB=|MTL_HUD"'
 cp "$SANDBOX/settings.keep" "$AD/settings.conf"

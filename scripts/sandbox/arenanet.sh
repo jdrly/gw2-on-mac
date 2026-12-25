@@ -3,27 +3,8 @@
 # (its passes, Pause, Resume, Repair) and a dropped installer (docs/adr/0056). Slice arenanet, group
 # addons.
 
-AN="$SANDBOX/arenanet"
-mkdir -p "$AN/www"
-FIX="$ROOT/scripts/sandbox/arenanet-fixture.py"
-# an_cert <name> <organisation> [<issuer's name>]: $AN/<name>.pem and .key, self-signed without an issuer
-an_cert() {
-  printf '[req]\ndistinguished_name=d\nprompt=no\n[d]\nO=%s\nCN=%s\n[v]\nbasicConstraints=CA:%s\nsubjectAltName=DNS:localhost\n' \
-    "$2" "$1" "$([ $# = 3 ] && echo FALSE || echo TRUE)" >"$AN/$1.cnf"
-  /usr/bin/openssl req -new -newkey rsa:2048 -nodes -sha256 -config "$AN/$1.cnf" -keyout "$AN/$1.key" -out "$AN/$1.csr" 2>/dev/null || return 1
-  if [ $# = 3 ]; then set -- "$1" -CA "$AN/$3.pem" -CAkey "$AN/$3.key"; else set -- "$1" -signkey "$AN/$1.key"; fi
-  /usr/bin/openssl x509 -req -sha256 -days 30 -set_serial $((RANDOM + 1)) -in "$AN/$1.csr" -extfile "$AN/$1.cnf" -extensions v "${@:2}" -out "$AN/$1.pem" 2>/dev/null
-}
-an_sign() { local out=$1 by=$2; shift 2; /usr/bin/python3 -I "$FIX" sign "$AN/unsigned.exe" "$AN/$by.pem" "$AN/$by.key" "$out" "$@"; }
-
 section "ArenaNet's installer: who signed it"
-make_pe "$AN/unsigned.exe" main
-an_cert ca "Sandbox Authority" && an_cert leaf "ArenaNet, LLc" ca && an_cert other "Someone Else" ca &&
-  an_cert named "Not ArenaNet" ca && an_cert self "ArenaNet, LLc" && an_cert web "Sandbox Web"
-GW2_ON_MAC_SIGNER_CAS="$(/usr/bin/openssl x509 -in "$AN/ca.pem" -outform DER | shasum -a 256 | cut -d' ' -f1)"
-export GW2_ON_MAC_SIGNER_CAS
-SETUP="$AN/www/Gw2Setup-64.exe"
-an_sign "$SETUP" leaf "$AN/ca.pem"
+an_cert other "Someone Else" ca && an_cert named "Not ArenaNet" ca && an_cert self "ArenaNet, LLc"
 an_sign "$AN/www/other.exe" other "$AN/ca.pem"
 an_sign "$AN/named.exe" named "$AN/ca.pem"
 # (its own certificate, with the real authority's next to it)
@@ -64,9 +45,7 @@ check "  its signature on another program, the signed content hidden: refused" s
 check "  the same with the signed attributes hidden: refused" says "$AN/attributes.exe" "error The signature of this file can't be read"
 
 section "ArenaNet's installer over https"
-/usr/bin/python3 -I "$FIX" serve "$AN/www" "$AN/web.pem" "$AN/web.key" >/dev/null 2>"$AN/serve.err" & AN_SERVER=$!
-wait_file "$AN/www/ports"; read -r TLS PLAIN <"$AN/www/ports"
-export GW2_ON_MAC_ARENANET_CA="$AN/web.pem" GW2_ON_MAC_ARENANET_URL="https://localhost:$TLS/to/Gw2Setup-64.exe"
+GW2_ON_MAC_ARENANET_URL="https://localhost:$TLS/to/Gw2Setup-64.exe"
 : >"$STANDIN_LOG"
 # refused <what> <address> <error>: an install from there fails with that error, and nothing is made
 refused() {
@@ -88,16 +67,13 @@ refused "a changed installer" "https://localhost:$TLS/changed.exe" "This file wa
 refused "someone else's program" "https://localhost:$TLS/other.exe" "This file is signed by Someone Else"
 
 section "The game with -image"
-AG="$BOTTLE/drive_c/Program Files/Guild Wars 2"
-# image <commands>: what the stand-in client does with -image ($gd: the game's folder, $d: the sandbox)
-image() { printf 'gd="$WINEPREFIX/drive_c/Program Files/Guild Wars 2"; client="$(dirname "$0")/Gw2-64.exe"; cp "$d/sleeper" "$client"\n%s\n' "$1" >"$SANDBOX/image.sh"; }
-images() { grep -c '^wine .*Gw2-64.exe -image$' "$STANDIN_LOG"; }
 # (the first pass downloads and leaves the rest to its child, the second finds nothing more)
-image '[ -e "$gd/Gw2.dat" ] || { mkfile -n 30g "$gd/Gw2.dat"
+rm -f "$SANDBOX/probe.args"
+image 'cp "$d/sleeper" "$client"; [ -e "$gd/Gw2.dat" ] || { mkfile -n 30g "$gd/Gw2.dat"
   ( "$client" 4; mkfile -n 50g "$gd/Gw2.dat"; echo "child done" >>"$STANDIN_LOG" ) </dev/null >/dev/null 2>&1 & }'
 out=$(g install arenanet --download 2>&1) && rc=0 || rc=$?
-check "install arenanet --download: finished in one run, all five phases, no Steam" \
-  eval '[ "$rc" = 0 ] && [ "$(echo "$out" | grep "^@phase" | tr -d "\n")" = "@phase 1@phase 2@phase 3@phase 4@phase 5" ] && [ "$(st route stage game steam)" = arenanet/finished/yes/no ]'
+check "install arenanet --download: finished in one run, all five phases, Steam not asked" \
+  eval '[ "$rc" = 0 ] && [ ! -e "$SANDBOX/probe.args" ] && [ "$(echo "$out" | grep "^@phase" | tr -d "\n")" = "@phase 1@phase 2@phase 3@phase 4@phase 5" ] && [ "$(st route account stage game)" = arenanet/arenanet/finished/yes ]'
 check "  the client that took the first one's place finished before its Wine ended, then a pass found nothing more" \
   eval '[ "$(images)" = 2 ] && [ "$(sed -n "/ -image\$/,\$p" "$STANDIN_LOG" | grep -m1 -e "^child done" -e "^wineserver -k")" = "child done" ]'
 check "  the checked installer is the client, and how much is there was shown" \
@@ -107,7 +83,7 @@ check "  Play starts the game, without -image" eval 'has "$STANDIN_LOG" "Gw2-64.
 watch_done
 g uninstall >/dev/null 2>&1
 
-image 'mkfile -n 5g "$gd/Gw2.dat"; exec "$client" 100'
+image 'cp "$d/sleeper" "$client"; mkfile -n 5g "$gd/Gw2.dat"; exec "$client" 100'
 : >"$STANDIN_LOG"
 "$GW2OM" install arenanet --download >"$AN/paused.txt" 2>&1 & ip=$!
 i=0; until has "$AN/paused.txt" "^@progress Guild Wars 2 5" || [ $i -ge 600 ]; do sleep 0.1; i=$((i + 1)); done
@@ -138,8 +114,7 @@ check "a changed one: refused, nothing created" eval '[ "$rc" != 0 ] && has <(ec
 g install arenanet "$SETUP" >/dev/null 2>&1 && rc=0 || rc=$?
 started
 check "a good one starts as it is and the app waits for the game" \
-  eval '[ "$rc" = 0 ] && has "$STANDIN_LOG" "^wine .*Gw2Setup-64.exe$" && [ "$(images)" = 0 ] && [ "$(st route stage steam)" = arenanet/waiting_game/no ]'
+  eval '[ "$rc" = 0 ] && has "$STANDIN_LOG" "^wine .*Gw2Setup-64.exe$" && [ "$(images)" = 0 ] && [ "$(st route account stage)" = arenanet/arenanet/waiting_game ]'
 g uninstall >/dev/null 2>&1
-kill "$AN_SERVER" 2>/dev/null
-unset GW2_ON_MAC_SIGNER_CAS GW2_ON_MAC_ARENANET_CA GW2_ON_MAC_ARENANET_URL
-rm -f "$SANDBOX/image.sh"
+GW2_ON_MAC_ARENANET_URL="https://localhost:$TLS/Gw2Setup-64.exe"
+image "$IMAGE_ALL"

@@ -1,22 +1,14 @@
 # shellcheck shell=bash disable=SC2034,SC2154
-# Steam in the background and the busy checks. Slice steam, group sessions.
-
-section "Steam in the background after the first login"
-LU="$STEAM/config/loginusers.vdf"
-rm -f "$LU"
-check "no login yet (no loginusers.vdf): Steam with its window" sh -c "'$G' settings | grep -qx steam_login=no"
-c=$(play_cmd); check "  steam.exe -applaunch 1284210, no -silent" eval '[[ "$c" == *"steam.exe -applaunch 1284210 -maploadinfo" ]]'
-printf '"users"\n{\n\t"76561198000000042"\n\t{\n\t\t"AccountName"\t\t"zz_acct_name"\n\t\t"RememberPassword"\t\t"0"\n\t\t"MostRecent"\t\t"1"\n\t}\n}\n' >"$LU"
-c=$(play_cmd); check "a user who isn't remembered: still no -silent" eval '[[ "$c" != *-silent* ]]'
-sed -i '' 's/"RememberPassword"\([[:space:]]*\)"0"/"RememberPassword"\1"1"/' "$LU"
-check "a remembered login: steam_login=yes" sh -c "'$G' settings | grep -qx steam_login=yes"
-c=$(play_cmd); check "  Play: steam.exe -silent -applaunch 1284210 with the launch options" eval '[[ "$c" == *"steam.exe -silent -applaunch 1284210 -maploadinfo" ]]'
-check "set steambg off" g set steambg off
-c=$(play_cmd); check "  Steam's window again (no -silent)" eval '[[ "$c" == *"steam.exe -applaunch 1284210 -maploadinfo" ]]'
-g set steambg on >/dev/null
+# What runs from the engine, and what waits for it. Slice steam, group sessions.
 
 section "Busy checks (a sleeper at the engine's paths)"
-watch_done   # the watchers of the Plays above have given up (no Steam came)
+# (the window still has the two rows of the Windows Steam: saved, and without a use)
+: >"$STANDIN_LOG"; g set steambg off >/dev/null; g set quitsteam off >/dev/null; GW2_ON_MAC_WATCH_GRACE=0 g play >/dev/null 2>&1; started
+check "set steambg off and quitsteam off: saved, and Play starts the game alone as before" \
+  eval '[ "$(sett steambg quitsteam)" = off/off ] && [ "$(grep -c "^wine " "$STANDIN_LOG")" = 1 ] && has "$STANDIN_LOG" "Gw2-64.exe -provider Steam -maploadinfo$" && watch_done'
+g set steambg on >/dev/null; g set quitsteam on >/dev/null
+# (with ArenaNet's sign-in, which needs nothing from a Wine that still runs)
+g set account arenanet >/dev/null
 cp "$SANDBOX/sleeper" "$ENG/bin/leftover"
 "$ENG/bin/leftover" 60 & lp=$!
 sleep 0.3
@@ -33,17 +25,17 @@ check "repair refused while it runs" sh -c "! '$G' repair >/dev/null 2>&1"
 # (a bottle from an earlier 0.2 build: EmulateModeset=Y, and a value of mine for Gw2-64.exe only)
 sed -i '' 's/^"EmulateModeset"="N"$/"EmulateModeset"="Y"/' "$BOTTLE/user.reg"
 printf '\n[Software\\\\Wine\\\\AppDefaults\\\\Gw2-64.exe\\\\X11 Driver] 1700000000\n"EmulateModeset"="Y"\n' >>"$BOTTLE/user.reg"
-check "set retina off while it runs: saved" sh -c "'$G' set retina off | grep -q 'after Steam has quit' && [ \"\$('$G' settings | sed -n 's/^retina=//p')\" = off ]"
+check "set retina off while it runs: saved" sh -c "'$G' set retina off | grep -q 'after this session has ended' && [ \"\$('$G' settings | sed -n 's/^retina=//p')\" = off ]"
 check "  but the registry waits (Wine reads it at the session's start)" reg "$ALL_MAC" RetinaMode y
 check "  and EmulateModeset=Y from an earlier 0.2 build stays until then, as Gw2-64.exe's own does" \
   eval 'reg "$ALL_X11" EmulateModeset Y && reg "$GW2_X11" EmulateModeset Y'
 ! drv || check "set macdrv engine while it runs: saved, and the file waits (the session's processes have it loaded)" \
-  eval '"$G" set macdrv engine | grep -q "after Steam has quit" && [ "$(sett macdrv)" = engine ] && winemac_is mine && [ "$(st macdrv_ready)" = switch ]'
-check "set rawmouse off while it runs: saved, for the next game start with Steam still open (the rules are written at each)" \
+  eval '"$G" set macdrv engine | grep -q "after this session has ended" && [ "$(sett macdrv)" = engine ] && winemac_is mine && [ "$(st macdrv_ready)" = switch ]'
+check "set rawmouse off while it runs: saved, for the next game start in the same session (the rules are written at each)" \
   eval '[ "$("$G" set rawmouse off)" = "@done rawmouse=off. It takes effect the next time the game starts." ] && [ "$(sett rawmouse)" = off ] && g set rawmouse on >/dev/null'
 check "set nativefs on while it runs: refused, the setting and the registry kept" \
-  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 and Steam first: Fullscreen in its own Space" && [ "$(sett nativefs)" = off ] && nfreg n'
-check "set arcdps on while it runs: refused, nothing placed" eval '! "$G" set arcdps on >"$SANDBOX/arc.txt" 2>&1 && has "$SANDBOX/arc.txt" "Quit Guild Wars 2 and Steam first" && [ ! -e "$STEAM/steamapps/common/Guild Wars 2/d3d11.dll" ]'
+  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 first: Fullscreen in its own Space" && [ "$(sett nativefs)" = off ] && nfreg n'
+check "set arcdps on while it runs: refused, nothing placed" eval '! "$G" set arcdps on >"$SANDBOX/arc.txt" 2>&1 && has "$SANDBOX/arc.txt" "Quit Guild Wars 2 first" && [ ! -e "$STEAM/steamapps/common/Guild Wars 2/d3d11.dll" ]'
 kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
 mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
 ! drv || check "  once it has ended, the switch goes through" eval 'g set macdrv engine >/dev/null && winemac_is engine && g set macdrv mine >/dev/null && winemac_is mine'
@@ -57,7 +49,7 @@ if mine; then
   "$ENG/bin/wineserver" 60 & sp=$!
   sleep 0.3
   check "set wine engine while a session runs: saved, and my ntdll.so stays (every process of the session has it loaded)" \
-    eval '"$G" set wine engine | grep -q "after Steam has quit" && [ "$(sett wine)" = engine ] && ntdll_is mine && [ "$(st wine_ready)" = switch ] && { ! mmb || { mmdevapi_is mine && [ "$(st mmdevapi_ready)" = switch ]; }; }'
+    eval '"$G" set wine engine | grep -q "after this session has ended" && [ "$(sett wine)" = engine ] && ntdll_is mine && [ "$(st wine_ready)" = switch ] && { ! mmb || { mmdevapi_is mine && [ "$(st mmdevapi_ready)" = switch ]; }; }'
   kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
   mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
   : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
@@ -74,12 +66,12 @@ if mmb; then
   "$ENG/bin/wineserver" 60 & sp=$!
   sleep 0.3
   : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?
-  check "Play while Steam runs with a missing mmdevapi.dll (switch cut short): refused, no Wine started" \
-    eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine'\''s mmdevapi.dll is missing, a switch cut short. Quit Steam, then click Play again to finish it." && ! has "$STANDIN_LOG" "^wine " && [ "$(st mmdevapi_ready mmdevapi_file)" = switch/none ]'
+  check "Play while the last session runs with a missing mmdevapi.dll (switch cut short): refused, no Wine started" \
+    eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine'\''s mmdevapi.dll is missing, a switch cut short. Wait a few seconds for the last session to end, then click Play again to finish it." && ! has "$STANDIN_LOG" "^wine " && [ "$(st mmdevapi_ready mmdevapi_file)" = switch/none ]'
   kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
   mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
   : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?; started
-  check "  once Steam has quit, Play puts my mmdevapi.dll back before Wine starts" \
+  check "  once it has ended, Play puts my mmdevapi.dll back before Wine starts" \
     eval '[ "$rc" = 0 ] && has "$STANDIN_LOG" "^wine " && mmdevapi_is mine && has "$LOGS/session.env" "^LIB_mmdevapi=mmdevapi.dll mine $MYMM_COMMIT "'
   watch_done
 fi
@@ -88,7 +80,7 @@ if drv; then
   "$ENG/bin/wineserver" 60 & sp=$!
   sleep 0.3
   check "set macdrv engine while a session runs: saved, and my winemac.so stays" \
-    eval '"$G" set macdrv engine | grep -q "after Steam has quit" && [ "$(sett macdrv)" = engine ] && winemac_is mine && [ "$(st macdrv_ready)" = switch ]'
+    eval '"$G" set macdrv engine | grep -q "after this session has ended" && [ "$(sett macdrv)" = engine ] && winemac_is mine && [ "$(st macdrv_ready)" = switch ]'
   kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
   mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
   : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
@@ -99,16 +91,16 @@ if drv; then
 else
   skipdrv "set macdrv engine while a session runs"
 fi
-# An update from 0.2.0 while Steam still runs with the engine's own KosmicKrisp (it crashes the game
-# on macOS 26, #339): Play refuses and starts no Wine; once Steam has quit, Play puts mine in
+# An update from 0.2.0 while the last session still runs with the engine's own KosmicKrisp (it crashes the game
+# on macOS 26, #339): Play refuses and starts no Wine; once it has ended, Play puts mine in
 if kkb; then
   mv -f "$KKF.engine" "$KKF"
   mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
   "$ENG/bin/wineserver" 60 & sp=$!
   sleep 0.3
   : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?
-  check "Play while Steam runs with the engine's own KosmicKrisp: refused, no Wine started" \
-    eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error Steam is still running with the engine'"'"'s own KosmicKrisp, which crashes the game on macOS 26. Quit Steam, then click Play again to put mine in." && ! has "$STANDIN_LOG" "^wine " && kk_is engine && [ "$(st kosmickrisp_ready)" = switch ]'
+  check "Play while the last session runs with the engine's own KosmicKrisp: refused, no Wine started" \
+    eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The last session still runs with the engine'"'"'s own KosmicKrisp, which crashes the game on macOS 26. Wait a few seconds for it to end, then click Play again to put mine in." && ! has "$STANDIN_LOG" "^wine " && kk_is engine && [ "$(st kosmickrisp_ready)" = switch ]'
   kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
   mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
   : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?; started
@@ -117,7 +109,7 @@ if kkb; then
   watch_done
 fi
 # A mix of my Mac driver's two files and the engine's own (a switch cut short): Play refuses it
-# while Steam runs, finishes the switch once Steam has quit, and refuses one it can't finish
+# while the last session runs, finishes the switch once it has ended, and refuses one it can't finish
 if drv; then
   mv "$NT/win32u.so" "$NT/win32u.so.engine"
   echo "an earlier build of mine" >"$NT/win32u.so"
@@ -129,29 +121,29 @@ if drv; then
   "$ENG/bin/wineserver" 60 & sp=$!
   sleep 0.3
   : >"$STANDIN_LOG"; out=$(g play 2>&1) && rc=0 || rc=$?
-  check "a mix of my Mac driver's two files while Steam runs: Play refuses, saying how to finish it, and starts nothing" \
-    eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine'"'"'s winemac.so and win32u.so are a mix of mine and its own, a switch cut short. Quit Steam and click Play again to finish it." && ! has "$STANDIN_LOG" "^wine " && [ "$(st win32u_file)" = other ]'
+  check "a mix of my Mac driver's two files while the last session runs: Play refuses, saying how to finish it, and starts nothing" \
+    eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine'"'"'s winemac.so and win32u.so are a mix of mine and its own, a switch cut short. Wait a few seconds for the last session to end, then click Play again to finish it." && ! has "$STANDIN_LOG" "^wine " && [ "$(st win32u_file)" = other ]'
   kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
   mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
   : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
-  check "  once Steam has quit, Play finishes the switch to the engine's own pair before Wine starts" \
+  check "  once it has ended, Play finishes the switch to the engine's own pair before Wine starts" \
     eval 'winemac_is engine && win32u_is engine && has "$LOGS/session.env" "^LIB_win32u=win32u.so engine $GW2_ON_MAC_ENGINE_WIN32U_SHA256$" && has "$STANDIN_LOG" "^wine "'
   watch_done
   # An earlier version of the app cut short between its pair's renames: its winemac.so next to the
   # engine's own win32u.so, which nothing can tell from an earlier build without win32u.so. While
-  # Steam runs, Play refuses it; once Steam has quit, Play puts this build's driver in
+  # the last session runs, Play refuses it; once it has ended, Play puts this build's driver in
   sed -i '' 's/^macdrv=.*/macdrv=mine/' "$AD/settings.conf"
   mv "$NT/winemac.so" "$NT/winemac.so.engine" && echo "an earlier build of mine" >"$NT/winemac.so"
   mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
   "$ENG/bin/wineserver" 60 & sp=$!
   sleep 0.3
   : >"$STANDIN_LOG"; out=$(g play 2>&1) && rc=0 || rc=$?
-  check "an earlier build's winemac.so next to the engine's own win32u.so while Steam runs: macdrv_file=other, Play refuses and starts nothing" \
-    eval '[ "$(st macdrv_file macdrv_ready)" = other/switch ] && [ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine'"'"'s winemac.so is another build of mine, and nothing proves its win32u.so is that build'"'"'s. Quit Steam and click Play again to put this build'"'"'s in." && ! has "$STANDIN_LOG" "^wine "'
+  check "an earlier build's winemac.so next to the engine's own win32u.so while the last session runs: macdrv_file=other, Play refuses and starts nothing" \
+    eval '[ "$(st macdrv_file macdrv_ready)" = other/switch ] && [ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine'"'"'s winemac.so is another build of mine, and nothing proves its win32u.so is that build'"'"'s. Wait a few seconds for the last session to end, then click Play again to put this build'"'"'s in." && ! has "$STANDIN_LOG" "^wine "'
   kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
   mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
   : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
-  check "  once Steam has quit, Play puts this build's driver in before Wine starts" \
+  check "  once it has ended, Play puts this build's driver in before Wine starts" \
     eval 'winemac_is mine && win32u_is engine && has "$STANDIN_LOG" "^wine "'
   watch_done
   g set macdrv engine >/dev/null
@@ -173,7 +165,7 @@ if fexb; then
   "$ENG/bin/wineserver" 60 & sp=$!
   sleep 0.3
   check "set fex mine while a session runs: saved, and the engine's own FEX stays (the session's processes have it loaded)" \
-    eval '"$G" set fex mine | grep -q "after Steam has quit" && [ "$(sett fex)" = mine ] && fex_is engine && [ "$(st fex_ready)" = switch ]'
+    eval '"$G" set fex mine | grep -q "after this session has ended" && [ "$(sett fex)" = mine ] && fex_is engine && [ "$(st fex_ready)" = switch ]'
   kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
   mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
   : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
@@ -304,4 +296,14 @@ check "a Gw2-64.exe of another app running: play refuses, starts nothing" \
 check "  vmmap leaves it alone: it isn't this app's game" \
   eval '[ "$(g vmmap)" = "@done Guild Wars 2 isn'"'"'t running, so there is no vmmap to take." ] && [ ! -e "$SANDBOX/vmmap.args" ] && ! ls "$LOGS" | grep -q "^vmmap-"'
 kill $op 2>/dev/null || true; wait $op 2>/dev/null || true
-
+# (a Windows Steam of 0.2.x, open while the app was updated)
+cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe"
+"$ENG/bin/steam.exe" 60 & op=$!
+sleep 0.3
+: >"$STANDIN_LOG"
+out=$(g play 2>&1) && rc=0 || rc=$?
+check "an earlier version's Windows Steam still open: Play refuses, starts nothing and leaves it" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error The Windows Steam of an earlier version is still running" && [ ! -s "$STANDIN_LOG" ] && kill -0 $op && [ "$(st busy)" = steam ]'
+kill $op 2>/dev/null || true; wait $op 2>/dev/null || true
+rm -f "$ENG/bin/steam.exe"
+g set account steam >/dev/null

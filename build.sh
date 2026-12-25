@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds "dist/<the app's name>.app": a small SwiftUI app that sets up Guild Wars 2 on its own Wine
 # engine (see README.md). Unlike SWTOR on Mac it changes no existing install: it creates its own
-# engine and bottle and installs the game into them, through Steam or ArenaNet's own installer.
+# engine and bottle and installs the game into them, with a Steam or an ArenaNet account.
 # The app bundles only its own pieces:
 #   Contents/MacOS/GW2onMac            the window, menus, Settings and updates (src/native), arm64
 #   Contents/Frameworks/Sparkle.framework  app updates (Sparkle 2, pinned below; off without a feed)
@@ -31,7 +31,7 @@
 #   Contents/Resources/helpers/callsites  finds a list's call sites in another game build by their
 #                                      patterns (gw2om.sh's callsite_list; src/helpers/callsites.c)
 #   Contents/Resources/helpers/gw2-steam-probe  whether the Steam for Mac that is running can serve
-#                                      the game (src/helpers/steam-probe; nothing starts it yet)
+#                                      the game (src/helpers/steam-probe)
 #   Contents/Resources/callsites/      the hot call sites of a game build for my FEX's
 #                                      FEX_INLINECALLS in a development build, a list per build
 #                                      named by its Gw2-64.exe's sha256, and the patterns that find
@@ -41,8 +41,8 @@
 # The Wine engine is not bundled: gw2om.sh downloads athei's Mach9 release at install time (an arm64
 # Wine with FEX and his DXMT build; pinned URL, size and sha256 in src/gw2om.sh) and uses it as it
 # ships, but for its D3D11 driver, its ntdll.so, its winemac.so and its mmdevapi.dll (mine, the
-# engine's own kept next to each), its FEX unless `fex` is `engine`, and its KosmicKrisp. Steam and
-# the game come from Valve or ArenaNet.
+# engine's own kept next to each), its FEX unless `fex` is `engine`, and its KosmicKrisp. The game
+# comes from ArenaNet, and the login of a Steam account from the player's own Steam for Mac.
 #
 # Built with the macOS 27 SDK (Xcode 27) for macOS 26.0 and later, as 0.1.x: below 27.0, what the
 # engine's loader needs (gw2om.sh's MACOS_MIN), the app opens only to say so (docs/adr/0021).

@@ -15,7 +15,8 @@
 #
 # Which Mullion ran comes from the session's record, logs/session.env (MULLION, MULLION_COMMIT), for
 # the current log, and so do
-# which mouse the game had (its rule, RULE: GameController's counts, or the pointer's with
+# how the game signed in (SIGN_IN), whether it had Steam's overlay (BUY_GEMS) and my gw2steamclient
+# (LIB_gw2steamclient), which mouse the game had (its rule, RULE: GameController's counts, or the pointer's with
 # gcmouse=false), which ntdll.so ran (LIB_wine: mine with its commit, or the engine's own) and its
 # switches (the WINE_HEAT_* entries of the game's rule), which winemac.so ran (LIB_macdrv) and its
 # switches (WINE_MACDRV_* and WINE_WIN32U_*), and which FEX ran (LIB_fex: mine with its commit, or
@@ -654,6 +655,13 @@ report() {  # <log>
       echo "Mouse the game had: the pointer's movement, as Wine does it (gcmouse=false)"
     elif grep -q '^RULE=exe=Gw2-64\.exe;' "$LOGS/session.env"; then
       echo "Mouse the game had: the mouse's own counts from GameController (the engine's built-in rule)"
+    fi
+    # (a session.env from before the native Steam has no such lines)
+    m=$(sed -n 's/^SIGN_IN=//p' "$LOGS/session.env" | head -1)
+    if [ -n "$m" ]; then
+      echo "Signed in with: $m, the overlay for buying gems $(sed -n 's/^BUY_GEMS=//p' "$LOGS/session.env" | head -1)"
+      m=$(sed -n 's/^LIB_gw2steamclient=//p' "$LOGS/session.env" | head -1)
+      echo "gw2steamclient in the engine: $(echo "${m:-none}" | cut -d' ' -f1,2 | sed 's/^mine /mine, jdrly\/wine /')"
     fi
     # (a development build's: the lines of dev-switches.conf the game's rule had)
     if grep -q '^DEV_SWITCHES=' "$LOGS/session.env"; then

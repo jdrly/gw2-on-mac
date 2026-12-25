@@ -1,12 +1,13 @@
 # shellcheck shell=bash disable=SC2034,SC2154
-# The dry runs, the macOS and engine checks, an install through Steam and its downloads, from
-# nothing. Slice install, group settings.
+# The dry runs, the macOS and engine checks, an install with a Steam account and a 0.2.x install through
+# the Windows Steam after its update, from nothing. Slice install, group settings.
 
 # --- Dry runs change nothing
 section "Dry runs"
 out=$(GW2_ON_MAC_DRY_RUN=1 g install steam 2>&1); rc=$?
 check "dry-run install steam exits 0" [ "$rc" = 0 ]
-check "dry-run install steam reaches phase 4" has <(echo "$out") "@phase 4"
+check "dry-run install steam reaches phase 5, Steam asked first, the game from ArenaNet" \
+  eval 'has <(echo "$out") "@phase 5" && [ "$(echo "$out" | grep -nE "gw2-steam-probe|Gw2Setup-64.exe, checked|wine .*Gw2-64.exe -image$" | cut -d: -f1 | wc -l | tr -d " ")" = 3 ] && ! echo "$out" | grep -qi "steam.exe\|steamsetup"'
 check "dry-run prints the game's environment" has <(echo "$out") "WINEPREFIX=$BOTTLE"
 check "  with Mullion, which goes into the engine" eval 'echo "$out" | grep -qxF "[dry-run]   MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/steam" && echo "$out" | grep -qxF "[dry-run] Mullion ($(head -1 "$COMP/mullion/VERSION")) in the engine" && ! echo "$out" | grep -q "DXMT_"'
 if mine; then
@@ -82,12 +83,37 @@ check "a winerealloc.dylib that isn't the expected one: refused, no engine, no W
 out=$(GW2_ON_MAC_ENGINE_CHECKS=1 GW2_ON_MAC_ENGINE_LOADER_SHA256="$LOADER_SHA" GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256="$WINEREALLOC_SHA" GW2_ON_MAC_ENGINE_NTDLL_SHA256="$NTDLL_SHA" "$G" install steam 2>&1) && rc=0 || rc=$?
 check "the expected hashes, but wine.app isn't signed by Mach9's team: refused the same way" \
   eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The unpacked Wine engine does not match the expected build." && [ ! -e "$ENG" ] && [ ! -s "$STANDIN_LOG" ]'
-check "  nothing left of those installs but the verified download and the log" \
-  eval '[ -z "$(ad_list)" ] && [ "$(ls "$CACHE/downloads")" = engine.tar.xz ]'
+check "  nothing left of those installs but the two verified downloads and the log" \
+  eval '[ -z "$(ad_list)" ] && [ "$(ls "$CACHE/downloads" | tr "\n" " ")" = "Gw2Setup-64.exe engine.tar.xz " ]'
 rm -rf "$CACHE"
 
-# --- Steam route
-section "Install through Steam"
+# --- Steam for Mac: every answer of the helper, and no install without it
+section "Steam for Mac"
+# says_steam <exit code> <reason> <status> <in the reason>: what steam-status makes of the helper's answer
+says_steam() {
+  local o
+  probe "$1" "$2"; o=$(g steam-status)
+  [ "$(kv "$o" steam_status)" = "$3" ] && has <(kv "$o" steam_reason) "$4"
+}
+check "steam-status: ready" says_steam 0 ok ok "Steam is ready"
+check "  it asks for a preflight alone" [ "$(sort -u "$SANDBOX/probe.args")" = "--preflight --allow-breakpad-crlf-exception" ]
+check "  status names it too" [ "$(st steam_status account)" = ok/steam ]
+check "  Steam missing, not finished setting up, not running, nobody signed in, without the game" \
+  eval 'says_steam 10 app_missing_or_not_canonical not_installed "Install it from" && says_steam 10 library_missing not_running "Open Steam" && says_steam 13 steam_not_running not_running "Open Steam" && says_steam 16 not_logged_on not_signed_in "Sign in there" && says_steam 17 not_subscribed not_subscribed "have Guild Wars 2"'
+check "  a Steam Valve didn't sign: untrusted; one it can't use or that is updating: error" \
+  eval 'says_steam 10 signature_invalid untrusted "Install Steam again" && says_steam 10 changed_during_check error "updating itself" && says_steam 12 interface_missing error "interface_missing"'
+touch "$SANDBOX/probe.hang"
+t0=$(date +%s); out=$(st steam_status)
+check "  a helper that hangs: status gives up on it after 3 s" eval '[ "$out" = error ] && [ $(($(date +%s) - t0)) -lt 20 ]'
+rm -f "$SANDBOX/probe.hang"
+probe 16 not_logged_on; : >"$STANDIN_LOG"
+out=$(g install steam 2>&1) && rc=0 || rc=$?
+check "install steam with nobody signed in: refused, saying so, nothing downloaded or created" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error Nobody is signed in to Steam\." && [ -z "$(ad_list)" ] && [ ! -s "$STANDIN_LOG" ] && [ ! -e "$CACHE/downloads" ]'
+probe 0
+
+# --- Steam account
+section "Install with a Steam account"
 # (a file in the downloads folder under the engine's name that isn't the engine, as a player may
 # put there by hand: named in the window, moved aside, and the engine downloaded)
 mkdir -p "$CACHE/downloads" && echo "not the engine" >"$CACHE/downloads/engine.tar.xz"
@@ -98,7 +124,7 @@ out=$(WINE_HEAT_NO_AVX=stale WINE_COMPATDB='exe=*;dxgi=wined3d' WINE_COMPATDB_FI
 check "install steam exits 0" [ "$rc" = 0 ]
 check "the wrong file in the downloads: the window names it, its size and sha256 against the engine's" eval 'echo "$out" | grep -qxF "@warn engine.tar.xz in $CACHE/downloads is not the Wine engine. It has 15 bytes and a sha256 starting ${WRONG_SHA:0:12}, the Wine engine has $ENGINE_BYTES bytes and a sha256 starting ${GW2_ON_MAC_ENGINE_SHA256:0:12}. $APP_NAME renamed your file to engine.tar.xz.wrong and downloads the Wine engine itself."'
 check "  moved aside as engine.tar.xz.wrong, then the engine downloaded" eval 'has "$CACHE/downloads/engine.tar.xz.wrong" "not the engine" && echo "$out" | grep -q "^Downloading Wine engine from"'
-check "the phases 1-4 in order" [ "$(echo "$out" | grep '^@phase' | tr '\n' ' ')" = "@phase 1 @phase 2 @phase 3 @phase 4 " ]
+check "the phases 1-5 in order" [ "$(echo "$out" | grep '^@phase' | tr '\n' ' ')" = "@phase 1 @phase 2 @phase 3 @phase 4 @phase 5 " ]
 check "@progress lines for the engine" has <(echo "$out") "@progress Wine engine"
 check "installed=yes" [ "$(st installed)" = yes ]
 check "engine_installed=yes" [ "$(st engine_installed)" = yes ]
@@ -149,10 +175,13 @@ else
   check "  status names it and the engine's Mesa" [ "$(st kosmickrisp_ready kosmickrisp_file kosmickrisp_commit kosmickrisp_build)" = "yes/engine/$ENGINE_MESA/" ]
 fi
 check "gamemode=engine" [ "$(st gamemode)" = engine ]
-check "steam=yes" [ "$(st steam)" = yes ]
-check "stage=waiting_game" [ "$(st stage)" = waiting_game ]
-check "route=steam" [ "$(st route)" = steam ]
-check "game=no yet" [ "$(st game)" = no ]
+check "route=steam, account=steam, finished with the game" [ "$(st route account stage game)" = steam/steam/finished/yes ]
+check "  the game is ArenaNet's client and what it downloaded, in Program Files" \
+  eval 'same "$SETUP" "$AG/Gw2-64.exe" && [ "$(stat -f %z "$AG/Gw2.dat")" = 53687091200 ] && [ "$(st game_dir)" = "$AG" ] && [ "$(images)" = 2 ]'
+check "  no Windows Steam: none in the bottle, none downloaded or started" \
+  eval '[ ! -e "$STEAM" ] && ! ls "$CACHE/downloads" | grep -qi steam && ! grep -qi "steam.exe\|steamsetup" "$STANDIN_LOG"'
+check "my gw2steamclient in place, and nothing about it in the registry before a Play" \
+  eval 'steamclient_is && ! grep -q SteamClientDll64 "$BOTTLE/user.reg" && [ ! -e "$AD/steamclient-was" ]'
 check "the engine is the stand-in as it ships (no files removed inside wine.app)" [ "$(engine_diff)" = "$SDK_DIFF" ]
 check "  and its KosmicKrisp is $(kkb && echo mine || echo "the engine's own")" kk_is "$(kkb && echo mine || echo engine)"
 check "  wine.app's loader files have the stand-in's hashes and SharedSupport is a real directory" \
@@ -170,16 +199,15 @@ avx_env=""
 if mine && fexb && grep '^switches:' "$COMP/ntdll/VERSION" | grep -qw WINE_HEAT_NO_AVX &&
     grep '^switches:' "$COMP/fex/VERSION" | grep -qw FEX_HOSTFEATURES=disableavx; then
   avx_env="WINE_HEAT_NO_AVX=1|"
-  check "Wine hides AVX from wineboot through Steam and records it in session.env" \
+  check "Wine hides AVX from wineboot through the download and records it in session.env" \
     eval '[ "$(grep -cx "  WINE_HEAT_NO_AVX=1" "$STANDIN_LOG")" = "$(grep -c "^wine " "$STANDIN_LOG")" ] && grep -qx WINE_HEAT_NO_AVX=1 "$LOGS/session.env"'
 fi
 check "wineboot gets only the bottle settings and the active AVX switch" \
   eval '[ "$(awk "/^wine wineboot/ { f = 1; next } /^[^ ]/ { f = 0 } f" "$STANDIN_LOG" | sed "s/^  //" | tr "\n" "|")" = "USER=crossover|WINEDEBUG=-all|WINEDLLOVERRIDES=winemenubuilder.exe=d|WINEMSYNC=1|WINEPREFIX=$BOTTLE|${avx_env}" ]'
 check "  every Wine start of the install as the bottle's user, crossover (its folder in users/)" \
   eval 'every_wine_as crossover && [ -d "$BOTTLE/drive_c/users/crossover" ] && [ -d "$BOTTLE/drive_c/users/Default" ]'
-check "  no inherited compatdb variable reached any of the install's Wine starts (Steam's has the app's rules file)" \
-  sh -c "! grep -q -e WINE_COMPATDB= -e WINE_LARGE_ADDRESS_AWARE -e WINE_PROF_SERVICE '$STANDIN_LOG' && [ \"\$(grep WINE_COMPATDB_FILE '$STANDIN_LOG')\" = '  WINE_COMPATDB_FILE=$AD/compatdb.rules' ]"
-check "Steam started with the install page" has "$STANDIN_LOG" 'wine C:\\Program Files (x86)\\Steam\\steam.exe steam://install/1284210'
+check "  no inherited compatdb variable reached any of the install's Wine starts (the game's have the app's rules file)" \
+  sh -c "! grep -q -e WINE_COMPATDB= -e WINE_LARGE_ADDRESS_AWARE -e WINE_PROF_SERVICE '$STANDIN_LOG' && [ \"\$(grep WINE_COMPATDB_FILE '$STANDIN_LOG' | sort -u)\" = '  WINE_COMPATDB_FILE=$AD/compatdb.rules' ]"
 check "  without WINEDLLPATH" sh -c "! grep -q WINEDLLPATH '$STANDIN_LOG'"
 check "logs/session.env written" has "$LOGS/session.env" "SETTING_metalfx=off"
 check "the manifest" has "$AD/install-manifest.json" '"route": "steam"'
@@ -193,17 +221,24 @@ check "the app is $APP_NAME.app with id cz.jandrly.gw2onmac, the one Updates.swi
 check "only the app's folders in Library: $APP_FOLDER" eval '[ "$(cd "$H/Library" && ls -d */* | tr "\n" "|")" = "Application Support/$APP_FOLDER|Caches/$APP_FOLDER|Logs/$APP_FOLDER|" ]'
 check "  status reads the install from there, the folder of every install before" [ "$(st app_dir)" = "$AD" ]
 
-section "Steam downloads the game (played by the test)"
+section "0.2.x's install through the Windows Steam"
+from_02x
+check "it stays where it is: the game found in Steam's folder, and the account is Steam's" \
+  [ "$(st game game_dir account stage)" = "yes/$GD/steam/finished" ]
 m="$STEAM/steamapps/appmanifest_1284210.acf"
-printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"1026"\n\t"BytesToDownload"\t\t"58900000000"\n\t"BytesDownloaded"\t\t"21400000000"\n}\n' >"$m"
-check "game=no while downloading" [ "$(st game)" = no ]
-check "game_bytes/game_total from the appmanifest" [ "$(st game_bytes game_total)" = 21400000000/58900000000 ]
-mkdir -p "$STEAM/steamapps/common/Guild Wars 2"
-echo "stand-in game" >"$STEAM/steamapps/common/Guild Wars 2/Gw2-64.exe"
-sed -i '' 's/"1026"/"4"/' "$m"
-check "game=yes once StateFlags is 4" [ "$(st game)" = yes ]
+sed -i '' 's/"4"/"1026"/' "$m"
+check "game=no with Steam's record of an unfinished download, and its bytes" [ "$(st game game_bytes game_total)" = no/21400000000/58900000000 ]
+mkfile -n 5g "$GD/Gw2.dat"
+check "  with the whole game there, the record of an update Steam never made doesn't matter" [ "$(st game)" = yes ]
+sed -i '' 's/^stage=.*/stage=waiting_game/' "$AD/state"
+check "  but a first download that waited for the Windows Steam isn't the game" [ "$(st stage game)" = waiting_game/no ]
 out=$(g play 2>&1) && rc=0 || rc=$?
-check "play refuses before the finishing touches" [ "$rc" != 0 ]
+check "  Play refuses it and sends it back to Install" \
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error Guild Wars 2 isn.t complete yet\. Install it with your Steam account" && [ "$(st stage)" = none ]'
+: >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g install steam 2>&1) && rc=0 || rc=$?
+check "  Install completes it in that folder" \
+  eval '[ "$rc" = 0 ] && [ "$(st stage game game_dir)" = "finished/yes/$GD" ] && [ "$(stat -f %z "$GD/Gw2.dat")" = 53687091200 ] && [ ! -e "$AG" ]'
+from_02x; rm -f "$GD/Gw2.dat"
 out=$(g finish 2>&1) && rc=0 || rc=$?
 check "finish exits 0" [ "$rc" = 0 ]
 check "  phase 5" has <(echo "$out") "@phase 5"

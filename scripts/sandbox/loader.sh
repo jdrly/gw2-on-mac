@@ -72,17 +72,6 @@ apply_files >/dev/null 2>&1
 check "a leftover process of the engine running: the loader and Metal's cache stay as they are" \
   eval 'loader_is engine && [ "$(stat -f %i "$MO/com.apple.metal")" = "$MI" ] && [ ! -e "$MN" ] && has "$LOGS/install.log" "The loader waits for the next start"'
 kill $lp 2>/dev/null; wait $lp 2>/dev/null; rm -f "$ENG/bin/leftover"
-cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe"
-"$ENG/bin/steam.exe" 60 & sp=$!
-sleep 0.3
-touch "$PAUSE"; rm -f "$PAUSE.at"
-GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT=rules-written "$G" show-steam >"$SANDBOX/show.txt" 2>&1 & show=$!
-check "Show Steam has checked Steam and is about to launch" wait_at
-kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null
-check "  Steam quits: the loader switch still waits for Show Steam" eval 'apply_files >/dev/null && loader_is engine'
-rm -f "$PAUSE"; wait "$show"; rc=$?
-check "  Show Steam sees that Steam quit and starts nothing" eval '[ "$rc" = 1 ] && has "$SANDBOX/show.txt" "^@error Steam isn.t running"'
-rm -f "$ENG/bin/steam.exe"
 out=$(apply_files 2>&1)
 check "once nothing runs: my loader in the engine, the engine's own next to it as wine.app.engine, saying so" \
   eval 'loader_is mine && echo "$out" | grep -qxF "The loader: mine (cz.jandrly.gw2onmac.game, \"Guild Wars 2\") is in the engine, the engine'"'"'s own kept next to it as wine.app.engine"'
@@ -299,14 +288,13 @@ rm "$IA/Contents/Resources/AppIcon.icns"; lsr_clear
 : >"$STANDIN_LOG"; GW2_ON_MAC_WATCH_GRACE=0 g play >/dev/null 2>&1; started
 check "  no AppIcon.icns: Play does it, before the game's rules are written" eval 'staged && has "$AD/compatdb.rules" ";env=WINE_MAC_APP_BUNDLE=$IA;"'
 watch_done
-cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe"
-"$ENG/bin/steam.exe" 60 & sp=$!
-sleep 0.3
+g set account arenanet >/dev/null; server_up
 echo more >>"$IA/Contents/Resources/AppIcon.icns"; lsr_clear
 g play >/dev/null 2>&1
-check "  another AppIcon.icns, with Steam still open: Play does it too" staged
-kill $sp 2>/dev/null; wait $sp 2>/dev/null; rm -f "$ENG/bin/steam.exe"
+check "  another AppIcon.icns, with the last session's Wine still there: Play does it too" staged
+server_down
 watch_done
+g set account steam >/dev/null
 # killed once it is in place, before it is registered
 rm -rf "$IA"; lsr_clear
 P="$SANDBOX/pause-identity"

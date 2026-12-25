@@ -29,8 +29,9 @@
 #   prebuilt/gw2steamclient/  my Steam adapter (jdrly/wine, LGPL-2.1-or-later) built for this line's
 #                       engine (#652): gw2steamclient.dll (ARM64X PE), gw2steamclient.so, VERSION
 #                       ("commit:", "engine:" and a "<sha256>  <file>" line for each, no "base:"
-#                       line), LICENSE and COPYING.LIB, and SHA256SUMS. The app carries it and
-#                       gw2om.sh doesn't use it yet. Optional, as ntdll/ is.
+#                       line), LICENSE and COPYING.LIB, and SHA256SUMS. gw2om.sh puts it into
+#                       the engine and the bottle, and a Steam account can't play without it.
+#                       Optional, as ntdll/ is.
 #   prebuilt/fex/       my FEX (jdrly/FEX, MIT, with the notices of what it links) built for
 #                       this line's engine (#110), its ARM64EC half in the engine's layout:
 #                       aarch64-windows/libarm64ecfex.dll and aarch64-unix/libarm64ecfex.so, with

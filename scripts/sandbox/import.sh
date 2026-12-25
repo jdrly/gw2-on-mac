@@ -152,12 +152,12 @@ check "dry-run install import: exits 0, would clone, creates nothing" eval '[ "$
 out=$(gi "$CXG" 2>&1) && rc=0 || rc=$?
 GDI="$STEAM/steamapps/common/Guild Wars 2"
 check "install import (CrossOver's Steam install) exits 0" [ "$rc" = 0 ]
-check "  the phases 1-5 (engine, bottle, Steam, the files, finishing)" [ "$(echo "$out" | grep '^@phase' | tr '\n' ' ')" = "@phase 1 @phase 2 @phase 3 @phase 4 @phase 5 " ]
+check "  the phases 1, 2, 4 and 5 (engine, bottle, the files, finishing)" [ "$(echo "$out" | grep '^@phase' | tr '\n' ' ')" = "@phase 1 @phase 2 @phase 4 @phase 5 " ]
 check "  cloned: the same disk" has <(echo "$out") "Cloning the game's files"
-check "  route=steam origin=import stage=finished game=yes" [ "$(st route origin stage game)" = steam/import/finished/yes ]
+check "  route=steam account=steam origin=import stage=finished game=yes" [ "$(st route account origin stage game)" = steam/steam/import/finished/yes ]
 check "  the game's files in the bottle's Steam library" eval '[ -f "$GDI/Gw2-64.exe" ] && [ "$(stat -f %z "$GDI/Gw2.dat")" = 2147483648 ] && has "$GDI/bin64/CoherentUI64.dll" bin'
 check "  Steam's record of them, as it was" same "$CX/Program Files (x86)/Steam/steamapps/appmanifest_1284210.acf" "$STEAM/steamapps/appmanifest_1284210.acf"
-check "  Steam installed, not started for an install" eval '[ "$(st steam)" = yes ] && ! grep -q "steam://install" "$STANDIN_LOG"'
+check "  no Windows Steam installed or started" eval '[ ! -e "$STEAM/steam.exe" ] && ! grep -qi "steam.exe\|steamsetup" "$STANDIN_LOG"'
 check "  our own addon left out (version.dll, gw2-ui-scale.ini)" eval '[ ! -e "$GDI/version.dll" ] && [ ! -e "$GDI/gw2-ui-scale.ini" ]'
 check "  another program's d3d11.dll left out, and the summary says so" eval '[ ! -e "$GDI/d3d11.dll" ] && has <(echo "$out") "^@done .*Another program.s d3d11.dll stayed behind\."'
 check "  another addon (not arcdps) came along, and the summary names it" eval 'same "$CXG/dxgi.dll" "$GDI/dxgi.dll" && has <(echo "$out") "^@done .*Addons that came along: dxgi.dll"'
@@ -165,19 +165,19 @@ check "  its ReShade.ini stayed behind, the summary says so; its presets and sha
 check "  the game's settings in the bottle" eval 'same "$CXS/Local.dat" "$BS/Local.dat" && same "$CXS/GFXSettings.Gw2-64.exe.xml" "$BS/GFXSettings.Gw2-64.exe.xml"'
 check "  the summary: cloned, with the settings" has <(echo "$out") "^@done Guild Wars 2 is ready: its files were cloned from CrossOver · Steam GW2, with your game settings"
 check "  the source is unchanged" sources_unchanged
-c=$(play_cmd); check "  Play: Steam (no login in this bottle yet: its window)" eval '[[ "$c" == *"steam.exe -applaunch 1284210"* && "$c" != *-silent* ]]'
+c=$(play_cmd); check "  Play: the game itself, with Steam's sign-in" eval '[[ "$c" == *"common\Guild Wars 2\Gw2-64.exe -provider Steam" ]]'
 check "  uninstall" sh -c "'$G' uninstall | grep -q '@done'"
 check "  the source is still unchanged" sources_unchanged
 
 # into an earlier run's bottle, whose own settings go to a backup folder
-g install steam >/dev/null 2>&1; g stop-waiting >/dev/null
+GW2_ON_MAC_WATCH_GRACE=0 g install steam >/dev/null 2>&1; rm -rf "$AG"
 mkdir -p "$BS" && echo "the bottle's own" >"$BS/Local.dat"
 backup_kept() { local f; for f in "$BS"/"$APP_FOLDER backup "*/Local.dat; do has "$f" "the bottle's own" && return 0; done; return 1; }
 : >"$STANDIN_LOG"
 out=$(gi "$WRAP" 2>&1) && rc=0 || rc=$?
 check "install import of the wrapper's (ArenaNet) into the earlier bottle exits 0" [ "$rc" = 0 ]
 check "  the phases 1-4 (engine, bottle, the files, finishing)" [ "$(echo "$out" | grep '^@phase' | tr '\n' ' ')" = "@phase 1 @phase 2 @phase 3 @phase 4 " ]
-check "  route=arenanet origin=import game=yes, in Program Files" eval 'ST_OUT=$(g status); [ "$(kv "$ST_OUT" route origin game)" = arenanet/import/yes ] && [ "$(kv "$ST_OUT" game_dir)" = "$BOTTLE/drive_c/Program Files/Guild Wars 2" ]'
+check "  route=arenanet account=arenanet origin=import game=yes, in Program Files" eval 'ST_OUT=$(g status); [ "$(kv "$ST_OUT" route account origin game)" = arenanet/arenanet/import/yes ] && [ "$(kv "$ST_OUT" game_dir)" = "$BOTTLE/drive_c/Program Files/Guild Wars 2" ]'
 check "  its settings in the bottle" same "$WRS/Local.dat" "$BS/Local.dat"
 check "  its lone ReShade.ini stayed behind, and the summary says so" eval '[ ! -e "$BOTTLE/drive_c/Program Files/Guild Wars 2/ReShade.ini" ] && has <(echo "$out") "^@done .*ReShade stayed behind"'
 check "  the bottle's own kept in a backup folder" backup_kept
