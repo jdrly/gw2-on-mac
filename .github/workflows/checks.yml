@@ -1,6 +1,6 @@
-# Checks every pull request and every push to main on GitHub's runners, so none of it runs on my
-# Mac: the scripts and workflows lint clean, the app builds, the sandbox suite passes on the built
-# app and the windows render. No secrets and read-only access. Signing, notarizing and releasing
+# Checks every pull request and every push to main on GitHub's Linux and NoMac's macOS runners, so
+# none of it runs on my Mac: the scripts and workflows lint clean, the app builds, the sandbox
+# suite passes on the built app and the windows render. No secrets and read-only access. Signing, notarizing and releasing
 # stay on my Mac (scripts/release.sh). A push to main whose tree a green pull request tested runs
 # only lint and the tested job, which looks that up.
 #
@@ -15,6 +15,11 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # NoMac's Macs run macOS 26 with the macOS 27 SDK: without this, clang targets 27 and what it
+  # builds doesn't start there.
+  MACOSX_DEPLOYMENT_TARGET: "26.0"
 
 concurrency:
   group: checks-${{ github.ref }}
@@ -97,18 +102,21 @@ jobs:
   build:
     needs: tested
     if: needs.tested.outputs.green != '1'
-    # build.sh needs the macOS 27 SDK. GitHub has no macos-27 label; its macOS 27 image with
-    # Xcode 27 is xcode-27, a public preview (actions/runner-images#14404;
-    # .github/actionlint.yaml lists it). Its default Xcode is 27.1; DEVELOPER_DIR picks 27.2,
-    # the one I build releases with, so the runner's app is the same as mine.
-    runs-on: xcode-27
+    # nomac is a clean NoMac VM for each job, with macOS 26 (.github/actionlint.yaml lists it)
+    runs-on: nomac
     timeout-minutes: 30
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The Xcode I build releases with, so the runner's app is the same as mine
+      - name: Pick Xcode 27.2
+        run: |
+          for x in Xcode_27.2 Xcode-27.2 Xcode; do [[ ! -d /Applications/$x.app ]] || break; done
+          export DEVELOPER_DIR=/Applications/$x.app/Contents/Developer
+          xcodebuild -version | grep -x 'Xcode 27\.2'
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >>"$GITHUB_ENV"
 
       # The scripts run under macOS's /bin/bash 3.2, so check their syntax with that one.
       - name: Syntax (bash 3.2, zsh)
@@ -191,7 +199,7 @@ jobs:
   # The suite in two halves at once: one job took 22 of its 30 minutes
   sandbox:
     needs: build
-    runs-on: xcode-27
+    runs-on: nomac
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -212,9 +220,14 @@ jobs:
       - name: Unpack the app
         run: tar -xf "$RUNNER_TEMP/app.tar"
 
+      # gw2om.sh installs nothing without Rosetta
+      - name: Rosetta
+        run: |
+          arch -x86_64 /usr/bin/true 2>/dev/null || softwareupdate --install-rosetta --agree-to-license
+          arch -x86_64 /usr/bin/true
+
       # The checks that need files from my development workspace (the ArenaNet-signed installer,
-      # the real arcdps) or more CPUs than the runner's 3 (ncpu 6 and 8) say "skip" and pass;
-      # each skip is a notice on the run.
+      # the real arcdps) say "skip" and pass; each skip is a notice on the run.
       - name: test-sandbox.sh
         run: |
           rc=0
@@ -224,10 +237,8 @@ jobs:
 
   renders:
     needs: build
-    runs-on: xcode-27
+    runs-on: nomac
     timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -240,6 +251,13 @@ jobs:
 
       - name: Unpack the app
         run: tar -xf "$RUNNER_TEMP/app.tar"
+
+      - name: Pick Xcode 27.2
+        run: |
+          for x in Xcode_27.2 Xcode-27.2 Xcode; do [[ ! -d /Applications/$x.app ]] || break; done
+          export DEVELOPER_DIR=/Applications/$x.app/Contents/Developer
+          xcodebuild -version | grep -x 'Xcode 27\.2'
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >>"$GITHUB_ENV"
 
       - name: ui-render.sh
         run: scripts/ui-render.sh "$RUNNER_TEMP/renders"
@@ -258,7 +276,7 @@ jobs:
   addon:
     needs: tested
     if: needs.tested.outputs.green != '1'
-    runs-on: xcode-27
+    runs-on: nomac
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
