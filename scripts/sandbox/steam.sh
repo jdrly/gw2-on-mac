@@ -42,7 +42,7 @@ check "  and EmulateModeset=Y from an earlier 0.2 build stays until then, as Gw2
 check "set rawmouse off while it runs: saved, for the next game start with Steam still open (the rules are written at each)" \
   eval '[ "$("$G" set rawmouse off)" = "@done rawmouse=off. It takes effect the next time the game starts." ] && [ "$(sett rawmouse)" = off ] && g set rawmouse on >/dev/null'
 check "set nativefs on while it runs: refused, the setting and the registry kept" \
-  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 and Steam first: Native fullscreen" && [ "$(sett nativefs)" = off ] && nfreg n'
+  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 and Steam first: Fullscreen in its own Space" && [ "$(sett nativefs)" = off ] && nfreg n'
 check "set arcdps on while it runs: refused, nothing placed" eval '! "$G" set arcdps on >"$SANDBOX/arc.txt" 2>&1 && has "$SANDBOX/arc.txt" "Quit Guild Wars 2 and Steam first" && [ ! -e "$STEAM/steamapps/common/Guild Wars 2/d3d11.dll" ]'
 kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
 mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"

@@ -1,14 +1,12 @@
-// Headless renders of the app's windows, for reviews and the comparison with the approved
-// design (its exports, when given). Compiled with the app's sources (-D GW2_RENDER, which drops the
-// app's own entry point) by scripts/ui-render.sh. No window is ever shown: each view is hosted
-// in an NSHostingView inside a borderless window that is never ordered on screen, and drawn with
-// cacheDisplay at 2x into a PNG, up to eight windows at once. The app never activates (activation
-// policy .prohibited). The installer state is made up here; nothing runs gw2om.sh
-// (checkStage runs a script of its own in its place), and GW2OM_RENDER=1 keeps Settings from
-// reloading.
+// Headless renders of the app's window, for reviews, and checks of what it shows and does. Compiled
+// with the app's sources (-D GW2_RENDER, which drops the app's own entry point) by
+// scripts/ui-render.sh. No window is ever shown: each view is hosted in an NSHostingView inside a
+// borderless window that is never ordered on screen, and drawn with cacheDisplay at 2x into a PNG, up
+// to eight windows at once. The app never activates (activation policy .prohibited). The installer
+// state is made up here; nothing runs gw2om.sh (checkStage runs a script of its own in its place),
+// and GW2OM_RENDER=1 keeps Settings from reloading.
 //
-//   ui-render <out dir> [<design exports dir>]   PNGs of every state, light and dark; with the
-//                                                exports, compare-*.png: the design | the render
+//   ui-render <out dir>   PNGs of every state
 
 import AppKit
 import SwiftUI
@@ -20,7 +18,7 @@ struct UIRender {
     app.setActivationPolicy(.prohibited)
     let args = Array(CommandLine.arguments.dropFirst())
     guard let out = args.first else {
-      print("usage: ui-render <out dir> [<design exports dir>]")
+      print("usage: ui-render <out dir>")
       exit(2)
     }
     MainActor.assumeIsolated {
@@ -29,19 +27,22 @@ struct UIRender {
         exit(1)
       }
       Task { @MainActor in
-        await renderAll(URL(fileURLWithPath: out), exports: args.count > 1 ? URL(fileURLWithPath: args[1]) : nil)
-        await renderLauncher(URL(fileURLWithPath: out))
+        let dir = URL(fileURLWithPath: out)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        checkInstaller()
+        await checkWindow()
         await checkStage()
         await checkSettings()
-        await renderStage(URL(fileURLWithPath: out))
-        await renderSettings(URL(fileURLWithPath: out))
+        await renderLauncher(dir)
+        await renderStage(dir)
+        await renderSettings(dir)
+        await renderAbout(dir)
         exit(0)
       }
     }
     app.run()
   }
 }
-
 // MARK: - Drawing
 
 @MainActor
@@ -70,27 +71,20 @@ func render<V: View>(_ view: V, size: CGSize, dark: Bool, chrome: Bool = true) a
 
 // Draws up to `limit` views at once, each in a window of its own with render's whole settle, and
 // writes each to its file. Only the waiting overlaps: the layout and the drawing stay on the main
-// actor, one window at a time. What a view reads from outside its own window (SettingsView's pane is
-// in UserDefaults) may only change after finish().
+// actor, one window at a time.
 @MainActor
 final class RenderQueue {
   private let limit = 8
   private var tasks: [Task<Void, Never>] = []
 
-  // Returns once the view has its place, which may be before its picture is written. With a design's
-  // export, compare-<name> goes next to the picture.
-  func draw<V: View>(_ view: V, size: CGSize, dark: Bool, chrome: Bool = true, to url: URL, design: URL? = nil) async {
+  // Returns once the view has its place, which may be before its picture is written
+  func draw<V: View>(_ view: V, size: CGSize, dark: Bool, chrome: Bool = true, to url: URL) async {
     if tasks.count >= limit {
       let oldest = tasks.removeFirst()
       await oldest.value
     }
     tasks.append(Task { @MainActor in
-      let rep = await render(view, size: size, dark: dark, chrome: chrome)
-      write(rep, url)
-      if let design {
-        compare(design: design, render: rep,
-                to: url.deletingLastPathComponent().appendingPathComponent("compare-" + url.lastPathComponent))
-      }
+      write(await render(view, size: size, dark: dark, chrome: chrome), url)
     })
   }
 
@@ -101,8 +95,8 @@ final class RenderQueue {
   }
 }
 
-// The window's frame as the design draws it: rounded corners (12), a hairline and the traffic
-// lights (the real window gets the system's own)
+// A window's frame: rounded corners (12), a hairline and the traffic lights (the real window gets the
+// system's own)
 @MainActor
 func windowChrome(_ content: NSBitmapImageRep, size: CGSize, dark: Bool) -> NSBitmapImageRep {
   let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: content.pixelsWide, pixelsHigh: content.pixelsHigh,
@@ -119,9 +113,10 @@ func windowChrome(_ content: NSBitmapImageRep, size: CGSize, dark: Bool) -> NSBi
   NSColor(white: 0, alpha: 0x26 / 255).setStroke()
   shape.lineWidth = 1
   shape.stroke()
-  for (i, hex) in [0xFF5F57, 0xFEBC2E, 0x28C840].enumerated() {
+  let lights: [(CGFloat, CGFloat, CGFloat)] = [(0xFF, 0x5F, 0x57), (0xFE, 0xBC, 0x2E), (0x28, 0xC8, 0x40)]
+  for (i, light) in lights.enumerated() {
     let dot = NSBezierPath(ovalIn: CGRect(x: 16 + CGFloat(i) * 20, y: size.height - 16 - 12, width: 12, height: 12))
-    NSColor(hex: UInt32(hex)).setFill()
+    NSColor(srgbRed: light.0 / 255, green: light.1 / 255, blue: light.2 / 255, alpha: 1).setFill()
     dot.fill()
     NSColor(white: 0, alpha: 0x1F / 255).setStroke()
     dot.lineWidth = 0.5
@@ -134,27 +129,6 @@ func windowChrome(_ content: NSBitmapImageRep, size: CGSize, dark: Bool) -> NSBi
 func write(_ rep: NSBitmapImageRep, _ url: URL) {
   try! rep.representation(using: .png, properties: [:])!.write(to: url)
   print("wrote \(url.path) (\(rep.pixelsWide)x\(rep.pixelsHigh))")
-}
-
-// The design's export and the render side by side, the same height, with labels
-func compare(design: URL, render: NSBitmapImageRep, to url: URL) {
-  guard let d = NSBitmapImageRep(data: (try? Data(contentsOf: design)) ?? Data()) else { return }
-  let h = max(d.pixelsHigh, render.pixelsHigh), gap = 40, label = 60
-  let w = d.pixelsWide + gap + render.pixelsWide
-  let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h + label, bitsPerSample: 8,
-                             samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                             bytesPerRow: 0, bitsPerPixel: 0)!
-  NSGraphicsContext.saveGraphicsState()
-  NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-  NSColor(white: 0.5, alpha: 1).setFill()
-  CGRect(x: 0, y: 0, width: w, height: h + label).fill()
-  d.draw(in: CGRect(x: 0, y: h - d.pixelsHigh, width: d.pixelsWide, height: d.pixelsHigh))
-  render.draw(in: CGRect(x: d.pixelsWide + gap, y: h - render.pixelsHigh, width: render.pixelsWide, height: render.pixelsHigh))
-  let font: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 30, weight: .semibold), .foregroundColor: NSColor.white]
-  ("Design: \(design.lastPathComponent)" as NSString).draw(at: CGPoint(x: 10, y: h + 12), withAttributes: font)
-  ("Render" as NSString).draw(at: CGPoint(x: d.pixelsWide + gap + 10, y: h + 12), withAttributes: font)
-  NSGraphicsContext.restoreGraphicsState()
-  write(rep, url)
 }
 
 // MARK: - States
@@ -179,35 +153,12 @@ func installer(_ state: String) -> Installer {
   i.route = .steam
   switch state {
   case "choose":
-    // as the design: the engine and the bottle are there (an earlier run), the game is not, the
-    // disk is short
+    // the engine and the bottle are there (an earlier run), the game is not, the disk is short
     st["game"] = "no"; st["stage"] = "none"; st["steam"] = "no"; st["route"] = ""
     st["disk_free"] = "62000000000"
-  case "ready-engine":
-    // the engine's own ntdll.so and winemac.so, as Settings can ask for them
-    st = st.merging(["wine": "engine", "wine_file": "engine",
-                     "wine_commit": "ba2c1c0c41e", "wine_release": "", "macdrv": "engine", "macdrv_file": "engine",
-                     "macdrv_commit": "ba2c1c0c41e", "macdrv_release": ""]) { $1 }
-  case "ready-mixed":
-    // my ntdll.so next to the engine's own winemac.so
-    st = st.merging(["macdrv": "engine", "macdrv_file": "engine", "macdrv_commit": "ba2c1c0c41e",
-                     "macdrv_release": ""]) { $1 }
-  case "ready-other":
-    // another ntdll.so (an earlier build of mine) that the next Play replaces, next to my winemac.so
-    st = st.merging(["wine_ready": "switch", "wine_file": "other", "wine_commit": "", "wine_release": ""]) { $1 }
-  case "ready-fex":
-    // my FEX in the engine (set fex mine from Terminal), next to my ntdll.so and winemac.so
-    st = st.merging(["fex": "mine", "fex_file": "mine", "fex_commit": "bff3f7c3686b"]) { $1 }
   case "ready-repair":
     // an earlier version's install whose engine graphics aren't the engine's own: Repair
     st["graphics"] = "other"; st["installed_version"] = "0.2.0-dev.0"
-  case "fresh-old-macos":
-    // a Mac below the engine's macOS (26.0-26.4 -> 0.1.4): the macOS check is red and Install says why
-    st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no",
-                     "stage": "none", "steam": "no", "route": "", "installed_version": "",
-                     "macos": "26.3", "macos_ok": "no",
-                     "fallback_version": "0.1.4",
-                     "fallback_dmg": "https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg"]) { $1 }
   case "fresh-old-macos-26-5":
     // a Mac on 26.5 when MACOS_MIN=27.0 (0.3.0): gated to 0.2.4, distinct from 0.1.4 Rollback
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no",
@@ -245,8 +196,8 @@ func installer(_ state: String) -> Installer {
     st["game"] = "no"; st["stage"] = "none"; st["route"] = ""; st["installed"] = "no"; st["engine_installed"] = "no"
     st["graphics"] = "no"
     i.phase = .failed(.install, "The download of the Wine engine failed (curl status 6). Check your internet connection and try again.")
-  case "existing", "existing-copy", "existing-none", "importing":
-    // Game files I already have: what a scan of other Wine apps found
+  case "existing", "existing-none", "importing":
+    // My files: what a scan of other Wine apps found
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no",
                      "stage": "none", "steam": "no", "route": "", "installed_version": ""]) { $1 }
     i.route = .existing
@@ -260,7 +211,7 @@ func installer(_ state: String) -> Installer {
       .init(source: "Folder · Games", route: .arenanet, bytes: 70_100_000_000, sameDisk: false, hasSettings: false,
             path: "/Volumes/Games/Guild Wars 2"),
     ]
-    i.chosenGame = state == "existing-copy" ? i.gameFolders.last : i.gameFolders.first
+    i.chosenGame = i.gameFolders.first
     if state == "importing" {
       i.operation = .install
       i.phase = .working(.install)
@@ -268,11 +219,6 @@ func installer(_ state: String) -> Installer {
       i.chosenGame = i.gameFolders.last
       i.progress = .init(label: "Guild Wars 2", done: 31_200_000_000, total: 70_100_000_000)
     }
-  case "imported":
-    // Ready after an import (the summary under the panel)
-    st["origin"] = "import"
-    i.phase = .succeeded(.install, "Guild Wars 2 is ready: its files were cloned from CrossOver · Steam, "
-                         + "with your game settings. Steam may check the files at the first Play. Press Play.")
   case "uninstalling":
     i.operation = .uninstall
     i.phase = .working(.uninstall)
@@ -301,9 +247,9 @@ func installer(_ state: String) -> Installer {
     i.phase = .succeeded(.move, "Your install moved from GW2 on Mac 0.1: Steam with Guild Wars 2 in its library (moved on this disk, no extra space), "
                          + "your game settings, your addons as they were (arcdps, ReShade with your presets) and your settings. "
                          + "Changed from GW2 on Mac 0.1: Faster locks is on, this version's default. Steam may ask you to sign in once. "
-                         + "To play on GW2 on Mac 0.1 again, choose Rollback to 0.1.4 in Settings › Troubleshooting. Press Play.")
+                         + "To play on GW2 on Mac 0.1 again, choose Go back to 0.1.4 in Settings › Help. Press Play.")
   case "rolled-back", "moving-in":
-    // after Rollback: installed, the game back in 0.1's folder; then Move it in again running
+    // after Rollback: installed, the game back in 0.1's folder; then Move it back running
     st = st.merging(["origin": "moved", "old_install": "yes", "move": "no", "move_record": "moved", "move_game": "01",
                      "game": "no", "steam": "no", "rollback_version": "0.1.4",
                      "rollback_dmg": "https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg"]) { $1 }
@@ -350,7 +296,7 @@ func session(_ state: String) -> Installer.LaunchSession {
   var stage: Installer.Stage? = .checkingFiles
   switch state {
   case "starting", "steam-update":
-    // as the design: Steam signed in, then checks the game's files
+    // Steam signed in, then checks the game's files
     v["detail"] = "Steam verifies Guild Wars 2 · 64%"; v["progress"] = "64"
   case "updating":
     stage = .updatingSteam; v["detail"] = "Steam updates itself · 23%"; v["progress"] = "23"; v["elapsed"] = "12"
@@ -399,88 +345,15 @@ let engineStates: [String: String] = [
   "mousespeed_state": "off:My Mac driver in this app (jdrly/wine d831f808236) doesn't have this switch.",
 ]
 
-// Blish HUD as gw2om.sh settings prints it: on, with the Native fullscreen it holds off, and the
-// Interface pane's other states of it
+// Blish HUD as gw2om.sh settings prints it: on, with the fullscreen Space it holds off
 let blishhudOn = [
   "blishhud": "on", "blishhud_state": "on",
   "nativefs_state": "off:Blish HUD can't show over the game in a Space of its own. Turn Blish HUD off first.",
 ]
-@MainActor
-let blishhudStates: [(String, [String: String], @MainActor (GameSettings) -> Void)] = [
-  ("on", blishhudOn, { s in
-    s.blishhud.result = "Blish HUD 1.3.2 is in the bottle. It starts with the game and closes after it. "
-      + "Native fullscreen is off now: an overlay can't show over the game in a Space of its own."
-  }),
-  ("downloading", ["blishhud": "on"], { s in
-    s.blishhud.working = true
-    s.blishhud.progress = .init(label: "Wine Mono", done: 21_000_000, total: 83_348_992)
-  }),
-  ("foreign", ["blishhud_state": "foreign"], { _ in }),
-  ("running", blishhudOn.merging(["running": "yes"]) { $1 }, { _ in }),
-]
+// MARK: - The installer's model
 
 @MainActor
-func renderAll(_ dir: URL, exports: URL?) async {
-  try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-  let size = MainView.designSize
-  let mains: [(String, String, Bool, String?)] = [
-    ("main-choose-light", "choose", false, "1-choose-install.png"),
-    ("main-installing-light", "installing", false, "2-installing.png"),
-    ("main-ready-light", "ready", false, "3-ready-to-play.png"),
-    ("main-ready-dark", "ready", true, "5-ready-to-play-dark.png"),
-    ("main-ready-repair-light", "ready-repair", false, nil),
-    ("main-ready-engine-light", "ready-engine", false, nil),
-    ("main-ready-mixed-light", "ready-mixed", false, nil),
-    ("main-ready-other-light", "ready-other", false, nil),
-    ("main-ready-fex-light", "ready-fex", false, nil),
-    ("main-ready-fex-dark", "ready-fex", true, nil),
-    ("main-fresh-old-macos-light", "fresh-old-macos", false, nil),
-    ("main-fresh-old-macos-26-5-light", "fresh-old-macos-26-5", false, nil),
-    ("main-choose-dark", "choose", true, nil),
-    ("main-installing-dark", "installing", true, nil),
-    ("main-fresh-light", "fresh", false, nil),
-    ("main-arenanet-light", "arenanet", false, nil),
-    ("main-waiting-dark", "waiting", true, nil),
-    ("main-waiting-light", "waiting", false, nil),
-    ("main-waiting-no-steam-light", "waiting-no-steam", false, nil),
-    ("main-waiting-no-steam-install-light", "waiting-no-steam-install", false, nil),
-    ("main-failed-light", "failed", false, nil),
-    ("main-uninstalling-light", "uninstalling", false, nil),
-    ("main-existing-light", "existing", false, nil),
-    ("main-existing-dark", "existing", true, nil),
-    ("main-existing-copy-light", "existing-copy", false, nil),
-    ("main-existing-none-light", "existing-none", false, nil),
-    ("main-arenanet-dark", "arenanet", true, nil),
-    ("main-importing-light", "importing", false, nil),
-    ("main-imported-light", "imported", false, nil),
-    ("main-move-waiting-light", "move-waiting", false, nil),
-    ("main-move-waiting-dark", "move-waiting", true, nil),
-    ("main-moving-light", "moving", false, nil),
-    ("main-moving-dark", "moving", true, nil),
-    ("main-move-failed-light", "move-failed", false, nil),
-    ("main-moved-light", "moved", false, nil),
-    ("main-moved-dark", "moved", true, nil),
-    ("main-rolled-back-light", "rolled-back", false, nil),
-    ("main-rolled-back-dark", "rolled-back", true, nil),
-    ("main-moving-in-light", "moving-in", false, nil),
-    ("main-engine-waiting-light", "engine-waiting", false, nil),
-    ("main-engine-waiting-dark", "engine-waiting", true, nil),
-    ("main-engine-updating-light", "engine-updating", false, nil),
-    ("main-engine-updating-dark", "engine-updating", true, nil),
-    ("main-engine-failed-light", "engine-failed", false, nil),
-    ("main-starting-light", "session-starting", false, "7-starting.png"),
-    ("main-starting-dark", "session-starting", true, "7-starting-dark.png"),
-    ("main-playing-light", "session-playing", false, "8-playing.png"),
-    ("main-playing-dark", "session-playing", true, "8-playing-dark.png"),
-    ("main-closing-light", "session-closing", false, nil),
-    ("main-closing-dark", "session-closing", true, nil),
-    ("main-starting-updating-light", "session-updating", false, nil),
-    ("main-starting-signing-in-light", "session-signing-in", false, nil),
-    ("main-starting-loading-dark", "session-loading", true, nil),
-    ("main-starting-arenanet-light", "session-arenanet", false, nil),
-    ("main-playing-nohint-light", "session-playing-nohint", false, nil),
-    ("main-starting-steam-update-light", "session-steam-update", false, nil),
-  ]
+func checkInstaller() {
   // the panel each session state must show (a model check: a wrong one fails the run)
   let panels: [String: Installer.Panel] = ["session-starting": .starting, "session-updating": .starting,
     "session-signing-in": .starting, "session-loading": .starting, "session-arenanet": .starting,
@@ -546,12 +419,12 @@ func renderAll(_ dir: URL, exports: URL?) async {
       }
     }
   }
-  // below the engine's macOS (status macos_ok=no) the window is gated, and the popup's Download
+  // below the engine's macOS (status macos_ok=no) the window is gated, and its Download
   // opens the tier's fallback DMG from gw2om.sh's MACOS_FALLBACKS (26.0-26.4 -> LAST_01,
   // 26.5-26.x -> 0.2.4), distinct from Rollback's LAST_01; at macos_ok=yes and before the first
   // status, not gated (a model check)
   do {
-    let sh = (try? String(contentsOf: Brand.resources.appendingPathComponent("gw2om.sh"), encoding: .utf8)) ?? ""
+    let sh = (try? String(contentsOf: Kit.resources.appendingPathComponent("gw2om.sh"), encoding: .utf8)) ?? ""
     let last = sh.split(separator: "\n").first { $0.hasPrefix("LAST_01=") }.map { String($0.dropFirst(8)) } ?? ""
     let rawFallbacks = sh.split(separator: "\n")
       .first { $0.hasPrefix("MACOS_FALLBACKS=\"") && $0.hasSuffix("\"") }
@@ -591,48 +464,6 @@ func renderAll(_ dir: URL, exports: URL?) async {
         print("FAIL the macOS gate, macos_ok=\(ok ?? "nil"): gated \(i.gated), fallback \(i.fallbackVersion)")
         exit(1)
       }
-    }
-  }
-  // the Engine check's texts for the files gw2om.sh status can report (a model check)
-  do {
-    let engine = "Mach9 0.8.1 · Wine 12.0-rc2"
-    let other = ["wine_file": "other", "wine_commit": "", "wine_release": ""]
-    let cases: [(String, [String: String], String)] = [
-      ("ready", [:], "Wine 12.0-rc2 · d831f80"),
-      ("ready-engine", [:], engine),
-      ("ready-mixed", [:], "Mach9 0.8.1 · ntdll d831f80"),
-      ("ready-mixed", other, "Mach9 0.8.1 · another ntdll"),
-      ("ready-other", [:], "another ntdll · winemac d831f80"),
-      ("ready-engine", ["macdrv_file": "mine", "macdrv_commit": "d831f808236c", "macdrv_release": "12.0-rc2"],
-       "Mach9 0.8.1 · winemac d831f80"),
-      ("ready", ["macdrv_commit": "1a2b3c4d5e6f"], "ntdll d831f80 · winemac 1a2b3c4"),
-      ("ready", ["macdrv_file": "other", "macdrv_commit": ""], "ntdll d831f80 · another winemac"),
-      ("ready", other.merging(["macdrv_file": "other", "macdrv_commit": ""]) { $1 },
-       "another ntdll · another winemac"),
-      ("ready", ["wine_release": ""], "Wine · d831f80"),
-      ("ready-fex", [:], "Wine 12.0-rc2 · d831f80 · FEX bff3f7c"),
-      ("ready-engine", ["fex_file": "mine", "fex_commit": "bff3f7c3686b"], "\(engine) · FEX bff3f7c"),
-      ("ready-fex", ["fex_file": "mix", "fex_commit": ""], "Wine 12.0-rc2 · d831f80"),
-      ("ready", ["macdrv_file": "mix", "macdrv_commit": ""], "ntdll d831f80 · winemac and win32u mixed"),
-      ("ready-engine", ["macdrv_file": "mix", "macdrv_commit": ""], "Mach9 0.8.1 · winemac and win32u mixed"),
-    ]
-    for (state, extra, wantWine) in cases {
-      let s = installer(state).status.merging(extra) { $1 }
-      let wine = ThisMac.wine(s, engine: engine)
-      guard wine == wantWine else {
-        print("FAIL the Engine check's text, \(state) \(extra): \"\(wine)\", not \"\(wantWine)\"")
-        exit(1)
-      }
-    }
-  }
-  // the Graphics check's text: the release and commit of the app's Mullion, the commit alone without one
-  do {
-    let ready = installer("ready").status
-    let cases = [(ready, "Mullion 0.5-alpha.3 · b0b401d"),
-                 (ready.merging(["mullion_release": ""]) { $1 }, "Mullion · b0b401d")]
-    for (s, want) in cases where ThisMac.mullion(s) != want {
-      print("FAIL the Graphics check's text: \"\(ThisMac.mullion(s))\", not \"\(want)\"")
-      exit(1)
     }
   }
   for (state, want) in panels where installer(state).panel != want {
@@ -693,373 +524,54 @@ func renderAll(_ dir: URL, exports: URL?) async {
       }
     }
   }
-  // Check MainView across all states (and live transitions/resizes) and SettingsView across all
-  // panes using the app's own makeAppWindow helper (#429, #310). Both window hosting (empty
-  // sizingOptions and safeAreaRegions, exact design contentMinSize and content bounds) and
-  // view ideal/minimum sizing (with safeAreaRegions = []) must match the design size.
-  do {
-    func text(_ s: CGSize) -> String { String(format: "%.1f×%.1f", s.width, s.height) }
-    func same(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) <= 0.5 && abs(a.height - b.height) <= 0.5 }
-    @MainActor func probeSizes<V: View>(_ view: V, size: CGSize) async -> (CGSize, CGSize, CGSize) {
-      let hosting = NSHostingController(rootView: view)
-      hosting.sizingOptions = [.minSize, .preferredContentSize]
-      hosting.safeAreaRegions = []
-      let minimum = hosting.sizeThatFits(in: .zero)
-      let win = NSWindow(contentViewController: hosting)
-      win.isReleasedWhenClosed = false
-      win.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-      win.titlebarAppearsTransparent = true
-      win.titleVisibility = .hidden
-      win.setContentSize(size)
-      for _ in 0..<3 {
-        win.layoutIfNeeded()
-        try? await Task.sleep(for: .milliseconds(30))
-      }
-      let preferred = hosting.preferredContentSize, probedMin = win.contentMinSize
-      win.close()
-      return (minimum, preferred, probedMin)
+}
+
+// MARK: - The app's window
+
+// The window as makeAppWindow gives it, in every state and through live changes and resizes: AppKit
+// alone owns its smallest size, and the content fills it (#429, #310)
+@MainActor
+func checkWindow() async {
+  func text(_ s: CGSize) -> String { String(format: "%.1f×%.1f", s.width, s.height) }
+  func same(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) <= 0.5 && abs(a.height - b.height) <= 0.5 }
+  let least = CGSize(width: 760, height: 540)
+  let visible = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1100, height: 700)
+  let first = CGSize(width: min(1100, visible.width), height: min(700, visible.height))
+  let live = installer("choose"), stage = gw2Stage(live)
+  let (hosting, window) = makeAppWindow(rootView: LauncherHostGW2(stage: stage, offer: Updates.Offer(), legal: .gw2()))
+  func show(_ state: String) {
+    let next = installer(state)
+    live.status = next.status; live.route = next.route; live.gameFolders = next.gameFolders; live.chosenGame = next.chosenGame
+    live.phase = next.phase; live.operation = next.operation; live.stepIndex = next.stepIndex; live.progress = next.progress
+    live.session = next.session
+  }
+  let steps: [(String, CGSize, @MainActor () -> Void)] = [
+    ("choose", first, {}), ("existing", least, { show("existing") }), ("installing", first, { show("installing") }),
+    ("rolled-back", CGSize(width: 1000, height: 640), { show("rolled-back") }), ("ready", least, { show("ready") }),
+    ("ready, another free space", least, { live.status["disk_free"] = "411999123456" }),
+    ("Settings", least, { stage.navigation.openSettings() }), ("Settings, larger", first, {}),
+    ("playing", first, { stage.navigation.closeDrawer(); show("session-playing") }),
+    ("a question", least, { stage.flow.confirmUninstall = true }),
+  ]
+  for (label, size, change) in steps {
+    change()
+    if label != "choose" { window.setContentSize(size) }
+    for _ in 0..<5 {
+      window.layoutIfNeeded()
+      try? await Task.sleep(for: .milliseconds(30))
     }
-    var failed = false
-    for state in Set(mains.map { $0.1 }).sorted() {
-      let (minimum, preferred, probedMin) = await probeSizes(
-        MainView(installer: installer(state), settings: settings()), size: size)
-      let (hosting, win) = makeAppWindow(title: appName, size: size,
-                                         rootView: MainView(installer: installer(state), settings: settings()))
-      for _ in 0..<3 {
-        win.layoutIfNeeded()
-        try? await Task.sleep(for: .milliseconds(30))
-      }
-      let windowMin = win.contentMinSize, contentSize = hosting.frame.size
-      let ok = hosting.sizingOptions.isEmpty && hosting.safeAreaRegions.isEmpty
-        && same(minimum, size) && same(preferred, size) && same(probedMin, size)
-        && same(windowMin, size) && same(contentSize, size)
-      win.close()
-      print("\(ok ? "ok" : "FAIL") main window sizes, \(state): minimum \(text(minimum)), preferred \(text(preferred)), "
-            + "probed min \(text(probedMin)), window minimum \(text(windowMin)), content \(text(contentSize))")
-      failed = failed || !ok
-    }
-    // Cycle states, status refreshes (changing disk_free), and window resizes in one makeAppWindow.
-    // contentMinSize must stay pinned to designSize while content bounds follow resizes cleanly.
-    do {
-      let live = installer("choose")
-      let (hosting, win) = makeAppWindow(title: appName, size: size,
-                                         rootView: MainView(installer: live, settings: settings()))
-      let transitions: [(String, CGSize, @MainActor () -> Void)] = [
-        ("existing", size, {
-          let src = installer("existing")
-          live.status = src.status; live.route = src.route; live.gameFolders = src.gameFolders
-          live.chosenGame = src.chosenGame; live.phase = src.phase; live.session = nil
-        }),
-        ("rolled-back", CGSize(width: 1120, height: 760), {
-          let src = installer("rolled-back")
-          live.status = src.status; live.phase = src.phase; live.session = nil
-        }),
-        ("ready", size, {
-          let src = installer("ready")
-          live.status = src.status; live.phase = src.phase; live.session = nil
-        }),
-        ("ready-refresh", size, {
-          live.status["disk_free"] = "411999123456"
-        }),
-        ("session-playing", CGSize(width: 1040, height: 700), {
-          let src = installer("session-playing")
-          live.status = src.status; live.phase = src.phase; live.session = src.session
-        }),
-        ("ready-again", size, {
-          let src = installer("ready")
-          live.status = src.status; live.phase = src.phase; live.session = nil
-        }),
-      ]
-      for (label, targetSize, mutate) in transitions {
-        mutate()
-        win.setContentSize(targetSize)
-        for _ in 0..<5 {
-          win.layoutIfNeeded()
-          try? await Task.sleep(for: .milliseconds(30))
-        }
-        let windowMin = win.contentMinSize, contentSize = hosting.frame.size
-        let ok = hosting.sizingOptions.isEmpty && hosting.safeAreaRegions.isEmpty
-          && same(windowMin, size) && same(contentSize, targetSize)
-        print("\(ok ? "ok" : "FAIL") main window live transition, \(label): content \(text(contentSize)), "
-              + "window minimum \(text(windowMin))")
-        failed = failed || !ok
-      }
-      win.close()
-    }
-    let settingsSize = SettingsView.designSize
-    // (every pane, and the Interface pane with each state of Blish HUD)
-    var panes: [(String, SettingsPane, GameSettings)] = SettingsPane.allCases.map { ($0.rawValue, $0, settings()) }
-    for (name, values, adjust) in blishhudStates {
-      let s = settings(values)
-      adjust(s)
-      panes.append(("interface, Blish HUD \(name)", .interface, s))
-    }
-    for (label, pane, shown) in panes {
-      UserDefaults.standard.set(pane.rawValue, forKey: SettingsView.selectedPaneKey)
-      let (minimum, preferred, probedMin) = await probeSizes(SettingsView(settings: shown), size: settingsSize)
-      let (hosting, win) = makeAppWindow(title: "\(appName) Settings", size: settingsSize,
-                                         rootView: SettingsView(settings: shown))
-      for _ in 0..<3 {
-        win.layoutIfNeeded()
-        try? await Task.sleep(for: .milliseconds(30))
-      }
-      let windowMin = win.contentMinSize, contentSize = hosting.frame.size
-      let ok = hosting.sizingOptions.isEmpty && hosting.safeAreaRegions.isEmpty
-        && same(minimum, settingsSize) && same(preferred, settingsSize) && same(probedMin, settingsSize)
-        && same(windowMin, settingsSize) && same(contentSize, settingsSize)
-      win.close()
-      print("\(ok ? "ok" : "FAIL") settings window sizes, \(label): minimum \(text(minimum)), preferred \(text(preferred)), "
-            + "probed min \(text(probedMin)), window minimum \(text(windowMin)), content \(text(contentSize))")
-      failed = failed || !ok
-    }
-    if failed {
-      print("FAIL window sizes drifted from the design size (above)")
+    guard hosting.sizingOptions.isEmpty, hosting.safeAreaRegions.isEmpty, same(window.contentMinSize, least),
+          same(hosting.frame.size, size) else {
+      print("FAIL the window, \(label): content \(text(hosting.frame.size)), not \(text(size)), at least \(text(window.contentMinSize))")
       exit(1)
     }
   }
-  let queue = RenderQueue()
-  for (name, state, dark, design) in mains {
-    await queue.draw(MainView(installer: installer(state), settings: settings()), size: size, dark: dark,
-                     to: dir.appendingPathComponent(name + ".png"),
-                     design: design.flatMap { exports?.appendingPathComponent($0) })
-  }
-  // The checks' long texts, each in full, light and dark (#134): the Engine's from 38 characters
-  // on, its Repair, and every check at its longest at once but Disk space, whose "needs" shows only
-  // without the game (main-choose). The Engine text a render shows is checked first.
-  do {
-    let fex = ["fex": "mine", "fex_file": "mine", "fex_commit": "bff3f7c3686b"]
-    let others = ["wine_file": "other", "wine_commit": "", "wine_release": "", "macdrv_file": "other",
-                  "macdrv_commit": "", "macdrv_release": ""]
-    let longest = fex.merging([
-      "wine_ready": "switch", "wine_file": "other", "wine_commit": "", "wine_release": "",
-      "macdrv_ready": "switch", "macdrv_file": "mix", "macdrv_commit": "", "macdrv_release": "",
-      "graphics": "switch", "macos": "26.3", "macos_ok": "no", "route": "arenanet"]) { $1 }
-    let long: [(String, String, [String: String], String)] = [
-      ("engine-own-fex", "ready-engine", fex, "Mach9 0.8.1 · Wine 12.0-rc2 · FEX bff3f7c"),
-      ("engine-switch", "ready", ["wine_ready": "switch"], "Wine 12.0-rc2 · d831f80 · at the next Play"),
-      ("engine-ntdll-fex", "ready-mixed", fex, "Mach9 0.8.1 · ntdll d831f80 · FEX bff3f7c"),
-      ("engine-winemac-fex", "ready-engine",
-       fex.merging(["macdrv_file": "mine", "macdrv_commit": "d831f808236c", "macdrv_release": "12.0-rc2"]) { $1 },
-       "Mach9 0.8.1 · winemac d831f80 · FEX bff3f7c"),
-      ("engine-two-builds-fex", "ready", fex.merging(["macdrv_commit": "1a2b3c4d5e6f"]) { $1 },
-       "ntdll d831f80 · winemac 1a2b3c4 · FEX bff3f7c"),
-      ("engine-others-fex", "ready", fex.merging(others) { $1 }, "another ntdll · another winemac · FEX bff3f7c"),
-      ("engine-switch-fex", "ready-fex", ["wine_ready": "switch"], "Wine 12.0-rc2 · d831f80 · FEX bff3f7c · at the next Play"),
-      ("engine-repair", "ready",
-       fex.merging(others) { $1 }.merging(["wine_ready": "other", "macdrv_ready": "other", "fex_ready": "other",
-                                           "fex_file": "other"]) { $1 },
-       "Mach9 0.8.1 · ntdll and winemac and FEX needs Repair"),
-      ("longest", "ready", longest, "another ntdll · winemac and win32u mixed · FEX bff3f7c · at the next Play"),
-    ]
-    for (name, state, extra, want) in long {
-      for dark in [false, true] {
-        let i = installer(state)
-        i.status = i.status.merging(extra) { $1 }
-        let engine = ThisMac(installer: i).checks.first { $0.id == "Engine" }?.value ?? ""
-        guard engine == want else {
-          print("FAIL the Engine check in main-\(name): \"\(engine)\", not \"\(want)\"")
-          exit(1)
-        }
-        await queue.draw(MainView(installer: i, settings: settings()), size: size, dark: dark,
-                         to: dir.appendingPathComponent("main-\(name)-\(dark ? "dark" : "light").png"))
-      }
-    }
-  }
-  for pane in SettingsPane.allCases {
-    // (every open SettingsView follows the pane in UserDefaults, so the pictures of the one before
-    // are written first)
-    await queue.finish()
-    UserDefaults.standard.set(pane.rawValue, forKey: SettingsView.selectedPaneKey)
-    for dark in [false, true] where !dark || [.graphics, .performance, .interface, .game, .mouse].contains(pane) {
-      let name = "settings-\(pane.rawValue)-\(dark ? "dark" : "light")"
-      await queue.draw(SettingsView(settings: settings()), size: SettingsView.designSize, dark: dark,
-                       to: dir.appendingPathComponent(name + ".png"),
-                       design: pane == .performance && !dark ? exports?.appendingPathComponent("4-settings-performance.png") : nil)
-      // (Troubleshooting with Start fresh: after a move from 0.1, and before one, nothing installed)
-      if pane == .troubleshooting {
-        // (moved: with Rollback to 0.1.4 above Start fresh, the game here)
-        for (n, extra) in [("moved", ["old_install": "no", "move_record": "moved", "origin": "moved", "move_game": "here",
-                                      "rollback_version": "0.1.4"]),
-                           ("not-installed", ["installed": "no", "old_install": "yes", "move_record": ""])] {
-          await queue.draw(SettingsView(settings: settings(extra)), size: SettingsView.designSize, dark: dark,
-                           to: dir.appendingPathComponent("settings-troubleshooting-start-fresh-\(n)-light.png"))
-        }
-      }
-    }
-  }
-  // arcdps in the Interface pane: on, downloading, another addon's d3d11.dll in its place, just placed
-  await queue.finish()
-  UserDefaults.standard.set(SettingsPane.interface.rawValue, forKey: SettingsView.selectedPaneKey)
-  let arcdps: [(String, Bool, [String: String], (GameSettings) -> Void)] = [
-    ("on", false, ["arcdps": "on", "arcdps_state": "on"], { _ in }),
-    ("on", true, ["arcdps": "on", "arcdps_state": "on"], { _ in }),
-    ("downloading", false, ["arcdps": "on"], { s in
-      s.arcdps.working = true
-      s.arcdps.progress = .init(label: "arcdps", done: 620_000, total: 1_506_304)
-    }),
-    ("downloading", true, ["arcdps": "on"], { s in
-      s.arcdps.working = true
-      s.arcdps.progress = .init(label: "arcdps", done: 620_000, total: 1_506_304)
-    }),
-    ("foreign", false, ["arcdps_state": "foreign", "arcdps_foreign": "d3d11.dll"], { _ in }),
-    ("foreign", true, ["arcdps_state": "foreign", "arcdps_foreign": "d3d11.dll"], { _ in }),
-    ("placed", false, ["arcdps": "on", "arcdps_state": "on"], { s in
-      s.arcdps.result = "arcdps is in the game folder (d3d11.dll from deltaconnected.com). It loads the next time the game starts, and from then on it updates itself."
-    }),
-  ]
-  for (name, dark, values, adjust) in arcdps {
-    let s = settings(values)
-    adjust(s)
-    await queue.draw(SettingsView(settings: s), size: SettingsView.designSize, dark: dark,
-                     to: dir.appendingPathComponent("settings-interface-arcdps-\(name)-\(dark ? "dark" : "light").png"))
-  }
-  // the About panel's content as AppKit's standard panel lays it out: the icon, the name, the
-  // version and the credits (AppActions.aboutOptions, what the menu's About item shows)
-  for dark in [false, true] {
-    let about = AboutRender(options: AppActions.aboutOptions(credits: Installer().credits))
-    await queue.draw(about, size: CGSize(width: 300, height: 470), dark: dark,
-                     to: dir.appendingPathComponent("about-\(dark ? "dark" : "light").png"))
-  }
-  for dark in [false, true] {
-    let sheet = InterfaceWarning(isPresented: .constant(true)) {}
-    await queue.draw(sheet, size: CGSize(width: 460, height: 300), dark: dark, chrome: false,
-                     to: dir.appendingPathComponent("sheet-interface-warning-\(dark ? "dark" : "light").png"))
-    let arcSheet = AddonWarning.arcdps(isPresented: .constant(true)) {}
-    await queue.draw(arcSheet, size: CGSize(width: 460, height: 248), dark: dark, chrome: false,
-                     to: dir.appendingPathComponent("sheet-arcdps-warning-\(dark ? "dark" : "light").png"))
-    let reshadeSheet = AddonWarning.reshade(isPresented: .constant(true), version: "6.8.0") {}
-    await queue.draw(reshadeSheet, size: CGSize(width: 460, height: 278), dark: dark, chrome: false,
-                     to: dir.appendingPathComponent("sheet-reshade-warning-\(dark ? "dark" : "light").png"))
-    let blishhudSheet = AddonWarning.blishhud(isPresented: .constant(true), version: "1.3.2") {}
-    await queue.draw(blishhudSheet, size: CGSize(width: 460, height: 278), dark: dark, chrome: false,
-                     to: dir.appendingPathComponent("sheet-blishhud-warning-\(dark ? "dark" : "light").png"))
-    let rollbackSheet = RollbackSheet(version: "0.1.4",
-      dmg: URL(string: "https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg"),
-      isPresented: .constant(true))
-    await queue.draw(rollbackSheet, size: CGSize(width: 460, height: 250), dark: dark, chrome: false,
-                     to: dir.appendingPathComponent("sheet-rollback-\(dark ? "dark" : "light").png"))
-    // below the engine's macOS: both fallback tiers (26.0-26.4 -> 0.1.4, 26.5-26.x -> 0.2.4),
-    // before Download and after it
-    let gateCases: [(String, String, RollbackSheet.Gate)] = [
-      ("", "0.1.4", .init(macos: "26.4.1", needs: "27.0", appVersion: "0.3.0")),
-      ("-26-5", "0.2.4", .init(macos: "26.5", needs: "27.0", appVersion: "0.3.0")),
-    ]
-    for (suffix, ver, gate) in gateCases {
-      for downloaded in [false, true] {
-        let gateSheet = RollbackSheet(version: ver,
-          dmg: URL(string: "https://github.com/jdrly/gw2-on-mac/releases/download/v\(ver)/GW2-on-Mac-\(ver).dmg"),
-          isPresented: .constant(true), gate: gate, downloaded: downloaded)
-        await queue.draw(gateSheet, size: CGSize(width: 460, height: downloaded ? 230 : 190), dark: dark, chrome: false,
-                         to: dir.appendingPathComponent("sheet-macos-gate\(suffix)-\(downloaded ? "steps" : "download")-\(dark ? "dark" : "light").png"))
-      }
-    }
-    let presetSheet = AddonWarning.preset(isPresented: .constant(true), name: "Golden Hour.ini") {}
-    await queue.draw(presetSheet, size: CGSize(width: 460, height: 172), dark: dark, chrome: false,
-                     to: dir.appendingPathComponent("sheet-reshade-preset-\(dark ? "dark" : "light").png"))
-  }
-  // A row's line of buttons with two of them, at the pane's width in the narrowest window (the
-  // ReShade row's, alone)
-  let rowWidth = SettingsView.designSize.width - 214 - 48 + 24
-  for dark in [false, true] {
-    let row = SettingsGroup {
-      GW2SettingRow("ReShade", "Post-processing shaders (ReShade 6.8.0 from reshade.me). Press Home (fn + Left Arrow on a MacBook) in game to open its menu.") {
-        InkSwitch(isOn: .constant(true))
-      } buttons: {
-        SmallButton("Open ReShade folder", icon: "folder-open") {}
-        SmallButton("Add preset or shaders…", icon: "file-down") {}
-      }
-    }
-    // (a fixed size, as the sheets have)
-    .padding(12)
-    .frame(width: rowWidth, height: 160, alignment: .top)
-    .background(Brand.bg)
-    await queue.draw(row, size: CGSize(width: rowWidth, height: 160), dark: dark, chrome: false,
-                     to: dir.appendingPathComponent("row-two-buttons-\(dark ? "dark" : "light").png"))
-  }
-  // ReShade in the Interface pane: off with its folder from an earlier time (the pane's own render
-  // has no folder yet), downloading, just placed, both on (ReShade loads arcdps), another ReShade,
-  // another program's file in the way (alone, and next to arcdps), the game running; in the
-  // exclusive layout each addon waiting for the other. (The folder: any one that exists.)
-  let folder = dir.path
-  // (an import's report as gw2om.sh gives it for a preset with many missing effects: five names,
-  // then the number of the others)
-  let report = "Added 1 preset to Presets, 148 shader files to Shaders/Golden Hour and 12 images to Textures/Golden Hour. "
-    + "This preset uses 14 effects. 9 are missing: qUINT_mxao.fx, qUINT_lightroom.fx, PD80_04_Contrast_Brightness_Saturation.fx, "
-    + "PD80_03_Filmic_Adaptation.fx, iMMERSE_Sharpen.fx and 4 more. qUINT_mxao.fx reads the depth buffer: it stays off in "
-    + "online games with this build of ReShade."
-  let reshade: [(String, Bool, [String: String], (GameSettings) -> Void)] = [
-    ("off", false, ["reshade_folder": folder], { _ in }),
-    ("off", true, ["reshade_folder": folder], { _ in }),
-    ("downloading", false, ["reshade": "on"], { s in
-      s.reshade.working = true
-      s.reshade.progress = .init(label: "ReShade", done: 1_650_000, total: 4_075_064)
-    }),
-    ("downloading", true, ["reshade": "on"], { s in
-      s.reshade.working = true
-      s.reshade.progress = .init(label: "ReShade's standard effects", done: 2_300_000, total: 0)
-    }),
-    ("on", false, ["reshade": "on", "reshade_state": "on", "reshade_dll": "d3d11.dll", "reshade_folder": folder], { s in
-      s.reshade.result = "ReShade 6.8.0 is in the game folder as d3d11.dll. It loads the next time the game starts."
-    }),
-    ("on", true, ["reshade": "on", "reshade_state": "on", "reshade_dll": "d3d11.dll", "reshade_folder": folder], { _ in }),
-    ("both-on", false, ["reshade": "on", "reshade_state": "on", "reshade_dll": "d3d11.dll", "reshade_folder": folder,
-                        "arcdps": "on", "arcdps_state": "on", "arcdps_dll": "addons/arcdps/chain/d3d11.dll"], { s in
-      s.reshade.result = "ReShade 6.8.0 is in the game folder as d3d11.dll. It loads the next time the game starts. ReShade loads arcdps itself now, so both load."
-    }),
-    ("both-on", true, ["reshade": "on", "reshade_state": "on", "reshade_dll": "d3d11.dll", "reshade_folder": folder,
-                       "arcdps": "on", "arcdps_state": "on", "arcdps_dll": "addons/arcdps/chain/d3d11.dll"], { _ in }),
-
-    ("foreign", false, ["reshade_state": "foreign", "reshade_dll": "d3d11.dll",
-                        "arcdps_state": "foreign", "arcdps_foreign": "d3d11.dll"], { _ in }),
-    ("blocked-other", false, ["reshade_state": "blocked", "reshade_blocker": "d3d11.dll",
-                              "arcdps_state": "foreign", "arcdps_foreign": "d3d11.dll"], { _ in }),
-    ("blocked-nexus", false, ["reshade_state": "blocked", "reshade_blocker": "d3d11.dll", "arcdps": "on", "arcdps_state": "on",
-                              "arcdps_foreign": "d3d11.dll"], { _ in }),
-    ("running", false, ["running": "yes", "reshade": "on", "reshade_state": "on", "reshade_folder": folder,
-                        "arcdps": "on", "arcdps_state": "on"], { _ in }),
-    ("exclusive-arcdps-in", false, ["addons_layout": "exclusive", "reshade_state": "blocked", "reshade_blocker": "d3d11.dll",
-                                    "arcdps": "on", "arcdps_state": "on"], { _ in }),
-    ("exclusive-arcdps-in", true, ["addons_layout": "exclusive", "reshade_state": "blocked", "reshade_blocker": "d3d11.dll",
-                                   "arcdps": "on", "arcdps_state": "on"], { _ in }),
-    ("exclusive-reshade-in", false, ["addons_layout": "exclusive", "reshade": "on", "reshade_state": "on", "reshade_dll": "d3d11.dll",
-                                     "reshade_folder": folder, "arcdps_state": "foreign", "arcdps_foreign": "d3d11.dll"], { _ in }),
-    // after an import with ReShade off, and while the game runs (under the running note)
-    ("report", false, ["reshade_folder": folder], { s in s.reshadeReport = report }),
-    ("report", true, ["reshade_folder": folder], { s in s.reshadeReport = report }),
-    ("report-running", false, ["running": "yes", "reshade": "on", "reshade_state": "on", "reshade_dll": "d3d11.dll",
-                               "reshade_folder": folder], { s in
-      s.reshadeReport = report + " Guild Wars 2 is running: pick the preset in ReShade's menu (Home key)."
-    }),
-    ("importing", false, ["reshade_folder": folder], { s in s.reshadeImporting = true }),
-  ]
-  for (name, dark, values, adjust) in reshade {
-    let s = settings(values)
-    adjust(s)
-    await queue.draw(SettingsView(settings: s), size: SettingsView.designSize, dark: dark,
-                     to: dir.appendingPathComponent("settings-interface-reshade-\(name)-\(dark ? "dark" : "light").png"))
-  }
-  // Blish HUD in the Interface pane, in a window tall enough for the notes under the addons, and the
-  // Native fullscreen it holds off in the Game pane
-  for (name, values, adjust) in blishhudStates {
-    for dark in [false, true] {
-      let s = settings(values)
-      adjust(s)
-      await queue.draw(SettingsView(settings: s), size: CGSize(width: 780, height: 620), dark: dark,
-                       to: dir.appendingPathComponent("settings-interface-blishhud-\(name)-\(dark ? "dark" : "light").png"))
-    }
-  }
-  await queue.finish()
-  UserDefaults.standard.set(SettingsPane.game.rawValue, forKey: SettingsView.selectedPaneKey)
-  for dark in [false, true] {
-    await queue.draw(SettingsView(settings: settings(blishhudOn)), size: CGSize(width: 780, height: 620), dark: dark,
-                     to: dir.appendingPathComponent("settings-game-blishhud-on-\(dark ? "dark" : "light").png"))
-  }
-  await queue.finish()
+  window.close()
 }
 
 // MARK: - The launcher kit's shell
 
-// LauncherProfile.gw2 in the kit's shell, which no window of the app shows yet
+// LauncherProfile.gw2 in the kit's shell
 @MainActor
 func renderLauncher(_ dir: URL) async {
   func fail(_ message: String) -> Never {
@@ -1609,12 +1121,19 @@ func checkSettings() async {
     let s = drawer(extra)
     guard s.row(id)?.error == why, !s.press(id), s.flow.question == nil else { fail("\(id) with \(extra): \(s.row(id)?.error ?? "no reason")") }
   }
+  // (its row shows only with Direct mouse input on, which takes that reason away)
+  let speed = drawer(["mousespeed_state": "off:Needs Direct mouse input, which is off."]).row("mousespeed")
+  guard let speed, speed.error == nil, !speed.dimmed else { fail("Camera speed: \(speed?.error ?? "no row")") }
 
-  // The old window's panes, until a tab was open here
+  // From its disk image the app changes nothing
+  let onImage = gw2Stage(installer("ready"), settings: settings(), place: .diskImage)
+  guard !onImage.press("retina"), !onImage.press("arcdps"), !onImage.press("reinstall-engine") else { fail("a change from the disk image") }
+
+  // The panes of 0.2's Settings window, until a tab was open here
   let defaults = UserDefaults(suiteName: "gw2om-render-\(UUID().uuidString)")!
   for (pane, tab) in [("graphics", SettingsTab.display), ("performance", .display), ("interface", .display), ("game", .game), ("mouse", .game),
                       ("updates", .help), ("troubleshooting", .help), ("", .game)] {
-    defaults.set(pane, forKey: SettingsView.selectedPaneKey)
+    defaults.set(pane, forKey: SettingsTab.oldPaneKey)
     guard SettingsTab.last(in: defaults) == tab else { fail("the pane \(pane) opens \(SettingsTab.last(in: defaults))") }
   }
   defaults.set("addons", forKey: SettingsTab.lastKey)
@@ -1696,13 +1215,22 @@ func checkSettings() async {
     guard b.stage.testModal?.body == .message("Did use"), b.calls("reshade") == ["reshade import /x/Golden Hour.ini", "reshade use Golden Hour.ini"] else {
       fail("the preset: \(b.calls("reshade"))")
     }
+    // Files dropped on the window go to ReShade only while the drawer is open with no question in front
+    let files = [URL(fileURLWithPath: "/x/Two.ini")]
+    guard !b.stage.dropReshade(files) else { fail("a drop behind a report") }
+    b.stage.testModal?.primaryAction.action()
+    guard b.stage.dropReshade(files), b.stage.navigation.selectedSettingsTabID == SettingsTab.addons.rawValue else { fail("a drop on Settings") }
+    await b.until("the drop") { s.importedPreset != nil }
+    b.stage.testModal?.primaryAction.action()
+    b.stage.navigation.closeDrawer()
+    guard !b.stage.dropReshade(files), b.calls("reshade").last == "reshade import /x/Two.ini" else { fail("a drop with the drawer closed") }
     b.remove()
   }
 }
 
 // MARK: - The stage's pictures
 
-// The stage in every state, through the host the app's window will use
+// The stage in every state, through the host the app's window shows
 @MainActor
 func renderStage(_ dir: URL) async {
   let legal = LauncherLegalModel.gw2()
@@ -1833,11 +1361,24 @@ func renderSettings(_ dir: URL) async {
 
 // MARK: - The About panel
 
+// The About panel's content as AppKit's standard panel lays it out: the icon, the name, the version
+// and the credits (AppActions.aboutOptions, what the menu's About item shows)
+@MainActor
+func renderAbout(_ dir: URL) async {
+  let queue = RenderQueue()
+  for dark in [false, true] {
+    await queue.draw(AboutRender(options: AppActions.aboutOptions(credits: Installer().credits)),
+                     size: CGSize(width: 300, height: 470), dark: dark,
+                     to: dir.appendingPathComponent("about-\(dark ? "dark" : "light").png"))
+  }
+  await queue.finish()
+}
+
 struct AboutRender: View {
   let options: [NSApplication.AboutPanelOptionKey: Any]
   var body: some View {
     VStack(spacing: 6) {
-      Image(nsImage: NSImage(contentsOf: Brand.resources.appendingPathComponent("AppIcon.icns")) ?? NSImage())
+      Image(nsImage: NSImage(contentsOf: Kit.resources.appendingPathComponent("AppIcon.icns")) ?? NSImage())
         .resizable().frame(width: 64, height: 64)
         .padding(.top, 34)
       Text(options[.applicationName] as? String ?? "?").font(.system(size: 14, weight: .bold))

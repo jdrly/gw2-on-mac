@@ -1,6 +1,6 @@
-// The kit's Settings drawer for GW2 on Mac: four tabs over GameSettings, the same settings and
-// actions as the Settings window (Settings.swift). A row is a title and one control. Under it stands
-// only why it can't change now, or why its last change failed. LauncherHostGW2.swift shows it.
+// The kit's Settings drawer for GW2 on Mac: four tabs over GameSettings (Settings.swift). A row is a
+// title and one control. Under it stands only why it can't change now, or why its last change failed.
+// LauncherHostGW2.swift shows it.
 
 import AppKit
 import SwiftUI
@@ -9,14 +9,16 @@ enum SettingsTab: String, CaseIterable {
   case game, display, addons, help
 
   static let lastKey = "settingsTab"
+  // the pane open last in the Settings window that 0.2 has
+  static let oldPaneKey = "settingsPane"
 
-  // The tab open last, or else the one that has the Settings window's last pane
+  // The tab open last, or else the one with what that pane had
   static func last(in defaults: UserDefaults = .standard) -> SettingsTab {
     if let tab = SettingsTab(rawValue: defaults.string(forKey: lastKey) ?? "") { return tab }
-    switch SettingsPane(rawValue: defaults.string(forKey: SettingsView.selectedPaneKey) ?? "") {
-    case .graphics, .performance, .interface: return .display
-    case .updates, .troubleshooting: return .help
-    case .game, .mouse, nil: return .game
+    switch defaults.string(forKey: oldPaneKey) {
+    case "graphics", "performance", "interface": return .display
+    case "updates", "troubleshooting": return .help
+    default: return .game
     }
   }
 
@@ -194,8 +196,9 @@ extension GW2Stage {
 
   // MARK: Rows
 
-  // gw2om.sh would refuse a change now: something else has its lock
-  private var working: Bool { !settings.loaded || flow.installer.isBusy || settings.action != nil || settings.addonWorking || settings.reshadeImporting }
+  // gw2om.sh would refuse a change now, since something else has its lock, or the app can't stay where
+  // it was opened from
+  private var working: Bool { !settings.loaded || flow.installer.isBusy || settings.working || place != .fine }
   private var locked: Bool { working || !settings.installed || flow.installer.gated }
 
   private func toggle(_ id: String, _ title: String, enabled: Bool = true, blocked: String? = nil,
@@ -228,6 +231,15 @@ extension GW2Stage {
       DrawerProgress(fraction: fraction, progress: job.progress, removing: settings.values[id] != "on"))))
   }
 
+  // Presets, zips and folders dropped on the open drawer, as Presets and shaders' Add… takes them.
+  // Their tab shows, where the report and an error are
+  func dropReshade(_ urls: [URL]) -> Bool {
+    guard navigation.activeDrawer == .settings, modal == nil, !locked, urls.contains(where: \.isFileURL) else { return false }
+    navigation.selectedSettingsTabID = SettingsTab.addons.rawValue
+    settings.importReshade(urls)
+    return true
+  }
+
   // MARK: Why not
 
   private func failure(_ id: String) -> String? { settings.failed == id ? settings.error : nil }
@@ -237,7 +249,7 @@ extension GW2Stage {
   private func off(_ key: String) -> String? {
     guard settings.installed, let state = settings.values["\(key)_state"], state.hasPrefix("off:") else { return nil }
     let reason = state.dropFirst(4), on = { settings.values[$0] == "on" }
-    if reason.hasPrefix("Needs Raw mouse-look") { return on("rawmouse") ? nil : "Turn on Direct mouse input first." }
+    if reason.hasPrefix("Needs Direct mouse input") { return on("rawmouse") ? nil : "Turn on Direct mouse input first." }
     if reason.hasPrefix("Needs Retina") { return on("retina") ? nil : "Turn on Retina resolution first." }
     if reason.hasPrefix("Blish HUD") { return on("blishhud") ? "Turn off Blish HUD first." : nil }
     if reason.contains("dev-switches.conf") { return "Set in dev-switches.conf. Take its line out first." }

@@ -5,10 +5,10 @@
 // Release builds carry the feed, the latest GitHub release's appcast.xml, and the EdDSA public key,
 // which build.sh puts into Info.plist from GW2_ON_MAC_FEED_URL and GW2_ON_MAC_ED_PUBLIC_KEY. A build
 // without them has an empty SUFeedURL and no SUPublicEDKey, and start() leaves Sparkle unstarted:
-// Check for Updates… is disabled and the Updates pane says so (README.md, Releasing).
+// Check for Updates… is disabled and Settings has no update rows (README.md, Releasing).
 //
 // Sparkle keeps its settings in the app's defaults (cz.jandrly.gw2onmac). Installing an update
-// always takes a click. Only an install, repair or uninstall in progress holds an update.
+// always takes a click. Only an operation in progress (an install, an addon's download) holds an update.
 //
 // For testing, `defaults write cz.jandrly.gw2onmac GW2UpdateFeedURL <url>` replaces the feed
 // (Sparkle accepts http only on 127.0.0.1/localhost), which also starts Sparkle without a feed in
@@ -42,11 +42,9 @@ final class Updates: NSObject, SPUUpdaterDelegate {
   private(set) var updater: SPUUpdater?
   private var userDriver: UserDriver?
   private var heldInstall: (() -> Void)?
-  // true while an install or uninstall runs: an update waits for it
+  // true while an operation of the installer's or of Settings' runs: an update waits for it. (The
+  // window's questions are drawn inside it and hold nothing)
   var isBusy: () -> Bool = { false }
-  // a sheet is open on the main window (it would keep the app from quitting), and closing it
-  var sheetOpen: () -> Bool = { false }
-  var closeSheets: () -> Void = {}
 
   // Starts Sparkle; without it (not the app bundle, Sparkle failed), no updates.
   func start() {
@@ -87,11 +85,11 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     set { if !Updates.isDevBuild { updater?.automaticallyChecksForUpdates = newValue } }
   }
 
-  // An install or uninstall has finished: a held update goes ahead.
+  // An operation has finished: a held update goes ahead once none runs.
   func installerIdle() {
-    guard let install = heldInstall else { return }
+    guard !isBusy(), let install = heldInstall else { return }
     heldInstall = nil
-    NSLog("\(appName): the installer has finished; installing the update")
+    NSLog("\(appName): the task has finished; installing the update")
     install()
   }
 
@@ -104,14 +102,8 @@ final class Updates: NSObject, SPUUpdaterDelegate {
 
   func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
                untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
-    if !isBusy() {
-      guard sheetOpen() else { return false }
-      // close it first, then let Sparkle quit and relaunch the app
-      closeSheets()
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { installHandler() }
-      return true
-    }
-    NSLog("\(appName): holding the update to %@ until the installer has finished", item.displayVersionString)
+    guard isBusy() else { return false }
+    NSLog("\(appName): holding the update to %@ until the current task has finished", item.displayVersionString)
     heldInstall = installHandler
     userDriver?.window.showHeld()
     return true
@@ -366,7 +358,7 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
     show(.ready)
   }
 
-  // Install was chosen while an install or uninstall runs (Updates holds it until it ends).
+  // Install was chosen while an operation runs (Updates holds it until it ends).
   func showHeld() {
     model.clearActions()
     model.onAcknowledge = { [weak self] in self?.close() }

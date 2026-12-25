@@ -2,7 +2,7 @@
 # ReShade alone. Slice reshade, group addons.
 
 . scripts/sandbox/reshade-fixture.sh
-section "ReShade (Settings › Interface)"
+section "ReShade (Settings › Addons)"
 rm -f "$GD/d3d11.dll" "$GD/dxgi.dll"; rm -rf "$GD/addons"
 check "ReShade off by default: reshade=off, reshade_state=off, version 6.8.0, the folder named" eval 'SET_OUT=$(g settings); [ "$(st reshade reshade_state reshade_version)/$(kv "$SET_OUT" reshade)" = off/off/6.8.0/off ] && [ "$(kv "$SET_OUT" reshade_folder)" = "$RSF" ]'
 # what's in the way (arcdps works alongside ReShade in "arcdps and ReShade together" below)

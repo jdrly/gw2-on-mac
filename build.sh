@@ -32,7 +32,7 @@
 #                                      FEX_INLINECALLS in a development build, a list per build
 #                                      named by its Gw2-64.exe's sha256, and the patterns that find
 #                                      a list's sites in another build (src/callsites)
-#   Contents/Resources/Fonts/, Art/    the design's typefaces (SIL OFL) and artwork
+#   Contents/Resources/Fonts/, Art/    the launcher kit's typeface (SIL OFL) and the window's artwork
 #   Contents/Resources/Licenses/       licences of the app and everything bundled
 # The Wine engine is not bundled: gw2om.sh downloads athei's Mach9 release at install time (an arm64
 # Wine with FEX and his DXMT build; pinned URL, size and sha256 in src/gw2om.sh) and uses it as it
@@ -251,8 +251,8 @@ compute_fast_stamp() {
       find src/native -maxdepth 1 -type f -name '*.swift'
       find src/helpers -maxdepth 1 -type f -name '*.c'
       # (onmac-kit.lock pins the hash of the kit's MANIFEST.sha256, which names its every file)
-      printf '%s\n' build.sh scripts/shared-cache.sh scripts/onmac-kit.sh onmac-kit.lock src/Info.plist src/icons/LICENSE.txt
-      find src/art src/fonts src/AppIcon.icon -type f
+      printf '%s\n' build.sh scripts/shared-cache.sh scripts/onmac-kit.sh onmac-kit.lock src/Info.plist
+      find src/art src/AppIcon.icon -type f
     } | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256
   } | shasum -a 256 | cut -d' ' -f1
 }
@@ -267,9 +267,9 @@ if [ "$FAST" = 1 ] && [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE" 2>/dev/null
   [ -d "$APP/Contents/Frameworks/Sparkle.framework" ] &&
   [ -x "$R/helpers/procpaths" ] && [ -x "$R/helpers/sessionlock" ] && [ -x "$R/helpers/callsites" ] &&
   [ -f "$R/Assets.car" ] && [ -f "$R/AppIcon.icns" ] &&
-  [ -f "$R/Licenses/sparkle/LICENSE" ] && [ -d "$R/Licenses/fonts" ] && [ -f "$R/Licenses/lucide/LICENSE.txt" ] &&
+  [ -f "$R/Licenses/sparkle/LICENSE" ] &&
   [ -f "$R/Fonts/BarlowCondensed-Bold.ttf" ] && [ -f "$R/Licenses/fonts/BarlowCondensed-OFL.txt" ] && [ -f "$R/Licenses/onmac-kit/LICENSE" ] &&
-  [ -d "$R/Fonts" ] && [ -f "$R/Art/gw2-background.webp" ] && [ -f "$R/Art/gw2-logo.png" ]; then
+  [ -f "$R/Art/gw2-background.webp" ] && [ -f "$R/Art/gw2-logo.png" ]; then
   FAST_HIT=1
 fi
 
@@ -331,8 +331,7 @@ if [ "$FAST_HIT" = 0 ]; then
   rm -rf "$APP/Contents/Frameworks/Sparkle.framework/XPCServices" \
     "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices"
 
-  mkdir -p "$R/Fonts" "$R/Art"
-  install -m 644 src/fonts/*.ttf "$R/Fonts/"
+  mkdir -p "$R/Art"
   install -m 644 src/art/*.png src/art/*.webp "$R/Art/"
   # (at the sizes LauncherProfile.gw2 lays them out for)
   for f in "gw2-background.webp 2200 1400" "gw2-logo.png 432 184"; do
@@ -347,11 +346,9 @@ if [ "$FAST_HIT" = 0 ]; then
   compile_helper sessionlock src/helpers/sessionlock.c
   compile_helper callsites src/helpers/callsites.c
 
-  # Static licences (Sparkle, Fonts, Lucide)
-  mkdir -p "$R/Licenses/sparkle" "$R/Licenses/fonts" "$R/Licenses/lucide"
+  # Sparkle's licence, and the launcher kit's font with its licences
+  mkdir -p "$R/Licenses/sparkle"
   cp "$SPARKLE/LICENSE" "$R/Licenses/sparkle/LICENSE"
-  cp src/fonts/*-OFL.txt "$R/Licenses/fonts/"
-  cp src/icons/LICENSE.txt "$R/Licenses/lucide/LICENSE.txt"
   onmac_kit_stage "$R"
 
   # The Liquid Glass icon from Icon Composer's document (Assets.car, CFBundleIconName), plus the
@@ -490,15 +487,11 @@ $KK_NOTE
 Sparkle $SPARKLE_VERSION (app updates), https://sparkle-project.org: MIT-style licence, see
 sparkle/LICENSE.
 
-Fonts/: Cinzel (https://github.com/NDISCOVER/Cinzel), Marcellus (Astigmatic) and Alegreya Sans
-(Huerta Tipográfica), from Google Fonts, unmodified: SIL Open Font License 1.1, see fonts/.
-Barlow Condensed (The Barlow Project Authors), from the launcher kit below: the same licence.
+Fonts/: Barlow Condensed (The Barlow Project Authors), from the launcher kit below, unmodified:
+SIL Open Font License 1.1, see fonts/.
 
 The launcher kit $ONMAC_KIT_VERSION, compiled into the app, from jdrly/onmac-io,
 https://github.com/jdrly/onmac-io/tree/$ONMAC_KIT_COMMIT: MIT licence, see onmac-kit/LICENSE.
-
-Icons: Lucide (lucide-static 0.460.0, https://lucide.dev), drawn from their path data: ISC
-licence, see lucide/LICENSE.txt.
 
 Not included in this app: the Wine engine, athei's Mach9 ($ENGINE_NAME: Wine with his patches,
 FEX, DXMT, Mesa, vkd3d-proton, GStreamer and the rest its release page lists, each under its own

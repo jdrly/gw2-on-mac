@@ -1,21 +1,18 @@
 # Artwork
 
 My design's own art. `build.sh` and `scripts/ui-render.sh` put the images into `Resources/Art`, not
-this file. The window draws `painting.webp`, `header-dark.png` and `header-light.png`. The launcher
-kit's shell draws `gw2-background.webp` and `gw2-logo.png` (`LauncherProfile.gw2`), which I made from
-the files here. A new export changes its row below.
+this file. The window draws both (`LauncherProfile.gw2`). A new export changes its row below.
 
 | File | Pixels | SHA-256 |
 |---|---|---|
-| `painting.webp` | 1792x592, with alpha | `2bbcd38d54392a0bf13cfc7d57e948baba93ded3c43cdb878aaef189bb064cbb` |
-| `header-dark.png` (a JPEG) | 2736x384 | `80e3fd884e2e8bdb0b035d43f6610ef0c8173a0e0bba9a2ebcc61c403f2e435c` |
-| `header-light.png` (a JPEG) | 2736x384 | `91016791d4bf378a0803835dcba48e9f43a742d272880c5a7c9bcc46deaf628a` |
 | `gw2-background.webp` | 2200x1400 | `ece5755a4c9d4ed6833be5954945d65c56ea88fd86cc0cdba519b965ea8168b1` |
 | `gw2-logo.png` | 432x184, with alpha | `e7a0bffbed93b6c3676b73aef26e1ead31988b91f3f68aaf8f92771df72d600b` |
 
 ## gw2-background.webp
 
-The kit's 1100x700 pt window at 2x, on `#14110E`. Both sources are at their own size, one source
+The kit's 1100x700 pt window at 2x, on `#14110E`. Its sources are two exports of the design that
+`src/art` had until 0.3.0 (last in commit `5244309`): `painting.webp` (1792x592, SHA-256 `2bbcd38d…`)
+and `header-dark.png` (2736x384, `80e3fd88…`). Both are at their own size, one source
 pixel to one canvas pixel. Positions are canvas pixels from the top left, and each feather is a
 smoothstep.
 

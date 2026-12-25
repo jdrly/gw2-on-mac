@@ -1,7 +1,7 @@
 # shellcheck shell=bash disable=SC2034,SC2154
-# Repair and Troubleshooting. Slice repair, group sessions.
+# Repair and Settings › Help. Slice repair, group sessions.
 
-section "Repair and Troubleshooting"
+section "Repair and Settings › Help"
 sessions_reset
 T="$ENG/lib/wine/dxgi/dxmt"
 echo "an earlier build" >"$T/aarch64-windows/d3d11.dll"; echo v0.80-500-g0123456 >"$T/.gw2om-dxmt"

@@ -9,7 +9,7 @@ check "  settings.conf of a fresh install: settings_version=4, fastlocks on, win
   eval 'grep -qx settings_version=4 "$AD/settings.conf" && grep -qx fastlocks=on "$AD/settings.conf" && ! grep -qE "^(dxmt|metal|warm|vsync)=" "$AD/settings.conf" && grep -qx wine=mine "$AD/settings.conf" && grep -qx macdrv=mine "$AD/settings.conf" && grep -qx fex=mine "$AD/settings.conf"'
 
 check "default: Steam in the background on" [ "$(kv "$SET_OUT" steambg)" = on ]
-check "default: Quit Steam when the game quits on" [ "$(kv "$SET_OUT" quitsteam)" = on ]
+check "default: Quit Steam with game on" [ "$(kv "$SET_OUT" quitsteam)" = on ]
 check "settings: a state for each of the 25 keys" [ "$(printf '%s\n' "$SET_OUT" | grep -cE '^[a-z_]+_state=(ok|off:.+)$')" = 25 ]
 # Launcher frames left Settings in #446 (docs/adr/0035): a settings.conf with its key reads as
 # before, and the next write drops the line
@@ -101,7 +101,7 @@ fi
 check "  rawmouse ok" [ "$(sett rawmouse_state)" = ok ]
 g set rawmouse off >/dev/null
 check "  rawmouse off: mousespeed greyed, saying so first; set mousespeed 1.5 refused" \
-  eval '[ "$(sett mousespeed_state)" = "off:Needs Raw mouse-look, which is off." ] && ! "$G" set mousespeed 1.5 >/dev/null 2>&1'
+  eval '[ "$(sett mousespeed_state)" = "off:Needs Direct mouse input, which is off." ] && ! "$G" set mousespeed 1.5 >/dev/null 2>&1'
 g set rawmouse on >/dev/null
 # (that write read fex as reset, mine, at version 1: back to the engine's own, set above)
 ! fexb || g set fex engine >/dev/null
@@ -109,12 +109,12 @@ out=$(g set coolworkers 5 2>&1) && rc=0 || rc=$?
 check "set coolworkers 5: refused as an unknown setting" eval '[ "$rc" = 2 ] && [ "$out" = "@error Unknown setting: coolworkers=5" ]'
 out=$(g set gamemode off 2>&1) && rc=0 || rc=$?
 check "set gamemode off: refused as an unknown setting (the key left in #269)" eval '[ "$rc" = 2 ] && [ "$out" = "@error Unknown setting: gamemode=off" ]'
-# (a greyed key: mousespeed while Raw mouse-look is off)
+# (a greyed key: mousespeed while Direct mouse input is off)
 g set rawmouse off >/dev/null
 sed -i '' 's/^mousespeed=.*/mousespeed=1.5/' "$AD/settings.conf"
 g set hud off >/dev/null
-check "  a greyed key keeps what settings.conf says (mousespeed=1.5 by hand while Raw mouse-look is off)" \
-  eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" mousespeed)" = 1.5 ] && grep -qx mousespeed=1.5 "$AD/settings.conf" && [ "$(kv "$SET_OUT" mousespeed_state)" = "off:Needs Raw mouse-look, which is off." ]'
+check "  a greyed key keeps what settings.conf says (mousespeed=1.5 by hand while Direct mouse input is off)" \
+  eval 'SET_OUT=$(g settings); [ "$(kv "$SET_OUT" mousespeed)" = 1.5 ] && grep -qx mousespeed=1.5 "$AD/settings.conf" && [ "$(kv "$SET_OUT" mousespeed_state)" = "off:Needs Direct mouse input, which is off." ]'
 sed -i '' 's/^mousespeed=.*/mousespeed=1/' "$AD/settings.conf"
 g set rawmouse on >/dev/null
 # My files go into the engine only when it is this app's and their records name its engine
@@ -376,7 +376,7 @@ check "set retina off while a Play holds the session's lock: saved" sh -c "'$G' 
 check "  but the registry is left alone" reg "$ALL_MAC" RetinaMode y
 check "  and the lock is still the Play's" "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock"
 check "set nativefs on while a Play holds the session's lock: refused, the setting and the registry kept" \
-  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 and Steam first: Native fullscreen" && [ "$(sett nativefs)" = off ] && nfreg n'
+  eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 and Steam first: Fullscreen in its own Space" && [ "$(sett nativefs)" = off ] && nfreg n'
 kill $hp 2>/dev/null; wait $hp 2>/dev/null
 check "  once it's free, a setting writes the registry and lets the lock go" sh -c "'$G' set retina off >/dev/null && ! '$APP/Contents/Resources/helpers/sessionlock' held '$AD/.session.lock'"
 check "  RetinaMode=n" reg "$ALL_MAC" RetinaMode n

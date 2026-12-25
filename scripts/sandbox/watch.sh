@@ -44,7 +44,7 @@ steam_down
 
 g set quitsteam off >/dev/null
 splay; steam_up
-check "Quit Steam when the game quits off: quit_steam=no" [ "$(sess started_steam)/$(sess quit_steam)" = yes/no ]
+check "Quit Steam with game off: quit_steam=no" [ "$(sess started_steam)/$(sess quit_steam)" = yes/no ]
 game_session
 check "  Steam left running" eval 'watch_done && [ "$(sess result)" = left_running ] && steam_runs && ! has "$STANDIN_LOG" "steam.exe -shutdown"'
 steam_down
@@ -131,7 +131,7 @@ for retry in waiting_game playing; do
   steam_down
 done
 
-# Raw mouse-look switched between two game starts with Steam still open: the Play that joins the
+# Direct mouse input switched between two game starts with Steam still open: the Play that joins the
 # session records its own rules in session.env (the session report names the mouse from them), and
 # keeps the rest of the session's record
 rules_recorded() { [ "$(sed -n 's/^RULE=//p' "$LOGS/session.env")" = "$(cat "$AD/compatdb.rules")" ]; }

@@ -1,9 +1,9 @@
-// The app (SwiftUI). The main window (MainWindow.swift) shows this Mac's state and
-// the launch panel, and runs Resources/gw2om.sh (status, install, finish, repair, uninstall,
-// play), which does the actual work and streams its progress back as "@" lines (see the header
-// of src/gw2om.sh). Also here: the app menu (About, Check for Updates…, Settings…, Collect
-// Logs…, Quit), with Settings.swift (the Settings window) and Updates.swift (Sparkle, off until
-// there is a feed).
+// The app (SwiftUI). Its one window is the launcher kit's shell (LauncherHostGW2.swift), with what the
+// app does next on its stage and Settings, Community, Legal and the release notes in its drawer. It runs
+// Resources/gw2om.sh (status, install, finish, repair, uninstall, play), which does the actual work
+// and streams its progress back as "@" lines (see the header of src/gw2om.sh). Also here: the menus
+// (About, Check for Updates…, Settings…, Collect Logs…, Show Steam, Bring Game to Front), with
+// Updates.swift (Sparkle, off until there is a feed).
 //
 // Unlike SWTOR on Mac, the app changes no existing install: it creates its own engine, bottle
 // and graphics, and installs the game into them through Steam or ArenaNet's own installer.
@@ -159,10 +159,6 @@ final class Installer {
   var chosenGame: GameFolder?
   var folderProblem: String?
   var bringSettings = true
-  // a sheet or alert is open on the main window (it keeps the app from quitting), and a request
-  // to close them
-  var sheetOpen = false
-  var closeSheets = 0
   let credits: [String: String]
   // the Play button is starting the game (Play.swift)
   var launching = false
@@ -186,9 +182,9 @@ final class Installer {
   let script: URL
 
   // (another script only in scripts/ui-render.swift's checks of the handlers)
-  init(script: URL = Brand.resources.appendingPathComponent("gw2om.sh")) {
-    self.script = script
-    credits = Installer.readProperties(Brand.resources.appendingPathComponent("app.properties"))
+  init(script: URL? = nil) {
+    self.script = script ?? Kit.resources.appendingPathComponent("gw2om.sh")
+    credits = Installer.readProperties(Kit.resources.appendingPathComponent("app.properties"))
   }
 
   deinit {
@@ -201,8 +197,8 @@ final class Installer {
   var isBusy: Bool { isOperating }
   var loaded: Bool { !status.isEmpty }
   var macosOK: Bool { status["macos_ok"] != "no" }
-  // Below the engine's macOS (status macos_ok=no) the app opens only to show the popup that sends
-  // the player to the fallback release for this macOS (RollbackSheet's gate): no move, no install,
+  // Below the engine's macOS (status macos_ok=no) the app opens only to send the player to the
+  // fallback release for this macOS (GW2Stage's gate): no move, no install,
   // no Sparkle, and the window calls nothing but status (docs/adr/0021, docs/adr/0040)
   var gated: Bool { status["macos_ok"] == "no" }
   // status has said this Mac runs the engine: what writes (Collect Logs) waits for it
@@ -303,7 +299,7 @@ final class Installer {
       ? (false, "Installed · \(appVersion)") : (true, "\(installedVersion) · Repair to update")
   }
 
-  // The panel the right column shows (rolledBack: the game is in GW2 on Mac 0.1's folder after
+  // What the stage shows (rolledBack: the game is in GW2 on Mac 0.1's folder after
   // Rollback, and Move in brings it back)
   enum Panel { case choose, installing, ready, starting, playing, rolledBack }
   var panel: Panel {
@@ -592,7 +588,7 @@ final class Installer {
     }
   }
 
-  // copying: the game folder I said yes to (Game files I already have), as the alert showed it
+  // copying: the game folder I said yes to (My files), as the question showed it
   func start(_ operation: Operation, copying: GameFolder? = nil) {
     guard !isOperating else { return }
     if operation == .repair {
@@ -817,7 +813,7 @@ enum Support {
   static let project = URL(string: "https://github.com/jdrly/gw2-on-mac")!
 }
 
-// The design's disclaimer (the window's footer, the badge's popover, About)
+// The disclaimer (the Legal drawer, About)
 let disclaimer = "Unofficial. Not made, endorsed or supported by ArenaNet or NCSOFT. Guild Wars 2 is a "
   + "trademark of NCSOFT Corporation."
 
@@ -875,7 +871,7 @@ enum AppActions {
   // the app, "ntdll <commit> <sha256>", "macdrv <commit> <sha256>" and "fex <commit> <sha256>", or
   // "none", my ntdll.so, winemac.so and FEX, and "engine <name> wine <commit> ...")
   static func componentVersions() -> String {
-    let url = Brand.resources.appendingPathComponent("VERSIONS")
+    let url = Kit.resources.appendingPathComponent("VERSIONS")
     guard let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
     var parts: [String] = []
     for line in text.split(separator: "\n") {
@@ -902,7 +898,7 @@ final class LogCollector {
   func collect() {
     guard !busy else { return }
     busy = true
-    let script = Brand.resources.appendingPathComponent("collect-logs.sh")
+    let script = Kit.resources.appendingPathComponent("collect-logs.sh")
     DispatchQueue.global(qos: .userInitiated).async {
       let process = Process()
       process.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -970,13 +966,19 @@ struct AppCommands: Commands {
     CommandGroup(replacing: .appSettings) {
       Button("Settings…") { openSettings() }
       .keyboardShortcut(",")
-      // (before an install too while 0.1 has one: Troubleshooting's Start fresh; never below the
-      // engine's macOS)
+      // (before an install too while 0.1 has one: Help's Start fresh; never below the engine's macOS)
       .disabled(installer.gated || !installer.installed && installer.status["old_install"] != "yes")
       Button(logs.busy ? "Collecting Logs…" : "Collect Logs…") { logs.collect() }
         .disabled(logs.busy || !installer.macosChecked)
     }
     CommandGroup(replacing: .newItem) {}
+    // The stage's own buttons, each while the stage has it
+    CommandMenu("Game") {
+      Button("Show Steam") { installer.showSteam() }
+        .disabled(installer.panel != .starting || installer.session?.arenanet != false || installer.session?.steamRunning != true)
+      Button("Bring Game to Front") { installer.bringGameToFront() }
+        .disabled(!installer.gameRunning && installer.panel != .playing)
+    }
     CommandGroup(replacing: .help) {
       Link("Get Help on Discord", destination: Support.discord)
       Link("Report a Problem on GitHub", destination: Support.issues)
@@ -989,21 +991,29 @@ struct AppCommands: Commands {
 // Hosts a SwiftUI root view in a hidden-titlebar NSWindow whose minimum size AppKit owns directly
 // (#429, #310). Wrapping the NSHostingView in a plain NSView container with empty sizingOptions
 // and safeAreaRegions keeps SwiftUI out of the NSWindow constraint-resize and safe-area
-// corner-inset display-cycle loop on macOS 26 without clearing window.contentMinSize.
+// corner-inset display-cycle loop on macOS 26 without clearing window.contentMinSize. (The kit's
+// launcherWindow() needs that safe area to put its content under the title bar, so its size and its
+// limit, the screen's visible part, are here.)
 @MainActor
-func makeAppWindow<V: View>(title: String, size: CGSize, rootView: V) -> (NSHostingView<V>, NSWindow) {
+func makeAppWindow<V: View>(rootView: V) -> (NSHostingView<V>, NSWindow) {
+  let visible = NSScreen.main?.visibleFrame.size
+  let size = CGSize(width: min(LauncherShellMetrics.referenceWidth, visible?.width ?? .infinity),
+                    height: min(LauncherShellMetrics.referenceHeight, visible?.height ?? .infinity))
   let window = NSWindow(
     contentRect: NSRect(origin: .zero, size: size),
     styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
     backing: .buffered,
     defer: false
   )
-  window.title = title
+  window.title = appName
   window.titlebarAppearsTransparent = true
   window.titleVisibility = .hidden
   window.isReleasedWhenClosed = false
   window.isRestorable = false
   window.tabbingMode = .disallowed
+  // (the shell is dark only)
+  window.appearance = NSAppearance(named: .darkAqua)
+  window.backgroundColor = NSColor(LauncherPalette.gw2.base)
 
   let container = NSView(frame: NSRect(origin: .zero, size: size))
   let hosting = NSHostingView(rootView: rootView)
@@ -1013,33 +1023,36 @@ func makeAppWindow<V: View>(title: String, size: CGSize, rootView: V) -> (NSHost
   hosting.autoresizingMask = [.width, .height]
   container.addSubview(hosting)
   window.contentView = container
-  window.contentMinSize = size
+  window.contentMinSize = CGSize(width: LauncherShellMetrics.minimumWidth, height: LauncherShellMetrics.minimumHeight)
   window.setContentSize(size)
   return (hosting, window)
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
   let installer: Installer
   let updates = Updates()
   let settings = GameSettings()
   let logs = LogCollector()
-  private var mainWindow: NSWindow?
-  private var settingsWindow: NSWindow?
-  private var collectLogsObserver: NSObjectProtocol?
+  private let stage: GW2Stage
+  private var window: NSWindow?
 
   override init() {
     Kit.registerFonts()
     installer = Installer()
+    stage = GW2Stage(flow: PanelFlow(installer: installer), settings: settings, logs: logs,
+                     navigation: LauncherNavigationState(), place: AppPlace.verdict(for: Bundle.main.bundlePath))
     super.init()
   }
 
+  // An operation of the installer's or of Settings' runs: the script finishes or rolls back first
+  private var isBusy: Bool { installer.isBusy || settings.working }
+
   func applicationDidFinishLaunching(_ notification: Notification) {
     settings.updates = updates
-    updates.isBusy = { [installer] in installer.isBusy }
-    updates.sheetOpen = { [installer] in installer.sheetOpen }
-    updates.closeSheets = { [installer] in installer.closeSheets += 1 }
+    updates.isBusy = { [unowned self] in self.isBusy }
     installer.onIdle = { [updates] in updates.installerIdle() }
+    settings.onIdle = { [updates] in updates.installerIdle() }
     // (Sparkle once the first status says this Mac runs the engine: below its macOS, no update
     // check, and Check for Updates… stays disabled; the settings after it, since they set its
     // automatic checks)
@@ -1047,61 +1060,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if runs { updates.start() }
       settings.reload()
     }
-    // Settings › Troubleshooting's Collect…
-    collectLogsObserver = NotificationCenter.default.addObserver(
-      forName: .collectLogs, object: nil, queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated {
-        guard let self, self.installer.macosChecked else { return }
-        self.logs.collect()
-      }
-    }
-    let (_, window) = makeAppWindow(
-      title: appName,
-      size: MainView.designSize,
-      rootView: MainView(installer: installer, settings: settings, openSettings: { [weak self] in
-        self?.showSettings()
-      })
-    )
+    let (_, window) = makeAppWindow(rootView: LauncherHostGW2(stage: stage, offer: updates.offer, legal: .gw2()))
     window.center()
-    mainWindow = window
-    window.makeKeyAndOrderFront(nil)
-    installer.refresh()
+    self.window = window
+    refresh()
+    showWindow()
+  }
+
+  func applicationDidBecomeActive(_ notification: Notification) { refresh() }
+
+  // (from its disk image or a temporary folder the app only says to move it: a status could start the
+  // move from 0.1 or an engine update there)
+  private func refresh() {
+    if stage.place == .fine { installer.refresh() }
+  }
+
+  private func showWindow() {
+    if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+    window?.makeKeyAndOrderFront(nil)
     NSApp.activate()
   }
 
-  func applicationDidBecomeActive(_ notification: Notification) {
-    installer.refresh()
-  }
-
+  // (the update window may be open without this one)
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-    if !flag { mainWindow?.makeKeyAndOrderFront(nil) }
+    if window?.isVisible != true { showWindow() }
     return true
   }
 
+  // The drawer, at its last tab. An open question stays in front and is answered first
   func showSettings() {
-    if settingsWindow == nil {
-      let (_, window) = makeAppWindow(
-        title: "\(appName) Settings",
-        size: SettingsView.designSize,
-        rootView: SettingsView(settings: settings)
-      )
-      // (not in the Window menu: Settings… is the one way in, disabled below the engine's macOS)
-      window.isExcludedFromWindowsMenu = true
-      window.delegate = self
-      window.center()
-      settingsWindow = window
-    } else {
-      settings.reload()
-    }
-    settingsWindow?.makeKeyAndOrderFront(nil)
-  }
-
-  func windowWillClose(_ notification: Notification) {
-    if notification.object as? NSWindow === settingsWindow {
-      settingsWindow?.delegate = nil
-      settingsWindow = nil
-    }
+    showWindow()
+    if stage.modal == nil { stage.navigation.openSettings(from: .topSettings) }
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -1110,14 +1099,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     installer.cancelWatch()
   }
 
-  // Not while installing or uninstalling: the script finishes or rolls back first. (Waiting for
-  // Steam or ArenaNet's installer to download the game doesn't hold it: the next start picks up.)
+  // Not while something runs. (Waiting for Steam or ArenaNet's installer to download the game doesn't
+  // hold it: the next start picks up.)
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard installer.isBusy else { return .terminateNow }
+    guard isBusy else { return .terminateNow }
     let alert = NSAlert()
     alert.messageText = "\(appName) is still working"
-    alert.informativeText = "Wait for the current task to finish, or click Cancel in the window first."
+    alert.informativeText = installer.isBusy ? "Wait for the current task to finish, or click Cancel in the window first."
+      : "Wait for the current task to finish."
     alert.runModal()
+    // (closing the window asks to quit too)
+    showWindow()
     return .terminateCancel
   }
 }
@@ -1130,8 +1122,9 @@ struct GW2onMacApp: App {
   @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
   var body: some Scene {
-    // Main and Settings windows are AppKit NSWindows created in AppDelegate via makeAppWindow
-    // so NSHostingView keeps empty sizingOptions and safeAreaRegions (#429, #310).
+    // The window is an AppKit NSWindow that AppDelegate makes with makeAppWindow, so NSHostingView keeps
+    // empty sizingOptions and safeAreaRegions (#429, #310). An app needs a scene: this one is empty, and
+    // the menu's Settings… opens the drawer instead.
     Settings { EmptyView() }
       .commands {
         AppCommands(installer: delegate.installer, updates: delegate.updates,

@@ -1,9 +1,10 @@
-// The launcher kit's shell around GW2Stage, and what the stage shows of its own under the kit's
-// parts: the drop zone for ArenaNet's installer, the game folders on this Mac, and a failure's log.
-// Only scripts/ui-render.swift shows it so far; the app's window is MainWindow's.
+// The app's window: the launcher kit's shell around GW2Stage, and what the stage shows of its own
+// under the kit's parts: the drop zone for ArenaNet's installer, the game folders on this Mac, and a
+// failure's log.
 
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct LauncherHostGW2: View {
   let stage: GW2Stage
@@ -45,6 +46,7 @@ struct LauncherHostGW2: View {
         try? await Task.sleep(for: .seconds(5))
         if !Task.isCancelled { stage.settings.finished = nil }
       }
+      .dropDestination(for: URL.self) { urls, _ in stage.dropReshade(urls) }
   }
 }
 
@@ -114,6 +116,8 @@ private struct StageBox: ViewModifier {
 }
 
 private struct StageSetupDrop: View {
+  static let officialDownload = URL(string: "https://account.arena.net/welcome")!
+
   let installer: Installer
   @State private var targeted = false
   @Environment(\.launcherPalette) private var palette
@@ -143,7 +147,7 @@ private struct StageSetupDrop: View {
         installer.choose(setup: url)
         return true
       } isTargeted: { targeted = $0 }
-      Link(destination: DropZone.officialDownload) {
+      Link(destination: StageSetupDrop.officialDownload) {
         Label("Official download", systemImage: "arrow.up.right")
           .font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.textPrimary)
       }
@@ -221,7 +225,7 @@ private struct StageGameFolders: View {
           .foregroundStyle(selected ? palette.accent : palette.textMuted)
         VStack(alignment: .leading, spacing: 2) {
           Text(game.source).font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.textPrimary)
-          Text(ExistingGames.shownPath(game.path)).font(.system(size: 11.5)).foregroundStyle(palette.textMuted).truncationMode(.middle)
+          Text(Self.shownPath(game.path)).font(.system(size: 11.5)).foregroundStyle(palette.textMuted).truncationMode(.middle)
         }
         .lineLimit(1)
         Spacer(minLength: 4)
@@ -237,5 +241,36 @@ private struct StageGameFolders: View {
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(game.source), \(game.route == .steam ? "Steam" : "ArenaNet"), \(Installer.gigabytes(game.bytes))")
     .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+  }
+
+  // In a bottle, the game's Windows path ("C:\Program Files\Guild Wars 2"; the source names the
+  // bottle); elsewhere the folder, with ~ for the home folder
+  private static func shownPath(_ path: String) -> String {
+    if let r = path.range(of: "/drive_c/") {
+      return "C:\\" + path[r.upperBound...].replacingOccurrences(of: "/", with: "\\")
+    }
+    let home = NSHomeDirectory()
+    return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+  }
+}
+
+extension Installer {
+  // Choose folder…, and a click on the drop zone
+  func chooseGameFolder() {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = true
+    panel.allowedContentTypes = [.folder, .application]
+    panel.allowsMultipleSelection = false
+    panel.message = "Choose your Guild Wars 2 folder (containing Gw2-64.exe), or an app wrapper"
+    panel.prompt = "Use"
+    if panel.runModal() == .OK, let url = panel.url { choose(gameFolder: url) }
+  }
+
+  func chooseSetupFile() {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [UTType(filenameExtension: "exe") ?? .data]
+    panel.message = "Choose Gw2Setup-64.exe downloaded from ArenaNet's site"
+    if panel.runModal() == .OK, let url = panel.url { choose(setup: url) }
   }
 }
