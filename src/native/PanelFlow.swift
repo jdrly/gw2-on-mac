@@ -51,6 +51,8 @@ final class PanelFlow {
         blocked = Blocked(title: "Can't install now", message: reason)
       } else if installer.route == .existing, let game = installer.chosenGame {
         confirmCopy = game
+      } else if installer.route == .steam, installer.steamProblem != nil {
+        // (the stage has just turned to what Steam needs)
       } else {
         installer.start(.install)
       }
@@ -82,20 +84,20 @@ final class PanelFlow {
     }
   }
 
-  func play() {
-    installer.play { [self] message, started in
+  func play(buyGems: Bool = false) {
+    installer.play(buyGems: buyGems) { [self] message, started in
       if let message {
         blocked = Blocked(title: started ? "Starting Guild Wars 2" : "Can't start Guild Wars 2", message: message)
       }
     }
   }
 
-  // Install, Repair and Uninstall wait for the game, Steam and the bottle's Wine to quit
+  // Install, Repair and Uninstall wait for the game and the bottle's Wine to quit
   private var busyReason: String? {
     let detail = installer.status["busy_detail"].map { $0.isEmpty ? "" : " (\($0))" } ?? ""
     switch installer.busy {
     case "game": return "Guild Wars 2 is running. Quit it first."
-    case "steam": return "Steam is running. Quit Steam first (Steam › Exit)."
+    case "steam": return "The Windows Steam of an earlier version is still running. Quit it first (Steam › Exit). Your Steam for Mac can stay open."
     case "installer": return "ArenaNet's installer is running. Let it finish or quit it first."
     case "blishhud": return "Blish HUD is running. Quit it first."
     case "session": return "The game engine is still shutting down\(detail). Wait a few seconds and try again."

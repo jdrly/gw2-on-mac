@@ -147,14 +147,14 @@ func installer(_ state: String) -> Installer {
     "fex": "engine", "fex_ready": "yes", "fex_file": "engine", "fex_commit": "a51beb137fe", "fex_build": "bff3f7c3686b",
     "macos": "27.2", "macos_min": "27.0", "macos_ok": "yes",
     "arch": "arm64", "installed": "yes", "installed_version": "0.2.0-dev.2", "engine_installed": "yes", "graphics": "yes",
-    "gamemode": "engine", "route": "steam", "steam": "yes", "game": "yes", "stage": "finished",
+    "gamemode": "engine", "route": "steam", "account": "steam", "steam_status": "ok", "game": "yes", "stage": "finished",
     "disk_free": "412000000000", "disk_needed": "75000000000", "busy": "none", "uiscale": "off",
   ]
   i.route = .steam
   switch state {
   case "choose":
     // the engine and the bottle are there (an earlier run), the game is not, the disk is short
-    st["game"] = "no"; st["stage"] = "none"; st["steam"] = "no"; st["route"] = ""
+    st["game"] = "no"; st["stage"] = "none"; st["route"] = ""
     st["disk_free"] = "62000000000"
   case "ready-repair":
     // an earlier version's install whose engine graphics aren't the engine's own: Repair
@@ -162,7 +162,7 @@ func installer(_ state: String) -> Installer {
   case "fresh-old-macos-26-5":
     // a Mac on 26.5 when MACOS_MIN=27.0 (0.3.0): gated to 0.2.4, distinct from 0.1.4 Rollback
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no",
-                     "stage": "none", "steam": "no", "route": "", "installed_version": "",
+                     "stage": "none", "route": "", "installed_version": "",
                      "macos": "26.5", "macos_min": "27.0", "macos_ok": "no",
                      "fallback_version": "0.2.4",
                      "fallback_dmg": "https://github.com/jdrly/gw2-on-mac/releases/download/v0.2.4/GW2-on-Mac-0.2.4.dmg",
@@ -170,10 +170,10 @@ func installer(_ state: String) -> Installer {
                      "rollback_dmg": "https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg"]) { $1 }
   case "fresh":
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no",
-                     "stage": "none", "steam": "no", "route": "", "installed_version": ""]) { $1 }
+                     "stage": "none", "route": "", "installed_version": ""]) { $1 }
   case "arenanet":
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no",
-                     "stage": "none", "steam": "no", "route": ""]) { $1 }
+                     "stage": "none", "route": ""]) { $1 }
     i.route = .arenanet
     i.setupFile = URL(fileURLWithPath: "/Users/you/Downloads/Gw2Setup-64.exe")
     i.setupCheck = .ok("Gw2Setup-64.exe · signed by ArenaNet, LLC")
@@ -181,13 +181,13 @@ func installer(_ state: String) -> Installer {
   case "arenanet-download", "arenanet-failed":
     // the app downloads the game from ArenaNet; its address couldn't be reached
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no",
-                     "stage": "none", "steam": "no", "route": ""]) { $1 }
+                     "stage": "none", "route": ""]) { $1 }
     i.route = .arenanet
     if state == "arenanet-failed" {
       i.phase = .failed(.install, "The download from ArenaNet failed. Try again, or drop Gw2Setup-64.exe below.")
     }
   case "arenanet-downloading", "arenanet-paused":
-    st["route"] = "arenanet"; st["steam"] = "no"; st["stage"] = "image"; st["game"] = "no"; st["game_bytes"] = "21400000000"
+    st["route"] = "arenanet"; st["stage"] = "image"; st["game"] = "no"; st["game_bytes"] = "21400000000"
     i.route = .arenanet
     i.operation = .install
     if state == "arenanet-downloading" {
@@ -200,16 +200,22 @@ func installer(_ state: String) -> Installer {
     i.operation = .install
     i.phase = .working(.install)
     i.stepIndex = 2
-    i.progress = .init(label: "SteamSetup.exe", done: 2_100_000, total: 3_400_000)
-  case "waiting", "waiting-no-steam", "waiting-no-steam-install":
-    st["game"] = "no"; st["stage"] = "waiting_game"
-    // (no Steam running: the panel offers Play, which starts it)
-    // (the moved install's waiting panel, and an install's)
-    if state == "waiting-no-steam" { st["origin"] = "move" } else if state == "waiting" { st["busy"] = "steam" }
+    i.progress = .init(label: "Gw2Setup-64.exe", done: 2_100_000, total: 3_400_000)
+  case "steam-downloading", "steam-paused":
+    st["stage"] = "image"; st["game"] = "no"; st["game_bytes"] = "21400000000"
+    i.operation = .install
+    if state == "steam-downloading" {
+      i.phase = .working(.install)
+      i.stepIndex = 3
+      i.progress = .init(label: "Guild Wars 2", done: 21_400_000_000, total: 0)
+    }
+  case "waiting":
+    // ArenaNet's own installer downloads the game
+    st["route"] = "arenanet"; st["account"] = "arenanet"; st["game"] = "no"; st["stage"] = "waiting_game"; st["busy"] = "installer"
     i.operation = .install
     i.phase = .waitingForGame
     i.stepIndex = 3
-    i.progress = .init(label: "Guild Wars 2", done: 21_400_000_000, total: 58_900_000_000)
+    i.progress = .init(label: "Guild Wars 2", done: 21_400_000_000, total: 0)
   case "failed":
     st["game"] = "no"; st["stage"] = "none"; st["route"] = ""; st["installed"] = "no"; st["engine_installed"] = "no"
     st["graphics"] = "no"
@@ -217,7 +223,7 @@ func installer(_ state: String) -> Installer {
   case "existing", "existing-none", "importing":
     // My files: what a scan of other Wine apps found
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no",
-                     "stage": "none", "steam": "no", "route": "", "installed_version": ""]) { $1 }
+                     "stage": "none", "route": "", "installed_version": ""]) { $1 }
     i.route = .existing
     i.scanned = true
     let home = "/Users/you"
@@ -245,7 +251,7 @@ func installer(_ state: String) -> Installer {
     // the first start after the update from 0.1: the move waits for 0.1's Steam, runs (Steam's
     // folder copied from another disk), or failed
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no", "stage": "none",
-                     "steam": "no", "route": "", "installed_version": "", "old_install": "yes", "move": "yes",
+                     "route": "", "installed_version": "", "old_install": "yes", "move": "yes",
                      "move_route": "steam", "move_busy": "none", "move_wait": ""]) { $1 }
     i.operation = .move
     if state == "move-waiting" {
@@ -254,7 +260,7 @@ func installer(_ state: String) -> Installer {
       i.phase = .waitingForOld
     } else if state == "moving" {
       i.phase = .working(.move)
-      i.stepIndex = 3
+      i.stepIndex = 2
       i.progress = .init(label: "Steam and Guild Wars 2", done: 31_200_000_000, total: 72_400_000_000)
     } else {
       i.phase = .failed(.move, "The download of the Wine engine failed (curl status 6). Check your internet connection and try again.")
@@ -262,14 +268,14 @@ func installer(_ state: String) -> Installer {
   case "moved":
     // Ready after the move (the summary under the panel)
     st = st.merging(["origin": "move", "old_install": "no", "move": "no", "move_record": "moved", "move_game": "here"]) { $1 }
-    i.phase = .succeeded(.move, "Your install moved from GW2 on Mac 0.1: Steam with Guild Wars 2 in its library (moved on this disk, no extra space), "
+    i.phase = .succeeded(.move, "Your install moved from GW2 on Mac 0.1: The Windows Steam folder with Guild Wars 2 (moved on this disk, no extra space), "
                          + "your game settings, your addons as they were (arcdps, ReShade with your presets) and your settings. "
-                         + "Changed from GW2 on Mac 0.1: Faster locks is on, this version's default. Steam may ask you to sign in once. "
+                         + "Changed from GW2 on Mac 0.1: Faster locks is on, this version's default. "
                          + "To play on GW2 on Mac 0.1 again, choose Go back to 0.1.4 in Settings › Help. Press Play.")
   case "rolled-back", "moving-in":
     // after Rollback: installed, the game back in 0.1's folder; then Move it back running
     st = st.merging(["origin": "moved", "old_install": "yes", "move": "no", "move_record": "moved", "move_game": "01",
-                     "game": "no", "steam": "no", "rollback_version": "0.1.4",
+                     "game": "no", "rollback_version": "0.1.4",
                      "rollback_dmg": "https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg"]) { $1 }
     if state == "moving-in" {
       i.operation = .moveIn
@@ -292,53 +298,37 @@ func installer(_ state: String) -> Installer {
       i.phase = .failed(.repair, "The download of the Wine engine failed (curl status 6). The engine here, Mach9 0.4.0 · Wine 11.21, stays in place. Click Repair to try again.")
     }
   case let s where s.hasPrefix("session-"):
-    // after Play: the start's stages, Playing, Steam closing after the game (Session.swift)
-    st["busy"] = "steam"
-    // (ArenaNet's status while its game runs: game=no, busy=game; Steam's while it updates or
-    // verifies the game: game=no, busy=steam, session=live; the panel must still follow them)
-    if s == "session-arenanet" { st["route"] = "arenanet"; st["game"] = "no"; st["busy"] = "game" }
-    if s == "session-steam-update" { st["game"] = "no"; st["busy"] = "steam"; st["session"] = "live" }
+    // after Play: Starting, then Playing (Session.swift)
+    st["busy"] = "game"
+    // (ArenaNet's status while its game runs: the panel must still follow it)
+    if s == "session-arenanet" { st["route"] = "arenanet"; st["account"] = "arenanet"; st["game"] = "no" }
     i.session = session(String(s.dropFirst(8)))
+  case let s where steamReasons[s] != nil:
+    // what Steam for Mac needs before Play or Install
+    st["steam_status"] = s
+    i.steamAnswer = .init(status: s, reason: steamReasons[s]!)
   default: break
   }
   i.status = st
   return i
 }
 
+// What gw2om.sh steam-status says to do (steam_check)
+let steamReasons = [
+  "not_installed": "Steam for Mac isn't in the Applications folder. Install it from store.steampowered.com/about, sign in, then try again.",
+  "not_running": "Steam isn't running. Open Steam and sign in, then try again.",
+  "not_signed_in": "Nobody is signed in to Steam. Sign in there, then try again.",
+  "not_subscribed": "The account signed in to Steam doesn't have Guild Wars 2. Add it to your library in Steam, or sign in with the account that has it.",
+  "untrusted": "The Steam in the Applications folder isn't as Valve signed it, so GW2 on Mac doesn't use it. Install Steam again from store.steampowered.com/about.",
+  "error": "Steam didn't answer. Quit Steam and open it again, then try again.",
+]
+
 // A session as gw2om.sh session-status would report it
 @MainActor
 func session(_ state: String) -> Installer.LaunchSession {
-  var s = Installer.LaunchSession(fromPlay: true)
-  var v = ["route": "steam", "steam": "bg", "game": "no", "closing": "no", "quit_steam": "yes", "elapsed": "42",
-           "detail": "", "progress": "", "game_elapsed": ""]
-  var stage: Installer.Stage? = .checkingFiles
-  switch state {
-  case "starting", "steam-update":
-    // Steam signed in, then checks the game's files
-    v["detail"] = "Steam verifies Guild Wars 2 · 64%"; v["progress"] = "64"
-  case "updating":
-    stage = .updatingSteam; v["detail"] = "Steam updates itself · 23%"; v["progress"] = "23"; v["elapsed"] = "12"
-  case "signing-in":
-    // before the first sign-in: Steam's window shows
-    stage = .signingIn; v["steam"] = "window"; v["quit_steam"] = "no"; v["elapsed"] = "18"
-  case "loading":
-    stage = .loading; v["game"] = "yes"; v["elapsed"] = "71"
-  case "arenanet":
-    stage = .startingGame; v["route"] = "arenanet"; v["steam"] = "none"; v["quit_steam"] = "no"; v["game"] = "yes"
-    v["elapsed"] = "6"
-  case "playing":
-    stage = .playing; v["game"] = "yes"; v["game_elapsed"] = "72"
-  case "playing-nohint":
-    stage = .playing; v["game"] = "yes"; v["game_elapsed"] = "3725"; v["quit_steam"] = "no"
-  case "closing":
-    stage = nil; v["closing"] = "yes"; s.gameSeen = true
-  default: break
-  }
-  s.values = v
-  s.stage = stage
-  if state == "starting" || state == "steam-update" { s.seen = [.startingSteam, .signingIn, .checkingFiles] }
-  if let stage { s.seen.insert(stage) }
-  return s
+  let playing = state.hasPrefix("playing")
+  return .init(values: ["game": playing ? "yes" : "no", "elapsed": "6", "game_elapsed": playing ? "3725" : ""],
+               fromPlay: true, buyGems: state.hasSuffix("-gems"), stage: playing ? .playing : .startingGame, gameSeen: playing)
 }
 
 @MainActor
@@ -347,8 +337,8 @@ func settings(_ extra: [String: String] = [:]) -> GameSettings {
   s.preview(["installed": "yes", "running": "no", "retina": "on", "fpscap": "off", "metalfx": "off", "hud": "off",
              "fastlocks": "on", "ncpu": "8", "uiscale": "off", "uiscale_addon": "off",
              "uiscale_size": "1.75", "uiscale_sans": "on", "uiscale_cinema": "off", "launchopts": "",
-             "route": "steam", "updates": "off", "debug": "off", "steambg": "on", "quitsteam": "on", "cpus": "12",
-             "steam_login": "no", "rawmouse": "on", "mousespeed": "1", "wine": "mine", "jobwakes": "on",
+             "route": "steam", "account": "steam", "updates": "off", "debug": "off", "cpus": "12",
+             "rawmouse": "on", "mousespeed": "1", "wine": "mine", "jobwakes": "on",
              "eventpool": "on", "macdrv": "mine", "launcher": "off", "nativefs": "off",
              "blishhud": "off", "blishhud_state": "off", "blishhud_version": "1.3.2",
              "arcdps": "off", "arcdps_state": "off",
@@ -373,10 +363,8 @@ let blishhudOn = [
 @MainActor
 func checkInstaller() {
   // the panel each session state must show (a model check: a wrong one fails the run)
-  let panels: [String: Installer.Panel] = ["session-starting": .starting, "session-updating": .starting,
-    "session-signing-in": .starting, "session-loading": .starting, "session-arenanet": .starting,
-    "session-playing": .playing, "session-playing-nohint": .playing, "session-closing": .ready,
-    "session-steam-update": .starting,
+  let panels: [String: Installer.Panel] = ["session-starting": .starting, "session-arenanet": .starting, "session-playing": .playing,
+    "not_running": .ready, "steam-downloading": .installing, "steam-paused": .choose,
     "move-waiting": .installing, "moving": .installing, "move-failed": .installing, "moved": .ready,
     "rolled-back": .rolledBack, "moving-in": .rolledBack,
     "arenanet-downloading": .installing, "arenanet-paused": .choose,
@@ -496,11 +484,10 @@ func checkInstaller() {
     i.session = Installer.LaunchSession(fromPlay: false)
     let steps: [([String: String], Bool, Installer.Panel)] = [
       (["stage": "playing", "game": "yes", "watching": "yes"], true, .playing),
-      (["stage": "none", "game": "no", "closing": "no", "watching": "yes"], true, .ready),
-      (["stage": "loading", "game": "yes", "watching": "yes"], true, .starting),
+      (["stage": "none", "game": "no", "watching": "yes"], true, .ready),
+      (["stage": "starting_game", "game": "yes", "watching": "yes"], true, .starting),
       (["stage": "playing", "game": "yes", "watching": "yes"], true, .playing),
-      (["stage": "none", "game": "no", "closing": "yes", "watching": "yes"], true, .ready),
-      (["stage": "none", "game": "no", "closing": "no", "watching": "no"], false, .ready),
+      (["stage": "none", "game": "no", "watching": "no"], false, .ready),
     ]
     for (n, (values, goesOn, panel)) in steps.enumerated() {
       let on = i.applySession(values)
@@ -519,7 +506,7 @@ func checkInstaller() {
     let old = Task<Void, Never> { try? await Task.sleep(for: .seconds(60)) }
     i.sessionTask = old
     let generation = i.sessionGeneration
-    i.applySession(["stage": "none", "game": "no", "closing": "no", "watching": "yes"])
+    i.applySession(["stage": "none", "game": "no", "watching": "yes"])
     i.followSession(fromPlay: true)
     let since = Int(i.session?.started.timeIntervalSince1970 ?? 0)
     guard old.isCancelled, i.sessionGeneration > generation, since > 1_000,
@@ -529,16 +516,15 @@ func checkInstaller() {
       exit(1)
     }
   }
-  // the window opened while Steam updates the game (status: finished, game=no, busy=steam,
-  // session=live, no session followed yet): still ready, so it picks the session up; Steam on its
-  // own (session=none) and a missing game outside a session are not
+  // the window opened while a session runs and status doesn't count the game (no session followed yet):
+  // still ready, so it picks the session up; a missing game outside a session is not
   do {
-    let base = ["installed": "yes", "stage": "finished", "route": "steam", "game": "no", "busy": "steam"]
-    for (extra, want) in [(["session": "live"], true), (["session": "none"], false), ([:], false)] {
+    let base = ["installed": "yes", "stage": "finished", "route": "steam", "game": "no"]
+    for (extra, want) in [(["session": "live"], true), (["busy": "game"], true), (["session": "none"], false)] {
       let i = Installer()
       i.status = base.merging(extra) { $1 }
       guard i.ready == want, i.gameInstalled == want else {
-        print("FAIL Steam updating the game, \(extra): ready \(i.ready), not \(want)")
+        print("FAIL a session without its game, \(extra): ready \(i.ready), not \(want)")
         exit(1)
       }
     }
@@ -646,12 +632,19 @@ func renderLauncher(_ dir: URL) async {
     guard got >= least else { fail("\(what) has a contrast of \(got), not \(least)") }
   }
 
-  // The licences come from Licenses/ and its folders
+  // The licences come from Licenses/ and its folders. (The checkout has no components: a stand-in for
+  // the one whose row the pictures show)
+  let adapter = Kit.resources.appendingPathComponent("Licenses/gw2steamclient/COPYING.LIB")
+  if !FileManager.default.fileExists(atPath: adapter.path) {
+    try? FileManager.default.createDirectory(at: adapter.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? "GNU LESSER GENERAL PUBLIC LICENSE\nVersion 2.1, February 1999\n".write(to: adapter, atomically: true, encoding: .utf8)
+  }
   let legal = LauncherLegalModel.gw2()
   if let missing = legal.notices.first(where: { $0.body.contains("is not available in this build") }) {
     fail("no text for \(missing.title)")
   }
-  for (id, text) in [("onmac-kit", "MIT License"), ("barlow-condensed", "The Barlow Project Authors")] {
+  for (id, text) in [("onmac-kit", "MIT License"), ("barlow-condensed", "The Barlow Project Authors"),
+                     ("gw2steamclient", "GNU LESSER GENERAL PUBLIC LICENSE")] {
     guard legal.notices.contains(where: { $0.id == id && $0.body.contains(text) }) else { fail("\(id) isn't its licence") }
   }
 
@@ -877,7 +870,7 @@ func checkStage() async {
   // An install: its progress on the stage, then the last line without a newline
   do {
     let b = FakeBackend(empty, ["install": #"""
-      printf '@pha'; sleep 0.1; printf 'se 3\n@progress SteamSetup.exe 1700000 34'; sleep 0.1; printf '00000\n'
+      printf '@pha'; sleep 0.1; printf 'se 3\n@progress Gw2Setup-64.exe 1700000 34'; sleep 0.1; printf '00000\n'
       hold
       printf 'plain \303'; sleep 0.1; printf '\251\n@done All set'
       """#])
@@ -911,7 +904,7 @@ func checkStage() async {
     b.remove()
   }
   do {
-    let waiting = ready.merging(["game": "no", "stage": "waiting_game", "busy": "steam"]) { $1 }
+    let waiting = ready.merging(["route": "arenanet", "game": "no", "stage": "waiting_game", "busy": "installer"]) { $1 }
     let b = FakeBackend(waiting, ["stop-waiting": #"cp "$d/after" "$d/status"; echo "@done Stopped.""#])
     b.set(waiting.merging(["stage": "none"]) { $1 }, file: "after")
     b.installer.refresh()
@@ -920,13 +913,88 @@ func checkStage() async {
     b.stage.button("Stop waiting")()
     await b.until("Stop waiting") { b.installer.phase == .idle && b.installer.status["stage"] == "none" }
     guard b.calls("stop-waiting").count == 1, b.stage.buttons.map(\.title) == ["Install"] else { stageFail("Stop waiting: \(b.stage.buttons.map(\.title))") }
+    // (0.2's Windows Steam left its download there: Install completes it)
+    b.set(waiting.merging(["route": "steam", "busy": "none"]) { $1 })
+    b.installer.refresh()
+    await b.until("0.2's download") { b.installer.status["route"] == "steam" }
+    guard b.installer.phase == .idle, b.stage.buttons.map(\.title) == ["Install"] else { stageFail("0.2's download: \(b.installer.phase)") }
+    b.remove()
+  }
+
+  // A Steam account: what Steam for Mac needs, its reason from steam-status, and Retry. Its download
+  // pauses as ArenaNet's does
+  do {
+    let off = empty.merging(["steam_status": "not_running"]) { $1 }
+    let b = FakeBackend(off, [
+      "steam-status": #"cat "$d/steam""#,
+      "install": #"""
+        trap 'cp "$d/after" "$d/status"; echo "@done The download is paused."; exit 143' TERM
+        echo "@phase 4"
+        hold
+        """#,
+    ])
+    b.set(["steam_status": "not_running", "steam_reason": "Open Steam first."], file: "steam")
+    b.installer.refresh()
+    await b.until("Steam's reason") { b.stage.screen.stage.bodyText == "Open Steam first." }
+    guard b.stage.buttons.map(\.title) == ["Open Steam", "Retry"] else { stageFail("Steam isn't running: \(b.stage.buttons.map(\.title))") }
+    // (Steam quit since the last look)
+    b.stage.flow.askInstall()
+    await b.until("Install's look at Steam") { b.calls("status").count == 2 }
+    try? await Task.sleep(for: .milliseconds(200))
+    guard b.calls("install").isEmpty, b.stage.flow.blocked == nil else { stageFail("Install without Steam") }
+    b.installer.route = .arenanet
+    guard b.stage.buttons.map(\.title) == ["Install"] else { stageFail("ArenaNet asks for Steam") }
+    b.installer.route = .steam
+    b.set(["steam_status": "ok", "steam_reason": "Steam is ready."], file: "steam")
+    b.set(empty)
+    b.stage.button("Retry")()
+    guard b.stage.buttons.map(\.title) == ["Checking Steam…"] else { stageFail("Retry shows \(b.stage.buttons.map(\.title))") }
+    await b.until("Retry") { b.stage.buttons.map(\.title) == ["Install"] }
+    b.set(ready.merging(["stage": "image", "game": "no", "game_bytes": "21400000000"]) { $1 }, file: "after")
+    b.stage.button("Install")()
+    await b.until("the download") { b.installer.downloading }
+    b.stage.button("Pause")()
+    await b.until("Pause") { b.installer.downloadPaused && !b.installer.isBusy }
+    guard b.stage.screen.stage.status.label == "Paused", b.stage.screen.stage.status.badge == "Steam",
+          b.stage.buttons.map(\.title) == ["Resume", "Uninstall…", "Repair"], b.calls("install") == ["install steam"] else {
+      stageFail("Steam's paused download: \(b.stage.screen.stage.status), \(b.stage.buttons.map(\.title)), \(b.calls("install"))")
+    }
+    b.remove()
+  }
+
+  // Who signs in: the launch options' -provider Portal wins over the account, as in gw2om.sh
+  for (extra, steam) in [([:], true), (["account": "arenanet"], false), (["launchopts": "-maploadinfo -Provider PORTAL"], false),
+                         (["launchopts": "-provider Steam portal"], true), (["launchopts": "-provider"], true)] as [([String: String], Bool)] {
+    let s = gw2Stage(installer("not_signed_in"), settings: settings(extra))
+    guard s.signsInWithSteam == steam, s.buttons.first?.title == (steam ? "Open Steam" : "Play"),
+          s.screen.stage.status.badge == (steam ? "Steam" : "ArenaNet"), !s.canBuyGems else { stageFail("signing in with \(extra): \(s.buttons.map(\.title))") }
+  }
+
+  // Buy gems, after a yes, starts the game with Steam's overlay, also when the engine updates first.
+  // The next Play is without it
+  do {
+    let old = ready.merging(["engine_installed": "old"]) { $1 }
+    let b = FakeBackend(old, [
+      "repair": #"cp "$d/after" "$d/status"; echo "@done Repaired.""#, "play": #"echo "@done Starting Guild Wars 2.""#,
+    ])
+    b.set(ready, file: "after")
+    guard let gems = b.stage.links.first, gems.title == "Buy gems…" else { stageFail("no Buy gems") }
+    gems.action()
+    guard let ask = b.stage.testModal, ask.primaryAction.title == "Cancel", b.calls("play").isEmpty else { stageFail("Buy gems' question") }
+    ask.secondaryAction?.action()
+    await b.until("Buy gems") { b.installer.session != nil && !b.installer.launching }
+    guard b.calls("play") == ["play --buy-gems"], b.installer.session?.buyGems == true, b.stage.links.isEmpty else { stageFail("Buy gems ran \(b.calls("play"))") }
+    b.installer.stopSession()
+    b.stage.button("Play")()
+    await b.until("Play after it") { b.calls("play").count == 2 && !b.installer.launching }
+    guard b.calls("play").last == "play", b.installer.session?.buyGems == false else { stageFail("Play after Buy gems ran \(b.calls("play"))") }
     b.remove()
   }
 
   // ArenaNet's download: Pause keeps what is there and Resume runs the same install, a failure of it
   // offers the same, and a dropped installer goes in its place
   do {
-    let paused = ready.merging(["route": "arenanet", "stage": "image", "game": "no", "steam": "no", "game_bytes": "21400000000"]) { $1 }
+    let paused = ready.merging(["route": "arenanet", "account": "arenanet", "stage": "image", "game": "no", "game_bytes": "21400000000"]) { $1 }
     let b = FakeBackend(empty, ["install": #"""
       trap 'cp "$d/after" "$d/status"; echo "@done The download is paused."; exit 143' TERM
       echo "@phase 4"
@@ -961,8 +1029,8 @@ func checkStage() async {
     b.remove()
   }
 
-  // Play with an engine of another release: it waits for Steam, updates, and plays once, however
-  // often Play was pressed
+  // Play with an engine of another release: it waits for 0.2's Windows Steam, updates, and plays once,
+  // however often Play was pressed
   do {
     let old = ready.merging(["engine_installed": "old"]) { $1 }
     let b = FakeBackend(old.merging(["busy": "steam"]) { $1 }, [
@@ -985,7 +1053,7 @@ func checkStage() async {
     b.go()
     await b.until("Play after the update") { b.installer.session != nil && !b.installer.launching }
     try? await Task.sleep(for: .milliseconds(500))
-    guard b.calls("repair").count == 1, b.calls("play").count == 1, b.stage.buttons.last?.title == "Show Steam" else {
+    guard b.calls("repair").count == 1, b.calls("play").count == 1, b.stage.buttons.map(\.title) == ["Starting Guild Wars 2…"] else {
       stageFail("after the update: \(b.calls("repair")), \(b.calls("play")), \(b.stage.buttons.map(\.title))")
     }
     b.remove()
@@ -993,13 +1061,13 @@ func checkStage() async {
 
   // Two presses of Play start the game once. A Play that fails says why and leaves no session
   do {
-    let b = FakeBackend(ready, ["play": #"echo "@error Steam is updating."; exit 1"#])
+    let b = FakeBackend(ready, ["play": #"echo "@error The engine is busy."; exit 1"#])
     let play = b.stage.button("Play")
     play()
     play()
     await b.until("the reason") { b.stage.flow.blocked != nil }
     guard b.calls("play").count == 1, b.installer.session == nil, let modal = b.stage.testModal, modal.title == "Can't start Guild Wars 2",
-          modal.body == .message("Steam is updating.") else {
+          modal.body == .message("The engine is busy.") else {
       stageFail("a failed Play: \(b.calls("play")), \(String(describing: b.stage.testModal?.body))")
     }
     modal.primaryAction.action()
@@ -1033,23 +1101,22 @@ func checkStage() async {
     b.remove()
   }
 
-  // The app opened again while the game runs: it follows the session until Steam has closed
+  // The app opened again while the game runs: it follows the session until the watcher ends it
   do {
     let b = FakeBackend(ready.merging(["session": "live", "busy": "game"]) { $1 })
     b.installer.refresh()
     await b.until("the session") { b.installer.session != nil }
     let steps: [([String: String], [String])] = [
-      (["stage": "loading", "game": "yes", "steam": "bg", "watching": "yes"], ["Loading…", "Show Steam"]),
+      (["stage": "starting_game", "game": "yes", "watching": "yes"], ["Starting Guild Wars 2…"]),
       (["stage": "playing", "game": "yes", "game_elapsed": "65", "watching": "yes"], ["Bring to front", "Uninstall…", "Repair"]),
-      (["stage": "none", "game": "no", "closing": "yes", "watching": "yes"], ["Steam is closing…", "Uninstall…", "Repair"]),
     ]
     for (values, want) in steps {
       b.installer.applySession(values)
       guard b.stage.buttons.map(\.title) == want else { stageFail("the session \(values) shows \(b.stage.buttons.map(\.title))") }
       if values["stage"] == "playing", b.stage.screen.stage.session?.elapsedText != "1:05" { stageFail("the time played") }
     }
-    b.installer.applySession(["stage": "none", "game": "no", "closing": "no", "watching": "no"])
-    guard b.installer.session == nil else { stageFail("the session goes on after Steam closed") }
+    b.installer.applySession(["stage": "none", "game": "no", "watching": "no"])
+    guard b.installer.session == nil else { stageFail("the session goes on after its watcher") }
     b.remove()
   }
 
@@ -1061,17 +1128,19 @@ func checkStage() async {
     ("arenanet-downloading", "Downloading", ["Downloading…", "Pause"]), ("arenanet-paused", "Paused", ["Resume"] + quiet), ("existing", "Not installed", ["Install"]),
     ("failed", "Stopped", ["Install"]), ("fresh-old-macos-26-5", "Can't run here", ["Download 0.2.4", "Quit"]),
     ("installing", "Working", ["Installing…", "Cancel"]), ("importing", "Working", ["Installing…", "Cancel"]),
-    ("waiting", "Downloading", ["Downloading…", "Stop waiting"]), ("waiting-no-steam", "Paused", ["Play", "Stop waiting"]),
+    ("waiting", "Downloading", ["Downloading…", "Stop waiting"]),
+    ("steam-downloading", "Downloading", ["Downloading…", "Pause"]), ("steam-paused", "Paused", ["Resume"] + quiet),
     ("uninstalling", "Working", ["Uninstalling…"]),
     ("move-waiting", "Waiting", ["Waiting…", "Start fresh…"]), ("moving", "Working", ["Moving from 0.1…", "Cancel"]),
     ("move-failed", "Stopped", ["Try again", "Start fresh…"]),
     ("rolled-back", "Rolled back", ["Move it back"] + quiet), ("moving-in", "Moving in", ["Moving in…"] + quiet),
     ("engine-waiting", "Waiting", ["Waiting…"]), ("engine-updating", "Working", ["Updating engine…", "Cancel"]),
     ("engine-failed", "Ready to play", ["Play"] + quiet), ("ready", "Ready to play", ["Play"] + quiet),
-    ("session-signing-in", "Signing in", ["Signing in…", "Show Steam"]), ("session-updating", "Updating Steam", ["Updating Steam…", "Show Steam"]),
-    ("session-starting", "Checking game files", ["Checking game files…", "Show Steam"]),
-    ("session-arenanet", "Starting Guild Wars 2", ["Starting Guild Wars 2…"]), ("session-loading", "Loading", ["Loading…", "Show Steam"]),
-    ("session-playing", "Playing", ["Bring to front"] + quiet), ("session-closing", "Steam is closing", ["Steam is closing…"] + quiet),
+    ("not_installed", "Can't play yet", ["Get Steam", "Uninstall…", "Retry"]), ("not_running", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
+    ("not_signed_in", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]), ("not_subscribed", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
+    ("untrusted", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]), ("error", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
+    ("session-starting", "Starting Guild Wars 2", ["Starting Guild Wars 2…"]), ("session-arenanet", "Starting Guild Wars 2", ["Starting Guild Wars 2…"]),
+    ("session-playing", "Playing", ["Bring to front"] + quiet),
   ]
   for (state, label, buttons) in states {
     let s = gw2Stage(installer(state)), shown = s.screen.stage
@@ -1129,14 +1198,13 @@ func checkSettings() async {
   }
 
   // Which rows each tab has, and when
-  let game = ["route", "steambg", "quitsteam", "launchopts", "quitAfterLaunch", "rawmouse", "mousespeed"]
+  let game = ["route", "account", "launchopts", "quitAfterLaunch", "rawmouse", "mousespeed"]
   let display = ["retina", "fpscap", "metalfx", "nativefs", "launcher", "uiscale", "ncpu", "jobwakes", "eventpool", "fastlocks"]
   let addons = ["arcdps", "reshade", "blishhud", "reshade-import"]
   let help = ["hud", "debug", "collect-logs", "reset-shaders", "reinstall-engine"]
   let moved = ["origin": "moved", "move_game": "here", "rollback_version": "0.1.4"]
   let tabs: [(SettingsTab, [String: String], [String])] = [
-    (.game, [:], game), (.game, ["route": "arenanet"], game.filter { !["steambg", "quitsteam"].contains($0) }),
-    (.game, ["steambg": "off", "rawmouse": "off"], game.filter { !["quitsteam", "mousespeed"].contains($0) }),
+    (.game, [:], game), (.game, ["rawmouse": "off"], game.filter { $0 != "mousespeed" }),
     (.display, [:], display),
     (.display, ["uiscale": "on"], display.prefix(6) + ["uiscale_size", "uiscale_sans", "uiscale_cinema"] + display.suffix(4)),
     (.addons, [:], addons), (.addons, ["reshade_folder": NSTemporaryDirectory()], addons.prefix(3) + ["reshade-folder", "reshade-import"]),
@@ -1161,6 +1229,7 @@ func checkSettings() async {
   }
   guard choices("fpscap") == ["30 30 fps", "45 45 fps", "60 60 fps", "90 90 fps", "120 120 fps", "off Unlimited"],
         choices("uiscale_size") == ["1.5 1.5×", "1.75 1.67×", "1.8 1.83×", "2.0 2.06×"],
+        choices("account") == ["steam Steam", "arenanet ArenaNet"],
         choices("launcher") == ["off Off", "1.5 1.5×", "1.75 1.75×", "2 2×"] else { fail("a menu's choices") }
 
   // What can't change now, and the reason under it
@@ -1294,8 +1363,12 @@ func checkSettings() async {
 func renderStage(_ dir: URL) async {
   let legal = LauncherLegalModel.gw2()
   let large = CGSize(width: 1100, height: 700), small = CGSize(width: 760, height: 540)
+  @MainActor func needSteam(_ stage: GW2Stage, _ word: String) {
+    stage.flow.installer.status["steam_status"] = word
+    stage.flow.installer.steamAnswer = .init(status: word, reason: steamReasons[word]!)
+  }
   let folderProblem = "This folder has no Guild Wars 2 in it: it needs Gw2-64.exe and a Gw2.dat of more than 1 GB."
-  let states: [(String, String, CGSize, @MainActor (GW2Stage) -> Void)] = [
+  var states: [(String, String, CGSize, @MainActor (GW2Stage) -> Void)] = [
     ("checking", "ready", large, { $0.flow.installer.status = [:] }),
     ("choose", "choose", large, { _ in }),
     ("choose-small", "choose", small, { _ in }),
@@ -1323,8 +1396,11 @@ func renderStage(_ dir: URL) async {
     ("installing", "installing", large, { _ in }),
     ("installing-small", "installing", small, { _ in }),
     ("importing", "importing", large, { _ in }),
+    ("steam-downloading", "steam-downloading", large, { _ in }),
+    ("steam-downloading-small", "steam-downloading", small, { _ in }),
+    ("steam-paused", "steam-paused", large, { _ in }),
+    ("steam-paused-small", "steam-paused", small, { _ in }),
     ("waiting", "waiting", large, { _ in }),
-    ("waiting-no-steam", "waiting-no-steam-install", large, { _ in }),
     ("uninstalling", "uninstalling", large, { _ in }),
     ("move-waiting", "move-waiting", large, { _ in }),
     ("moving", "moving", large, { _ in }),
@@ -1338,21 +1414,35 @@ func renderStage(_ dir: URL) async {
     ("ready", "ready", large, { _ in }),
     ("ready-small", "ready", small, { _ in }),
     ("ready-repair", "ready-repair", large, { _ in }),
-    ("closing", "session-closing", large, { _ in }),
+    ("ready-repair-small", "ready-repair", small, { _ in }),
+    ("engine-failed-small", "engine-failed", small, { _ in }),
+    ("rolled-back-small", "rolled-back", small, { _ in }),
+    ("steam-checking", "not_running", large, { $0.flow.installer.retryingSteam = true }),
+    ("steam-moved", "moved", large, { needSteam($0, "not_installed") }),
+    ("buy-gems", "ready", large, { $0.askBuyGems() }),
+    ("buy-gems-small", "ready", small, { $0.askBuyGems() }),
+    ("starting-gems", "session-starting-gems", large, { _ in }),
+    ("playing-gems", "session-playing-gems", large, { _ in }),
+    ("playing-gems-small", "session-playing-gems", small, { _ in }),
     ("starting", "session-starting", large, { _ in }),
     ("starting-small", "session-starting", small, { _ in }),
-    ("starting-signing-in", "session-signing-in", large, { _ in }),
     ("starting-arenanet", "session-arenanet", large, { _ in }),
-    ("starting-loading", "session-loading", large, { _ in }),
     ("playing", "session-playing", large, { _ in }),
     ("playing-small", "session-playing", small, { _ in }),
-    ("blocked", "choose", large, { $0.flow.blocked = .init(title: "Can't install now", message: "Steam is running. Quit Steam first (Steam › Exit).") }),
+    ("blocked", "choose", large, { $0.flow.blocked = .init(title: "Can't install now", message: "Guild Wars 2 is running. Quit it first.") }),
     ("copy", "existing", large, { $0.flow.confirmCopy = $0.flow.installer.chosenGame }),
     ("uninstall", "ready", large, { $0.flow.confirmUninstall = true }),
     ("rollback", "rolled-back", large, { $0.flow.showRollback = true }),
     ("log", "failed", large, { $0.flow.installer.log = ["▸ Checking your Mac", "▸ Downloading the engine", "✕ The download failed (curl status 6)."]; $0.flow.showLog = true }),
     ("collecting-logs", "ready", large, { $0.logs.busy = true }),
   ]
+  // What Steam for Mac needs, before Play and before an install
+  for word in steamReasons.keys.sorted() {
+    for (suffix, size) in [("", large), ("-small", small)] {
+      states.append(("steam-\(word)\(suffix)", word, size, { _ in }))
+      states.append(("choose-steam-\(word)\(suffix)", "choose", size, { needSteam($0, word) }))
+    }
+  }
   let queue = RenderQueue()
   for (name, state, size, adjust) in states {
     let shown = gw2Stage(installer(state))
@@ -1379,7 +1469,7 @@ func renderSettings(_ dir: URL) async {
   let plain: @MainActor (GW2Stage) -> Void = { _ in }
   let states: [(String, SettingsTab, [String: String], @MainActor (GW2Stage) -> Void)] = [
     ("game", .game, ["launchopts": "-maploadinfo", "mousespeed_state": "ok"], plain),
-    ("game-arenanet", .game, ["route": "arenanet", "rawmouse": "off"], plain),
+    ("game-arenanet", .game, ["route": "arenanet", "account": "arenanet", "rawmouse": "off"], plain),
     ("game-refused", .game, [:], { $0.settings.fail("launchopts", "Use up to 200 letters, digits, spaces and - _ . : = , / + only.") }),
     ("display", .display, ["fpscap": "60"], plain),
     ("display-larger", .display, ["uiscale": "on", "uiscale_addon": "on", "launcher": "1.75"], plain),

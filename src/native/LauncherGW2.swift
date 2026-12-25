@@ -79,6 +79,8 @@ extension LauncherLegalModel {
       LauncherLicenseSpec(id: "wine", title: "Wine ntdll", subtitle: "LGPL 2.1 or later", filenames: ["wine/COPYING.LIB"]),
       LauncherLicenseSpec(id: "macdrv", title: "Wine Mac driver", subtitle: "LGPL 2.1 or later", filenames: ["macdrv/COPYING.LIB"]),
       LauncherLicenseSpec(id: "mmdevapi", title: "Wine mmdevapi", subtitle: "LGPL 2.1 or later", filenames: ["mmdevapi/COPYING.LIB"]),
+      LauncherLicenseSpec(id: "gw2steamclient", title: "Wine gw2steamclient", subtitle: "LGPL 2.1 or later",
+                          filenames: ["gw2steamclient/COPYING.LIB"]),
       LauncherLicenseSpec(id: "fex", title: "FEX", subtitle: "MIT License", filenames: ["fex/LICENSE"]),
       LauncherLicenseSpec(id: "fex-notices", title: "FEX notices", subtitle: "Code FEX includes", filenames: ["fex/NOTICES"]),
       LauncherLicenseSpec(id: "kosmickrisp", title: "KosmicKrisp", subtitle: "MIT and other licenses",
