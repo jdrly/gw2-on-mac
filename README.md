@@ -2333,7 +2333,9 @@ app never activates. With the exports of
 the design I approved in `DESIGN_EXPORTS`, by default my workspace's, it also writes `compare-*.png`
 with the design next to the render. The design file isn't in this repository. The `launcher-*.png`
 pictures are the launcher kit's shell with this app's profile at 1100x700 and 760x540, also with
-increased contrast (`-contrast`) and reduced transparency (`-opaque`). No window of the app shows it yet.
+increased contrast (`-contrast`) and reduced transparency (`-opaque`). The `stage-*.png`
+pictures are the app's states on that shell. The script also checks what the stage's buttons do, with a
+made-up `gw2om.sh`. No window of the app shows it yet.
 
 To try things by hand, `GW2_ON_MAC_ROOT=/abs/dir` puts every path `gw2om.sh` and `collect-logs.sh`
 use under that folder, and `GW2_ON_MAC_DRY_RUN=1` prints what would change without changing it:
@@ -2495,7 +2497,8 @@ format. Releases are `X.Y.Z`, development builds `X.Y.Z-dev.N` and release candi
 build.sh                   the app bundle (see Building)
 src/native/                SwiftUI: App (model, menus), MainWindow, Settings, Play, Updates
                            (Sparkle), Brand (the design's tokens and pieces), LauncherGW2 (the launcher
-                           kit's profile, licences and release notes), Lucide and LucideData
+                           kit's profile, licences and release notes), PanelFlow (what the panels ask first),
+                           StageGW2 and LauncherHostGW2 (the kit's stage), Lucide and LucideData
 src/gw2om.sh               the backend, bash 3.2
 src/collect-logs.sh        Collect Logs…
 src/helpers/procpaths.c    every process's real executable, for gw2om.sh's busy checks
