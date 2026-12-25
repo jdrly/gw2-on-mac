@@ -11,6 +11,16 @@ final class PanelFlow {
     let message: String
   }
 
+  // One of Settings' own, before it changes something
+  struct Question {
+    let id: String
+    let title: String
+    let message: String
+    let yes: String
+    var destructive = false
+    let action: @MainActor () -> Void
+  }
+
   let installer: Installer
   var confirmUninstall = false
   // Game files I already have: the copy only after a yes to this folder at this size (gw2om.sh
@@ -20,10 +30,11 @@ final class PanelFlow {
   // after Rollback: how to install GW2 on Mac 0.1.x (RolledBackPanel)
   var showRollback = false
   var blocked: Blocked?
+  var question: Question?
 
   init(installer: Installer) { self.installer = installer }
 
-  var isOpen: Bool { showLog || showRollback || confirmUninstall || confirmCopy != nil || blocked != nil }
+  var isOpen: Bool { showLog || showRollback || confirmUninstall || confirmCopy != nil || blocked != nil || question != nil }
 
   func close() {
     showLog = false
@@ -31,6 +42,7 @@ final class PanelFlow {
     confirmUninstall = false
     confirmCopy = nil
     blocked = nil
+    question = nil
   }
 
   func askInstall() {

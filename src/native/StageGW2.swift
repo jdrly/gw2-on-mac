@@ -14,15 +14,15 @@ struct GW2Stage {
   // where the app was opened from (AppPlace.verdict): only from a place it can stay in does it install
   var place = AppPlace.fine
 
-  // The kit's Settings tab with Start fresh and Rollback
-  static let helpTab = "help"
+  // Which update rows Settings has (nil: what this build and Sparkle can do)
+  var updateRows: (check: Bool, automatic: Bool)?
 
   typealias Screen = (stage: LauncherStageState, actions: LauncherActionBar)
   private var installer: Installer { flow.installer }
 
   func snapshot(legal: LauncherLegalModel, releases: LauncherReleasesModel) -> LauncherSnapshot {
     let screen = screen
-    return LauncherSnapshot(stage: screen.stage, actions: screen.actions, settings: LauncherSettingsModel(tabs: []),
+    return LauncherSnapshot(stage: screen.stage, actions: screen.actions, settings: settingsModel,
                             legal: legal, releases: releases, modal: modal, notice: notice)
   }
 
@@ -154,7 +154,7 @@ struct GW2Stage {
               state: current.map { index < $0 ? .done : index == $0 ? .current : .pending } ?? .pending)
       })
 
-    let startFresh = LauncherSecondaryAction(title: "Start fresh…") { navigation.openSettings(tabID: GW2Stage.helpTab) }
+    let startFresh = LauncherSecondaryAction(title: "Start fresh…") { navigation.openSettings(tabID: SettingsTab.help.rawValue) }
     let actions: LauncherActionBar
     switch phase {
     case .failed:
@@ -284,24 +284,38 @@ struct GW2Stage {
   }
 
   private var notice: LauncherNotice? {
-    if let error = settings.error {
+    // (with the drawer open its row says it)
+    if let error = settings.error, navigation.activeDrawer != .settings {
       return .init(id: "settings-error", message: error, symbolName: "exclamationmark.triangle", tone: .danger)
     }
     if logs.busy { return .init(id: "logs", message: "Collecting logs…", symbolName: "doc.zipper") }
     if settings.action != nil { return .init(id: "action", message: "Working on it…", symbolName: "hourglass") }
+    let finished: String? = switch settings.finished {
+    case "reset-shaders": "Shader cache cleared"
+    case "reinstall-engine": "Engine reinstalled"
+    case "start-fresh": "Ready for a fresh install"
+    default: nil
+    }
+    if let finished { return .init(id: "finished", message: finished, tone: .good) }
     return nil
   }
 
   // PanelFlow's open question or sheet. The kit gives a dialog's first action the focus: Cancel,
   // where a yes copies or deletes the game.
   private var modal: LauncherModal? {
+    func close() {
+      flow.close()
+      settings.rolledBack = false
+      settings.importedPreset = nil
+      settings.reshadeReport = nil
+    }
     func button(_ title: String, _ role: LauncherModalButton.Role, enabled: Bool = true,
                 _ action: @escaping @MainActor () -> Void = {}) -> LauncherModalButton {
-      LauncherModalButton(title: title, role: role, enabled: enabled) { flow.close(); action() }
+      LauncherModalButton(title: title, role: role, enabled: enabled) { close(); action() }
     }
     func dialog(_ id: String, _ title: String, _ body: LauncherModal.Body, _ primary: LauncherModalButton,
                 _ secondary: LauncherModalButton? = nil) -> LauncherModal {
-      LauncherModal(id: id, title: title, body: body, primaryAction: primary, secondaryAction: secondary, onDismiss: flow.close)
+      LauncherModal(id: id, title: title, body: body, primaryAction: primary, secondaryAction: secondary, onDismiss: close)
     }
     if let blocked = flow.blocked {
       return dialog("blocked", blocked.title, .message(blocked.message), button("OK", .primary))
@@ -314,13 +328,25 @@ struct GW2Stage {
       return dialog("uninstall", PanelFlow.uninstallTitle, .message(PanelFlow.uninstallText), button("Cancel", .secondary),
                     button("Uninstall", .destructive) { installer.start(.uninstall) })
     }
-    if flow.showRollback {
+    if let question = flow.question {
+      return dialog(question.id, question.title, .message(question.message), button("Cancel", .secondary),
+                    button(question.yes, question.destructive ? .destructive : .primary, question.action))
+    }
+    if flow.showRollback || settings.rolledBack {
       let version = installer.rollbackVersion, dmg = installer.rollbackDMG
       return dialog("rollback", "Play on \(appName) \(version)",
                     .message("Download it and open the file. Then quit this app and drag \(appName) to Applications over it. "
                              + "Your game files stay as they are, and this app can move them back in later."),
                     button("Download", .primary, enabled: dmg != nil) { if let dmg { NSWorkspace.shared.open(dmg) } },
                     button("Close", .secondary))
+    }
+    if let preset = settings.importedPreset {
+      return dialog("preset", "Use this preset now?",
+                    .message([settings.reshadeReport, "\(preset) loads the next time you start the game."].compactMap { $0 }.joined(separator: "\n\n")),
+                    button("Not now", .secondary), button("Use preset", .primary) { settings.usePreset(preset) })
+    }
+    if let report = settings.reshadeReport {
+      return dialog("reshade-report", "ReShade", .message(report), button("OK", .primary))
     }
     if flow.showLog {
       return dialog("log", "Log", .log(installer.log), button("Done", .primary))

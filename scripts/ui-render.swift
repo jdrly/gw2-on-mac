@@ -32,7 +32,9 @@ struct UIRender {
         await renderAll(URL(fileURLWithPath: out), exports: args.count > 1 ? URL(fileURLWithPath: args[1]) : nil)
         await renderLauncher(URL(fileURLWithPath: out))
         await checkStage()
+        await checkSettings()
         await renderStage(URL(fileURLWithPath: out))
+        await renderSettings(URL(fileURLWithPath: out))
         exit(0)
       }
     }
@@ -1245,8 +1247,8 @@ func stageFail(_ message: String) -> Never {
 }
 
 @MainActor
-func gw2Stage(_ installer: Installer, place: AppPlace = .fine) -> GW2Stage {
-  GW2Stage(flow: PanelFlow(installer: installer), settings: GameSettings(), logs: LogCollector(),
+func gw2Stage(_ installer: Installer, settings: GameSettings? = nil, place: AppPlace = .fine) -> GW2Stage {
+  GW2Stage(flow: PanelFlow(installer: installer), settings: settings ?? GameSettings(), logs: LogCollector(),
            navigation: LauncherNavigationState(), place: place)
 }
 
@@ -1295,7 +1297,7 @@ final class FakeBackend {
     }
     installer = Installer(script: script)
     installer.route = .steam
-    stage = gw2Stage(installer)
+    stage = gw2Stage(installer, settings: GameSettings(script: script))
     set(status)
     installer.status = status
   }
@@ -1515,13 +1517,182 @@ func checkStage() async {
   guard moved.buttons.map(\.title) == ["Quit"] else { stageFail("the app on its disk image shows \(moved.buttons.map(\.title))") }
   let waiting = gw2Stage(installer("move-waiting"))
   waiting.button("Start fresh…")()
-  guard waiting.navigation.activeDrawer == .settings, waiting.navigation.selectedSettingsTabID == GW2Stage.helpTab else {
+  guard waiting.navigation.activeDrawer == .settings, waiting.navigation.selectedSettingsTabID == SettingsTab.help.rawValue else {
     stageFail("Start fresh doesn't open Settings")
   }
 }
 
 extension GW2Stage {
   var testModal: LauncherModal? { snapshot(legal: LauncherLegalModel(sectionTitle: "", notices: []), releases: .gw2(installed: "0.3.0", offered: nil)).modal }
+}
+
+// MARK: - The Settings drawer's handlers
+
+extension GW2Stage {
+  func row(_ id: String) -> LauncherSettingsRow? {
+    settingsModel.tabs.flatMap(\.sections).flatMap(\.rows).first { $0.id == id }
+  }
+  func rows(_ tab: SettingsTab) -> [String] {
+    settingsModel.tabs.first { $0.id == tab.rawValue }?.sections.flatMap(\.rows).map(\.id) ?? []
+  }
+  // Presses a row: a switch to its other side, a menu to choice, a button. false: it can't be pressed
+  func press(_ id: String, _ choice: String = "") -> Bool {
+    switch row(id)?.kind {
+    case .toggle(let isOn, true, let change)?: change(!isOn)
+    case .menu(_, _, true, let select)?: select(choice)
+    case .action(_, .idle, let tap)?: tap()
+    default: return false
+    }
+    return true
+  }
+}
+
+@MainActor
+func checkSettings() async {
+  func fail(_ message: String) -> Never {
+    print("FAIL the Settings drawer: \(message)")
+    exit(1)
+  }
+  func drawer(_ extra: [String: String] = [:], state: String = "ready") -> GW2Stage {
+    gw2Stage(installer(state), settings: settings(extra))
+  }
+
+  // Which rows each tab has, and when
+  let game = ["route", "steambg", "quitsteam", "launchopts", "quitAfterLaunch", "rawmouse", "mousespeed"]
+  let display = ["retina", "fpscap", "metalfx", "nativefs", "launcher", "uiscale", "ncpu", "jobwakes", "eventpool", "fastlocks"]
+  let addons = ["arcdps", "reshade", "blishhud", "reshade-import"]
+  let help = ["hud", "debug", "collect-logs", "reset-shaders", "reinstall-engine"]
+  let moved = ["origin": "moved", "move_game": "here", "rollback_version": "0.1.4"]
+  let tabs: [(SettingsTab, [String: String], [String])] = [
+    (.game, [:], game), (.game, ["route": "arenanet"], game.filter { !["steambg", "quitsteam"].contains($0) }),
+    (.game, ["steambg": "off", "rawmouse": "off"], game.filter { !["quitsteam", "mousespeed"].contains($0) }),
+    (.display, [:], display),
+    (.display, ["uiscale": "on"], display.prefix(6) + ["uiscale_size", "uiscale_sans", "uiscale_cinema"] + display.suffix(4)),
+    (.addons, [:], addons), (.addons, ["reshade_folder": NSTemporaryDirectory()], addons.prefix(3) + ["reshade-folder", "reshade-import"]),
+    (.help, [:], help), (.help, moved, help + ["rollback", "start-fresh"]),
+    (.help, moved.merging(["move_game": "01"]) { $1 }, help + ["start-fresh"]),
+    (.help, ["installed": "no", "old_install": "yes", "move_record": ""], help + ["start-fresh"]),
+  ]
+  for (tab, extra, want) in tabs {
+    let got = drawer(extra).rows(tab)
+    guard got == want else { fail("\(tab) with \(extra) has \(got), not \(want)") }
+  }
+  var shown = drawer()
+  guard shown.settingsModel.tabs.map(\.title) == ["Game", "Display", "Addons", "Help"] else { fail("its tabs") }
+  if let row = shown.settingsModel.tabs.flatMap(\.sections).flatMap(\.rows).first(where: { $0.subtitle != nil }) { fail("\(row.id) has a subtitle") }
+  for (check, automatic) in [(true, true), (true, false), (false, false)] {
+    shown.updateRows = (check, automatic)
+    guard (shown.row("check-updates") != nil, shown.row("updates") != nil) == (check, automatic) else { fail("the update rows") }
+  }
+  func choices(_ id: String) -> [String] {
+    guard case .menu(let options, _, _, _)? = drawer(["uiscale": "on"]).row(id)?.kind else { return [] }
+    return options.map { "\($0.id) \($0.label)" }
+  }
+  guard choices("fpscap") == ["30 30 fps", "45 45 fps", "60 60 fps", "90 90 fps", "120 120 fps", "off Unlimited"],
+        choices("uiscale_size") == ["1.5 1.5×", "1.75 1.67×", "1.8 1.83×", "2.0 2.06×"],
+        choices("launcher") == ["off Off", "1.5 1.5×", "1.75 1.75×", "2 2×"] else { fail("a menu's choices") }
+
+  // What can't change now, and the reason under it
+  let blish = ["blishhud": "on", "blishhud_state": "on", "nativefs_state": "off:Blish HUD can't show over the game in a Space of its own. Turn Blish HUD off first."]
+  let blocked: [(String, [String: String], String?)] = [
+    ("nativefs", blish, "Turn off Blish HUD first."), ("nativefs", ["running": "yes"], nil), ("arcdps", ["running": "yes"], nil),
+    ("reset-shaders", ["running": "yes"], nil), ("retina", ["installed": "no"], nil),
+    ("launcher", ["retina": "off", "launcher_state": "off:Needs Retina, which is off."], "Turn on Retina resolution first."),
+    ("jobwakes", ["jobwakes_state": "off:My Wine build in this app (jdrly/wine d831f808236) doesn't have this switch."], "Not in this build."),
+    ("arcdps", ["arcdps_state": "foreign", "arcdps_foreign": "d3d11.dll"], "Another d3d11.dll is in the game folder. Remove it first."),
+    ("arcdps", ["addons_layout": "exclusive", "arcdps_state": "foreign", "reshade": "on", "reshade_state": "on"], "Turn off ReShade first."),
+    ("reshade", ["reshade_state": "blocked", "reshade_blocker": "d3d11.dll dxgi.dll"],
+     "Another addon's d3d11.dll and dxgi.dll are in the game folder. Remove them first."),
+    ("blishhud", ["blishhud_state": "foreign"], "Your own Blish HUD is in C:\\Blish HUD. Remove it first."),
+  ]
+  for (id, extra, why) in blocked {
+    let s = drawer(extra)
+    guard s.row(id)?.error == why, !s.press(id), s.flow.question == nil else { fail("\(id) with \(extra): \(s.row(id)?.error ?? "no reason")") }
+  }
+
+  // The old window's panes, until a tab was open here
+  let defaults = UserDefaults(suiteName: "gw2om-render-\(UUID().uuidString)")!
+  for (pane, tab) in [("graphics", SettingsTab.display), ("performance", .display), ("interface", .display), ("game", .game), ("mouse", .game),
+                      ("updates", .help), ("troubleshooting", .help), ("", .game)] {
+    defaults.set(pane, forKey: SettingsView.selectedPaneKey)
+    guard SettingsTab.last(in: defaults) == tab else { fail("the pane \(pane) opens \(SettingsTab.last(in: defaults))") }
+  }
+  defaults.set("addons", forKey: SettingsTab.lastKey)
+  guard SettingsTab.last(in: defaults) == .addons else { fail("the last tab") }
+
+  // Every change through a script that, as gw2om.sh, refuses one that comes while another runs
+  let conf = ["installed": "yes", "running": "no", "route": "steam", "retina": "on", "hud": "off", "fpscap": "off", "launchopts": "",
+              "arcdps": "off", "arcdps_state": "off", "nativefs": "on", "blishhud": "off", "blishhud_state": "off"]
+  let locked = #"mkdir "$d/lock" 2>/dev/null || { echo "@error Another install is running."; exit 1; }; sleep 0.2; "#
+  func backend() async -> FakeBackend {
+    let b = FakeBackend(installer("ready").status, [
+      "settings": #"cat "$d/conf""#,
+      "set": locked + #"""
+        if [ -e "$d/refuse-$2" ]; then echo "@error No room for $2."; else
+        { grep -v "^$2=" "$d/conf"; echo "$2=$3"; } >"$d/conf.new"; mv "$d/conf.new" "$d/conf"; echo "@done $2"; fi; rmdir "$d/lock"
+        """#,
+      "reset-shaders": locked + #"echo "@done Empty."; rmdir "$d/lock""#,
+      "reinstall-engine": locked + #"echo "@error No network."; rmdir "$d/lock""#,
+      "reshade": locked + #"[ "$2" = use ] || echo "@preset Golden Hour.ini"; echo "@done Did $2"; rmdir "$d/lock""#,
+    ])
+    b.set(conf, file: "conf")
+    b.stage.settings.reload()
+    await b.until("the settings") { b.stage.settings.loaded }
+    b.stage.navigation.openSettings()
+    return b
+  }
+
+  // Changes in a row all stay, in order. A refused one goes back alone and its row says why
+  do {
+    let b = await backend(), s = b.stage.settings
+    guard b.stage.press("retina"), b.stage.press("fpscap", "60"), b.stage.press("fpscap", "90"), b.stage.press("reset-shaders") else { fail("a press") }
+    b.stage.flow.question?.action()
+    guard s.values["retina"] == "off", s.values["fpscap"] == "90", s.saving, !b.stage.press("hud") else { fail("a change doesn't show at once") }
+    await b.until("the changes") { !s.saving && s.action == nil }
+    try? await Task.sleep(for: .milliseconds(400))
+    guard s.error == nil, s.values["retina"] == "off", s.values["fpscap"] == "90", s.finished == "reset-shaders",
+          b.calls("set") == ["set retina off", "set fpscap 60", "set fpscap 90"] else { fail("changes in a row: \(b.calls("set")), \(s.error ?? "no error")") }
+    _ = FileManager.default.createFile(atPath: b.dir.appendingPathComponent("refuse-hud").path, contents: nil)
+    guard b.stage.press("hud"), b.stage.press("retina") else { fail("a press after the action") }
+    await b.until("the refusal") { !s.saving }
+    guard s.values["hud"] == "off", s.values["retina"] == "on", b.stage.row("hud")?.error == "No room for hud.", b.stage.row("retina")?.error == nil else {
+      fail("a refused change: \(s.values), \(s.error ?? "no error")")
+    }
+    guard b.stage.press("reinstall-engine") else { fail("Reinstall") }
+    b.stage.flow.question?.action()
+    await b.until("the reinstall") { s.action == nil }
+    guard b.stage.row("reinstall-engine")?.error == "No network.", s.finished == nil else { fail("a failed action") }
+    b.remove()
+  }
+
+  // An addon goes in only after a yes, which names the fullscreen Space it takes away. Without its
+  // @done the switch goes back
+  do {
+    let b = await backend(), s = b.stage.settings
+    guard b.stage.press("blishhud"), let ask = b.stage.testModal, ask.primaryAction.title == "Cancel", case .message(let text) = ask.body,
+          text.contains("turns off Fullscreen in its own Space") else { fail("Blish HUD's question") }
+    ask.primaryAction.action()
+    guard b.stage.testModal == nil, b.calls("set").isEmpty, s.values["blishhud"] == "off", b.stage.press("blishhud") else { fail("Cancel turns Blish HUD on") }
+    b.stage.testModal?.secondaryAction?.action()
+    guard s.blishhud.working, !b.stage.press("arcdps"), !b.stage.press("retina") else { fail("rows next to an addon at work") }
+    await b.until("Blish HUD") { !s.addonWorking }
+    guard s.values["blishhud"] == "on", b.calls("set") == ["set blishhud on"] else { fail("Blish HUD: \(b.calls("set"))") }
+    _ = FileManager.default.createFile(atPath: b.dir.appendingPathComponent("refuse-arcdps").path, contents: nil)
+    guard b.stage.press("arcdps") else { fail("arcdps") }
+    b.stage.testModal?.secondaryAction?.action()
+    await b.until("arcdps") { !s.addonWorking }
+    guard s.values["arcdps"] == "off", b.stage.row("arcdps")?.error == "No room for arcdps." else { fail("arcdps stays on after its error") }
+    // One preset in an import: its report with the question, then the answer
+    s.importReshade([URL(fileURLWithPath: "/x/Golden Hour.ini")])
+    await b.until("the import") { s.importedPreset != nil }
+    guard let use = b.stage.testModal, use.body == .message("Did import\n\nGolden Hour.ini loads the next time you start the game.") else { fail("the preset's question") }
+    use.secondaryAction?.action()
+    await b.until("the preset") { s.reshadeReport != nil }
+    guard b.stage.testModal?.body == .message("Did use"), b.calls("reshade") == ["reshade import /x/Golden Hour.ini", "reshade use Golden Hour.ini"] else {
+      fail("the preset: \(b.calls("reshade"))")
+    }
+    b.remove()
+  }
 }
 
 // MARK: - The stage's pictures
@@ -1586,6 +1757,72 @@ func renderStage(_ dir: URL) async {
   let blocked = gw2Stage(installer("ready"), place: .diskImage)
   await queue.draw(LauncherHostGW2(stage: blocked, offer: Updates.Offer(), legal: legal).environment(\.kitChrome, .picture),
                    size: large, dark: true, chrome: false, to: dir.appendingPathComponent("stage-disk-image.png"))
+  await queue.finish()
+}
+
+// Settings' four tabs through the same host, with what blocks a row, the addons at work and the
+// questions, and each tab with more contrast and without transparency
+@MainActor
+func renderSettings(_ dir: URL) async {
+  let legal = LauncherLegalModel.gw2()
+  let folder = ["reshade_folder": dir.path]
+  let moved = ["origin": "moved", "move_game": "here", "rollback_version": "0.1.4"]
+  let report = "Added 1 preset to Presets, 148 shader files to Shaders/Golden Hour and 12 images to Textures/Golden Hour. "
+    + "This preset uses 14 effects. 2 are missing: qUINT_mxao.fx and qUINT_lightroom.fx."
+  let plain: @MainActor (GW2Stage) -> Void = { _ in }
+  let states: [(String, SettingsTab, [String: String], @MainActor (GW2Stage) -> Void)] = [
+    ("game", .game, ["launchopts": "-maploadinfo", "mousespeed_state": "ok"], plain),
+    ("game-arenanet", .game, ["route": "arenanet", "rawmouse": "off"], plain),
+    ("game-refused", .game, [:], { $0.settings.fail("launchopts", "Use up to 200 letters, digits, spaces and - _ . : = , / + only.") }),
+    ("display", .display, ["fpscap": "60"], plain),
+    ("display-larger", .display, ["uiscale": "on", "uiscale_addon": "on", "launcher": "1.75"], plain),
+    ("display-blocked", .display, blishhudOn.merging(["retina": "off", "launcher_state": "off:Needs Retina, which is off.",
+                                                      "uiscale_addon": "foreign"]) { $1 }, plain),
+    ("display-running", .display, ["running": "yes"], plain),
+    ("display-ask-larger", .display, [:], { _ = $0.press("uiscale") }),
+    ("addons", .addons, folder, plain),
+    ("addons-on", .addons, blishhudOn.merging(folder) { $1 }.merging(["arcdps": "on", "arcdps_state": "on", "reshade": "on", "reshade_state": "on"]) { $1 }, plain),
+    ("addons-downloading", .addons, ["reshade": "on"], { s in
+      s.settings.reshade.working = true
+      s.settings.reshade.progress = .init(label: "ReShade", done: 1_650_000, total: 4_075_064)
+    }),
+    ("addons-blocked", .addons, ["arcdps_state": "foreign", "arcdps_foreign": "d3d11.dll", "reshade_state": "blocked",
+                                 "reshade_blocker": "d3d11.dll dxgi.dll", "blishhud_state": "foreign"], plain),
+    ("addons-ask-arcdps", .addons, [:], { _ = $0.press("arcdps") }),
+    ("addons-ask-reshade", .addons, [:], { _ = $0.press("reshade") }),
+    ("addons-ask-blishhud", .addons, ["nativefs": "on"], { _ = $0.press("blishhud") }),
+    ("addons-ask-preset", .addons, folder, { $0.settings.reshadeReport = report; $0.settings.importedPreset = "Golden Hour.ini" }),
+    ("addons-report", .addons, folder, { $0.settings.reshadeReport = report }),
+    ("help", .help, ["updates": "on"], plain),
+    ("help-moved", .help, moved, plain),
+    ("help-working", .help, [:], { $0.settings.action = "reset-shaders"; $0.logs.busy = true }),
+    ("help-not-installed", .help, ["installed": "no", "old_install": "yes", "move_record": ""], plain),
+    ("help-ask-shaders", .help, [:], { _ = $0.press("reset-shaders") }),
+    ("help-ask-engine", .help, [:], { _ = $0.press("reinstall-engine") }),
+    ("help-ask-rollback", .help, moved, { _ = $0.press("rollback") }),
+    ("help-ask-start-fresh", .help, moved, { _ = $0.press("start-fresh") }),
+    ("help-rolled-back", .help, moved, { $0.settings.rolledBack = true }),
+  ]
+  let large = CGSize(width: 1100, height: 700), small = CGSize(width: 760, height: 540)
+  let queue = RenderQueue()
+  for (name, tab, values, adjust) in states {
+    var shown = gw2Stage(installer("ready"), settings: settings(values))
+    // (a release's rows, whatever version the pictures show)
+    shown.updateRows = (check: true, automatic: true)
+    adjust(shown)
+    shown.navigation.openSettings(tabID: tab.rawValue)
+    var variants: [(String, CGSize, ColorSchemeContrast, Bool)] = [("", large, .standard, false)]
+    if name == tab.rawValue {
+      variants += [("-small", small, .standard, false), ("-contrast", large, .increased, false), ("-opaque", large, .standard, true)]
+    }
+    for (variant, size, contrast, opaque) in variants {
+      await queue.draw(LauncherHostGW2(stage: shown, offer: Updates.Offer(), legal: legal)
+                         .environment(\.kitChrome, .picture)
+                         .environment(\._colorSchemeContrast, contrast)
+                         .environment(\._accessibilityReduceTransparency, opaque),
+                       size: size, dark: true, chrome: false, to: dir.appendingPathComponent("drawer-\(name)\(variant).png"))
+    }
+  }
   await queue.finish()
 }
 
