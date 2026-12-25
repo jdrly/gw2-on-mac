@@ -42,14 +42,15 @@
 #   gw2om.sh install move      GW2 on Mac 0.1.x's install into this app (the window starts it by
 #                              itself at the first start, status: move=yes): engine, a new bottle
 #                              whose Windows user is crossover as 0.1.x's, then
-#                              0.1.x's Steam folder (its login and the game) renamed into it, or
-#                              on ArenaNet's route its game folder, never copied; the profile's
-#                              Steam files, the game's settings, the ReShade folder and the app's
-#                              settings (SETTINGS_FROM_01) cloned in; the addons as they were;
-#                              refused while 0.1.x's Wine runs (the window waits for it), and from
-#                              another disk; of 0.1.x's folders only that one folder is renamed
-#   gw2om.sh rollback          Settings › Help's Go back to 0.1.x: the moved Steam or
-#                              game folder renamed back to where 0.1.x had it, with the addon files
+#                              0.1.x's game folder renamed into it, never copied (its Windows
+#                              Steam stays where it is, docs/adr/0058); the game's settings, the
+#                              ReShade folder and the app's settings (SETTINGS_FROM_01) cloned in;
+#                              the addons as they were; refused while 0.1.x's Wine runs (the window
+#                              waits for it), and from another disk; of 0.1.x's folders only that
+#                              one folder is renamed
+#   gw2om.sh rollback          Settings › Help's Go back to 0.1.x: the moved game folder
+#                              (0.2.x moved the whole Steam folder: then that one) renamed back
+#                              to where 0.1.x had it, with the addon files
 #                              0.1.x had in the game folder; this app's install stays, without the
 #                              game (status: move_game=01); refused while Wine runs
 #   gw2om.sh move-in           the main window after a rollback: the game moved in again, as the
@@ -405,8 +406,9 @@ OLD_CACHES=("$CACHE/dxmt" "$CACHE/fork")
 # (the Windows Steam of 0.2.x and 0.1.x: nothing starts it any more, but the game may be in its library)
 STEAM_DIR="$BOTTLE/drive_c/Program Files (x86)/Steam"
 # GW2 on Mac 0.1.x's install, which this app moves into its own folder at its first start (install
-# move): 0.1.x's folders by their own name. The move renames 0.1.x's Steam or game folder into
-# this app's bottle and writes nothing else of 0.1.x's (docs/adr/0020). 0.1.x's Windows user is
+# move): 0.1.x's folders by their own name. The move renames 0.1.x's game folder into this app's
+# bottle and writes nothing else of 0.1.x's (docs/adr/0058; 0.2.x's renamed the whole Steam folder
+# on Steam's route, docs/adr/0020, and its records still work). 0.1.x's Windows user is
 # crossover (CrossOver's Wine names every user so), and every bottle of this app gets that name
 # too (bottle_user, docs/adr/0019). MOVE_RECORD's first line says the move happened ("moved") or
 # that I chose Start fresh ("skipped"): either way the app doesn't move by itself again. Uninstall
@@ -2362,6 +2364,16 @@ dev_session_line() {
 # the new, never half)
 write_rules() {
   { rules_text; [ ! -f "$RULES_LOCAL" ] || local_rules; } | put "$RULES" 644
+}
+# session_rules: the rules again after a change in Settings, if a Play wrote any. While a session runs
+# or starts (its lock is held), the overlay stays in them if its last Play was --buy-gems. The rules in
+# place say that: the session file's buy_gems is its first Play's, and another one may have joined it
+session_rules() {
+  local game
+  [ -f "$RULES" ] || return 0
+  first_line_into game "$RULES"
+  case "$game;" in *";env=WINE_MAC_STEAM_OVERLAY=1;"*) if lock_held; then BUY_GEMS=yes; fi ;; esac
+  write_rules
 }
 # local_rules: compatdb.local without the env= entries of DXMT_ variables, which nothing reads any
 # more, and without a line that then says nothing. The file itself stays as I wrote it
@@ -5830,7 +5842,7 @@ move_game_real() {
 # then the folders of ADDON_DIRS that weren't there, if empty. Only inside <root>, the renamed
 # folder, once links are resolved: a game folder that isn't there, or leads out of it, is a failure.
 # (The move and Move in refuse a game folder reached through a link before they rename anything,
-# move_game_real.)
+# move_check and move_game_real.)
 addons_restore() {
   local g=$1 d=$2 r f
   if [ -n "$DRY" ]; then echo "[dry-run] put back the addon files of $g from $d"; return 0; fi
@@ -5909,12 +5921,13 @@ move_ok() {
 }
 
 # move_journal <kind> <from> <to> <game> <snapshot>: MOVE_UNDO, the transaction (kind install, rollback
-# or move-in) before its first change: the folder's two places and its inode, the game folder's
-# path in it, the addon files to put back if it is undone (a folder addons_save made), and what an
-# install move makes (MOVE_MADE), removed when it is undone
+# or move-in) before its first change: the record's version (0.2.x's has none, and the same keys), the
+# folder's two places and its inode, the game folder's path in it (empty: the folder is the game's),
+# the addon files to put back if it is undone (a folder addons_save made), and what an install move
+# makes (MOVE_MADE), removed when it is undone
 move_journal() {
   [ -z "$DRY" ] || return 0
-  printf 'kind=%s\nfrom=%s\nto=%s\ninode=%s\ngame=%s\nsnapshot=%s\ncreated=%s\n' "$1" "$2" "$3" "$(stat -f %i "$2")" "$4" "$5" "${MOVE_MADE:-}" |
+  printf 'version=2\nkind=%s\nfrom=%s\nto=%s\ninode=%s\ngame=%s\nsnapshot=%s\ncreated=%s\n' "$1" "$2" "$3" "$(stat -f %i "$2")" "$4" "$5" "${MOVE_MADE:-}" |
     put "$MOVE_UNDO" 644
 }
 
@@ -6080,6 +6093,10 @@ move_recover() {
   local c created
   [ -z "$DRY" ] && [ -f "$MOVE_UNDO" ] || return 0
   log "a run that was stopped left $MOVE_UNDO"
+  case "$(undo_key version)" in
+    ''|2) ;;
+    *) unlock; die "A newer version of $APP_NAME left a move of Guild Wars 2 unfinished ($MOVE_UNDO). Open that version to finish it. This one changes nothing until then." ;;
+  esac
   if backend_alive; then unlock; die "$APP_NAME is still finishing a move of the game. Try again in a few seconds."; fi
   move_idle || { unlock; die "$IDLE_WHY"; }
   registry_lock || { unlock; die "A session of Guild Wars 2 is starting or ending, so $APP_NAME finishes the stopped move of the game later."; }
@@ -6117,15 +6134,13 @@ move_game() {
   fi
 }
 
-# old_place: the folder the move renames (Steam's on Steam's route, else the game's), after old_install
-old_place() { if [ "$OLD_ROUTE" = steam ]; then echo "$OLD_STEAM"; else echo "$OLD_GAME"; fi; }
-# move_target (after old_install): MOVE_SRC, the folder the move renames; MOVE_DST, its place in this
-# app's bottle; MOVE_GAME, the game folder's path inside it (empty: the folder is the game's)
+# old_place: the folder the move renames, after old_install: the game's own, on both routes
+old_place() { echo "$OLD_GAME"; }
+# move_target (after old_install): MOVE_SRC, the folder the move renames, and MOVE_DST, its place in
+# this app's bottle: the same path in drive_c, so a C: path in an addon's settings still leads there
 move_target() {
-  MOVE_SRC=$(old_place) MOVE_GAME=""
-  if [ "$OLD_ROUTE" = steam ]; then MOVE_DST=$STEAM_DIR MOVE_GAME=${OLD_GAME#"$OLD_STEAM/"}
-  else MOVE_DST="$BOTTLE/drive_c/${OLD_GAME#"$OLD_BOTTLE/drive_c/"}"
-  fi
+  MOVE_SRC=$(old_place)
+  MOVE_DST="$BOTTLE/drive_c/${MOVE_SRC#"$OLD_BOTTLE/drive_c/"}"
 }
 
 # old_install: 0.1.x's install, if it has one to move: its manifest, its bottle, and a complete
@@ -6153,7 +6168,8 @@ old_install() {
 }
 
 # move_lines (status, settings): old_install, move (yes: the window starts the move), the record,
-# 0.1.x's route, and while move=yes what of 0.1.x runs and the sentence the window shows for it
+# 0.1.x's route, while move=yes what of 0.1.x runs and the sentence the window shows for it, and while
+# the moved game is here why 0.1.x must not start (old_warning)
 move_lines() {
   local m=no v
   if old_install; then
@@ -6170,12 +6186,20 @@ move_lines() {
   [ "$m" != yes ] || old_busy
   echo "move_busy=$OLD_BUSY"
   echo "move_wait=$OLD_WAIT"
-  echo "move_game=$(move_game)"
+  v=$(move_game)
+  echo "move_game=$v"
+  echo "move_warning=$([ "$v" != here ] || old_warning)"
   # (the room a move or Move in needs: the engine and the bottle, as preflight checks; the game
   # moves by a rename)
   echo "move_disk_needed=3000000000"
   echo "rollback_version=$LAST_01"
   echo "rollback_dmg=$LAST_01_DMG"
+}
+
+# old_warning: what happens if 0.1.x starts while its game is here. (Nothing in its folders stops it:
+# the move writes nothing there)
+old_warning() {
+  echo "Don't start $OLD_LABEL while Guild Wars 2 is in this app: it no longer finds the game and may download it again, and then Go back to $LAST_01 has no place to put this one."
 }
 
 # move_check_old: nothing of 0.1.x runs (before the rename and each tree the move clones, and after
@@ -6288,7 +6312,7 @@ move_reshade() {
 # install_moved <route>: install move after the engine, the settings (move_settings) and the
 # bottle.
 install_moved() {
-  local route=$1 u ou d dst what="" lost files src
+  local route=$1 u ou d="AppData/Roaming/Guild Wars 2" dst what="" lost src
   ou="$OLD_BOTTLE/drive_c/users/$WIN_USER"
   [ -n "$DRY" ] || [ "$(bottle_user)" = "$WIN_USER" ] ||
     die "Wine made the new bottle's user $(bottle_user), not $WIN_USER, so $APP_NAME can't move $OLD_LABEL's install into it."
@@ -6299,38 +6323,35 @@ install_moved() {
   # (from here to the record, the session's lock too: no Play, and no Wine of either app)
   move_session
   run mkdir -p "${dst%/*}"
-  move_check "$src" "$dst" "$MOVE_GAME"
+  move_check "$src" "$dst" ""
   # (the profile's folders are replaced below: the game must not be under them)
   ! path_under "$dst" "$u/AppData" || die "$OLD_LABEL's game folder is inside its profile ($OLD_GAME), so $APP_NAME doesn't move this install. Start fresh in Settings › Help installs anew."
   # (the addon files 0.1.x has in the game folder, for a failure and for Rollback)
-  move_game_real "$OLD_GAME"
-  addons_links "$OLD_GAME"
+  addons_links "$src"
   CREATED="$CREATED 0.1-addons"
-  addons_save "$OLD_GAME" "$MOVE_ADDONS"
+  addons_save "$src" "$MOVE_ADDONS"
   test_pause move-before-rename
   move_rename "$src" "$dst"
   test_pause move-renamed
   move_fail files
-  # (the profile: Steam's files in AppData/Local on Steam's route, the game's settings folder)
-  for d in "AppData/Local/Steam" "AppData/Roaming/Guild Wars 2"; do
-    [ -d "$ou/$d" ] || continue
-    [ "$route" = steam ] || [ "$d" != AppData/Local/Steam ] || continue
+  # (the profile: the game's settings folder)
+  if [ -d "$ou/$d" ]; then
     move_check_old
     safe_rm "${u:?}/$d" || die "$APP_NAME kept $u/$d: a game is in it (details in $LOGS/install.log)."
     run mkdir -p "$(dirname "$u/$d")"
     clone_tree "$ou/$d" "$u/$d" "$(basename "$d")'s folder in AppData" "$(basename "$d")"
-  done
+  fi
   move_fail profile
   move_check_old
-  move_links "$dst" "$u/AppData/Local/Steam" "$u/AppData/Roaming/Guild Wars 2"
+  move_links "$dst" "$u/$d"
   if [ -z "$DRY" ]; then
     set_state route "$route"
     set_state origin move
-    [ "$route" = steam ] || set_state game_dir "$dst"
+    set_state game_dir "$dst"
     write_settings account "$route"
   fi
   game_state
-  [ -n "$DRY" ] || [ "$GAME" = yes ] || die "The game's folder isn't where $OLD_LABEL's Steam says it is. Start fresh in Settings › Help installs anew."
+  [ -n "$DRY" ] || [ "$GAME" = yes ] || die "The game that came from $OLD_LABEL isn't complete. Start fresh in Settings › Help installs anew."
   move_inside "$GAME_DIR" "$BOTTLE"
   move_reshade
   move_blishhud "$ou" "$u"
@@ -6341,9 +6362,10 @@ install_moved() {
   step "Finishing touches"
   finish_touches
   move_fail finish
-  # (the commit: the record names both places of the renamed folder and its inode. Once it is
+  # (the commit: the record names both places of the renamed folder and its inode; game= is empty, as
+  # the folder is the game's, where 0.2.x's names the game's path in the Steam folder. Once it is
   # written the move is done, for the exit handler and move_recover alike (move_committed))
-  printf 'moved\nold=%s\nnew=%s\ngame=%s\ninode=%s\n' "$src" "$dst" "$MOVE_GAME" "$( [ -n "$DRY" ] || undo_key inode)" |
+  printf 'moved\nold=%s\nnew=%s\ngame=\ninode=%s\n' "$src" "$dst" "$( [ -n "$DRY" ] || undo_key inode)" |
     put "$MOVE_RECORD" 644
   test_pause move-done
   # (nothing of this install goes on a failure from here: the commit is written)
@@ -6365,11 +6387,11 @@ install_moved() {
   [ "$(uiscale_state)" != on ] || what="${what:+$what, }the larger interface"
   blishhud_state
   [ "$BH" != on ] || what="${what:+$what, }Blish HUD"
-  lost="" files="Guild Wars 2"
+  lost=""
   move_changes
   [ -z "$MOVE_LOST" ] || lost=" $MOVE_LOST"
-  if [ "$route" = steam ]; then files="The Windows Steam folder with Guild Wars 2"; fi
-  echo "@done Your install moved from $OLD_LABEL: $files (moved on this disk, no extra space), your game settings${what:+, your addons as they were ($what)} and your settings.$lost To play on $OLD_LABEL again, choose Go back to $LAST_01 in Settings › Help. Press Play."
+  warn "$(old_warning)"
+  echo "@done Your install moved from $OLD_LABEL: Guild Wars 2 (moved on this disk, no extra space), your game settings${what:+, your addons as they were ($what)} and your settings.$lost To play on $OLD_LABEL again, choose Go back to $LAST_01 in Settings › Help. Press Play."
 }
 
 # rollback_game (with the install lock held): the folder the move renamed goes back where 0.1.x had
@@ -6388,14 +6410,15 @@ rollback_game() {
   # failed restore, and nothing changes)
   [ -n "$DRY" ] || [ -f "$MOVE_ADDONS/list" ] ||
     die "$APP_NAME didn't find $OLD_LABEL's addon files it kept ($MOVE_ADDONS/list), so the game stays here."
-  # (the game itself must be in the folder that goes back, its resolved tree on its volume: Steam
-  # may have moved it to another library in this app's bottle, and then that holds the only copy)
+  # (the game itself must be in the folder that goes back, its resolved tree on its volume: in a
+  # Steam folder 0.2.x moved, its Steam may have moved the game to another library in this app's
+  # bottle, and then that holds the only copy)
   [ -n "$DRY" ] || [ -n "$(find "$n" -xdev -type f -iname Gw2.dat -print -quit 2>/dev/null)" ] ||
-    die "Guild Wars 2 isn't in the folder that came from $OLD_LABEL any more ($n), so $APP_NAME doesn't give that folder back. Move the game back into $n${g:+/$g} in Steam (Properties › Installed Files › Move install folder), then try again."
+    die "Guild Wars 2 isn't in the folder that came from $OLD_LABEL any more ($n), so $APP_NAME doesn't give that folder back. Move the game back into $n${g:+/$g}, then try again."
   # (the game folder the move recorded, there and with no link on the way: 0.1.x's addon files go
   # back into it. This app's addon files are kept for an undo: none may be a link)
   [ -n "$DRY" ] || no_link "$n${g:+/$g}" ||
-    die "The game's folder isn't where the move put it ($n${g:+/$g}), or is reached through a link, so $APP_NAME can't put $OLD_LABEL's addon files back. Move the game back there in Steam (Properties › Installed Files › Move install folder), then try again."
+    die "The game's folder isn't where the move put it ($n${g:+/$g}), or is reached through a link, so $APP_NAME can't put $OLD_LABEL's addon files back. Move the game back there, then try again."
   addons_links "$n${g:+/$g}"
   MOVE_MADE=""
   addons_save "$n${g:+/$g}" "$MOVE_SNAP"
@@ -6914,9 +6937,9 @@ cmd_set() {
     # GW2_UI_SCALE_IMPORTS would win over the ini's imports=0)
     # (launcher and retina too: they decide whether the addon is there for the launcher alone, and
     # so whether the game's rule puts version.dll first)
-    uiscale|uiscale_size|uiscale_sans|uiscale_cinema|imports|launcher) sync_uiscale; [ ! -f "$RULES" ] || write_rules ;;
+    uiscale|uiscale_size|uiscale_sans|uiscale_cinema|imports|launcher) sync_uiscale; session_rules ;;
     # (and the ini's launcher=, which is 0 with Retina off)
-    retina) apply_registry; sync_uiscale; [ ! -f "$RULES" ] || write_rules ;;
+    retina) apply_registry; sync_uiscale; session_rules ;;
   esac
   if in_list "$key" "$UNIX_LIBS"; then
     apply_engine_files
@@ -7583,12 +7606,12 @@ cmd_install() {
     old_install || { echo "@error There is no $OLD_LABEL install to move: $OLD_APPDIR has no bottle with a complete Guild Wars 2 in it."; exit 2; }
     old_busy
     [ "$OLD_BUSY" = none ] || { echo "@error $OLD_WAIT"; exit 1; }
-    # (the move renames 0.1.x's Steam or game folder, so it must be a folder on this app's disk:
+    # (the move renames 0.1.x's game folder, so it must be a folder on this app's disk:
     # else nothing is written at all)
     src=$(old_place) a="$APPDIR"
     while [ ! -d "$a" ] && [ "$a" != "$H" ] && [ "$a" != / ]; do a=${a%/*}; done
     if ! no_link "$src" || ! no_link "$a" || ! same_disk "$src" "$a"; then
-      echo "@error $OLD_LABEL's $([ "$OLD_ROUTE" = steam ] && echo "Steam folder" || echo "game folder") is on another disk than $APP_NAME's folder, or reached through a link ($src). $APP_NAME moves the game only by renaming it on one disk, never by copying it, so nothing changed. Start fresh in Settings › Help installs anew."
+      echo "@error $OLD_LABEL's game folder is on another disk than $APP_NAME's folder, or reached through a link ($src). $APP_NAME moves the game only by renaming it on one disk, never by copying it, so nothing changed. Start fresh in Settings › Help installs anew."
       exit 1
     fi
     src=""
@@ -7674,7 +7697,7 @@ cmd_install() {
       [ -e "$APPDIR/$c" ] || [ -L "$APPDIR/$c" ] || MOVE_MADE="$MOVE_MADE $c"
     done
     move_target
-    [ -n "$DRY" ] || move_journal install "$MOVE_SRC" "$MOVE_DST" "$MOVE_GAME" "$MOVE_ADDONS" 7>&- 8>&-
+    [ -n "$DRY" ] || move_journal install "$MOVE_SRC" "$MOVE_DST" "" "$MOVE_ADDONS" 7>&- 8>&-
   fi
   # (before the engine: an address that can't be reached leaves nothing to undo)
   if [ -n "$image" ]; then

@@ -5,8 +5,8 @@ wrote them down on 2026-11-17, after 0012 and 0013 had landed, and kept their nu
 those two. Their dates don't follow their numbers. A new decision takes the next free number.
 
 0001, 0002 and 0014 are about 0.1.x and live on `main`. 0003 to 0010, 0012, 0013, 0015 to 0047,
-0051, 0052 and 0054 are about the 0.2 line on this branch, `arm64`, and 0057 is about 0.3 there. 0011
-is on both. The two branches share one set of numbers, so a number taken on one is not used on the
+0051, 0052 and 0054 are about the 0.2 line on this branch, `arm64`, and 0057 and 0058 are about 0.3
+there. 0011 is on both. The two branches share one set of numbers, so a number taken on one is not used on the
 other.
 
 | File | Decided | One line |
@@ -30,7 +30,7 @@ other.
 | [0017](0017-a-release-candidate-is-a-dev-build-by-another-name.md) | 2026-11-19 | A release candidate, `X.Y.Z-rc.N`, is built and published as a dev build is. Only its name and the chip differ, and it sorts above every dev build of its version. |
 | [0018](0018-0.2-is-the-same-app-as-0.1.x-and-keeps-its-own-folders.md) | 2026-11-19, its `LSMinimumSystemVersion` superseded by 0021, its minimum macOS amended 2026-11-20 | 0.2 takes 0.1.x's file name, bundle id and feed, so 0.1.4 updates to it. Its folders keep "GW2 on Mac arm64". 0.1.5 is the last 0.1.x I plan, and the minimum macOS is 26.5. |
 | [0019](0019-0.1.x-moves-into-a-new-bottle-at-the-first-start.md) | 2026-11-19, its clones and read-only part superseded by 0020 | 0.1.x's install moves into a new bottle by itself at the first start, waits while 0.1.x runs, brings the addons as they were, and every new bottle's Windows user is `crossover`. |
-| [0020](0020-the-move-renames-the-game-and-rollback-renames-it-back.md) | 2026-11-19 | The move renames 0.1.x's Steam or game folder into 0.2, never copies it, and refuses another disk. A failure renames it back. *Rollback to 0.1.4* renames it back on request and offers 0.1.4's DMG. Supersedes decision 8 of the update plan. |
+| [0020](0020-the-move-renames-the-game-and-rollback-renames-it-back.md) | 2026-11-19, what a new move renames superseded by 0058 | The move renames 0.1.x's Steam or game folder into 0.2, never copies it, and refuses another disk. A failure renames it back. *Rollback to 0.1.4* renames it back on request and offers 0.1.4's DMG. Supersedes decision 8 of the update plan. |
 | [0021](0021-0.2-opens-on-macos-26.0-and-gates-itself.md) | 2026-11-19, amended 2026-11-20 and 2026-12-07 (0040) | 0.2 opens on macOS 26.0. Below the engine's 26.5 it shows one popup that downloads the fallback release's DMG for this macOS (0040), writes nothing, and starts no Sparkle. |
 | [0022](0022-a-pull-requests-dry-run-runs-settings-alone.md) | 2026-11-19, amended 2026-12-22 and 2026-12-24 (0046) | A pull request's Dev build dry run runs no sandbox group (until 2026-12-22, `settings` alone) and no `renders`. Checks runs them on the same commit. A dev build I dispatch runs everything, or `settings` and `rest` alone when Checks has passed on the commit or on the pull request squashed into it with the same git tree. |
 | [0023](0023-0.2-ships-kosmickrisp-from-my-mesa-fork.md) | 2026-11-20 | 0.2 ships KosmicKrisp from my Mesa fork, which never asks Metal for `sparseBufferTier`. The app puts it into the engine whenever it carries it, with no setting, the engine's own kept next to it. |
@@ -64,3 +64,4 @@ other.
 | [0055](0055-the-launcher-kits-window-is-the-only-one.md) | 2026-12-25 | The launcher kit's shell is the app's only window, with Settings as a drawer of four tabs (Game, Display, Addons, Help). `makeAppWindow` sizes it, not the kit, to keep the fix of the macOS 26 layout loop. From its disk image the app only asks to be moved, and a Settings action holds quitting |
 | [0056](0056-arenanets-own-client-downloads-the-whole-game.md) | 2026-12-25 | *Download from ArenaNet* fetches ArenaNet's installer over https alone, checks it and runs it as the game's client with `-image` until nothing is left to download. The script supervises it, a stop keeps everything (`stage=image`), and `check-setup` pins the two authorities that issued ArenaNet's certificates. |
 | [0057](0057-native-macos-steam-direct-cutover.md) | 2026-12-25 | 0.3.x plays a Steam account through Steam for Mac: Play checks it, then starts `Gw2-64.exe -provider Steam` with my `gw2steamclient`. No Windows Steam is downloaded or started. New installs get the game from ArenaNet with `-image`, and `play --buy-gems` loads the overlay for one session. |
+| [0058](0058-game-folder-only-move-from-01x.md) | 2026-12-25 | A new move from 0.1.x renames only the `Guild Wars 2` folder, on both routes, to the same path in this app's bottle. 0.1.x's Windows Steam stays as it was, and the app warns against starting 0.1.x meanwhile. `move-undo` has a version, and an install 0.2.x moved still goes back with its whole Steam folder. |
