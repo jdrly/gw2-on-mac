@@ -12,23 +12,19 @@ watch_done
 echo "something else" >"$T/aarch64-windows/d3d11.dll"
 check "graphics=other: a file of this version's Mullion that changed" [ "$(st graphics mullion_tree)" = other/other ]
 : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?
-check "  Play refuses, says Repair, starts no Wine and leaves the engine as it is" eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error .*Click Repair" && ! grep -q "steam.exe" "$STANDIN_LOG" && has "$T/aarch64-windows/d3d11.dll" "something else"'
+check "  Play refuses, says Repair, starts no Wine and leaves the engine as it is" eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error .*Click Repair" && ! grep -q "^wine " "$STANDIN_LOG" && has "$T/aarch64-windows/d3d11.dll" "something else"'
 watch_done
 replace_during_start() {
-  local before owner steam start result
+  local before owner result
   before=$(wineapp_sums "$ENG")
   : >"$STANDIN_LOG"; touch "$PAUSE"; rm -f "$PAUSE.at"
   GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT=engine-ready "$G" "$1" >"$SANDBOX/replace.txt" 2>&1 & owner=$!
   check "$1 ready to replace the engine holds the session lock" eval 'wait_at && "$LK" held "$AD/.session.lock"'
-  cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe"
-  "$ENG/bin/steam.exe" 60 & steam=$!
-  sleep 0.3
-  for start in play show-steam; do
-    result=$(CALL_LIMIT=15 GW2_ON_MAC_WATCH_POLL=0 g "$start" 2>&1) && rc=0 || rc=$?
-    check "  $start during $1 refuses promptly without starting Wine" \
-      eval '[ "$rc" = 1 ] && has <(echo "$result") "^@error .*Try" && kill -0 "$steam" && [ ! -s "$STANDIN_LOG" ]'
-  done
-  kill "$steam" 2>/dev/null; wait "$steam" 2>/dev/null
+  server_up
+  result=$(CALL_LIMIT=15 GW2_ON_MAC_WATCH_POLL=0 g play 2>&1) && rc=0 || rc=$?
+  check "  play during $1 refuses promptly without starting Wine" \
+    eval '[ "$rc" = 1 ] && has <(echo "$result") "^@error .*Try" && [ ! -s "$STANDIN_LOG" ]'
+  server_down
   rm -f "$PAUSE"; wait "$owner"; rc=$?
   out=$(cat "$SANDBOX/replace.txt")
   check "  $1 finishes, releases both locks and preserves wine.app" \
@@ -215,11 +211,11 @@ mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
 cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe"
 "$ENG/bin/steam.exe" 60 & sp=$!
 sleep 0.3
-check "  while stand-in Steam runs on the old engine: installed=yes, engine_installed=old, busy=steam" \
+check "  while 0.2.x's Windows Steam runs on the old engine: installed=yes, engine_installed=old, busy=steam" \
   [ "$(st installed engine_installed busy)" = yes/old/steam ]
 out=$(g repair 2>&1) && rc=0 || rc=$?
-check "  repair while stand-in Steam runs: refused naming Steam, the old engine kept" \
-  eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error Steam is running" && [ "$(cat "$ENG/.gw2om-source")" = "$OLD_SHA" ] && [ "$(st engine_installed)" = old ]'
+check "  repair while 0.2.x's Windows Steam runs: refused naming it, the old engine kept" \
+  eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error The Windows Steam of an earlier version is still running" && [ "$(cat "$ENG/.gw2om-source")" = "$OLD_SHA" ] && [ "$(st engine_installed)" = old ]'
 kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
 rm -f "$ENG/bin/steam.exe"
 out=$(GW2_ON_MAC_ENGINE_URL="file://$SANDBOX/missing.tar.xz" g repair 2>&1) && rc=0 || rc=$?

@@ -1,7 +1,9 @@
 #!/bin/bash
 # The install, status, play and settings logic behind the app's window. Unlike SWTOR
 # on Mac it changes no existing install: it creates its own Wine engine and bottle and installs the
-# game through Steam or ArenaNet's own installer. On this line the engine is Mach9's arm64 Wine as
+# game with ArenaNet's own client, for a Steam account too: there the game signs in through the Mac's
+# own Steam (components/gw2steamclient, docs/adr/0057), and no Windows Steam runs. On this line the
+# engine is Mach9's arm64 Wine as
 # it ships, with three exceptions: its Direct3D 11 driver is Mullion (components/mullion, in every
 # build and the only one, docs/adr/0054), its ntdll.so
 # (components/ntdll) and mmdevapi.dll (components/mmdevapi) are my Wine build's, and its winemac.so,
@@ -18,11 +20,12 @@
 # its lib/, and the loader bundle's own files stay untouched.
 #
 #   gw2om.sh status            KEY=VALUE lines describing this Mac (what the window shows)
-#   gw2om.sh install steam     phases 1-4: engine, bottle, Steam from Valve, then Steam starts
-#                              with Guild Wars 2's install page; the window follows the download
-#                              (status: stage=waiting_game) and runs finish once it is complete
+#   gw2om.sh install steam     for a Steam account: asks Steam for Mac first (steam-status), then the
+#                              engine, the bottle and the whole game as install arenanet --download
 #   gw2om.sh install arenanet <Gw2Setup-64.exe>
-#                              the same with ArenaNet's installer (checked first, check-setup)
+#                              engine, bottle, then ArenaNet's installer (checked first, check-setup),
+#                              which downloads the game; the window follows it (status:
+#                              stage=waiting_game) and runs finish once it is complete
 #   gw2om.sh install arenanet --download
 #                              ArenaNet's installer from its own address, over https alone and checked
 #                              as a dropped one, then the whole game with it (Gw2-64.exe -image) and
@@ -31,14 +34,14 @@
 #                              picks it up
 #   gw2om.sh install import <game folder> --copy --confirm-path <path> --confirm-bytes <n> [--no-settings]
 #                              uses game files the Mac already has (another Wine app's Guild Wars
-#                              2): engine, bottle (and Steam, if the folder is Steam's), then the
+#                              2): engine, bottle, then the
 #                              folder cloned into the bottle (same disk) or copied, the game's
 #                              settings with it, and the finishing touches; the source is only read.
 #                              Only with my yes to that folder at that size (the path and bytes
 #                              check-game or scan gave), and never 0.1.x's game (import_refused)
 #   gw2om.sh install move      GW2 on Mac 0.1.x's install into this app (the window starts it by
 #                              itself at the first start, status: move=yes): engine, a new bottle
-#                              whose Windows user is crossover as 0.1.x's, Steam from Valve, then
+#                              whose Windows user is crossover as 0.1.x's, then
 #                              0.1.x's Steam folder (its login and the game) renamed into it, or
 #                              on ArenaNet's route its game folder, never copied; the profile's
 #                              Steam files, the game's settings, the ReShade folder and the app's
@@ -73,21 +76,26 @@
 #                              itself, and this app's install goes as uninstall removes it
 #                              (--before-move: not if the move has finished meanwhile; after a
 #                              move the game goes back to 0.1.x first, as rollback does)
-#   gw2om.sh play              starts the game (Steam: steam.exe -applaunch 1284210, -silent once
-#                              Steam remembers a login; ArenaNet: Gw2-64.exe) with the settings as
-#                              its environment and its compatdb rules (compatdb.rules), and the
-#                              session's watcher (watch-session)
+#   gw2om.sh play [--buy-gems] starts the game (Gw2-64.exe) with the settings as its environment and
+#                              its compatdb rules (compatdb.rules), and the session's watcher
+#                              (watch-session). With a Steam account (account=steam, unless the launch
+#                              options have -provider Portal) it asks Steam for Mac first, as
+#                              steam-status, and starts the game with -provider Steam. --buy-gems
+#                              gives that one session Steam's overlay, where the Gem Store's
+#                              purchases open
+#   gw2om.sh steam-status      can Steam for Mac sign the game in now: steam_status=ok, not_installed,
+#                              not_running, not_signed_in, not_subscribed, untrusted or error, and
+#                              steam_reason=<what to do> (gw2-steam-probe, which asks for no ticket).
+#                              status prints steam_status too
 #   gw2om.sh watch-session     follows the session Play started (the file `session`): waits for
 #                              Gw2-64.exe, starts Blish HUD if it is on, waits for the game's exit,
-#                              ends Blish HUD, and quits the Steam that Play started
-#                              in the background (Quit Steam with game); play starts it
-#                              detached, one per session
+#                              ends Blish HUD, and puts the bottle's Steam registry value back;
+#                              play starts it detached, one per session. It never touches Steam for Mac
 #   gw2om.sh session-status [--since EPOCH]
 #                              KEY=VALUE lines: how far the game's start is (stage, detail,
-#                              progress, elapsed, steam, game, closing...), from
-#                              the session's processes, Steam's logs (their state lines only),
-#                              Mullion's log and the watcher's session file; the window polls it
-#   gw2om.sh show-steam        brings Steam's window up (steam.exe steam://open/main in the bottle)
+#                              elapsed, game...), from the session's processes, Mullion's log and
+#                              the watcher's session file; the window polls it
+#   gw2om.sh show-steam        says that Steam for Mac has its own window (until the window's button goes)
 #   gw2om.sh settings          KEY=VALUE lines: the settings (Settings' tabs), and for each
 #                              <key>_state=ok or off:<reason> (setting_state; reshade_state and
 #                              blishhud_state are the addons', as arcdps_state)
@@ -176,7 +184,7 @@
 #                              has one (the rules check's fork and any rows)
 #   GW2_ON_MAC_MACOS           the macOS version preflight sees
 #   GW2_ON_MAC_MACOS_MIN       another MACOS_MIN (for testing fallback tiers below MACOS_MIN)
-#   GW2_ON_MAC_STEAMSETUP_URL  another SteamSetup.exe
+#   GW2_ON_MAC_STEAM_PROBE     a stand-in for gw2-steam-probe. Without it a sandbox asks no Steam
 #   GW2_ON_MAC_SIGNER          the signer check-setup accepts (default ArenaNet)
 #   GW2_ON_MAC_SIGNER_CAS      the authorities it accepts (default SIGNER_CAS)
 #   GW2_ON_MAC_ARENANET_URL, GW2_ON_MAC_ARENANET_CA   another https address for ArenaNet's installer,
@@ -199,21 +207,20 @@
 #                              (test_pause: locked, lock-owner-read, lock-stale-checked, arcdps-moved,
 #                              move-renamed, rollback-renamed, rules-written)
 #   GW2_ON_MAC_LOCK_WAIT      how long a contender waits for the install lock's claim (5 s)
-#   GW2_ON_MAC_LAUNCH_WAIT=<n>  how long Play's resume of a Steam download waits for Steam to show
-#                              (tenths of a second, 1200)
+#   GW2_ON_MAC_LAUNCH_WAIT=<n>  how long Play waits for Wine to show (tenths of a second, 1200)
 #   GW2_ON_MAC_ALLOW_WINE=1    let the real engine's Wine run in a sandbox (never in the tests)
 #   GW2_ON_MAC_IMPORT_COPY=1   install import copies even on the same disk (the other-disk path),
 #                              and install move refuses as from another disk
 #   GW2_ON_MAC_FREE_KB=<n>     the free space the app's disk reports (KB)
-#   GW2_ON_MAC_MOVE_FAIL=<step>  install move fails at that step (engine, settings, bottle, steam,
+#   GW2_ON_MAC_MOVE_FAIL=<step>  install move fails at that step (engine, settings, bottle,
 #                              files, profile, reshade, finish: move_fail)
 #   GW2_ON_MAC_WATCH_TIMEOUT, GW2_ON_MAC_WATCH_GRACE, GW2_ON_MAC_WATCH_QUITWAIT,
 #   GW2_ON_MAC_WATCH_POLL      watch-session's times in seconds (900, 30, 20, 2)
 #   GW2_ON_MAC_VMMAP_TIMEOUT   how long vmmap may take before it is ended, in seconds (60)
 #
 # Lines for the app start with "@": "@phase <n>" (the timeline: install 1 engine, 2 bottle,
-# 3 Steam or ArenaNet's installer, 4 the game's download, 5 finishing touches; install import
-# 1 engine, 2 bottle, then Steam's route 3 Steam, 4 the files, 5 finishing touches, or ArenaNet's
+# 3 ArenaNet's installer, 4 the game's download, 5 finishing touches; install import
+# 1 engine, 2 bottle, then Steam's route 4 the files, 5 finishing touches, or ArenaNet's
 # 3 the files, 4 finishing touches; install move the same as install import; uninstall 1 stop,
 # 2 bottle, 3 the rest), "@step <text>", "@progress <label> <bytes> <total>", "@warn <text>",
 # "@notice <text>", "@error <text>", "@done <text>", "@preset <name>" (reshade import). Everything
@@ -294,9 +301,6 @@ ENGINE_0_4_0_SHA256=3b81aac9b93d5652872673b400769ec525f3bc2f1f7e2ec82c9f851d0a0d
 # The app itself opens on 26.0 (build.sh) and gates itself below this
 # (macos_gate), and the update feed's item names this value (scripts/release.sh reads it from this line).
 MACOS_MIN=27.0
-# Valve's Steam installer, from Valve's CDN (Valve updates it in place: not pinned, its sha256
-# goes to the log)
-STEAM_SETUP_URL=https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe
 GW2_APPID=1284210
 # ArenaNet's installer (its download page's link, which leads to its CDN; the address answers a GET
 # only). ARENANET_SETUP_MAX: the most bytes it may have (it had 29,340,840 in December 2026)
@@ -314,10 +318,8 @@ IMAGE_SLACK=100000000 IMAGE_LEAST=40000000000 IMAGE_PASSES=4
 DISK_NEEDED=75000000000
 FETCH_TRIES=3
 FETCH_SECOND_TRIES=2
-# watch-session: how long Guild Wars 2 may take to appear (Steam updating itself and signing in);
-# the grace after it quits (its patcher or a restart starts it again) and after Steam vanishes
-# before the game (Steam restarting itself after an update); how long Steam gets to quit after
-# -shutdown before wineserver -k; how often it looks
+# watch-session: how long Guild Wars 2 may take to appear; the grace after it quits (its patcher or a
+# restart starts it again); how long the bottle's Wine gets to end after that; how often it looks
 WATCH_TIMEOUT=900 WATCH_GRACE=30 WATCH_QUITWAIT=20 WATCH_POLL=2
 
 # --- Paths
@@ -345,7 +347,6 @@ if [ -n "$ROOT" ]; then
   ENGINE_KK_SHA256="${GW2_ON_MAC_ENGINE_KK_SHA256:-$ENGINE_KK_SHA256}"
   MACOS="${GW2_ON_MAC_MACOS:-}"
   MACOS_MIN="${GW2_ON_MAC_MACOS_MIN:-$MACOS_MIN}"
-  STEAM_SETUP_URL="${GW2_ON_MAC_STEAMSETUP_URL:-$STEAM_SETUP_URL}"
   SIGNER="${GW2_ON_MAC_SIGNER:-ArenaNet}"
   SIGNER_CAS="${GW2_ON_MAC_SIGNER_CAS:-$SIGNER_CAS}"
   ARENANET_SETUP_URL="${GW2_ON_MAC_ARENANET_URL:-$ARENANET_SETUP_URL}"
@@ -368,7 +369,7 @@ LOGS="$H/Library/Logs/$APP_FOLDER"
 CACHE="$H/Library/Caches/$APP_FOLDER"
 ENG="$APPDIR/engine"                  # the unpacked engine, as it ships
 SWAP="$APPDIR/.engine-swap"
-BOTTLE="$APPDIR/bottle"               # the game's Wine prefix (Steam and the game live in it)
+BOTTLE="$APPDIR/bottle"               # the game's Wine prefix (the game lives in it)
 SETTINGS="$APPDIR/settings.conf"
 STATE="$APPDIR/state"                 # route, stage (none|waiting_game|image|finished), game_dir,
                                       # origin (download|import|move, moved after the first
@@ -401,8 +402,8 @@ SESSION_REQ="$APPDIR/session.req"
 # an earlier version of the app left in that folder; only Reset shaders and Uninstall remove them.
 MULLION_CACHE="$CACHE/mullion"
 OLD_CACHES=("$CACHE/dxmt" "$CACHE/fork")
+# (the Windows Steam of 0.2.x and 0.1.x: nothing starts it any more, but the game may be in its library)
 STEAM_DIR="$BOTTLE/drive_c/Program Files (x86)/Steam"
-STEAM_EXE='C:\Program Files (x86)\Steam\steam.exe'
 # GW2 on Mac 0.1.x's install, which this app moves into its own folder at its first start (install
 # move): 0.1.x's folders by their own name. The move renames 0.1.x's Steam or game folder into
 # this app's bottle and writes nothing else of 0.1.x's (docs/adr/0020). 0.1.x's Windows user is
@@ -426,7 +427,7 @@ MOVE_ADDONS="$APPDIR/0.1-addons"
 MOVE_UNDO="$APPDIR/move-undo"
 MOVE_SNAP="$APPDIR/move-undo.addons"
 MOVING="" UNINSTALL_WITH=""
-# how long Play's resume of a Steam download waits for Steam to show, in tenths of a second
+# how long Play waits for Wine to show, in tenths of a second
 LAUNCH_POLLS=1200
 [ -z "$ROOT" ] || LAUNCH_POLLS="${GW2_ON_MAC_LAUNCH_WAIT:-$LAUNCH_POLLS}"
 # the last 0.1.x release: Rollback's version, and its DMG (a release asset, notarized)
@@ -441,7 +442,7 @@ MACOS_FALLBACKS="26.5:0.2.4 26.0:$LAST_01"
 # of this line before the Mach9 engine made). Not .session.lock: a lock file stays, held or not.
 # IDENTITY_APP goes too, apart from these, since it is unregistered first (identity_remove).
 # (dxmt.conf and bisect.conf: an earlier version of the app wrote them)
-APP_FILES="engine bottle gamemode settings.conf state install-manifest.json mullion.conf dxmt.conf compatdb.rules compatdb.local dev-switches.conf engine.new bottle.new session session.req reshade-compiler 0.1-addons callsites bisect.conf"
+APP_FILES="engine bottle gamemode settings.conf state install-manifest.json mullion.conf dxmt.conf compatdb.rules compatdb.local dev-switches.conf engine.new bottle.new session session.req steamclient-was reshade-compiler 0.1-addons callsites bisect.conf"
 LOGFILE=/dev/null
 
 # --- Output and logging
@@ -620,10 +621,10 @@ proc_names() {
 busy_message() {
   case "$1" in
     game) echo "Guild Wars 2 is running. Quit it first." ;;
-    steam) echo "Steam is running in the game's bottle. Quit Steam first (Steam > Exit)." ;;
+    steam) echo "The Windows Steam of an earlier version is still running. Quit it first (Steam > Exit). Your Steam for Mac can stay open." ;;
     installer) echo "ArenaNet's installer is running. Let it finish or quit it first." ;;
     blishhud) echo "Blish HUD is running in the game's bottle. Quit it first (the menu of its icon)." ;;
-    session) echo "The game's Wine is still running ($(proc_names "$2" session engine)). It ends by itself a few seconds after Steam and the game have quit; try again then." ;;
+    session) echo "The game's Wine is still running ($(proc_names "$2" session engine)). It ends by itself a few seconds after the game has quit; try again then." ;;
   esac
 }
 session_running() { case "$(busy_of "$(proc_list)")" in game|steam|installer|blishhud|session) return 0 ;; esac; return 1; }
@@ -776,8 +777,8 @@ fetch() {
   esac
 }
 
-# download <url> <file> <label> [<most bytes>]: a file with progress, unpinned (SteamSetup.exe) or
-# checked by the caller
+# download <url> <file> <label> [<most bytes>]: a file with progress, unpinned or checked by
+# the caller
 download() {
   local url=$1 out=$2 label=$3 max=${4:-} total pid rc=0
   if [ -n "$DRY" ]; then echo "[dry-run] download $url to $out"; return; fi
@@ -815,6 +816,8 @@ wine_allowed() {
 # Variables of the engine's compatdb that would change what every process of the bottle does, if
 # the app inherited them (the engine's own rules give Steam and the game what they need)
 unset WINE_HEAT_NO_AVX
+# (and the ones only Play sets, for the game alone: the app itself may have been started from Steam)
+unset SteamAppId SteamGameId WINE_MAC_STEAM_OVERLAY
 COMPATDB_UNSET=(-u WINE_COMPATDB -u WINE_COMPATDB_FILE -u WINE_LARGE_ADDRESS_AWARE -u WINE_PROF_SERVICE)
 
 # wine_do <args...>: Wine in the bottle for the install's own steps (output to the log), as the
@@ -859,18 +862,18 @@ wait_wine() {
 # set_reg <key> <name> <data>: a value in HKCU, written straight into the bottle's user.reg (Wine
 # reads it when its wineserver starts: only while no session runs). <key> as in user.reg's section
 # headers, with doubled backslashes; <data> as user.reg spells it ("y" with its quotes for a
-# string, dword:00000000 for a number).
+# string, dword:00000000 for a number), or nothing to remove the value.
 set_reg() {
   local reg="$BOTTLE/user.reg"
   if [ -n "$DRY" ]; then echo "[dry-run] $2=$3 under $1 in $reg"; return; fi
   [ -f "$reg" ] || die "The game's bottle is incomplete ($reg is missing). Click Repair."
   log "+ $2=$3 under $1 in $reg"
   K="[$1]" N="\"$2\"=" V="$3" T="$(date +%s)" awk '
-    BEGIN { k = ENVIRON["K"]; n = ENVIRON["N"]; line = n ENVIRON["V"] }
+    BEGIN { k = ENVIRON["K"]; n = ENVIRON["N"]; line = n ENVIRON["V"]; gone = ENVIRON["V"] == "" }
     index($0, "[") == 1 {
       if (pending) { print line; pending = 0 }
       insec = (substr($0, 1, length(k)) == k && substr($0, length(k) + 1, 1) == " ")
-      if (insec) { found = 1; pending = 1 }
+      if (insec) { found = 1; pending = !gone }
       print; next
     }
     insec && index($0, n) == 1 { next }
@@ -879,9 +882,16 @@ set_reg() {
     { print }
     END {
       if (pending) print line
-      if (!found) { print ""; print k " " ENVIRON["T"]; print line }
+      if (!found && !gone) { print ""; print k " " ENVIRON["T"]; print line }
     }' "$reg" >"$reg.new.$$"
   mv -f "$reg.new.$$" "$reg"
+}
+# get_reg_raw <key> <name>: its data as user.reg spells it, if set
+get_reg_raw() {
+  K="[$1]" N="\"$2\"=" awk '
+    BEGIN { k = ENVIRON["K"]; n = ENVIRON["N"] }
+    index($0, "[") == 1 { insec = (substr($0, 1, length(k)) == k && substr($0, length(k) + 1, 1) == " ") }
+    insec && index($0, n) == 1 { print substr($0, length(n) + 1) }' "$BOTTLE/user.reg" 2>/dev/null || true
 }
 # get_reg <key> <name>: its value, if set
 get_reg() {
@@ -955,6 +965,7 @@ apply_registry() {
   set_reg "$REG_BLISH_MAC" WindowsFloatWhenInactive '"all"'
   set_reg "$REG_X11" EmulateModeset '"N"'
   set_reg "$REG_WINEDBG" ShowCrashDialog dword:00000000
+  steamclient_dll
   registry_unlock
 }
 
@@ -980,12 +991,15 @@ apply_registry() {
 # window into a fullscreen Space of its own. MonitorBelowHousing=y|n goes with it for the whole
 # bottle (docs/adr/0042). On, the game's WINEDEBUG also takes my driver's nativefs
 # channel for Gw2-64.exe (game_env), for its NATIVEFS: lines in wine.log. set changes it only while
-# the game and Steam are closed. blishhud (off by default, docs/adr/0051) is whether the watcher starts
-# Blish HUD with the game; set_blishhud writes it. On this engine some
+# the game is closed. blishhud (off by default, docs/adr/0051) is whether the watcher starts
+# Blish HUD with the game; set_blishhud writes it. account (steam|arenanet, docs/adr/0057) is how Play
+# signs in (sign_in_into), whichever way the game's files came (state route): the files are the same.
+# A file from before it has no line, and then it follows the route. steambg and quitsteam were about
+# the Windows Steam: they keep their values and do nothing, until their rows leave Settings. On this engine some
 # of the keys need pieces of mine that come in later steps: setting_state says so, Settings
 # greys them with the reason, set refuses them, and they keep what settings.conf says without
 # an effect.
-SETTING_KEYS="retina fpscap metalfx hud fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema launcher imports launchopts rawmouse mousespeed updates debug steambg quitsteam wine jobwakes macdrv eventpool fex reshade nativefs blishhud"
+SETTING_KEYS="account retina fpscap metalfx hud fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema launcher imports launchopts rawmouse mousespeed updates debug steambg quitsteam wine jobwakes macdrv eventpool fex reshade nativefs blishhud"
 RETIRED_KEYS="dxmt metal warm vsync"
 # settings.conf's version, its line settings_version=. Install and Repair write every key with its
 # value, so a file holds the defaults it was written with, as if I had chosen them. A default that
@@ -1108,6 +1122,7 @@ LAUNCHER_SCALES="off 1.5 1.75 2"
 setting_default_into() { # <variable> <key>
   local _setting_default=""
   case "$2" in
+    account) state_into _setting_default route; [ "$_setting_default" = arenanet ] || _setting_default=steam ;;
     retina|uiscale_sans|imports|rawmouse|updates|steambg|quitsteam|jobwakes|eventpool|fastlocks) _setting_default=on ;;
     metalfx|hud|uiscale|uiscale_cinema|launcher|reshade|nativefs|blishhud) _setting_default=off ;;
     mousespeed) _setting_default=1 ;;
@@ -1123,6 +1138,7 @@ setting_default_into() { # <variable> <key>
 setting_default() { local v; setting_default_into v "$1"; printf '%s\n' "$v"; }
 setting_valid() { # <key> <value>
   case "$1" in
+    account) [ "$2" = steam ] || [ "$2" = arenanet ] ;;
     retina|metalfx|hud|fastlocks|uiscale|uiscale_sans|uiscale_cinema|imports|rawmouse|updates|debug|steambg|quitsteam|jobwakes|eventpool|reshade|nativefs|blishhud)
       [ "$2" = on ] || [ "$2" = off ] ;;
     mousespeed) in_list "$2" "$MOUSE_SPEEDS" ;;
@@ -1150,6 +1166,20 @@ setting_into() { # <variable> <key>
 setting() { local v; setting_into v "$1"; printf '%s\n' "$v"; }
 # setting_is <key> <value>: it has that value
 setting_is() { local v; setting_into v "$1"; [ "$v" = "$2" ]; }
+# sign_in_into <variable>: how Play signs in: steam or arenanet, the setting account, and arenanet
+# while the launch options have -provider Portal
+sign_in_into() {
+  local _sign_in _sign_in_opts _sign_in_w _sign_in_last=""
+  setting_into _sign_in account
+  setting_into _sign_in_opts launchopts
+  shopt -s nocasematch
+  for _sign_in_w in $_sign_in_opts; do
+    [[ "$_sign_in_last $_sign_in_w" != "-provider portal" ]] || _sign_in=arenanet
+    _sign_in_last=$_sign_in_w
+  done
+  shopt -u nocasematch
+  printf -v "$1" %s "$_sign_in"
+}
 # setting_state <key>: ok, or off:<reason> for a setting this engine can't do yet (the one table of
 # them; settings prints it, the window greys the row and shows the reason, set refuses the key)
 setting_state_into() { # <variable> <key>
@@ -1312,11 +1342,12 @@ retire_dxmt_conf() {
 }
 
 # The environment of the session's first process (play), from settings.conf; also what `env`
-# prints. Steam passes it on to the game, so it is fixed while Steam runs. What only the game gets
-# goes into its compatdb rules instead (rules_text), which each process reads when it starts.
+# prints. What only the game gets goes into its compatdb rules instead (rules_text), which each
+# process reads when it starts. SteamAppId and SteamGameId go in only while Play signs in with Steam
+# (SIGN_IN), so nothing else of the bottle looks like a Steam game.
 # What Mullion reads here: MULLION_LOG_PATH and MULLION_DIAG_PATH, the logs folder (its logs and
 # reports, <exe>_d3d11.log, <exe>.flight and mullion-<pid>.diag); MULLION_LOG_LEVEL, info, or debug
-# with Debug logging; and MULLION_SHADER_CACHE_PATH for Steam's processes (the game's and
+# with Debug logging; and MULLION_SHADER_CACHE_PATH for any other process (the game's and
 # CefHost.exe's are in their rules). Its options, MULLION_CONFIG_FILE, are the game's alone, in its
 # rule. No other MULLION_ variable goes in anywhere (docs/adr/0054). With Debug logging and my
 # winemac.so in the engine, WINEDEBUG also takes my Mac driver's channel macsurface for Gw2-64.exe
@@ -1325,6 +1356,7 @@ retire_dxmt_conf() {
 # fullscreen on, with or without Debug logging, it takes my driver's channel nativefs for Gw2-64.exe
 # too (its warn class): the driver's NATIVEFS: lines in wine.log, also for the session report. The
 # engine's own winemac.so has no such channel and writes none.
+SIGN_IN="" BUY_GEMS=""
 game_env() {
   local n debug=-all level=info
   if [ "$(setting debug)" = on ]; then
@@ -1347,6 +1379,7 @@ game_env() {
   wine_cpu_env
   n=$(setting ncpu)
   [ "$n" = all ] || E+=("WINENCPU=$n")
+  [ "$SIGN_IN" != steam ] || E+=("SteamAppId=$GW2_APPID" "SteamGameId=$GW2_APPID")
   return 0
 }
 
@@ -1390,7 +1423,9 @@ cdb_value() { local v; cdb_value_into v "$1"; printf '%s' "$v"; }
 #                      bodies and their switches (addon_imports), then, in a development build, the lines of
 #                      dev-switches.conf (dev_entries). Right after the cache,
 #                      the icon my Mac driver gives the game in the Dock and Cmd+Tab (app_icon),
-#                      then its name and bundle (app_identity)
+#                      then its name and bundle (app_identity), then in a play --buy-gems alone
+#                      WINE_MAC_STEAM_OVERLAY=1, with which my Mac driver loads the overlay of the
+#                      player's own Steam (docs/adr/0057)
 # CefHost.exe, which the game starts for its launcher and the Trading Post, inherits the game's
 # variables: the rule takes Mullion's options and the switches away from it again (an empty value
 # unsets a variable), gives it a cache of its own (without a path Mullion's cache would be in the
@@ -1428,6 +1463,7 @@ rules_text() {
   done < <(
     app_icon
     app_identity
+    [ -z "$BUY_GEMS" ] || echo WINE_MAC_STEAM_OVERLAY=1
     cat <(heat_entries) <(fex_entries) <(addon_imports) <(dev_entries) <(sampler_fex)
   )
   cdb_value_into v "$MULLION_CONF"
@@ -1442,7 +1478,7 @@ rules_text() {
 # is mine and has an icon, so the Dock and Cmd+Tab keep the bundle's; else the path of this app's
 # AppIcon.icns (Mach9's loader, or one of mine from before it had an icon); nothing without either.
 # Without it the driver draws the game's Windows icon, which fills the whole square and looks too
-# large next to macOS's own. In the rule and not in the environment, so Steam keeps its own icon. A
+# large next to macOS's own. In the rule and not in the environment, so only the game has it. A
 # winemac.so that doesn't know the variable ignores it.
 app_icon() {
   local r="$LOADER_APP/Contents/Resources"
@@ -1456,7 +1492,7 @@ app_icon() {
 # app_identity: who the game is to macOS, for my Mac driver (docs/adr/0045): WINE_MAC_APP_NAME always,
 # and while IDENTITY_APP is there with its Info.plist and an icon, its path and its bundle id. The
 # driver gives them to LaunchServices before the game comes to the foreground; without them the Dock
-# says "wine". In the rule, as app_icon's, so Steam stays Steam.
+# says "wine".
 app_identity() {
   local v
   cdb_value_into v "$IDENTITY_NAME"
@@ -1717,7 +1753,7 @@ wine_cpu_env() {
 # both). FEX_INLINECALLS=256 also needs a call-site list for the installed game build, shipped or
 # found by the app's patterns (callsite_list), which FEX_INLINECALLSITES names right after it
 # (inline_sites), and the record to name that one too: without a list FEX would inline every call
-# that qualifies, so neither goes in. Steam may update the game after Play wrote the rule, and that
+# that qualifies, so neither goes in. The launcher may update the game after Play wrote the rule, and that
 # session reads the last build's list: it picks other call sites or none, and FEX checks each
 # callee whatever the list says.
 fex_entries() {
@@ -2038,12 +2074,14 @@ hf_join() {
 # rule comes after the app's, so its entry replaces the app's.
 local_hostfeatures() {
   [ -f "$RULES_LOCAL" ] || return 0
-  awk -F';' -v route="$(state route || true)" '
+  local how
+  sign_in_into how
+  awk -F';' -v how="$how" '
     /^[[:space:]]*#/ { next }
     { sub(/\r$/, ""); exe = 0; set = 0
       for (i = 1; i <= NF; i++) {
         f = tolower($i)
-        if (f == "exe=gw2-64.exe" || (route == "steam" && f == "exe=steam:1284210")) exe = 1
+        if (f == "exe=gw2-64.exe" || (how == "steam" && f == "exe=steam:1284210")) exe = 1
         else if (f ~ /^env=fex_hostfeatures(=|$)/) { set = 1; v = substr($i, 22) }
       }
       if (exe && set) { found = 1; out = v } }
@@ -2388,12 +2426,12 @@ engine_refusal() {
     echo "The engine here is $(engine_label "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)"), and my files are built for $ENGINE_TITLE, so they stay out of it. Click Repair to put $ENGINE_TITLE in place."
     return
   fi
-  for d in mullion ntdll macdrv mmdevapi fex kosmickrisp; do
+  for d in mullion ntdll macdrv mmdevapi fex kosmickrisp gw2steamclient; do
     [ -f "$COMP/$d/VERSION" ] || continue
     got=$(record_engine "$COMP/$d/VERSION")
     if [ "$d" = mullion ]; then want=$ENGINE_DEV_SHA256; else want=$ENGINE_PIN_SHA256; fi
     [ "$got" != "$want" ] || continue
-    case $d in mullion) n="My Mullion build" ;; ntdll) n="My ntdll.so" ;; macdrv) n="My Mac driver" ;; mmdevapi) n="My mmdevapi.dll" ;; fex) n="My FEX" ;; *) n="My KosmicKrisp" ;; esac
+    case $d in mullion) n="My Mullion build" ;; ntdll) n="My ntdll.so" ;; macdrv) n="My Mac driver" ;; mmdevapi) n="My mmdevapi.dll" ;; fex) n="My FEX" ;; gw2steamclient) n="My gw2steamclient" ;; *) n="My KosmicKrisp" ;; esac
     got_label=$(engine_label "$got")
     want_label="$ENGINE_TITLE"
     if [ "$d" = mullion ] && [ "$got" = "$ENGINE_PIN_SHA256" ]; then
@@ -2493,7 +2531,7 @@ loader_signed_installed() {
 # nothing ever runs on it. Mullion's tree is MULLION_FILES, the engine's other files of the tree
 # (ENGINE_DRIVER_FILES, as they ship) and $DRIVER_MARK. The engine's aarch64-unix/winemetal.so is a
 # link to lib/wine/aarch64-unix/winemetal.so: Mullion's own file replaces the link. Every process
-# of the bottle draws with it, Steam's too, so it changes only while no session runs or starts
+# of the bottle draws with it, so it changes only while no session runs or starts
 # (apply_engine_files): at install, repair and Play. No session starts without it (driver_ready).
 DXGI="$ENG/lib/wine/dxgi"
 DRIVER_MARK=.gw2om-dxmt
@@ -2603,7 +2641,7 @@ driver_ready() {
   case "$(graphics_state)" in
     yes) ;;
     switch)
-      ! session_running || die "Steam is still running without this version's Mullion. Quit Steam, then click Play again to put it in."
+      ! session_running || die "The last session still runs without this version's Mullion. Wait a few seconds for it to end, then click Play again to put it in."
       die "$APP_NAME couldn't put Mullion into the engine (details in $LOGS/install.log). Try again, or click Repair." ;;
     *) die "The engine's Direct3D files aren't this app's Mullion. Click Repair." ;;
   esac
@@ -2674,7 +2712,7 @@ driver_install() {
 # from win32u.so.engine when an earlier build of mine left a replacement.
 # Each engine's own file moves aside once, as <file>.engine, and only when its sha256 is the pin's
 # (lib_pin); mine is copied in from the components. Every process of the bottle loads the same
-# files, Steam's too, so they change only while no session runs or starts (apply_engine_files). A
+# files, so they change only while no session runs or starts (apply_engine_files). A
 # build of the app without my file (no components/<folder>) leaves the engine's own in place and
 # greys the setting.
 UNIX_LIBS="wine macdrv"
@@ -3527,7 +3565,7 @@ loader_settled() {
       *) return 0 ;;
     esac
   fi
-  die "$APP_NAME couldn't finish putting its loader into the engine, so Wine doesn't start now (details in $LOGS/install.log). Quit Steam and the game, then try again, or click Repair."
+  die "$APP_NAME couldn't finish putting its loader into the engine, so Wine doesn't start now (details in $LOGS/install.log). Quit the game, then try again, or click Repair."
 }
 
 # apply_engine_files: loader_switch once no process of the engine runs at all, then driver_install,
@@ -3579,12 +3617,129 @@ apply_engine_files() {
     mmdevapi_switch
     fex_switch
     kk_switch
+    steamclient_so
   else
     log "Mullion, the unix libraries, FEX and KosmicKrisp wait until my loader is in the engine"
   fi
   identity_stage
   registry_unlock
 }
+# --- Steam for Mac (docs/adr/0057)
+#
+# With a Steam account the game signs in through the Steam that runs on the Mac. GW2's own Steam
+# library loads the DLL that SteamClientDll64 in the bottle's registry names, and that is my
+# gw2steamclient (components/gw2steamclient, jdrly/wine): the DLL in system32, its unix side in the
+# engine. Both are new names there, so nothing of the engine's is replaced. The value is written only
+# for a session that signs in with Steam. What was there before waits in STEAMCLIENT_WAS (the data as
+# user.reg spells it, or absent) and goes back once the session's Wine has ended: by the watcher, or
+# after a kill by the next install lock or Play. Steam's pid and ActiveUser stay out of it.
+STEAMCLIENT_COMP="$COMP/gw2steamclient"
+STEAMCLIENT_SO="$ENG/lib/wine/aarch64-unix/gw2steamclient.so"
+STEAMCLIENT_DLL="$BOTTLE/drive_c/windows/system32/gw2steamclient.dll"
+STEAMCLIENT_WAS="$APPDIR/steamclient-was"
+STEAMCLIENT_DATA='"C:\\windows\\system32\\gw2steamclient.dll"'
+REG_STEAM='Software\\Valve\\Steam\\ActiveProcess'
+# steamclient_put <file> <where>: the app's file there, unless it is already
+steamclient_put() {
+  [ -f "$1" ] && ! cmp -s "$1" "$2" || return 0
+  run cp "$1" "$2.new"
+  run chmod 755 "$2.new"
+  # (cp copies the quarantine attribute of an app copied out of a browser's download)
+  [ -n "$DRY" ] || xattr -d com.apple.quarantine "$2.new" 2>/dev/null || true
+  run mv -f "$2.new" "$2"
+  say "${2##*/}: my build is in place"
+}
+steamclient_so() { steamclient_put "$STEAMCLIENT_COMP/${STEAMCLIENT_SO##*/}" "$STEAMCLIENT_SO"; }
+steamclient_dll() {
+  [ -d "${STEAMCLIENT_DLL%/*}" ] || return 0
+  steamclient_put "$STEAMCLIENT_COMP/${STEAMCLIENT_DLL##*/}" "$STEAMCLIENT_DLL"
+}
+# steamclient_in: both are there, and they are this app's
+steamclient_in() {
+  cmp -s "$STEAMCLIENT_COMP/${STEAMCLIENT_SO##*/}" "$STEAMCLIENT_SO" &&
+    cmp -s "$STEAMCLIENT_COMP/${STEAMCLIENT_DLL##*/}" "$STEAMCLIENT_DLL"
+}
+# steamclient_set and steamclient_restore: the registry value, and back (their callers hold the
+# session's lock with no session running, since Wine keeps user.reg while one does)
+steamclient_set() {
+  local was
+  was=$(get_reg_raw "$REG_STEAM" SteamClientDll64)
+  if [ "$was" != "$STEAMCLIENT_DATA" ]; then
+    echo "${was:-absent}" | put "$STEAMCLIENT_WAS" 644
+    set_reg "$REG_STEAM" SteamClientDll64 "$STEAMCLIENT_DATA"
+  elif [ ! -f "$STEAMCLIENT_WAS" ]; then
+    echo absent | put "$STEAMCLIENT_WAS" 644
+  fi
+}
+steamclient_restore() {
+  local was
+  [ -f "$STEAMCLIENT_WAS" ] || return 0
+  first_line_into was "$STEAMCLIENT_WAS"
+  [ "$was" != absent ] || was=""
+  # (a value that isn't mine any more is somebody else's: it stays)
+  if [ "$(get_reg_raw "$REG_STEAM" SteamClientDll64)" = "$STEAMCLIENT_DATA" ]; then
+    set_reg "$REG_STEAM" SteamClientDll64 "$was"
+  fi
+  run rm -f "$STEAMCLIENT_WAS"
+}
+# steamclient_settle (lock): what a killed session left, put back once nothing of it runs
+steamclient_settle() {
+  [ -z "$DRY" ] && [ -f "$STEAMCLIENT_WAS" ] || return 0
+  registry_lock || return 0
+  session_running || steamclient_restore
+  registry_unlock
+}
+
+STEAM_PROBE="$RES/helpers/gw2-steam-probe"
+[ -z "$ROOT" ] || STEAM_PROBE="${GW2_ON_MAC_STEAM_PROBE:-}"
+# steam_check <seconds>: asks Steam for Mac whether it can sign the game in (gw2-steam-probe
+# --preflight: Valve's signatures, the running Steam, the login, the subscription; no ticket).
+# STEAM_STATUS: ok, not_installed, not_running, not_signed_in, not_subscribed, untrusted or error, by
+# the probe's exit code and reason; STEAM_WHY: what to do about it. After <seconds> it gets TERM, and
+# KILL 2 s later
+steam_check() {
+  local out rc=0 word
+  STEAM_STATUS=error STEAM_WHY="$APP_NAME's Steam helper is missing. Reinstall $APP_NAME."
+  [ -n "$STEAM_PROBE" ] && [ -x "$STEAM_PROBE" ] || return 0
+  # shellcheck disable=SC2016
+  out=$(/usr/bin/perl -e '
+    my $s = shift; my $p = fork; defined $p or exit 124;
+    if (!$p) { exec { $ARGV[0] } @ARGV; exit 127 }
+    my $late = 0; $SIG{ALRM} = sub { kill($late++ ? "KILL" : "TERM", $p); alarm 2 }; alarm $s;
+    1 while waitpid($p, 0) < 0 && $!{EINTR};
+    exit($late || $? & 127 ? 124 : $? >> 8)' "$1" "$STEAM_PROBE" --preflight --allow-breakpad-crlf-exception </dev/null 2>/dev/null) || rc=$?
+  word=$(printf '%s\n' "$out" | sed -n 's/^reason=\([a-z0-9_]*\)$/\1/p' | tail -1)
+  log "gw2-steam-probe: status $rc${word:+, $word}"
+  case "$rc/$word" in
+    0/*) STEAM_STATUS=ok STEAM_WHY="Steam is ready." ;;
+    10/app_missing_or_not_canonical) STEAM_STATUS=not_installed
+      STEAM_WHY="Steam for Mac isn't in the Applications folder. Install it from store.steampowered.com/about, sign in, then try again." ;;
+    10/library_dir_missing_or_not_canonical|10/library_missing) STEAM_STATUS=not_running
+      STEAM_WHY="Steam hasn't finished setting itself up. Open Steam, let it update and sign in, then try again." ;;
+    10/changed_during_check) STEAM_WHY="Steam is updating itself. Try again in a moment." ;;
+    10/*) STEAM_STATUS=untrusted
+      STEAM_WHY="The Steam in the Applications folder isn't as Valve signed it, so $APP_NAME doesn't use it. Install Steam again from store.steampowered.com/about." ;;
+    13/*) STEAM_STATUS=not_running STEAM_WHY="Steam isn't running. Open Steam and sign in, then try again." ;;
+    16/*) STEAM_STATUS=not_signed_in STEAM_WHY="Nobody is signed in to Steam. Sign in there, then try again." ;;
+    17/*) STEAM_STATUS=not_subscribed
+      STEAM_WHY="The account signed in to Steam doesn't have Guild Wars 2. Add it to your library in Steam, or sign in with the account that has it." ;;
+    24/worker_timeout|124/*) STEAM_WHY="Steam didn't answer. Quit Steam and open it again, then try again." ;;
+    *) STEAM_WHY="$APP_NAME can't use this version of Steam (${word:-status $rc}). Update Steam and $APP_NAME, then try again." ;;
+  esac
+}
+# steam_ready: Steam for Mac can sign the game in, or the command ends with what to do. (The probe
+# ends by itself within 30 s)
+steam_ready() {
+  if [ -n "$DRY" ]; then echo "[dry-run] gw2-steam-probe --preflight"; return; fi
+  steam_check 35
+  [ "$STEAM_STATUS" = ok ] || die "$STEAM_WHY"
+}
+cmd_steam_status() {
+  steam_check 35
+  echo "steam_status=$STEAM_STATUS"
+  echo "steam_reason=$STEAM_WHY"
+}
+
 # loader_takes_files: my files may go into the engine's SharedSupport: it is in the loader in
 # place, and that isn't Mach9's own while this app carries mine. (An app without mine leaves
 # Mach9's loader there and puts them into it.)
@@ -3722,55 +3877,60 @@ acf_into() { # <variable> <file> <key>
   printf -v "$1" %s "$_acf"
 }
 acf() { local v; acf_into v "$1" "$2"; printf '%s\n' "$v"; }
-# Steam remembers a login: a user in its config/loginusers.vdf with "RememberPassword" "1" (Steam
-# signs in by itself; without one, it asks in its window)
-steam_remembers_login() {
-  awk -F'"' 'tolower($2) == "rememberpassword" && $4 == "1" { f = 1 } END { exit !f }' "$STEAM_DIR/config/loginusers.vdf" 2>/dev/null
-}
-
-# game_state: sets GAME (yes|no), GAME_DIR, GAME_EXE (its Windows path), GAME_BYTES, GAME_TOTAL
+# game_state: sets GAME (yes|no), GAME_DIR, GAME_EXE (its Windows path), GAME_BYTES, GAME_TOTAL. On
+# Steam's route the game is where a Windows Steam of an earlier version put it (its record in a
+# library folder), and else, as on ArenaNet's, where ArenaNet's client did. In a finished install
+# the Steam place counts on ArenaNet's route too, while its own has no game
 game_state() {
   [ -z "$RULE_INPUTS" ] || return 0
-  local lib libs m dir flags exe route stage
+  local lib libs m dir flags exe route stage origin own="$BOTTLE/drive_c/Program Files/Guild Wars 2"
   GAME=no GAME_DIR="" GAME_EXE="" GAME_BYTES="" GAME_TOTAL=""
   state_into route route
-  case "$route" in
-    steam)
-      steam_libraries_into libs
-      while IFS= read -r lib; do
-        m="$lib/appmanifest_$GW2_APPID.acf"
-        [ -f "$m" ] || continue
-        acf_into dir "$m" installdir
-        dir="$lib/common/$dir"
-        acf_into flags "$m" StateFlags
-        GAME_DIR=$dir
-        acf_into GAME_BYTES "$m" BytesDownloaded
-        acf_into GAME_TOTAL "$m" BytesToDownload
-        # 4: fully installed (Steam's StateFlags)
-        if [ "$flags" = 4 ] && [ -f "$dir/Gw2-64.exe" ]; then GAME=yes; fi
-        break
-      done <<<"$libs" ;;
-    arenanet)
-      state_into dir game_dir
-      if [ -z "$dir" ] || [ ! -f "$dir/Gw2-64.exe" ]; then
-        dir="$BOTTLE/drive_c/Program Files/Guild Wars 2"
-        if [ ! -f "$dir/Gw2-64.exe" ]; then
-          exe=$(find "$BOTTLE/drive_c" -maxdepth 5 -iname Gw2-64.exe -not -path '*/Steam/*' 2>/dev/null | head -1 || true)
-          [ -z "$exe" ] || dir=$(dirname "$exe")
-        fi
+  state_into stage stage
+  state_into origin origin
+  if [ "$route" = steam ] || { [ "$stage" = finished ] && [ ! -f "$own/Gw2-64.exe" ]; }; then
+    steam_libraries_into libs
+    while IFS= read -r lib; do
+      m="$lib/appmanifest_$GW2_APPID.acf"
+      [ -f "$m" ] || continue
+      acf_into dir "$m" installdir
+      GAME_DIR="$lib/common/$dir"
+      acf_into flags "$m" StateFlags
+      acf_into GAME_BYTES "$m" BytesDownloaded
+      acf_into GAME_TOTAL "$m" BytesToDownload
+      # 4: fully installed (Steam's StateFlags). Nothing changes Steam's record any more, so one that
+      # asked for an update stays that way: the game's own launcher updates it. A first download that
+      # a Windows Steam left unfinished (waiting_game, or none once nobody waits for it) isn't the game
+      # yet: Install completes it, and then Steam's byte counts are old
+      case "$stage/$origin" in
+        image/*) GAME_BYTES=$(stat -f %z "$GAME_DIR/Gw2.dat" 2>/dev/null || echo 0) GAME_TOTAL="" ;;
+        waiting_game/*|none/download) if [ "$flags" = 4 ] && [ -f "$GAME_DIR/Gw2-64.exe" ]; then GAME=yes; fi ;;
+        *) if { [ "$flags" = 4 ] && [ -f "$GAME_DIR/Gw2-64.exe" ]; } || game_ok "$GAME_DIR"; then GAME=yes; fi ;;
+      esac
+      break
+    done <<<"$libs"
+  fi
+  if [ -n "$route" ] && { [ -z "$GAME_DIR" ] || [ ! -f "$GAME_DIR/Gw2-64.exe" ]; }; then
+    state_into dir game_dir
+    if [ -z "$dir" ] || [ ! -f "$dir/Gw2-64.exe" ]; then
+      dir=$own
+      if [ ! -f "$dir/Gw2-64.exe" ]; then
+        exe=$(find "$BOTTLE/drive_c" -maxdepth 5 -iname Gw2-64.exe -not -path '*/Steam/*' 2>/dev/null | head -1 || true)
+        [ -z "$exe" ] || dir=$(dirname "$exe")
       fi
-      if [ -f "$dir/Gw2-64.exe" ]; then
-        GAME_DIR=$dir
-        GAME_BYTES=$(stat -f %z "$dir/Gw2.dat" 2>/dev/null || echo 0)
-        # ArenaNet's installer gives no completion record: the game is there once Gw2.dat has
-        # data and neither the installer nor the game's own launcher still runs. -image has a rule of
-        # its own (install_image)
-        state_into stage stage
-        if [ "$stage" != image ] && [ "$GAME_BYTES" -gt 1000000000 ] && ! printf '%s\n' "$(proc_list)" | grep -q -e '^installer ' -e '^game '; then
-          GAME=yes
-        fi
-      fi ;;
-  esac
+    fi
+    if [ -f "$dir/Gw2-64.exe" ]; then
+      GAME_DIR=$dir GAME_TOTAL=""
+      GAME_BYTES=$(stat -f %z "$dir/Gw2.dat" 2>/dev/null || echo 0)
+      # ArenaNet's installer gives no completion record: the game is there once Gw2.dat has
+      # data and neither the installer nor the game's own launcher still runs. -image has a rule of
+      # its own (install_image)
+      if [ "$stage" != image ] && [ "$GAME_BYTES" -gt 1000000000 ] &&
+        { [ "$stage" = finished ] || ! printf '%s\n' "$(proc_list)" | grep -q -e '^installer ' -e '^game '; }; then
+        GAME=yes
+      fi
+    fi
+  fi
   if [ -n "$GAME_DIR" ]; then
     dir=${GAME_DIR#"$BOTTLE/drive_c/"}
     GAME_EXE="C:\\${dir//\//\\}\\Gw2-64.exe"
@@ -4110,8 +4270,8 @@ set_arcdps() {
 
   arcdps_state
   [ "$ARC" != nogame ] || die "Guild Wars 2 is not installed yet: arcdps goes into its folder once it is."
-  ! session_running || die "Quit Guild Wars 2 and Steam first: arcdps goes into or out of the game folder only while they are closed."
-  registry_lock || die "A game session is starting. Try again once Guild Wars 2 and Steam have quit."
+  ! session_running || die "Quit Guild Wars 2 first: arcdps goes into or out of the game folder only while it is closed."
+  registry_lock || die "A game session is starting. Try again once Guild Wars 2 has quit."
   if [ "$1" = off ]; then
     # (ReShade's keys off first: they never point at a file that is gone)
     proxy_sync off || die "$(proxy_refusal "arcdps stays in")"
@@ -4193,7 +4353,7 @@ set_arcdps() {
 # override, rules_text); and a ReShade.ini with only [INSTALL] BasePath, which ReShade reads
 # next to the game's exe before anything else (get_base_path, source/dll_main.cpp at v6.8.0). It
 # points at the ReShade folder in the app's folder, so ReShade's own ini, log, presets, shaders,
-# textures and screenshots live outside the bottle: a new bottle, Repair or Steam's file check
+# textures and screenshots live outside the bottle: a new bottle, Repair or the game's own file check
 # costs the player nothing, and Uninstall leaves them. One pinned version per app release: the
 # ReShade in the game folder is the app's when it is that exact file, and any other DLL exporting
 # ReShadeRegisterAddon is a ReShade the app didn't place (foreign), never touched.
@@ -4518,8 +4678,8 @@ set_reshade() {
   local stage="$RS_DOWNLOADS/packs" d p gone="" std sfx
   reshade_state
   [ "$RSH" != nogame ] || die "Guild Wars 2 is not installed yet: ReShade goes into its folder once it is."
-  ! session_running || die "Quit Guild Wars 2 and Steam first: ReShade goes into or out of the game folder only while they are closed."
-  registry_lock || die "A game session is starting. Try again once Guild Wars 2 and Steam have quit."
+  ! session_running || die "Quit Guild Wars 2 first: ReShade goes into or out of the game folder only while it is closed."
+  registry_lock || die "A game session is starting. Try again once Guild Wars 2 has quit."
   if [ "$1" = off ]; then
     # (ReShade's keys off first: they never point at a file that is gone)
     proxy_sync off || die "$(proxy_refusal "ReShade stays in")"
@@ -4760,7 +4920,7 @@ install_blishhud() {
 # set blishhud on|off (cmd_set): only while no session runs or starts, as set reshade. On turns
 # Native fullscreen off, whose Space no overlay can cover, and setting_state holds it off.
 set_blishhud() {
-  local fs="" busy="Quit Guild Wars 2 and Steam first: Blish HUD goes in or out only while they are closed."
+  local fs="" busy="Quit Guild Wars 2 first: Blish HUD goes in or out only while it is closed."
   blishhud_state
   [ "$BH" != nogame ] || die "Guild Wars 2 is not installed yet: Blish HUD goes into its bottle once it is."
   registry_lock || die "$busy"
@@ -5544,26 +5704,25 @@ import_settings() {
   if [ -d "$backup" ]; then say "The bottle's own game settings are kept in $backup"; fi
 }
 
-# install import, after the engine and the bottle: Steam (for Steam's files), the game's files and
-# settings, then the finishing touches. Steam's record comes along with its files: Steam may check
-# them at the first Play. If its record says the game isn't complete, Steam's install step follows
-# as usual (it continues from the files).
+# install import, after the engine and the bottle: the game's files and settings, then the finishing
+# touches. Files of a Windows Steam keep their place in a Steam library, with Steam's record of them,
+# so this app finds them as it finds an earlier version's.
 install_imported() {
   local route=$1 src=$2 with_settings=$3 dst m="" how label
   label=$(source_label "$src")
-  phase 3
   if [ "$route" = steam ]; then
-    install_steam
     phase 4
     m="$src/../../appmanifest_$GW2_APPID.acf"
     dst="$STEAM_DIR/steamapps/common/$(acf "$m" installdir)"
     [ "$dst" != "$STEAM_DIR/steamapps/common/" ] || dst="$STEAM_DIR/steamapps/common/Guild Wars 2"
   else
+    phase 3
     dst="$BOTTLE/drive_c/Program Files/Guild Wars 2"
   fi
   step "Your game files, from $label"
   import_game "$src" "$dst"
   if [ -n "$m" ]; then
+    run mkdir -p "$STEAM_DIR/steamapps"
     run cp -p "$m" "$STEAM_DIR/steamapps/appmanifest_$GW2_APPID.acf"
     IMPORT_ACF="$STEAM_DIR/steamapps/appmanifest_$GW2_APPID.acf"
   fi
@@ -5572,28 +5731,22 @@ install_imported() {
   if [ -z "$DRY" ]; then
     set_state route "$route"
     set_state origin import
+    # (not a download this install was in the middle of: the files are whole)
+    set_state stage none
     [ "$route" = steam ] || set_state game_dir "$dst"
+    write_settings account "$route"
   fi
   write_manifest
   game_state
   how="cloned from $label"
   [ "$IMPORT_HOW" != copied ] || how="copied from $label"
-  if [ "$GAME" = yes ] || [ -n "$DRY" ]; then
-    if [ "$route" = steam ]; then phase 5; else phase 4; fi
-    step "Finishing touches"
-    finish_touches
-    IMPORT_DST="" IMPORT_ACF=""
-    log "install import complete"
-    echo "@done Guild Wars 2 is ready: its files were $how$([ "$SETTINGS_IMPORTED" = yes ] && echo ", with your game settings").$([ -z "$ADDONS" ] || echo " Addons that came along: $ADDONS; $APP_NAME leaves them as they are.")$LEFT$([ -z "$RESHADE_LEFT" ] || echo " ReShade stayed behind: turn it on in Settings › Addons.")$([ "$route" = steam ] && echo " Steam may check the files at the first Play.") Press Play."
-  else
-    step "Steam opens: sign in, and it brings Guild Wars 2 up to date"
-    own_rules
-    launch "$STEAM_EXE" "steam://install/$GW2_APPID"
-    set_state stage waiting_game
-    IMPORT_DST="" IMPORT_ACF=""
-    log "install import: Steam's record of the game is not complete; waiting for Steam"
-    echo "@done Your game files were $how.$LEFT Steam is starting: sign in, and it brings the game up to date; this window follows it."
-  fi
+  [ "$GAME" = yes ] || [ -n "$DRY" ] || die "The game's files didn't arrive whole in $dst. Try again."
+  if [ "$route" = steam ]; then phase 5; else phase 4; fi
+  step "Finishing touches"
+  finish_touches
+  IMPORT_DST="" IMPORT_ACF=""
+  log "install import complete"
+  echo "@done Guild Wars 2 is ready: its files were $how$([ "$SETTINGS_IMPORTED" = yes ] && echo ", with your game settings").$([ -z "$ADDONS" ] || echo " Addons that came along: $ADDONS; $APP_NAME leaves them as they are.")$LEFT$([ -z "$RESHADE_LEFT" ] || echo " ReShade stayed behind: turn it on in Settings › Addons.") Press Play."
 }
 
 # --- install move: GW2 on Mac 0.1.x's install into a new bottle of this app (docs/adr/0019, 0020)
@@ -5602,8 +5755,8 @@ install_imported() {
 # install of its own (no manifest, no bottle), 0.1.x has one (old_install), and neither a move nor
 # Start fresh happened here before (MOVE_RECORD). It waits while anything of 0.1.x runs (old_busy).
 # The bottle is new, made by this engine, with 0.1.x's Windows user (crossover). 0.1.x's Steam
-# folder (Steam's login, config, userdata and the library with the game) takes the place of the
-# one Valve's installer just made, or on ArenaNet's route its game folder comes over: renamed on
+# folder (with the library the game is in) comes over whole, or on ArenaNet's route its game folder:
+# renamed on
 # the same disk, which is instant and takes no space, and never copied (move_rename). Another disk
 # is refused before anything is written. The small things are cloned: the profile's Steam files,
 # the game's settings, the ReShade folder. The addons come as they were, in the game folder, and
@@ -5898,7 +6051,7 @@ move_session() {
   [ -z "$DRY" ] || return 0
   move_idle || die "$IDLE_WHY"
   stop_watcher
-  registry_lock || die "A session of Guild Wars 2 is starting or ending, so $APP_NAME doesn't move the game now. Quit the game and Steam, then try again."
+  registry_lock || die "A session of Guild Wars 2 is starting or ending, so $APP_NAME doesn't move the game now. Quit the game, then try again."
   SESSION_LOCKED=move
   move_idle || die "$IDLE_WHY"
 }
@@ -6133,29 +6286,19 @@ move_reshade() {
 }
 
 # install_moved <route>: install move after the engine, the settings (move_settings) and the
-# bottle. Steam's route runs Valve's installer first, as for an install (its registry), then 0.1.x's
-# Steam folder takes the new one's place.
+# bottle.
 install_moved() {
-  local route=$1 u ou d dst what="" lost files steamline src
+  local route=$1 u ou d dst what="" lost files src
   ou="$OLD_BOTTLE/drive_c/users/$WIN_USER"
   [ -n "$DRY" ] || [ "$(bottle_user)" = "$WIN_USER" ] ||
     die "Wine made the new bottle's user $(bottle_user), not $WIN_USER, so $APP_NAME can't move $OLD_LABEL's install into it."
   u="$BOTTLE/drive_c/users/$WIN_USER"
-  phase 3
-  if [ "$route" = steam ]; then
-    install_steam
-    move_fail steam
-    phase 4
-  fi
+  if [ "$route" = steam ]; then phase 4; else phase 3; fi
   step "Your install, from $OLD_LABEL"
   src=$MOVE_SRC dst=$MOVE_DST
   # (from here to the record, the session's lock too: no Play, and no Wine of either app)
   move_session
-  if [ "$route" = steam ]; then
-    safe_rm "$STEAM_DIR" || die "$APP_NAME couldn't remove the Steam folder Valve's installer made (details in $LOGS/install.log)."
-  else
-    run mkdir -p "${dst%/*}"
-  fi
+  run mkdir -p "${dst%/*}"
   move_check "$src" "$dst" "$MOVE_GAME"
   # (the profile's folders are replaced below: the game must not be under them)
   ! path_under "$dst" "$u/AppData" || die "$OLD_LABEL's game folder is inside its profile ($OLD_GAME), so $APP_NAME doesn't move this install. Start fresh in Settings › Help installs anew."
@@ -6184,23 +6327,20 @@ install_moved() {
     set_state route "$route"
     set_state origin move
     [ "$route" = steam ] || set_state game_dir "$dst"
+    write_settings account "$route"
   fi
   game_state
-  [ -n "$DRY" ] || [ -n "$GAME_DIR" ] || die "The game's folder isn't where $OLD_LABEL's Steam says it is. Start fresh in Settings › Help installs anew."
+  [ -n "$DRY" ] || [ "$GAME" = yes ] || die "The game's folder isn't where $OLD_LABEL's Steam says it is. Start fresh in Settings › Help installs anew."
   move_inside "$GAME_DIR" "$BOTTLE"
   move_reshade
   move_blishhud "$ou" "$u"
   move_check_old
   move_fail reshade
   write_manifest
-  if [ "$GAME" = yes ] || [ -n "$DRY" ]; then
-    if [ "$route" = steam ]; then phase 5; else phase 4; fi
-    step "Finishing touches"
-    finish_touches
-    move_fail finish
-  else
-    set_state stage waiting_game
-  fi
+  if [ "$route" = steam ]; then phase 5; else phase 4; fi
+  step "Finishing touches"
+  finish_touches
+  move_fail finish
   # (the commit: the record names both places of the renamed folder and its inode. Once it is
   # written the move is done, for the exit handler and move_recover alike (move_committed))
   printf 'moved\nold=%s\nnew=%s\ngame=%s\ninode=%s\n' "$src" "$dst" "$MOVE_GAME" "$( [ -n "$DRY" ] || undo_key inode)" |
@@ -6217,10 +6357,6 @@ install_moved() {
   ( die() { warn "Blish HUD isn't ready yet. $* Click Repair to set it up again."; exit 1; }
     trap 'safe_rm --quiet "$BLISHHUD_DOWNLOADS" "$BLISHHUD_NEW" || true' EXIT
     sync_blishhud ) || true
-  if [ "$GAME" != yes ] && [ -z "$DRY" ]; then
-    step "Steam opens: it brings Guild Wars 2 up to date"
-    launch "$STEAM_EXE" "steam://install/$GW2_APPID"
-  fi
   # (what came along: the addons as the game folder has them now)
   arcdps_state
   reshade_state
@@ -6229,15 +6365,11 @@ install_moved() {
   [ "$(uiscale_state)" != on ] || what="${what:+$what, }the larger interface"
   blishhud_state
   [ "$BH" != on ] || what="${what:+$what, }Blish HUD"
-  lost="" files="Guild Wars 2" steamline=""
+  lost="" files="Guild Wars 2"
   move_changes
   [ -z "$MOVE_LOST" ] || lost=" $MOVE_LOST"
-  if [ "$route" = steam ]; then files="Steam with Guild Wars 2 in its library" steamline=" Steam may ask you to sign in once."; fi
-  if [ "$GAME" = yes ] || [ -n "$DRY" ]; then
-    echo "@done Your install moved from $OLD_LABEL: $files (moved on this disk, no extra space), your game settings${what:+, your addons as they were ($what)} and your settings.$lost$steamline To play on $OLD_LABEL again, choose Go back to $LAST_01 in Settings › Help. Press Play."
-  else
-    echo "@done Your install moved from $OLD_LABEL.$lost Steam is starting: it brings the game up to date, and may ask you to sign in once; this window follows it."
-  fi
+  if [ "$route" = steam ]; then files="The Windows Steam folder with Guild Wars 2"; fi
+  echo "@done Your install moved from $OLD_LABEL: $files (moved on this disk, no extra space), your game settings${what:+, your addons as they were ($what)} and your settings.$lost To play on $OLD_LABEL again, choose Go back to $LAST_01 in Settings › Help. Press Play."
 }
 
 # rollback_game (with the install lock held): the folder the move renamed goes back where 0.1.x had
@@ -6308,8 +6440,7 @@ cmd_rollback() {
 # move-in (the main window after a rollback): the folder renamed into this app's bottle again, as
 # the move did it, under the session's lock to the end: the rename checked, 0.1.x's addon files kept
 # (MOVE_ADDONS), the rename, the links checked, ReShade's ini in the game folder naming this app's
-# folders, the finishing touches; or on Steam's route with a game Steam hasn't finished, the stage
-# set to wait for Steam, which starts once the move-in is done. A failure or a cancel before the
+# folders, the finishing touches. A failure or a cancel before the
 # end renames it back (on_move_exit).
 cmd_move_in() {
   local o n g
@@ -6332,22 +6463,14 @@ cmd_move_in() {
   move_rename "$o" "$n"
   move_links "$n"
   game_state
-  [ -n "$DRY" ] || [ -n "$GAME_DIR" ] || die "The game's folder isn't where $APP_NAME's Steam says it is, so it goes back to $OLD_LABEL."
-  [ -n "$DRY" ] || [ "$GAME" = yes ] || [ "$(state route)" = steam ] || die "The game in $OLD_LABEL's folder isn't complete, so it goes back there. Let $OLD_LABEL's launcher finish it first."
+  [ -n "$DRY" ] || [ "$GAME" = yes ] || die "The game in $OLD_LABEL's folder isn't complete, so it goes back there. Let $OLD_LABEL's launcher finish it first."
   move_inside "$GAME_DIR" "$BOTTLE"
   move_paths "$GAME_DIR/ReShade.ini" || die "$APP_NAME couldn't change $GAME_DIR/ReShade.ini. Try again (details in $LOGS/install.log)."
-  if [ "$GAME" = yes ] || [ -n "$DRY" ]; then finish_touches; else set_state stage waiting_game; fi
+  finish_touches
   [ -n "$DRY" ] || rm -f "$MOVE_UNDO"
   move_session_end
   log "move-in: $o renamed to $n"
-  if [ "$GAME" = yes ] || [ -n "$DRY" ]; then
-    echo "@done Guild Wars 2 moved in from $OLD_LABEL again (on this disk, no extra space). Press Play."
-  else
-    # (Steam's record says the game isn't complete: Steam brings it up to date, the window follows)
-    step "Steam opens: it brings Guild Wars 2 up to date"
-    launch "$STEAM_EXE" "steam://install/$GW2_APPID"
-    echo "@done Guild Wars 2 moved in from $OLD_LABEL again. Steam is starting: it brings the game up to date; this window follows it."
-  fi
+  echo "@done Guild Wars 2 moved in from $OLD_LABEL again (on this disk, no extra space). Press Play."
 }
 
 # --- check-setup: ArenaNet's Gw2Setup-64.exe, checked without new tools (macOS's own openssl):
@@ -6552,7 +6675,7 @@ status() {
   read_settings
   preload_rules
   cat <(status_build) <(status_graphics) <(status_libs) <(status_windows) \
-    <(status_switches) <(status_game) <(status_busy) <(status_addons)
+    <(status_switches) <(status_game) <(status_busy) <(status_addons) <(status_steam)
 }
 status_build() {
   local f installed=no ok=no
@@ -6676,7 +6799,8 @@ status_game() {
   echo "route=$v"
   state_into v origin
   echo "origin=$v"
-  if [ -f "$STEAM_DIR/steam.exe" ]; then echo "steam=yes"; else echo "steam=no"; fi
+  setting_into v account
+  echo "account=$v"
   game_state
   echo "game=$GAME"
   echo "game_dir=$GAME_DIR"
@@ -6687,6 +6811,12 @@ status_game() {
   free=$(free_kb)
   echo "disk_free=$(( ${free:-0} * 1024 ))"
   echo "disk_needed=$DISK_NEEDED"
+}
+# (a Steam that hangs must not hold the window up: the check takes a third of a second when it works)
+status_steam() {
+  [ -n "$STEAM_PROBE" ] && [ -x "$STEAM_PROBE" ] || return 0
+  steam_check 3
+  echo "steam_status=$STEAM_STATUS"
 }
 status_busy() {
   local l b kind pid game_pid=""
@@ -6744,7 +6874,6 @@ settings() {
   reshade_lines
   blishhud_lines
   echo "cpus=$CPU_MAX"
-  if steam_remembers_login; then echo "steam_login=yes"; else echo "steam_login=no"; fi
   # (Help's Start fresh: shown over the moved install, origin move or moved, or before
   # the move while 0.1.x has an install)
   if old_install; then echo "old_install=yes"; else echo "old_install=no"; fi
@@ -6781,7 +6910,7 @@ cmd_set() {
   write_settings "$key" "$value"
   case "$key" in
     fpscap|metalfx) write_mullion_conf ;;
-    # (and the rules at once: a game started from an open Steam reads them, and their
+    # (and the rules at once: a game that restarts in its session reads them, and their
     # GW2_UI_SCALE_IMPORTS would win over the ini's imports=0)
     # (launcher and retina too: they decide whether the addon is there for the launcher alone, and
     # so whether the game's rule puts version.dll first)
@@ -6799,9 +6928,9 @@ cmd_set() {
     [ "$(fex_state)" != other ] || warn "The engine's FEX is neither its own nor mine. Click Repair."
   fi
   # (each process reads the rules and mullion.conf when it starts; the environment, the registry,
-  # the unix libraries and FEX are the session's, fixed while Steam runs)
+  # the unix libraries and FEX are the session's)
   if session_running && in_list "$key" "ncpu debug retina $UNIX_LIBS fex"; then
-    echo "@done $key=$value. It takes effect the next time the game starts after Steam has quit."
+    echo "@done $key=$value. It takes effect the next time the game starts after this session has ended."
   else
     echo "@done $key=$value. It takes effect the next time the game starts."
   fi
@@ -6809,11 +6938,11 @@ cmd_set() {
 
 # set_nativefs <on|off>: settings.conf's nativefs and its two registry values (write_nativefs), no
 # others, under the session's lock (registry_lock) and only while no session runs. Wine reads the
-# registry when its session starts and Steam passes the game's WINEDEBUG on, so a change while the
-# game or Steam runs, or while a Play is starting them, would only take effect after that session:
+# registry when its session starts, so a change while the
+# game runs, or while a Play is starting it, would only take effect after that session:
 # refused instead, as it is without the lock's helper.
 set_nativefs() {
-  local busy="Quit Guild Wars 2 and Steam first: Fullscreen in its own Space changes only while they are closed."
+  local busy="Quit Guild Wars 2 first: Fullscreen in its own Space changes only while it is closed."
   registry_lock || die "$busy"
   if session_running; then registry_unlock; die "$busy"; fi
   write_settings nativefs "$1"
@@ -6848,7 +6977,7 @@ recovery_busy() {
     exit 75
   fi
   case "$1" in
-    "session or launch lock"|"engine in use") die "I can finish the engine change once the game and Steam are closed. Try again in a moment." ;;
+    "session or launch lock"|"engine in use") die "I can finish the engine change once the game is closed. Try again in a moment." ;;
     *) die "Another $APP_NAME install, repair or uninstall is running." ;;
   esac
 }
@@ -6866,6 +6995,7 @@ lock() {
   fi
   move_recover
   loader_settle
+  steamclient_settle
   read_settings
 }
 lock_take() {
@@ -7013,7 +7143,7 @@ preflight() {
   [ "${1:-}" = repair ] || check_not_running
   local avail
   avail=$(free_kb)
-  [ "${avail:-0}" -gt 3000000 ] || die "Not enough free disk space (the engine and Steam need about 3 GB, the game about 75 GB)."
+  [ "${avail:-0}" -gt 3000000 ] || die "Not enough free disk space (the engine needs about 3 GB, the game about 75 GB)."
   [ "${1:-}" = import ] || [ "$((${avail:-0} * 1024))" -ge "$DISK_NEEDED" ] || warn "Only $(( ${avail:-0} / 1000000 )) GB free: Guild Wars 2 needs about 75 GB."
 }
 
@@ -7044,20 +7174,6 @@ install_bottle() {
   apply_registry
 }
 
-install_steam() {
-  if [ -f "$STEAM_DIR/steam.exe" ]; then
-    say "Steam is installed in the bottle"
-    return
-  fi
-  local setup="$CACHE/downloads/SteamSetup.exe"
-  step "Steam, from Valve"
-  download "$STEAM_SETUP_URL" "$setup" "SteamSetup.exe"
-  say "Installing Steam (Valve's installer, silently)"
-  wine_do "$setup" /S || { stop_wine; die "Valve's Steam installer failed (details in $LOGS/install.log)."; }
-  wait_wine
-  [ -n "$DRY" ] || [ -f "$STEAM_DIR/steam.exe" ] || die "Steam's installer ended without installing Steam (details in $LOGS/install.log)."
-}
-
 # A new session's logs start afresh; the 4 before stay as <log>.1-.4 (Collect Logs, the session
 # report's --compare)
 rotate_logs() {
@@ -7073,18 +7189,32 @@ rotate_logs() {
 # before its launch writes them, so a failure or Cancel after it takes them back
 own_rules() {
   trap 'on_install_exit busy' EXIT
-  registry_lock || die "A game session is starting or ending. Quit Guild Wars 2 and Steam, then try again."
+  registry_lock || die "A game session is starting or ending. Quit Guild Wars 2, then try again."
   trap 'on_install_exit 7>&- 8>&-' EXIT
   [ -e "$RULES" ] || [ -L "$RULES" ] || CREATED="$CREATED compatdb.rules"
 }
+
+# steamclient_line and sign_in_lines: session.env's lines for my gw2steamclient in the engine (its
+# commit and sha256, or none), how this Play signs in (steam, arenanet, or nothing for an installer)
+# and whether it has Steam's overlay
+steamclient_line() {
+  local v=""
+  if steamclient_in; then
+    version_line_into v "$STEAMCLIENT_COMP" "commit: "
+    echo "LIB_gw2steamclient=mine $v $(sha256 "$STEAMCLIENT_SO")"
+  else
+    echo "LIB_gw2steamclient=none"
+  fi
+}
+sign_in_lines() { echo "SIGN_IN=$SIGN_IN"; echo "BUY_GEMS=$([ -n "$BUY_GEMS" ] && echo on || echo off)"; }
 
 # launch <program> <args...>: a program in the bottle with the game's environment and its compatdb
 # rules (written first), detached; the session's environment and rules go to logs/session.env
 # (Collect Logs, the session report), with ReShade's keys (reshade_lines), arcdps (on, off) and the
 # sha256 of the d3dcompiler_47.dll next to Gw2-64.exe, and each later game start in the session
-# (Play with Steam still open, not Show Steam) updates the rules there
+# (Play in its grace) updates the rules and the sign-in there
 launch() {
-  local e k f dev hf RULE_INPUTS="$RULE_INPUTS" CALLSITE_RESULT=""
+  local e k f b dev hf RULE_INPUTS="$RULE_INPUTS" CALLSITE_RESULT=""
   preload_rules
   preload_callsites
   game_env
@@ -7145,6 +7275,8 @@ launch() {
       b=""
       if [ "$f" = mine ]; then b=$(kk_commit); elif [ "$f" = engine ]; then b=$ENGINE_MESA; fi
       echo "LIB_kosmickrisp=$f $b $(sha256 "$KK_PATH" 2>/dev/null || true)"
+      steamclient_line
+      sign_in_lines
       for k in $SETTING_KEYS; do echo "SETTING_$k=$(setting "$k")"; done
       # (ReShade and arcdps as the session starts with them: the session report's ReShade line)
       reshade_lines; arcdps_state; echo "arcdps=$([ "$ARC" = on ] && echo on || echo off)"; echo "arcdps_dll=$ARC_DLL"
@@ -7154,17 +7286,13 @@ launch() {
       dev_session_line "$dev"
       session_callsites
       sed 's/^/RULE=/' "$RULES"; } >"$LOGS/session.env"
-    printf '%s\n' "${E[@]}" | shasum | cut -c1-12 >"$LOGS/session.key"
-  elif [ -f "$LOGS/session.env" ] && { [ "$1" = "${GAME_EXE:-}" ] || in_list -applaunch "$*"; }; then
-    # (a game start in a running session, with Steam still open: this start's rules and dev
-    # switches, the rest as the session started)
-    { sed -e '/^RULE=/d' -e '/^DEV_SWITCHES=/d' -e '/^DEV_SWITCHES_OUT=/d' -e '/^CALLSITES=/d' "$LOGS/session.env"; dev_session_line "$dev"; session_callsites; sed 's/^/RULE=/' "$RULES"; } >"$LOGS/session.env.new.$$"
+  elif [ -f "$LOGS/session.env" ] && [ "$1" = "${GAME_EXE:-}" ]; then
+    # (a game start in a running session: this start's rules, sign-in and dev switches, the rest as the
+    # session started)
+    { sed -e '/^RULE=/d' -e '/^SIGN_IN=/d' -e '/^BUY_GEMS=/d' -e '/^DEV_SWITCHES=/d' -e '/^DEV_SWITCHES_OUT=/d' -e '/^CALLSITES=/d' "$LOGS/session.env"; sign_in_lines; dev_session_line "$dev"; session_callsites; sed 's/^/RULE=/' "$RULES"; } >"$LOGS/session.env.new.$$"
     mv -f "$LOGS/session.env.new.$$" "$LOGS/session.env"
   fi
   loader_settled
-  if [ "${2:-}" = steam://open/main ]; then
-    has_kind steam "$(proc_list)" || die "Steam isn't running."
-  fi
   echo "=== $(date '+%F %T') $*" >>"$LOGS/wine.log"
   if [ -n "${LAUNCH_WAIT:-}" ]; then
     # (the caller follows it: LAUNCH_PID is the process that becomes Wine; neither lock goes with it)
@@ -7184,38 +7312,27 @@ launch() {
 # Play records the session in $SESSION and starts watch-session detached (nohup: it outlives the
 # app's window, which Quit after launch closes). The watcher follows the session
 # through proc_list (only this engine's processes): it waits for Gw2-64.exe, then for its exit and
-# a grace, and then, if Play started Steam itself in the background with Quit Steam with game
-# on, asks Steam to quit (steam.exe -shutdown), with wineserver -k for this bottle as the
-# fallback. Steam that already ran, or whose window showed, is left alone. Everything goes to
-# install.log under "---- session".
+# a grace, then for the bottle's Wine to end, and puts back the registry value of a session that
+# signed in with Steam (steamclient_restore). The player's Steam for Mac is theirs: nothing here
+# starts, waits for or quits it. Everything goes to install.log under "---- session".
 #
 # One writer: Play writes the session's first version while it holds the lock (before the
 # watcher exists); after that only the watcher writes it. Others ask it, by a line appended to
 # $SESSION_REQ, which it applies in order at its next look (and counts in `requests`):
-#   join <steam_before> <steam_window> <quit_steam>   a Play that joins the running session (while
-#                  Steam starts the game, or in the grace after it quit): the watcher waits for
-#                  the game again; if no Steam ran before that Play, the session's Steam is that
-#                  Play's (its window and decision). Refused once Steam is quitting.
-#   shown          Steam's window was brought up (Show Steam): Steam stays open after the game
-# Who decides about Steam: Play, from proc_list before it starts Steam. The bottle's Steam starts
-# only through Play (which refuses while the game runs and says in its join whether Steam ran
-# before it), so a steam.exe that is replaced without a request is Steam restarting itself (after
-# an update) and stays the session's.
+#   join           a Play that joins the running session (while the game starts, or in the grace after
+#                  it quit): the watcher waits for the game again. Refused once the session ends.
 #
 # The keys (lane B's session-status reads them too):
-#   route          steam|arenanet
-#   started_steam  yes: no Steam of the bottle ran before Play
-#   steam_window   hidden (-silent) | shown (Steam's window; empty on the ArenaNet route)
-#   quit_steam     yes: the watcher quits Steam after the game
+#   sign_in        steam|arenanet (sign_in_into)
+#   buy_gems       yes: Play was --buy-gems
 #   watcher_pid    the watcher's pid
-#   stage          waiting_game|playing|grace|closing_steam|done
+#   stage          waiting_game|playing|grace|ending|done
 #   started, game_started, game_ended, updated   seconds since 1970
 #   replay         how many Plays joined the session
 #   requests       how many requests the watcher has applied (or refused)
-#   result         at done: quit, killed (wineserver -k), left_running, steam_already_gone,
-#                  timeout, steam_gone (Steam quit before the game appeared), no_game (ArenaNet:
-#                  nothing started), uninstalled, ended (stopped otherwise)
-SESSION_KEYS="route started_steam steam_window quit_steam watcher_pid stage started game_started game_ended replay requests updated result"
+#   result         at done: quit, timeout, no_game (the launcher didn't start or quit before the game),
+#                  uninstalled, ended (stopped otherwise)
+SESSION_KEYS="sign_in buy_gems watcher_pid stage started game_started game_ended replay requests updated result"
 session_get() { sed -n "s/^$1=//p" "$SESSION" 2>/dev/null | tail -1 || true; }   # (no session yet: empty)
 # session_set <key> <value> [<key> <value>...]: changes those keys (and updated), atomically (only
 # the lock's holder calls it)
@@ -7242,11 +7359,6 @@ session_request() { echo "$*" >>"$SESSION_REQ"; wc -l <"$SESSION_REQ" | tr -d ' 
 has_kind() { case "
 $2" in *"
 $1 "*) return 0 ;; esac; return 1; }
-# steam_decision <route> <started_steam> <steam_window>: quit_steam
-steam_decision() {
-  [ "$1" = steam ] && [ "$2" = yes ] && [ "$3" = hidden ] && [ "$(setting quitsteam)" = on ] && echo yes || echo no
-}
-
 # The session's lock: a kernel lock (flock) on the file $WATCH_LOCK, taken on file descriptor 9
 # by the app's own helper (helpers/sessionlock; bash has no flock). The lock belongs to the open
 # file, so the shell keeps it after the helper exits, the watcher inherits it from Play (the
@@ -7279,34 +7391,34 @@ stop_watcher() {
   log "session: stopped its watcher (pid $p)"
 }
 
-# join_session <steam_before> <steam_window> <quit_steam>: Play joins the running session and waits
-# for the watcher to apply its join: 0 joined, 1 refused (Steam is quitting), 2 the lock is free
-# (Play takes the session itself), 3 no answer (Play doesn't start: fail closed)
+# join_session: Play joins the running session and waits for the watcher to apply its join: 0
+# joined, 2 the lock is free (Play takes the session itself), 3 no answer (Play doesn't start: fail
+# closed), 4 the session signs in the other way: Wine has its registry, so this Play needs a new one.
+# A session that is ending is waited for, to its lock.
 join_session() {
   local n h i=0 lim
-  # (the watcher looks every WATCH_POLL seconds)
-  lim=$(awk -v p="$WATCH_POLL" 'BEGIN { print int((p * 3 + 3) * 10) }')
+  # (the watcher looks every WATCH_POLL seconds, and gives the bottle's Wine WATCH_QUITWAIT to end)
+  lim=$(awk -v p="$WATCH_POLL" -v q="$WATCH_QUITWAIT" 'BEGIN { print int((p * 3 + q + 3) * 10) }')
   # the session's watcher must run (a Play that has just taken the lock is still writing the
   # session and emptying the requests; a watcher that is done is about to release it)
-  until watcher_proc "$(session_get watcher_pid)" && [ "$(session_get stage)" != "done" ]; do
+  until watcher_proc "$(session_get watcher_pid)" && ! session_ending; do
     lock_held || return 2
     i=$((i + 1))
     [ $i -lt "$lim" ] || return 3
     sleep 0.1
   done
-  n=$(session_request join "$@")
-  i=0
+  [ "$(session_get sign_in)" = "$SIGN_IN" ] || return 4
+  n=$(session_request join)
   while :; do
     h=$(session_get requests)
-    if [ "${h:-0}" -ge "$n" ]; then
-      case "$(session_get stage)" in closing_steam|done) return 1 ;; *) return 0 ;; esac
-    fi
+    if [ "${h:-0}" -ge "$n" ] && ! session_ending; then return 0; fi
     lock_held || return 2
     i=$((i + 1))
     [ $i -lt "$lim" ] || return 3
     sleep 0.1
   done
 }
+session_ending() { case "$(session_get stage)" in ending|done) return 0 ;; esac; return 1; }
 
 # --- The watcher's own steps (it holds the lock)
 
@@ -7325,18 +7437,10 @@ apply_requests() {
     # shellcheck disable=SC2086
     set -- $line
     case "$STAGE:${1:-}" in
-      closing_steam:*|done:*) log "session: refused (Steam is quitting): $line" ;;
+      ending:*|done:*) log "session: refused (the session is ending): $line" ;;
       *:join)
         JOINS=$((JOINS + 1)) JOINED=$(date +%s)
-        if [ "${2:-}" = no ]; then
-          session_set started_steam yes steam_window "${3:-}" quit_steam "${4:-no}"
-          log "session: Play joined the session and started Steam (steam_window=${3:-} quit_steam=${4:-no})"
-        else
-          log "session: Play joined the session (Steam was running)"
-        fi ;;
-      *:shown)
-        session_set steam_window shown quit_steam no
-        log "session: Steam's window was brought up; Steam stays open after the game" ;;
+        log "session: Play joined the session" ;;
       *) log "session: unknown request: $line" ;;
     esac
   done
@@ -7360,10 +7464,38 @@ watch_poll() {
   apply_requests
 }
 
+# watch_end: the bottle's Wine ends by itself a few seconds after the last program (it isn't made to:
+# something of the player's may still save), and the registry value goes back. One that takes longer
+# than WATCH_QUITWAIT keeps the value until the next install lock or Play (steamclient_settle)
+watch_end() {
+  local last
+  [ -f "$STEAMCLIENT_WAS" ] || return 0
+  watch_stage ending
+  last=$(date +%s)
+  while case "$(busy_of "$WL")" in none|leftovers) false ;; esac; do
+    if [ $(( $(date +%s) - last )) -ge "$WATCH_QUITWAIT" ]; then
+      log "session: the bottle's Wine still runs ($(proc_names "$WL" game steam installer blishhud session engine)); its Steam registry value goes back later"
+      return 0
+    fi
+    watch_poll || return 0
+  done
+  test_pause session-over
+  # (this watcher holds the session's lock already, on fd 9. Wine may have started again since the last
+  # look: the game's patcher, or a Play that joined)
+  launch_lock || return 0
+  if session_running; then
+    log "session: the bottle's Wine runs again; its Steam registry value goes back later"
+  else
+    steamclient_restore
+    log "session: the bottle's Steam registry value is back as it was"
+  fi
+  exec 7>&-
+}
+
 # watch-session [--handoff]: Play starts it with --handoff (it inherits Play's lock on fd 9); by
 # hand, it takes the lock or says another watcher follows the session
 cmd_watch_session() {
-  local i start now last ended back route quit why at_start
+  local start now last ended back at_start
   open_log
   if [ -n "$DRY" ]; then echo "[dry-run] watch-session"; return 0; fi
   if [ "${1:-}" = --handoff ]; then
@@ -7378,33 +7510,28 @@ cmd_watch_session() {
   JOINS=${JOINS:-0} REQS=${REQS:-0}
   trap watch_exit EXIT
   trap 'exit 143' TERM INT
-  route=$(session_get route)
   start=$(date +%s)
-  log "---- session $VERSION route=$route started_steam=$(session_get started_steam) steam_window=$(session_get steam_window) quit_steam=$(session_get quit_steam) (watcher pid $$)"
+  log "---- session $VERSION sign_in=$(session_get sign_in) buy_gems=$(session_get buy_gems) (watcher pid $$)"
   watch_stage waiting_game watcher_pid $$
 
   while :; do
-    # 1. Guild Wars 2 starts (Steam may update itself and sign in first; a Play that joins starts
-    # the wait again). Steam and the bottle's wineserver gone for the grace (Steam restarts itself
-    # after an update) without the game means Steam was closed: left as it is.
+    # 1. Guild Wars 2 starts (a Play that joins starts the wait again). The bottle's wineserver gone
+    # for the grace without the game means it didn't start.
     last=$start
     while :; do
       watch_poll || return 0
       now=$(date +%s)
       [ "$JOINED" -le "$start" ] || { start=$JOINED; last=$JOINED; }
       has_kind game "$WL" && break
-      if has_kind steam "$WL" || has_kind session "$WL"; then last=$now; fi
+      if has_kind session "$WL"; then last=$now; fi
       if [ $((now - last)) -ge "$WATCH_GRACE" ]; then
-        if [ "$route" = steam ]; then
-          WATCH_RESULT=steam_gone; log "session: Steam is not running and Guild Wars 2 did not start (Steam was closed or did not start); nothing to quit"
-        else
-          WATCH_RESULT=no_game; log "session: Guild Wars 2's launcher did not start or quit before the game"
-        fi
+        WATCH_RESULT=no_game; log "session: Guild Wars 2's launcher did not start or quit before the game"
+        watch_end
         return 0
       fi
       if [ $((now - start)) -ge "$WATCH_TIMEOUT" ]; then
         WATCH_RESULT=timeout
-        log "session: Guild Wars 2 did not start within $((WATCH_TIMEOUT / 60)) minutes ($WATCH_TIMEOUT s); Steam is left running"
+        log "session: Guild Wars 2 did not start within $((WATCH_TIMEOUT / 60)) minutes ($WATCH_TIMEOUT s)"
         return 0
       fi
     done
@@ -7433,9 +7560,8 @@ cmd_watch_session() {
       log "session: Guild Wars 2 started again within the grace"
     done
 
-    # 3. The decision (the requests up to now applied): a Play that joined after the game started
-    # means waiting for its game; else Steam quits if Play started it in the background and the
-    # setting is (still) on, or is left alone. A join after this is refused.
+    # 3. The requests up to now applied: a Play that joined after the game started means waiting for
+    # its game; else the session ends. A join after this is refused.
     apply_requests
     if [ "$JOINS" -gt "$at_start" ]; then
       start=$(date +%s)
@@ -7443,53 +7569,10 @@ cmd_watch_session() {
       log "session: Play was pressed again during the grace; waiting for the game again"
       continue
     fi
-    quit=$(session_get quit_steam)
-    why=""
-    if [ "$quit" != yes ]; then
-      if [ "$route" != steam ]; then why="the ArenaNet route has no Steam"
-      elif [ "$(session_get started_steam)" != yes ]; then why="Steam already ran before Play"
-      elif [ "$(session_get steam_window)" != hidden ]; then why="Steam's window was shown (no remembered login, Open Steam in background off, or Show Steam)"
-      else why="Quit Steam with game was off"; fi
-    elif [ "$(setting quitsteam)" != on ]; then
-      why="Quit Steam with game was turned off during the session"
-    fi
-    if [ -n "$why" ]; then
-      if has_kind steam "$WL"; then WATCH_RESULT=left_running; log "session: Steam stays open: $why"
-      else WATCH_RESULT=steam_already_gone; log "session: Steam is not running ($why)"; fi
-      return 0
-    fi
-    if ! has_kind steam "$WL"; then
-      WATCH_RESULT=steam_already_gone; log "session: Steam has already quit"; return 0
-    fi
-    watch_stage closing_steam
     break
   done
-
-  # 4. Steam quits: -shutdown, then wineserver -k for this bottle
-  wine_allowed
-  game_env
-  log "session: asking Steam to quit (steam.exe -shutdown)"
-  echo "=== $(date '+%F %T') $STEAM_EXE -shutdown (the game quit)" >>"$LOGS/wine.log"
-  ( cd "$BOTTLE" && env -u WINELOADER -u WINESERVER -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" "${E[@]}" \
-      nohup "$ENG/bin/wine" "$STEAM_EXE" -shutdown </dev/null >>"$LOGS/wine.log" 2>&1 9>&- & )
-  now=$(date +%s)
-  while :; do
-    watch_poll || return 0
-    if has_kind game "$WL"; then
-      WATCH_RESULT=left_running; log "session: Guild Wars 2 started again while Steam was quitting; Steam is left as it is"; return 0
-    fi
-    has_kind steam "$WL" || { WATCH_RESULT=quit; log "session: Steam quit ($(( $(date +%s) - now )) s after -shutdown)"; return 0; }
-    [ $(( $(date +%s) - now )) -lt "$WATCH_QUITWAIT" ] || break
-  done
-  log "session: Steam did not quit within $WATCH_QUITWAIT s; ending the bottle's Wine (wineserver -k)"
-  WINEPREFIX="$BOTTLE" "$ENG/bin/wineserver" -k >>"$LOGFILE" 2>&1 || true
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    WL=$(proc_list)
-    has_kind steam "$WL" || has_kind session "$WL" || break
-    sleep 0.5
-  done
-  end_leftovers >/dev/null
-  WATCH_RESULT=killed
+  WATCH_RESULT=quit
+  watch_end
 }
 
 cmd_install() {
@@ -7544,7 +7627,7 @@ cmd_install() {
     route=$(game_route_of "$src")
     if game_runs_anywhere; then echo "@error Guild Wars 2 is running. Quit it first (in every app), so its files don't change while they are copied."; exit 1; fi
   fi
-  if [ "$route" = arenanet ] && [ "$setup" = --download ]; then
+  if [ -z "$src" ] && [ -z "$moving" ] && { [ "$route" = steam ] || [ "$setup" = --download ]; }; then
     setup="" image=yes
   elif [ "$route" = arenanet ] && [ -z "$src" ] && [ -z "$moving" ]; then
     [ -n "$setup" ] || { echo "@error Drop Gw2Setup-64.exe from ArenaNet's site first."; exit 2; }
@@ -7557,6 +7640,8 @@ cmd_install() {
   phase 1
   step "Checking your Mac"
   preflight ${src:+import}${moving:+import}
+  # (before anything is downloaded: a Steam account plays only through Steam for Mac)
+  if [ -n "$image" ] && [ "$route" = steam ]; then step "Steam for Mac"; steam_ready; fi
   lock
   # (a move goes only into a folder without an install, where no move or Start fresh happened
   # before: checked under the lock, before the rollback is armed, which would stop Wine in an
@@ -7624,35 +7709,24 @@ cmd_install() {
   fi
   phase 3
   if [ -n "$image" ]; then
-    install_image
+    install_image "$route"
     return
   fi
-  if [ "$route" = steam ]; then
-    install_steam
-  else
-    step "ArenaNet's installer"
-    setup_place "$setup"
-  fi
-  [ -n "$DRY" ] || { set_state route "$route"; set_state origin download; }
+  step "ArenaNet's installer"
+  setup_place "$setup"
+  [ -n "$DRY" ] || { set_state route "$route"; set_state origin download; write_settings account "$route"; }
   write_manifest
   phase 4
   own_rules
-  if [ "$route" = steam ]; then
-    step "Steam opens: sign in, then install Guild Wars 2"
-    launch "$STEAM_EXE" "steam://install/$GW2_APPID"
-    [ -n "$DRY" ] || set_state stage waiting_game
-    log "install: waiting for the game (Steam)"
-    echo "@done Steam is starting. Sign in, then install Guild Wars 2 there; this window follows the download."
-  else
-    step "ArenaNet's installer opens: it downloads the game"
-    launch "$CACHE/downloads/Gw2Setup-64.exe"
-    [ -n "$DRY" ] || set_state stage waiting_game
-    log "install: waiting for the game (ArenaNet's installer)"
-    echo "@done ArenaNet's installer is starting. Let it download the game; this window follows it."
-  fi
+  step "ArenaNet's installer opens: it downloads the game"
+  launch "$CACHE/downloads/Gw2Setup-64.exe"
+  [ -n "$DRY" ] || set_state stage waiting_game
+  log "install: waiting for the game (ArenaNet's installer)"
+  echo "@done ArenaNet's installer is starting. Let it download the game; this window follows it."
 }
 
-# --- install arenanet --download: the whole game with ArenaNet's own client (docs/adr/0056)
+# --- install steam and install arenanet --download: the whole game with ArenaNet's own client
+# (docs/adr/0056; the client is the same for a Steam account, docs/adr/0057)
 #
 # Gw2Setup-64.exe is the game's client: under its own name it shows ArenaNet's installer, and as
 # Gw2-64.exe in the game's folder with -image it downloads the whole game, replaces itself with the
@@ -7758,16 +7832,16 @@ image_pass() {
   stop_wine
 }
 
-# install_image: phases 3 to 5, with the installer in the downloads (setup_place). From the first pass
+# install_image <route>: phases 3 to 5, with the installer in the downloads (setup_place). From the first pass
 # on nothing goes back on a failure or a Cancel: Resume is the same install again. The client leaves no
 # record that it is done, so the game is complete once a pass ends well, finds nothing left to
 # download, and the archive isn't a mere part (a window the player closed ends well too)
 install_image() {
-  local n=0 before after
+  local route=$1 n=0 before after
   step "ArenaNet's client"
   # (the folder of a game on another route isn't this one's)
-  [ -n "$DRY" ] || [ "$(state route)" = arenanet ] || set_state game_dir ""
-  [ -n "$DRY" ] || { set_state route arenanet; set_state origin download; }
+  [ -n "$DRY" ] || [ "$(state route)" = "$route" ] || set_state game_dir ""
+  [ -n "$DRY" ] || { set_state route "$route"; set_state origin download; write_settings account "$route"; }
   image_client
   own_rules
   [ -n "$DRY" ] || set_state stage image
@@ -7793,7 +7867,7 @@ install_image() {
   phase 5
   step "Finishing touches"
   finish_touches
-  log "install arenanet complete"
+  log "install $route complete"
   echo "@done Guild Wars 2 is ready. Press Play."
 }
 
@@ -7838,7 +7912,7 @@ cmd_stop_waiting() {
 
 # Repair: the engine (unpacked again if it isn't the expected one, or its driver tree, one of my
 # unix libraries or FEX is neither its own nor mine), Mullion and the files Settings asks for, the
-# bottle's settings; Steam again if it is gone; the game and settings stay
+# bottle's settings; the game and settings stay
 replacement_lock() {
   [ -n "$DRY" ] || [ -x "$LOCKER" ] || die "$APP_NAME's session helper is missing. Reinstall $APP_NAME."
   lock
@@ -7849,7 +7923,7 @@ replacement_session() {
   local l b
   trap 'unlock' EXIT
   trap 'exit 143' TERM INT HUP
-  registry_lock || die "A game session is starting or ending. Quit Guild Wars 2 and Steam, then try again."
+  registry_lock || die "A game session is starting or ending. Quit Guild Wars 2, then try again."
   SESSION_LOCKED=$1
   l=$(proc_list)
   b=$(busy_of "$l")
@@ -7886,9 +7960,6 @@ repair_files() {
   phase 2
   step "The game's own bottle"
   install_bottle
-  phase 3
-  # (not after Rollback: Steam's folder is in 0.1.x's bottle, and Move in brings it back)
-  if [ "$(state route)" = steam ] && [ "$(move_game)" != 01 ]; then install_steam; fi
   phase 5
   step "Finishing touches"
   mullion_caches
@@ -7901,7 +7972,7 @@ repair_files() {
   sync_arcdps
   sync_blishhud
   log "repair complete"
-  # (Mullion waits while Steam runs, and driver_install has warned when it couldn't put it in)
+  # (Mullion waits while a session runs, and driver_install has warned when it couldn't put it in)
   if [ "$(graphics_state)" = yes ]; then draws="The game draws with $(driver_label)"; else draws="Mullion goes in at the next Play"; fi
   echo "@done Repaired: the engine and the bottle's settings are set up again. $draws$(for k in $UNIX_LIBS; do printf ', with %s' "$(lib_label "$k" "$(lib_in_use "$k")")"; done), and runs on $(fex_label "$(fex_in_use)")."
 }
@@ -7972,11 +8043,8 @@ check_launch_engine() {
   [ -f "$MANIFEST" ] && engine_ok || [ -n "$DRY" ] || die "$APP_NAME is not installed. Install it first."
 }
 
-start_watcher() {
-  local route=$1 steam_before=$2 window=$3 quit
-  quit=$(steam_decision "$route" "$([ "$steam_before" = no ] && echo yes || echo no)" "$window")
-  { echo "route=$route"; echo "started_steam=$([ "$route" = steam ] && [ "$steam_before" = no ] && echo yes || echo no)"
-    echo "steam_window=$window"; echo "quit_steam=$quit"; echo "watcher_pid="; echo "stage=waiting_game"
+start_watcher() { # <sign_in> <buy_gems>
+  { echo "sign_in=$1"; echo "buy_gems=$2"; echo "watcher_pid="; echo "stage=waiting_game"
     echo "started=$(date +%s)"; echo "game_started="; echo "game_ended="; echo "replay=0"; echo "requests=0"
     echo "updated=$(date +%s)"; echo "result="; } >"$SESSION.new.$$"
   mv -f "$SESSION.new.$$" "$SESSION"
@@ -7985,120 +8053,73 @@ start_watcher() {
   test_pause before-watcher
   nohup /bin/bash "$RES/gw2om.sh" watch-session --handoff </dev/null >/dev/null 2>&1 7>&- &
   exec 9>&-
-  log "session: watcher started (pid $!), quit_steam=$quit"
+  log "session: watcher started (pid $!)"
 }
 
 cmd_play() {
-  local key k running
+  local k buy=""
+  case "$#:${1:-}" in 0:) ;; 1:--buy-gems) buy=yes ;; *) echo "@error Usage: gw2om.sh play [--buy-gems]"; exit 2 ;; esac
   open_log
-  log "---- play $VERSION root=${ROOT:-/} dry=${DRY:-0}"
+  log "---- play${buy:+ --buy-gems} $VERSION root=${ROOT:-/} dry=${DRY:-0}"
   # (a loader switch cut short finished first: until it is, bin/wine may lead nowhere)
   recover_pending play
   read_settings
   check_launch_engine
   game_state
-  # (an install that waits for Steam's download, a move's too, with no Steam running: Play starts
-  # Steam on the game's install page, and the window follows the download)
-  # (not in a dry run, which shows what a Play of the finished install would do, as before)
-  if [ -z "$DRY" ] && [ "$(state stage)" = waiting_game ] && [ "$(state route)" = steam ] && [ "$GAME" != yes ] && [ "$(move_game)" != 01 ]; then
-    # (under the session's lock, as a Rollback takes it: the stage, the route, Steam in this
-    # bottle, the game and Wine checked again there. Steam doesn't inherit the lock, which goes once
-    # this engine's Wine shows, so a Rollback after it sees Steam running)
-    [ -n "$DRY" ] || registry_lock || die "$APP_NAME is moving the game or a session is starting. Try again in a few seconds."
-    check_launch_engine
-    game_state
-    { [ "$(state stage)" = waiting_game ] && [ "$(state route)" = steam ] && [ "$GAME" != yes ] &&
-      [ "$(move_game)" != 01 ] && [ -f "$STEAM_DIR/steam.exe" ]; } ||
-      { registry_unlock; die "Steam or the game isn't where it was a moment ago (Rollback?). Nothing started."; }
-    k=$(busy_of "$(proc_list)")
-    case "$k" in
-      steam) registry_unlock; echo "@done Steam is running: it is bringing Guild Wars 2 up to date."; return 0 ;;
-      game|installer|blishhud|session) registry_unlock; die "$(busy_message "$k" "$(proc_list)")" ;;
-    esac
-    # (a starter that keeps the session's lock, on its fd 8, until this engine's Steam or wineserver
-    # shows, or the process that becomes Wine has ended and is reaped. At LAUNCH_POLLS (2 minutes)
-    # that process gets SIGKILL and is reaped. Every way out of the starter, a failure included,
-    # runs that same cleanup (its EXIT trap, whose kill and wait may fail), so the lock never goes
-    # while a launch is pending, a Play killed meanwhile included. launch runs with set -e, so a
-    # failed write before or after the fork ends the starter with an error; only the watching
-    # after it runs with set -e off. Wine itself doesn't get the lock: Steam would hold
-    # it for its whole run, and the next Play needs it. A start that shows nothing is a failure.)
-    if [ -z "$DRY" ]; then
-      ( LAUNCH_WAIT=yes LAUNCH_PID="" seen=""
-        trap '[ -n "$seen" ] || [ -z "$LAUNCH_PID" ] || { kill -KILL "$LAUNCH_PID" 2>/dev/null || true; wait "$LAUNCH_PID" 2>/dev/null || true; }' EXIT
-        launch "$STEAM_EXE" "steam://install/$GW2_APPID"
-        set +e
-        [ -n "$LAUNCH_PID" ] || exit 1
-        k=0
-        while [ $k -lt "$LAUNCH_POLLS" ]; do
-          case "$(busy_of "$(proc_list)")" in steam|session) seen=yes; exit 0 ;; esac
-          # (ended, a zombie until reaped: what it started would show by now)
-          case "$(ps -o stat= -p "$LAUNCH_PID" 2>/dev/null)" in
-            ""|Z*) case "$(busy_of "$(proc_list)")" in steam|session) seen=yes; exit 0 ;; esac; exit 1 ;;
-          esac
-          sleep 0.1; k=$((k + 1))
-        done
-        exit 1 ) </dev/null >/dev/null 2>&1 &
-      k=0; wait $! || k=$?
-      registry_unlock
-      [ "$k" = 0 ] || die "Steam didn't start (details in $LOGS/wine.log). Try Play again."
-    else
-      launch "$STEAM_EXE" "steam://install/$GW2_APPID"
-    fi
-    echo "@done Steam is starting: it finishes the game's download, and this window follows it."
-    return 0
+  # (0.2.x's install that waited for its Windows Steam to download the game: the window goes back to the
+  # install choices)
+  if [ -z "$DRY" ] && [ "$(state stage)" = waiting_game ] && [ "$(state route)" = steam ] && [ "$GAME" != yes ]; then
+    set_state stage none
+    die "Guild Wars 2 isn't complete yet. Install it with your Steam account: $APP_NAME finishes the download itself now."
   fi
   [ "$(state stage)" = finished ] || [ -n "$DRY" ] || die "Guild Wars 2 is not installed yet."
   [ "$GAME" = yes ] || [ -n "$DRY" ] || die "Guild Wars 2 is not in the bottle any more. Install it again (Uninstall, then Install)."
-  case "$(busy_of "$(proc_list)")" in
+  k=$(busy_of "$(proc_list)")
+  case "$k" in
     game)
-      if [ -z "$DRY" ] && [ "$(state route)" = steam ]; then
+      # (a session that lost its watcher gets one again, for Blish HUD and the registry value)
+      if [ -z "$DRY" ]; then
         open_lock
         if lock9; then
-          running=$(proc_list)
-          if has_kind game "$running" && has_kind steam "$running"; then
-            start_watcher steam yes "$(session_get steam_window)"
-          fi
+          if has_kind game "$(proc_list)"; then start_watcher "$(session_get sign_in)" "$(session_get buy_gems)"; fi
         fi
       fi
       echo "@done Guild Wars 2 is already running."
       return ;;
     installer) die "ArenaNet's installer is still running. Let it finish first." ;;
+    # (0.2.x's, open while the app was updated: it holds the registry and the engine's files)
+    steam) die "$(busy_message steam)" ;;
   esac
   # (one account, one login: not while another app's Guild Wars 2 runs, 0.1.x's or a Mach9.app's)
   ! game_runs_anywhere || die "Guild Wars 2 is running in another app. Quit it first."
-  # The session (watch-session): a new one (this Play takes the session's lock) unless a watcher
-  # still follows the last one. Then this Play joins it (while Steam starts the game, or in the
-  # grace after the game quit) and waits until the watcher has it; refused while Steam quits.
-  # Whether this Play starts Steam itself is decided here, from the processes before the launch.
-  local fresh=no joined=no steam_before=no route silent="" window="" try rc
-  route=$(state route)
-  [ "$route" = arenanet ] || route=steam
-  # (the first Play after a move from 0.1.x shows Steam's window: its login came along, but Steam
-  # may ask for it once in the new bottle, and a hidden window would wait for it unseen)
-  if [ "$route" = steam ]; then
-    if [ "$(setting steambg)" = on ] && steam_remembers_login && [ "$(state origin)" != move ]; then silent=-silent window=hidden; else window=shown; fi
+  sign_in_into SIGN_IN
+  if [ "$SIGN_IN" = steam ]; then BUY_GEMS=$buy; steam_ready
+  elif [ -n "$buy" ]; then echo "@notice You sign in with ArenaNet, so the game starts without Steam's overlay."
   fi
+  # The session (watch-session): a new one (this Play takes the session's lock) unless a watcher
+  # still follows the last one. Then this Play joins it (while the game starts, or in the grace after
+  # it quit) and waits until the watcher has it.
+  local fresh=no joined=no try rc
   if [ -z "$DRY" ]; then
     open_lock
     for try in 1 2 3; do
-      steam_before=no
-      has_kind steam "$(proc_list)" && steam_before=yes
       if lock9; then fresh=yes; break; fi
       test_pause session-busy
-      [ "$(session_get stage)" != closing_steam ] || die "Steam is quitting after your last session. Try again in a few seconds."
       rc=0
-      join_session "$steam_before" "$window" "$(steam_decision "$route" yes "$window")" || rc=$?
+      join_session || rc=$?
       case "$rc" in
         0) joined=yes; break ;;
-        1) die "Steam is quitting after your last session. Try again in a few seconds." ;;
         3) die "$APP_NAME's last session did not answer. Try again in a few seconds." ;;
+        4) die "The last session, with the other way to sign in, is still ending. Try again in a minute." ;;
       esac
       # (2: the lock is free again: the last watcher has ended, this Play takes the session)
     done
     [ "$fresh" = yes ] || [ "$joined" = yes ] || die "$APP_NAME is still busy with the last session. Try again in a few seconds."
     launch_lock || die "The engine is busy. Try Play again in a moment."
+    k=$SIGN_IN
     read_settings
+    sign_in_into SIGN_IN
+    [ "$SIGN_IN" = "$k" ] || die "The way you sign in has just changed. Try Play again."
     check_launch_engine
     if [ "$fresh" = yes ]; then end_leftovers; fi
     # (the game checked again under the session's lock: a Rollback holds it while it moves the game)
@@ -8117,16 +8138,25 @@ cmd_play() {
     # (no session on a loader switch cut short: the loader and Metal's cache would not match; nor
     # on engine files that wait for my loader)
     [ -n "$DRY" ] || { ! loader_unsettled && { loader_takes_files || engine_files_in; }; } ||
-      die "$APP_NAME couldn't finish putting its loader into the engine, so the game doesn't start now (details in $LOGS/install.log). Quit Steam and click Play again, or click Repair."
+      die "$APP_NAME couldn't finish putting its loader into the engine, so the game doesn't start now (details in $LOGS/install.log). Click Play again, or click Repair."
+    if [ "$SIGN_IN" = steam ]; then
+      [ -n "$DRY" ] || steamclient_in ||
+        die "$APP_NAME's part that talks to Steam (gw2steamclient) $([ -f "$STEAMCLIENT_COMP/VERSION" ] && echo "isn't in place. Click Repair." || echo "isn't in this build of the app.")"
+      steamclient_set
+    else
+      steamclient_restore
+    fi
   else
-    # (Steam still open: only the game reads this one, when it starts)
+    [ "$SIGN_IN" != steam ] || [ "$(get_reg_raw "$REG_STEAM" SteamClientDll64)" = "$STEAMCLIENT_DATA" ] ||
+      die "The game's Wine is still ending. Try again in a few seconds."
+    # (the last session's Wine still runs: only the game reads this one, when it starts)
     identity_stage
   fi
   write_mullion_conf
   preload_rules
   if [ -z "$DRY" ]; then
     # (whatever the syncs above did or skipped: ReShade never starts looking for a missing arcdps)
-    proxy_safe || die "ReShade's settings ($RS/ReShade.ini) point it at arcdps where arcdps isn't, and the game would have no Direct3D 11. Click Repair (with the game and Steam closed)."
+    proxy_safe || die "ReShade's settings ($RS/ReShade.ini) point it at arcdps where arcdps isn't, and the game would have no Direct3D 11. Click Repair (with the game closed)."
     driver_ready
     # (winemac.so and win32u.so of two builds never load together: no session on a mix, nor on
     # another build of my Mac driver, whose win32u.so nothing can prove is its pair: an earlier
@@ -8135,59 +8165,50 @@ cmd_play() {
       unix_lib "$k"
       case "$(lib_state "$k")/$(lib_file "$k")" in
         other/mix) die "The engine's ${LIB_FILES// / and } are a mix of mine and its own. Click Repair." ;;
-        switch/mix) die "The engine's ${LIB_FILES// / and } are a mix of mine and its own, a switch cut short. Quit Steam and click Play again to finish it." ;;
+        switch/mix) die "The engine's ${LIB_FILES// / and } are a mix of mine and its own, a switch cut short. Wait a few seconds for the last session to end, then click Play again to finish it." ;;
         other/other) [ "$LIB_FILES" = "$LIB" ] || die "The engine's ${LIB_FILES// / and } are neither its own nor mine. Click Repair."
           warn "$(lib_neither "$k")" ;;
-        switch/other) [ "$LIB_FILES" = "$LIB" ] || die "The engine's $LIB is another build of mine, and nothing proves its win32u.so is that build's. Quit Steam and click Play again to put this build's in."
-          echo "@notice Steam is still running with $(lib_label "$k" "$(lib_in_use "$k")"); quit Steam to switch to $(lib_label "$k" "$(lib_want "$k")")." ;;
-        switch/*) echo "@notice Steam is still running with $(lib_label "$k" "$(lib_in_use "$k")"); quit Steam to switch to $(lib_label "$k" "$(lib_want "$k")")." ;;
+        switch/other) [ "$LIB_FILES" = "$LIB" ] || die "The engine's $LIB is another build of mine, and nothing proves its win32u.so is that build's. Wait a few seconds for the last session to end, then click Play again to put this build's in."
+          echo "@notice The last session still runs with $(lib_label "$k" "$(lib_in_use "$k")"); the next Play after it has ended switches to $(lib_label "$k" "$(lib_want "$k")")." ;;
+        switch/*) echo "@notice The last session still runs with $(lib_label "$k" "$(lib_in_use "$k")"); the next Play after it has ended switches to $(lib_label "$k" "$(lib_want "$k")")." ;;
         other/*) warn "$(lib_neither "$k")" ;;
       esac
     done
     # (mmdevapi.dll: never a session on a missing DLL from a switch cut short; warn when neither
-    # the engine's own nor mine; notice when Steam still runs with the other one)
+    # the engine's own nor mine; notice when the last session still runs with the other one)
     case "$(mmdevapi_state)/$(mmdevapi_file "$MMDEVAPI_PATH")" in
-      switch/none) die "The engine's mmdevapi.dll is missing, a switch cut short. Quit Steam, then click Play again to finish it." ;;
+      switch/none) die "The engine's mmdevapi.dll is missing, a switch cut short. Wait a few seconds for the last session to end, then click Play again to finish it." ;;
       other/*) warn "The engine's mmdevapi.dll is neither its own nor mine. Click Repair." ;;
-      switch/*) echo "@notice Steam is still running with $(mmdevapi_label "$(mmdevapi_file "$MMDEVAPI_PATH")"); quit Steam to switch to $(mmdevapi_label "$(mmdevapi_want)")." ;;
+      switch/*) echo "@notice The last session still runs with $(mmdevapi_label "$(mmdevapi_file "$MMDEVAPI_PATH")"); the next Play after it has ended switches to $(mmdevapi_label "$(mmdevapi_want)")." ;;
     esac
     # (FEX runs every instruction of the game: never a session on a mix of two builds' files)
     case "$(fex_state)/$(fex_in_place)" in
       */mix) die "The engine's FEX files are a mix of mine and its own. Click Repair." ;;
       */other) die "The engine's FEX is neither its own nor mine. Click Repair." ;;
-      switch/*) echo "@notice Steam is still running with $(fex_label "$(fex_in_place)"); quit Steam to switch to $(fex_label "$(fex_want)")." ;;
+      switch/*) echo "@notice The last session still runs with $(fex_label "$(fex_in_place)"); the next Play after it has ended switches to $(fex_label "$(fex_want)")." ;;
     esac
     # (KosmicKrisp: never a session on a file that is neither the engine's own nor this app's, and
     # never one on the engine's own while this app carries mine: the engine's own ends the game on
-    # macOS 26, #339. Steam started before the update keeps the engine's files until it quits.)
+    # macOS 26, #339.)
     case "$(kk_state)/$(kk_file "$KK_PATH")" in
       */other|other/*) die "The engine's KosmicKrisp is neither its own nor mine. Click Repair." ;;
-      switch/none) die "The engine's KosmicKrisp is missing, a switch cut short. Quit Steam, then click Play again to finish it." ;;
+      switch/none) die "The engine's KosmicKrisp is missing, a switch cut short. Wait a few seconds for the last session to end, then click Play again to finish it." ;;
       switch/*)
-        [ "$(kk_want)" != mine ] || die "Steam is still running with the engine's own KosmicKrisp, which crashes the game on macOS 26. Quit Steam, then click Play again to put mine in."
-        echo "@notice Steam is still running with $(kk_label "$(kk_file "$KK_PATH")"); quit Steam to switch to $(kk_label "$(kk_want)")." ;;
+        [ "$(kk_want)" != mine ] || die "The last session still runs with the engine's own KosmicKrisp, which crashes the game on macOS 26. Wait a few seconds for it to end, then click Play again to put mine in."
+        echo "@notice The last session still runs with $(kk_label "$(kk_file "$KK_PATH")"); the next Play after it has ended switches to $(kk_label "$(kk_want)")." ;;
     esac
   fi
-  # A running session keeps the settings it started with: Steam passes its own environment on
-  if session_running && [ -f "$LOGS/session.key" ]; then
-    game_env
-    key=$(printf '%s\n' "${E[@]}" | shasum | cut -c1-12)
-    [ "$key" = "$(cat "$LOGS/session.key")" ] ||
-      echo "@notice Steam is still running with the settings it started with; quit Steam for the new ones."
-  fi
-  if [ "$route" = arenanet ]; then
+  if [ "$SIGN_IN" = steam ]; then
+    # shellcheck disable=SC2046
+    session_launch "$GAME_EXE" -provider Steam $(setting launchopts)
+  else
     # shellcheck disable=SC2046
     session_launch "$GAME_EXE" $(setting launchopts)
-  else
-    # Once Steam remembers a login, it starts without its window (-silent, above): it signs in by
-    # itself and starts the game. Before the first sign-in its window shows, as at the install.
-    # shellcheck disable=SC2046
-    session_launch "$STEAM_EXE" ${silent:+"$silent"} -applaunch "$GW2_APPID" $(setting launchopts)
   fi
   if [ -n "$DRY" ]; then
     echo "[dry-run] watch-session"
   elif [ "$fresh" = yes ]; then
-    start_watcher "$route" "$steam_before" "$window"
+    start_watcher "$SIGN_IN" "$BUY_GEMS"
   elif [ "$joined" = yes ]; then
     log "session: this Play joined the running session (watcher pid $(session_get watcher_pid))"
   fi
@@ -8197,13 +8218,8 @@ cmd_play() {
 # --- The session's stages (session-status, which the window polls every second while the game
 # starts and runs)
 #
-# Stages, in order: starting_steam, updating_steam, signing_in, checking_files (Steam's route),
-# starting_game, playing; none when no start is under way (Steam on its own, or nothing).
-# Steam's logs are read only for their state lines (since the session's start) and nothing of them
-# is printed: no account names or IDs ever leave this function.
+# Stages, in order: starting_game, playing; none when no start is under way.
 
-# since <log> <stamp>: Steam's log lines from "[<stamp>]" on (local time, as Steam writes it)
-since() { awk -v t="[$2]" '/^\[2[0-9][0-9][0-9]-/ && substr($0, 1, 21) >= t' "$1" 2>/dev/null || true; }
 # etime_seconds <ps etime>: [[dd-]hh:]mm:ss as seconds
 etime_seconds() {
   echo "$1" | awk '{ d = 0; t = $0
@@ -8211,62 +8227,14 @@ etime_seconds() {
     n = split(t, p, ":"); s = 0; for (i = 1; i <= n; i++) s = s * 60 + p[i]; print d * 86400 + s }'
 }
 
-# Steam updating or verifying itself (logs/bootstrap_log.txt since <stamp>): sets UPD (no, update
-# or verify) and UPD_PCT. Its verification at each start is usually done within the second; a
-# damaged install's takes longer, and is followed by the update that repairs it.
-steam_update_state() {
-  local last a b
-  UPD=no UPD_PCT=""
-  last=$(since "$STEAM_DIR/logs/bootstrap_log.txt" "$1" |
-    grep -E '\] (Downloading update|Download complete|Extracting package|Installing update|Cleaning up|Update complete|Verifying installation|Verifying file sizes|Verifying all executable|Package file|Unable to read and verify|uninstalled manifest found|Verification complete|Nothing to do|Shutdown|Startup - )' |
-    tail -1 | cut -c23- || true)
-  case "$last" in
-    "Verifying"*|"Package file"*|"Unable to read and verify"*|"uninstalled manifest found"*) UPD=verify; return ;;
-  esac
-  case "$last" in
-    "Downloading update ("*)
-      UPD=update
-      a=$(echo "$last" | sed -n 's/^Downloading update (\([0-9,]*\) of \([0-9,]*\) KB).*/\1/p' | tr -d ,)
-      b=$(echo "$last" | sed -n 's/^Downloading update (\([0-9,]*\) of \([0-9,]*\) KB).*/\2/p' | tr -d ,)
-      if [ -n "$a" ] && [ -n "$b" ] && [ "$b" -gt 0 ]; then UPD_PCT=$((a * 100 / b)); fi ;;
-    "Downloading update"*) UPD=update ;;
-    "Download complete"*|"Extracting package"*|"Installing update"*|"Cleaning up"*) UPD=update UPD_PCT=100 ;;
-  esac
-}
-
-# Steam checking or updating the game (logs/content_log.txt since <stamp>, its lines for app
-# 1284210): sets CONTENT (verify|update|none) and CONTENT_PCT (an update's download, from the
-# appmanifest)
-steam_content_state() {
-  local last
-  CONTENT=none CONTENT_PCT=""
-  last=$(since "$STEAM_DIR/logs/content_log.txt" "$1" |
-    grep -E "AppID $GW2_APPID (state changed|update changed|update started|update queued|scheduler update|finished update|update canceled|update stopped)" |
-    tail -1 | cut -c23- || true)
-  case "$last" in
-    *"finished update"*|*"update canceled"*|*"update stopped"*|*"App Running"*) ;;
-    *Validating*|*Verifying*) CONTENT=verify ;;
-    *Downloading*|*Staging*|*Committing*|*Preallocating*|*"Update Running"*|*"Running Update"*|*"update started"*|*"Update Queued"*|*"update queued"*|*Reconfiguring*)
-      CONTENT=update
-      game_state
-      if [ -n "$GAME_TOTAL" ] && [ "${GAME_TOTAL:-0}" -gt 0 ] 2>/dev/null; then CONTENT_PCT=$((GAME_BYTES * 100 / GAME_TOTAL)); fi ;;
-  esac
-}
-
-# Steam is signed in (logs/connection_log.txt since <stamp>): only the state word of its lines
-# ("[Logged On, ...]") is read
-steam_signed_in() {
-  [ "$(since "$STEAM_DIR/logs/connection_log.txt" "$1" | sed -n 's/^\[[^]]*\] \[\([A-Za-z ]*\), .*/\1/p' | tail -1)" = "Logged On" ]
-}
-
 # session_live: live while the watcher follows the session (it waits for the game, follows it,
-# waits through a restart's grace or closes Steam); none otherwise, Steam idling on its own included
+# waits through a restart's grace); none otherwise
 # (the polled paths, session-status and status, tell the watcher by its process alone: probing its
 # lock every second could make a Play that is just starting miss it)
 session_live() {
   if [ -f "$SESSION" ] && watcher_proc "$(session_get watcher_pid)"; then
     case "$(session_get stage)" in
-      waiting_game|playing|grace|closing_steam) echo live; return ;;
+      waiting_game|playing|grace) echo live; return ;;
     esac
   fi
   echo none
@@ -8275,18 +8243,15 @@ session_live() {
 cmd_session_status() {
   local since=""
   if [ "${1:-}" = --since ]; then since=${2:-}; fi
-  local l now t0="" stamp="" s_stage="" alive=no pending=no gpid et dx
-  local stage=none detail="" progress="" elapsed="" game_elapsed="" steam=none game=no closing=no
-  local route quit
+  local l now t0="" s_stage="" alive=no pending=no gpid et dx
+  local stage=none elapsed="" game_elapsed="" game=no
   l=$(proc_list)
   now=$(date +%s)
-  route=$(state route || true)
   # the watcher's session (its file stays after the session; a dead watcher's unfinished one is over)
   if [ -f "$SESSION" ]; then
     s_stage=$(session_get stage)
     t0=$(session_get started)
     if watcher_proc "$(session_get watcher_pid)"; then alive=yes; fi
-    [ -z "$(session_get route)" ] || route=$(session_get route)
   fi
   # (without a watcher: the start play recorded in session.env)
   if [ -z "$t0" ] && [ -f "$LOGS/session.env" ]; then
@@ -8294,27 +8259,13 @@ cmd_session_status() {
   fi
   # (--since: the window's Play, later than the session's start when that Play joined it)
   case "$since" in ''|*[!0-9]*) ;; *) if [ -z "$t0" ] || [ "$since" -gt "$t0" ]; then t0=$since; fi ;; esac
-  if [ -n "$t0" ]; then
-    stamp=$(date -r "$t0" '+%Y-%m-%d %H:%M:%S')
-    elapsed=$((now - t0))
-  fi
-  quit=no
-  if [ "$alive" = yes ] && [ "$(session_get quit_steam)" = yes ]; then quit=yes; fi
+  [ -z "$t0" ] || elapsed=$((now - t0))
   # A start is under way: the watcher waits for the game, or (no watcher) play ran in the last
   # 15 minutes, the watcher's own wait
   if [ -f "$SESSION" ]; then
     [ "$alive" = yes ] && [ "$s_stage" = waiting_game ] && pending=yes
   elif [ -n "$elapsed" ] && [ "$elapsed" -lt 900 ]; then
     pending=yes
-  fi
-  if printf '%s\n' "$l" | grep -q '^steam '; then
-    steam="bg"
-    case "$(session_get steam_window)" in
-      shown) steam=window ;;
-      hidden) ;;
-      *) since "$STEAM_DIR/logs/bootstrap_log.txt" "${stamp:-0000}" | grep 'Startup - Steam Client launched with' | tail -1 |
-           grep -q -- ' -silent' || steam=window ;;
-    esac
   fi
   gpid=$(printf '%s\n' "$l" | awk '$1 == "game" { print $2; exit }')
   if [ -n "$gpid" ]; then
@@ -8333,106 +8284,25 @@ cmd_session_status() {
       [ -z "$et" ] || game_elapsed=$(etime_seconds "$et")
     fi
   elif [ "$pending" = yes ]; then
-    if [ "$route" = arenanet ]; then
-      stage=starting_game
-    elif [ "$steam" = none ]; then
-      stage=starting_steam
-    else
-      steam_update_state "$stamp"
-      steam_content_state "$stamp"
-      if [ "$UPD" != no ]; then
-        stage=updating_steam
-        if [ "$UPD" = verify ]; then detail="Steam checks its own files"; else detail="Steam updates itself${UPD_PCT:+ · $UPD_PCT%}"; fi
-        progress=$UPD_PCT
-      elif [ "$CONTENT" != none ]; then
-        stage=checking_files
-        if [ "$CONTENT" = verify ]; then detail="Steam verifies Guild Wars 2"; else detail="Steam updates Guild Wars 2"; fi
-        detail="$detail${CONTENT_PCT:+ · $CONTENT_PCT%}"
-        progress=$CONTENT_PCT
-      elif steam_signed_in "$stamp"; then
-        stage=starting_game
-      elif printf '%s\n' "$l" | grep -qi '^steam .*steamwebhelper'; then
-        stage=signing_in
-      else
-        stage=starting_steam
-      fi
-    fi
-  fi
-  # The watcher closes Steam after the game (its grace, then -shutdown)
-  if [ "$game" = no ] && [ "$quit" = yes ] && [ "$steam" != none ]; then
-    case "$s_stage" in grace|closing_steam) closing=yes ;; esac
+    stage=starting_game
   fi
   echo "stage=$stage"
-  echo "detail=$detail"
-  echo "progress=$progress"
   echo "elapsed=$elapsed"
   echo "game_elapsed=$game_elapsed"
-  echo "route=$route"
-  echo "steam=$steam"
+  echo "route=$(state route)"
   echo "game=$game"
   echo "game_pid=$gpid"
-  echo "closing=$closing"
-  echo "quit_steam=$quit"
+  # (what the window still reads about the Windows Steam, until its rows go)
+  echo "detail="; echo "progress="; echo "steam=none"; echo "closing=no"; echo "quit_steam=no"
   # (the window keeps polling while it does: a game restarted within the grace shows again)
   echo "watching=$([ "$(session_live)" = live ] && echo yes || echo no)"
 }
 
-# Show Steam: its main window, through the running Steam (a second steam.exe hands the URL over)
-cmd_show_steam() {
-  local n h i=0 lim ask
-  open_log
-  log "---- show-steam"
-  check_launch_engine
-  [ "$(state route)" = steam ] || die "Guild Wars 2 doesn't start through Steam here."
-  printf '%s\n' "$(proc_list)" | grep -q '^steam ' || die "Steam isn't running."
-  # Steam's window up: the session leaves this Steam open after the game, as a Steam whose window
-  # showed from the start. The watcher decides (a "shown" request, as Play's join); while it
-  # already quits Steam, the window doesn't come up.
-  if lock_held || watcher_proc "$(session_get watcher_pid)"; then
-    [ "$(session_get stage)" != closing_steam ] || die "Steam is quitting after the game."
-    # Steam's window opens only once the watcher has answered (or is gone, and with it whoever
-    # would quit Steam): on no answer it stays shut, so the watcher can't quit a Steam the user
-    # brought up. (The watcher looks every WATCH_POLL seconds; as Play's join, it must run and
-    # name itself in the session first: a Play that has just taken the lock is still writing the
-    # session and emptying the requests.)
-    lim=$(awk -v p="$WATCH_POLL" 'BEGIN { print int((p * 3 + 3) * 10) }')
-    ask=yes
-    until watcher_proc "$(session_get watcher_pid)" && [ "$(session_get stage)" != "done" ]; do
-      lock_held || { ask=no; break; }
-      i=$((i + 1))
-      [ $i -lt "$lim" ] || die "$APP_NAME is still handing the session over. Try Show Steam again in a moment."
-      sleep 0.1
-    done
-    if [ "$ask" = yes ]; then
-      n=$(session_request shown)
-      i=0
-      while :; do
-        h=$(session_get requests)
-        if [ "${h:-0}" -ge "$n" ]; then
-          [ "$(session_get stage)" != closing_steam ] || die "Steam is quitting after the game."
-          log "show-steam: the session leaves Steam open after the game (quit_steam=$(session_get quit_steam))"
-          break
-        fi
-        lock_held || break
-        i=$((i + 1))
-        if [ $i -ge "$lim" ]; then
-          log "show-steam: the watcher did not answer the request; Steam's window stays shut"
-          die "$APP_NAME's session didn't answer. Try Show Steam again in a moment."
-        fi
-        sleep 0.1
-      done
-    fi
-  fi
-  if [ -z "$DRY" ]; then
-    launch_lock || die "The engine is busy. Try Show Steam again in a moment."
-    check_launch_engine
-    [ "$(state route)" = steam ] || die "Guild Wars 2 doesn't start through Steam here."
-  fi
-  session_launch "$STEAM_EXE" steam://open/main
-  echo "@done Steam's window opens."
-}
+# Show Steam: the window's button was for the Windows Steam. Nothing to start or bring up here
+cmd_show_steam() { echo "@done Steam runs as its own Mac app: open it from the Applications folder or the Dock."; }
 
 cmd_env() {
+  sign_in_into SIGN_IN
   game_env
   printf '%s\n' "${E[@]}"
 }
@@ -8459,7 +8329,7 @@ uninstall_files() {
   stop_watcher
   [ -n "$DRY" ] || stop_wine
   phase 2
-  step "Removing the bottle (Steam and the game in it)"
+  step "Removing the bottle (the game in it)"
   # (never with the game a move renamed in it: safe_rm)
   if [ -d "$BOTTLE" ]; then
     safe_rm ${UNINSTALL_WITH:+"$UNINSTALL_WITH"} "$BOTTLE" ||
@@ -8618,7 +8488,7 @@ cmd_fetch_engine() {
 # only the commands that just read run: nothing of this app's folders or of 0.1.x's is written, not
 # even a log, and status's recover is refused too.
 case "${1:-}" in
-  status|session-status|settings|scan|check-game|check-engine|env|rules|bottle-user) ;;
+  status|steam-status|session-status|settings|scan|check-game|check-engine|env|rules|bottle-user) ;;
   *) macos_gate ;;
 esac
 
@@ -8635,7 +8505,8 @@ case "${1:-}" in
   rollback) cmd_rollback ;;
   recover) RECOVERING=yes; open_log; lock; unlock ;;
   move-in) cmd_move_in ;;
-  play) cmd_play ;;
+  play) shift; cmd_play "$@" ;;
+  steam-status) cmd_steam_status ;;
   watch-session) shift; cmd_watch_session "$@" ;;
   session-status) shift; cmd_session_status "$@" ;;
   show-steam) cmd_show_steam ;;

@@ -92,18 +92,21 @@ check "Mullion's mark in dxmt.engine: status says other, for Repair, without run
   eval '[ "$("$GW2OM" status 2>"$SANDBOX/mullion-status.txt" | sed -n "s/^graphics=//p")" = other ] && ! grep -qi fork "$SANDBOX/mullion-status.txt"'
 rm -f "$DXG/dxmt.engine/.gw2om-dxmt"
 
-# Steam open since before the update: its processes run on the old tree, so nothing changes under it
+# The last session's Wine still there after the update: it runs on the old tree, so nothing changes under
+# it (with ArenaNet's sign-in, which needs nothing from that Wine)
+g set account arenanet >/dev/null
 old_fork
 before=$(dxg_sums)
 mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.keep" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
 "$ENG/bin/wineserver" 300 & sp=$!
 play_out
-check "Steam still open on an earlier version's driver: Play refused, asking to quit it, the trees as they were" \
-  eval '[ "$rc" != 0 ] && has "$MUP" "^@error .*Quit Steam" && ! has "$STANDIN_LOG" "^wine " && [ "$(dxg_sums)" = "$before" ]'
+check "Wine still there on an earlier version's driver: Play refused, asking to wait, the trees as they were" \
+  eval '[ "$rc" != 0 ] && has "$MUP" "^@error .*Wait a few seconds for it to end" && ! has "$STANDIN_LOG" "^wine " && [ "$(dxg_sums)" = "$before" ]'
 kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
 mv -f "$ENG/bin/wineserver.keep" "$ENG/bin/wineserver"
 play_out
-check "  Steam gone: Mullion goes in, and the game starts" eval '[ "$rc" = 0 ] && dxgi_is mullion'
+check "  Wine gone: Mullion goes in, and the game starts" eval '[ "$rc" = 0 ] && dxgi_is mullion'
+g set account steam >/dev/null
 
 section "Mullion's options and the retired settings"
 # conf: mullion.conf without its comments, its lines joined by |

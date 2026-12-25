@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds "dist/<the app's name>.app": a small SwiftUI app that sets up Guild Wars 2 on its own Wine
 # engine (see README.md). Unlike SWTOR on Mac it changes no existing install: it creates its own
-# engine and bottle and installs the game into them, through Steam or ArenaNet's own installer.
+# engine and bottle and installs the game into them, with a Steam or an ArenaNet account.
 # The app bundles only its own pieces:
 #   Contents/MacOS/GW2onMac            the window, menus, Settings and updates (src/native), arm64
 #   Contents/Frameworks/Sparkle.framework  app updates (Sparkle 2, pinned below; off without a feed)
@@ -15,8 +15,8 @@
 #                                      macdrv/ (my Mac driver's winemac.so; only if staged) and mmdevapi/
 #                                      (my mmdevapi.dll, jdrly/wine, ARM64X PE; only if staged),
 #                                      which it puts into the engine next to the engine's own,
-#                                      gw2steamclient/ (my Steam adapter, jdrly/wine; only if staged,
-#                                      and not used yet), fex/ (my FEX,
+#                                      gw2steamclient/ (my Steam adapter, jdrly/wine; only if staged),
+#                                      for a Steam account, fex/ (my FEX,
 #                                      jdrly/FEX, built for the engine; only if staged), which it
 #                                      puts there unless `fex` is `engine`, kosmickrisp/ (my
 #                                      KosmicKrisp, the Vulkan driver from jdrly/mesa, built for the
@@ -31,7 +31,7 @@
 #   Contents/Resources/helpers/callsites  finds a list's call sites in another game build by their
 #                                      patterns (gw2om.sh's callsite_list; src/helpers/callsites.c)
 #   Contents/Resources/helpers/gw2-steam-probe  whether the Steam for Mac that is running can serve
-#                                      the game (src/helpers/steam-probe; nothing starts it yet)
+#                                      the game (src/helpers/steam-probe)
 #   Contents/Resources/callsites/      the hot call sites of a game build for my FEX's
 #                                      FEX_INLINECALLS in a development build, a list per build
 #                                      named by its Gw2-64.exe's sha256, and the patterns that find
@@ -41,8 +41,8 @@
 # The Wine engine is not bundled: gw2om.sh downloads athei's Mach9 release at install time (an arm64
 # Wine with FEX and his DXMT build; pinned URL, size and sha256 in src/gw2om.sh) and uses it as it
 # ships, but for its D3D11 driver, its ntdll.so, its winemac.so and its mmdevapi.dll (mine, the
-# engine's own kept next to each), its FEX unless `fex` is `engine`, and its KosmicKrisp. Steam and
-# the game come from Valve or ArenaNet.
+# engine's own kept next to each), its FEX unless `fex` is `engine`, and its KosmicKrisp. The game
+# comes from ArenaNet, and the login of a Steam account from the player's own Steam for Mac.
 #
 # Built with the macOS 27 SDK (Xcode 27) for macOS 26.0 and later, as 0.1.x: below 27.0, what the
 # engine's loader needs (gw2om.sh's MACOS_MIN), the app opens only to say so (docs/adr/0021).
@@ -468,7 +468,7 @@ if [ -n "$STEAMCLIENT_COMMIT" ]; then
 built from my Wine fork jdrly/wine (a fork of athei/wine) for the engine below,
 https://github.com/jdrly/wine/tree/$STEAMCLIENT_COMMIT: LGPL-2.1-or-later
 (gw2steamclient/COPYING.LIB, gw2steamclient/LICENSE). Its complete source is that commit of the
-fork. The app doesn't use it yet."
+fork."
 fi
 FEX_NOTE="This build has no FEX of mine: the engine's own stays in place."
 if [ -n "$FEX_BUILD" ]; then

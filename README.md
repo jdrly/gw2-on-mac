@@ -25,11 +25,11 @@ Website: [gw2onmac.com](https://gw2onmac.com). Download: the
 > it. ArenaNet doesn't support third-party tools or compatibility layers, so you use it at your
 > own risk.
 >
-> **It doesn't host or change the game.** Steam comes from Valve, and the game comes from Steam or
-> ArenaNet. The app only provides the layer the game runs on, which is Wine plus Mullion for
-> Direct3D 11 on Metal. CrossOver and Proton are the same kind of software. My interface addon is the
-> exception. It is in the game folder for every player and points eight of the game's imports of
-> kernel32 at its own code, so those calls stay in the translated code (`gw2om.sh set imports off`
+> **It doesn't host or change the game.** The game comes from ArenaNet's servers or from files
+> you already have, and Steam for Mac from Valve. The app only provides the layer the game runs on,
+> which is Wine plus Mullion for Direct3D 11 on Metal. CrossOver and Proton are the same kind of
+> software. My interface addon is the exception. It is in the game folder for every player and
+> points eight of the game's imports of kernel32 at its own code, so those calls stay in the translated code (`gw2om.sh set imports off`
 > takes it out). *Larger interface* also lets it change the game's memory for a sharper interface
 > at 4K. That part is off by default and asks before it goes on. *Game launcher size*, also off by
 > default, has it patch one function of the launcher so the launcher shows larger with Retina on. The *arcdps* switch downloads deltaconnected's arcdps from
@@ -57,11 +57,12 @@ is for building, testing and releasing the app.
   use [GW2 on Mac 0.2.4](https://github.com/jdrly/gw2-on-mac/releases/tag/v0.2.4).
   On macOS 26.0 to 26.4, use [GW2 on Mac 0.1.4](https://github.com/jdrly/gw2-on-mac/releases/tag/v0.1.4).
   If you open 0.3.0 on macOS 26, it offers the matching download and leaves your installation alone.
-- No Rosetta. Wine, its Mac driver and Mullion run as arm64 code, and FEX runs the game's and Steam's
-  x86_64 code inside Wine.
-- About 75 GB of free space for the game, plus about 3 GB for the engine and Steam. The install
+- No Rosetta. Wine, its Mac driver and Mullion run as arm64 code, and FEX runs the game's x86_64 code
+  inside Wine.
+- About 75 GB of free space for the game, plus about 3 GB for the engine. The install
   refuses to start under 3 GB and warns under 75 GB.
-- Guild Wars 2 on Steam, or an ArenaNet account.
+- Guild Wars 2 on Steam, with Steam for Mac installed in the Applications folder and signed in, or an
+  ArenaNet account.
 
 The app comes as a signed and notarized DMG on the
 [releases page](https://github.com/jdrly/gw2-on-mac/releases/latest). Drag it to Applications and
@@ -74,10 +75,12 @@ Community, Legal and Release notes, which work offline too. *Install from* offer
 this Mac's macOS and free space under them. If you open the app from its disk image or a temporary
 folder, it only asks you to move it to Applications first.
 
-**Steam.** The app downloads the engine, creates the bottle, installs Steam from Valve's CDN and
-opens Steam's install page for Guild Wars 2. You sign in to Steam and the download starts. Your
-login stays in Steam. The window follows the download and finishes the setup on its own when
-Steam reports the game complete.
+**Steam.** The app plays with Steam for Mac, the one in your Applications folder. Open it and sign
+in first. The app checks that Steam runs, that you're signed in and that your account has Guild Wars
+2, and says what's missing if something is. Then it downloads the engine, creates the bottle and
+gets the game from ArenaNet's own servers, which have the same files as Steam. No Windows Steam goes
+into the bottle, and your login stays in Steam for Mac ([ADR
+0057](docs/adr/0057-native-macos-steam-direct-cutover.md)).
 
 **ArenaNet.** *Download from ArenaNet* fetches ArenaNet's installer from its own address and downloads
 the whole game with it, so the first Play starts a complete game. ArenaNet's own window may show while
@@ -112,7 +115,7 @@ game folder works, and so does a bottle or wrapper app with the game in it.
 GW2 on Mac 0.1's game isn't listed, and *Choose folder…* refuses it and anything else in 0.1's
 folders, by its own path or through a link: the first start moves it into this app by a rename
 (see [Moving from GW2 on Mac 0.1](#moving-from-gw2-on-mac-01)), and after a Rollback *Move it
-back* does. After *Start fresh*, install the game with Steam or ArenaNet's installer. A folder
+back* does. After *Start fresh*, install the game with your Steam or ArenaNet account. A folder
 that is a link, sits behind one, or has any link in it is refused too: the copy would keep the
 link, which can lead back to the original's files.
 
@@ -132,16 +135,15 @@ they live in the other app's cache folder, never in the game's. *Bring game sett
 and `Local.dat`, which holds your options and remembered login. If the new bottle already had
 those files, the old ones move to a `GW2 on Mac backup <date>` folder next to them. The import
 refuses to run while Guild Wars 2 runs anywhere on the Mac, since its files could change during the
-copy. On the Steam route, if Steam's record says the game is incomplete, the install runs Steam's
-download step and Steam continues from the files. Otherwise Steam may still verify them at the
+copy. If a game update is missing from the copied files, the game's launcher downloads it at the
 first Play.
 
 If the first install fails or you cancel it, it removes the engine, the bottle, the settings,
-Mullion's options, the game's rules and the install state it created, and any game files it
-copied. Other files it made on the way can stay, such as cached downloads and logs. Once the app is
-downloading the game from ArenaNet, everything stays instead, for *Resume*. You can quit
-the app while Steam or an installer you dropped downloads the game. The window picks the download up again when you open
-it, and *Stop waiting* stops following it but keeps the engine and the bottle.
+Mullion's options, the game's rules and the install state it created, and any game files it copied.
+Other files it made on the way can stay, such as cached downloads and logs. Once the app is
+downloading the game, everything stays instead, for *Resume*. You can quit the app while an
+installer you dropped downloads the game. The window picks the download up again when you open it,
+and *Stop waiting* stops following it but keeps the engine and the bottle.
 
 ## Moving from GW2 on Mac 0.1
 
@@ -159,10 +161,9 @@ its ReShade folder.
   `CryptProtectData` derives the same key, so what a program protected in 0.1's bottle can be read
   in the new one. Every new bottle of this app gets that name. A bottle an earlier build made
   keeps the name it has.
-- On Steam's route it installs Steam from Valve first, for Steam's registry entries, then renames
-  0.1's whole Steam folder into its place: Steam with its remembered login, its config and
-  `userdata`, and the library with the game. Then it clones the profile's `AppData\Local\Steam`.
-  On ArenaNet's route it renames the game's folder.
+- On Steam's route it renames 0.1's whole Steam folder into place, with the library and the game in
+  it. The Windows Steam in there comes along and never starts again: the game signs in through Steam
+  for Mac. On ArenaNet's route it renames the game's folder.
 - The game's settings folder, `AppData\Roaming\Guild Wars 2`, is cloned whole, so 0.1 keeps its
   copy.
 - The addons come as they were in the game folder: arcdps as `d3d11.dll`, or at ReShade's chain
@@ -206,11 +207,7 @@ through macOS's `perl`, which fails rather than copy to another volume or move i
 holds the install lock, and from the rename's checks to the record the session's lock too, so no
 Play starts in between.
 
-The first Play after the move shows Steam's window, even with *Open Steam in background* on.
-If Steam asks you to sign in, sign in once. If Steam ever shows "steamwebhelper is not
-responding", try *Restart Steam with GPU Acceleration disabled*. The deadlock in my Wine build that
-caused it at the first start is fixed ([#304](https://github.com/jdrly/gw2-on-mac/issues/304)), so please tell me on Discord or in
-[#264](https://github.com/jdrly/gw2-on-mac/issues/264) if you see it.
+On Steam's route, Play then needs Steam for Mac, open and signed in to the account that has the game.
 
 *Start fresh* in Settings › Help installs anew instead. While the move waits or after it
 failed, it stops the move. After a move it first gives the game back to 0.1, as *Go back* does,
@@ -246,8 +243,8 @@ this version again, that is the button to press.
   app's own preferences, such as *Quit GW2 on Mac after launch*, are shared by both, since both
   are the same app to macOS.
 - The game goes back with every patch 0.2 got, so 0.1.x has nothing to download.
-- On Steam's route, Steam's login in 0.1.x's bottle is as it was. Steam may still ask for it, if
-  signing in from the new bottle ended the old session. I don't know whether it does.
+- On Steam's route, 0.1.x's Windows Steam comes back with the game's folder, as the move found it. It
+  may ask you to sign in again.
 - 0.1.4's automatic update checks offer 0.2.0 again. *Skip This Version* ends that. *Check for
   Updates…* still shows it.
 - 0.2's folders, *GW2 on Mac arm64*, stay, without the game. Delete them by hand with the commands
@@ -270,36 +267,30 @@ and its caches.
 
 Once the game is installed, the window shows *Play*, *Repair* and *Uninstall…* (the bin).
 
-The first time, Steam shows its window so you can sign in. After Steam remembers your login, Play
-starts it in the background without a window, and Steam signs in and starts the game.
+With a Steam account, open Steam for Mac and sign in before you press Play. Play asks Steam whether
+it runs, whether you're signed in and whether the account has Guild Wars 2, and says what's missing
+if something is. Then it starts the game, which signs in through Steam. With an ArenaNet account, or
+with `-provider Portal` in *Launch options*, Play leaves Steam alone and the game's launcher asks for
+your login.
 
 While the game starts, the window shows the stages as they happen, with the time so far:
 
-1. Starting Steam
-2. Updating Steam, only when Steam updates itself
-3. Signing in
-4. Checking game files, only when Steam verifies or updates the game
-5. Starting Guild Wars 2
-6. Playing
+1. Starting Guild Wars 2
+2. Playing
 
-On ArenaNet's route the stages begin at *Starting Guild Wars 2*, and the game's launcher takes over
-from there. If Steam waits for you to sign in, *Show Steam* brings its window up, and after 2
-minutes the window suggests it. Once the game is up, the window shows how long you've played and a
-*Bring to front* button. If you open the app while the game starts or runs, it picks the session up.
+Once the game is up, the window shows how long you've played and a *Bring to front* button. If you
+open the app while the game starts or runs, it picks the session up. The app never starts or quits
+Steam for Mac.
 
-When the game quits, Steam quits too, after 30 seconds in case the patcher or a restart starts the
-game again. It only does this for a Steam that Play started in the background. Steam stays open if
-it was already running before Play, if its window showed, or if you brought it up with *Show Steam*.
-*Quit Steam with game* in Settings › Game turns this off.
+To buy gems with your Steam account, the game needs Steam's overlay. `gw2om.sh play --buy-gems`
+starts the game with it for that one session. The window has no button for it yet.
 
 Some details:
 
 - Pressing Play while the game runs brings it to the front.
-- Settings take effect the next time the game starts. If Steam still runs from an earlier start
-  with other settings, Play asks you to quit Steam first, because the game inherits Steam's
-  environment.
+- Settings take effect the next time the game starts.
 
-**Repair** puts the engine, the bottle's settings and Steam back in place. It unpacks the engine
+**Repair** puts the engine and the bottle's settings back in place. It unpacks the engine
 again when its files aren't the expected ones. It keeps the game and your settings. Use it when the
 window says so.
 
@@ -356,10 +347,10 @@ chosen. `gw2om.sh status` names the files in place.
 
 | Tab | Setting | Key | Default | From 0.1 | What it does |
 |---|---|---|---|---|---|
-| Game | Open Steam in background | `steambg` | on | kept | Steam starts without a window once it remembers your login |
-| | Quit Steam with game | `quitsteam` | on | kept | shown while *Open Steam in background* is on |
+| Game | Open Steam in background | `steambg` | on | kept | nothing any more: the game uses Steam for Mac, which the app neither starts nor quits |
+| | Quit Steam with game | `quitsteam` | on | kept | nothing any more, as above |
 | | Launch options | `launchopts` | none | kept | arguments for `Gw2-64.exe`, using letters, digits and `-_.:=,/+` |
-| | Quit GW2 on Mac after launch | | off | kept | the app quits once Play has started Steam or the game |
+| | Quit GW2 on Mac after launch | | off | kept | the app quits once Play has started the game |
 | | Direct mouse input | `rawmouse` | on | kept | on, the game's raw input is the mouse's own counts from GameController; off, it is the pointer's movement, see below |
 | | Camera speed | `mousespeed` | 1× | kept | a factor on the mouse's own counts, from 0.5× to 3×, which my `winemac.so` applies before the game gets them (`WINE_MACDRV_MOUSE_SCALE`). The game's own camera settings apply on top. Greyed while *Direct mouse input* is off, while the engine's own `winemac.so` is chosen, or while my file in this app doesn't have the switch |
 | Display | Retina resolution | `retina` | on | kept | draws at your display's full resolution, at some cost in frame rate |
@@ -379,7 +370,7 @@ chosen. `gw2om.sh status` names the files in place.
 | | ReShade | `reshade` | off | kept | downloads or removes ReShade, see below |
 | | Blish HUD | `blishhud` | off | kept | downloads or removes Blish HUD, see below |
 | Help | Check automatically | `updates` | on | kept | Sparkle checks for new versions. Off in development builds, which have no update feed |
-| | Performance overlay | `hud` | off | kept | Apple's overlay with frame rate and frame times, over the game only and not over Steam's windows |
+| | Performance overlay | `hud` | off | kept | Apple's overlay with frame rate and frame times, over the game only and not over its launcher's web pages |
 | | Debug logging | `debug` | off | kept | Mullion's log at `debug` and Wine's errors, for a bug report, at some cost in performance. With my `winemac.so`, also its `macsurface` lines for `Gw2-64.exe`. FEX's messages too, and with my `ntdll.so` and a FEX of mine that names the slot fix, FEX's counters. On in development builds |
 
 Help also has *Collect Logs*, *Clear shader cache*, *Reinstall engine*, *Check for updates*, and after a
@@ -401,16 +392,15 @@ what 0.1 ran with.
 
 ### Direct mouse input
 
-On this engine the switch is Mach9's. Its Mac driver reads the mouse from GameController and
-gives the game's raw input the mouse's own counts, summed until the game next reads its input,
-without the pointer's acceleration and without the Retina factor. The engine does that for every
-program by a built-in rule, so with the setting on the game's rule says nothing about the mouse.
-With it off the rule gets `gcmouse=false`, and the game's raw input is the pointer's movement, as
-Wine does it. The pointer keeps moving under the hidden cursor either way, and the game moves it
-back. The rule is written at each game start, so the change needs no closed Steam, and the session
-report names which mouse the game had. *Camera speed* multiplies those counts in my
-`winemac.so`, with 0.1.x's values. On 0.1.x it was a factor on the pointer's speed, so the same
-value can turn the camera at another speed here.
+On this engine the switch is Mach9's. Its Mac driver reads the mouse from GameController and gives
+the game's raw input the mouse's own counts, summed until the game next reads its input, without the
+pointer's acceleration and without the Retina factor. The engine does that for every program by a
+built-in rule, so with the setting on the game's rule says nothing about the mouse. With it off the
+rule gets `gcmouse=false`, and the game's raw input is the pointer's movement, as Wine does it. The
+pointer keeps moving under the hidden cursor either way, and the game moves it back. The rule is
+written at each game start, and the session report names which mouse the game had. *Camera speed*
+multiplies those counts in my `winemac.so`, with 0.1.x's values. On 0.1.x it was a factor on the
+pointer's speed, so the same value can turn the camera at another speed here.
 
 ### Larger interface
 
@@ -442,18 +432,19 @@ starts the pop again.
 Since 0.2.2 the import bodies are on for every player, with or without *Larger interface* (#415,
 [ADR 0030](docs/adr/0030-0.2.2-is-the-build-i-played-on-dev.8.md)). With *Larger interface* off the
 addon is in the game folder all the same, with `enabled=0` and `imports=1` in its ini. At
-`enabled=0` the eight import slots and the launcher's function (*Game launcher size*, below) are the only
-memory of the game it writes: no spin count, no font table, no cinema patch. It still writes `gw2-ui-scale.log`, adds the SList pop's fault guard
-with the bodies, and starts the counting thread for `imports=count`. The game's rule also has `GW2_UI_SCALE_IMPORTS=1` (and since 0.2.3 `GW2_UI_SCALE_BARGE_CS=1` and `GW2_UI_SCALE_FAST_QPC=1`, [ADR 0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)) while the addon in the game folder
-names each switch. `gw2om.sh set imports off`, a key with no row in Settings, takes the bodies out: with
-*Larger interface* off the addon leaves the game folder, and with it on the ini says `imports=0`.
-The app puts the addon in with *Larger interface* off only when its `version.dll` has the import
-bodies alone at `enabled=0`, which it says with the string `gw2-on-mac ui-scale imports-only`.
-Install, Repair and the first Play after an update of the app put it in, so an update from 0.2.1
-brings it at the next Play that finds no Wine of the bottle running. With Steam open, that Play
-leaves the addon and the manifest as they are, and the first one after Steam has quit puts the
-addon in. A `version.dll` of mine that a player deletes comes back at the next
-Repair.
+`enabled=0` the eight import slots and the launcher's function (*Game launcher size*, below) are the
+only memory of the game it writes: no spin count, no font table, no cinema patch. It still writes
+`gw2-ui-scale.log`, adds the SList pop's fault guard with the bodies, and starts the counting thread
+for `imports=count`. The game's rule also has `GW2_UI_SCALE_IMPORTS=1` (and since 0.2.3
+`GW2_UI_SCALE_BARGE_CS=1` and `GW2_UI_SCALE_FAST_QPC=1`, [ADR
+0039](docs/adr/0039-0.2.3-is-the-build-i-played-on-dev.8.md)) while the addon in the game folder
+names each switch. `gw2om.sh set imports off`, a key with no row in Settings, takes the bodies out:
+with *Larger interface* off the addon leaves the game folder, and with it on the ini says
+`imports=0`. The app puts the addon in with *Larger interface* off only when its `version.dll` has
+the import bodies alone at `enabled=0`, which it says with the string `gw2-on-mac ui-scale
+imports-only`. Install, Repair and the first Play after an update of the app put it in, so an update
+from 0.2.1 brings it at the next Play that finds no Wine of the bottle running. A `version.dll` of
+mine that a player deletes comes back at the next Repair.
 
 *Game launcher size* (Settings › Display, Off by default, #446, [ADR
 0035](docs/adr/0035-the-addon-sets-the-launchers-scale.md)) is the addon's `launcher=`. With Retina
@@ -462,16 +453,15 @@ launcher function returns the display's DPI / 96, and the launcher sizes its win
 its mouse mapping from that one number, but only while the game's *DPI Scaling* option is on, which
 also blurs the game's interface above 96 DPI. At 1.5×, 1.75× or 2× the addon replaces that
 function's first 12 bytes with a jump to its own, which returns the scale. The bottle stays at 96
-DPI and *DPI Scaling* stays as you set it, so the game's interface, the in-game browser and Steam's
-window don't change. At its first call the addon caps the scale to 95% of the screen's work area
+DPI and *DPI Scaling* stays as you set it, so the game's interface and the in-game
+browser don't change. At its first call the addon caps the scale to 95% of the screen's work area
 (2× fits a 4K display, a 13" MacBook Air gets about 1.8×) and logs `launcher: scale` in
 `gw2-ui-scale.log`. It checks the function before it writes, and after a game update that changed
 it, it leaves the launcher alone and says why in that log. The row is greyed while *Retina resolution* is off:
 the launcher already shows at its Windows size then, and the ini says `launcher=0`. It is also
 greyed in a build whose addon predates `launcher=` (`release.sh` refuses such an addon from 0.2.3
 on). With *Larger interface* and `imports` both off, the addon is in the game folder for this alone,
-at `enabled=0`, and changing the row or *Retina resolution* writes the game's rule again, so a game started
-from an open Steam loads it.
+at `enabled=0`, and changing the row or *Retina resolution* writes the game's rule again.
 
 ### arcdps
 
@@ -486,7 +476,7 @@ switch asks first, and you use it at your own risk.
 - An arcdps you put there yourself, or that came with your game files, shows as on.
 - Another addon in the same place, such as the Nexus loader, is left alone, and the switch says
   which file it found.
-- The switch only works while the game and Steam are closed.
+- The switch only works while the game is closed.
 
 Other addons that load as `d3d11.dll` or `dxgi.dll` next to `Gw2-64.exe` work too. The game loads
 them first, and they pass its drawing on to Mullion. [How addons load](#how-addons-load) has the
@@ -529,7 +519,7 @@ What the switch does:
 - A ReShade that GW2 on Mac didn't put there is left alone, and so are another program's
   `d3d11.dll` or `dxgi.dll`, such as the Nexus loader, and a `ReShade.ini` of its own. The switch
   says which file it found.
-- The switch only works while the game and Steam are closed.
+- The switch only works while the game is closed.
 
 **Your files.** ReShade's settings, log, presets, shaders and screenshots are in one folder outside
 the bottle, `~/Library/Application Support/GW2 on Mac arm64/ReShade`. *Open ReShade folder* in the row shows it in
@@ -608,7 +598,7 @@ it ([ADR 0051](docs/adr/0051-blish-hud-overlay-addon.md)).
   folder, and Wine Mono 11.3.0 from winehq.org, which Blish HUD runs on. Both are checked against the
   size and sha256 I pinned.
 - It starts once the game runs and closes when the game quits. If it doesn't close within 5 seconds,
-  the app ends it. Then Steam quits as usual.
+  the app ends it.
 - It can't show over the game in a Space of its own, so turning it on turns *Fullscreen in its own Space* off,
   and that switch stays greyed until Blish HUD is off again. Set the game to Windowed Fullscreen.
 - Off removes `C:\Blish HUD`. Your settings and modules stay in
@@ -639,7 +629,7 @@ with what I need for a bug report:
   newest heat logs, `session.env`, the settings and the state
 - a session report
 - the game's `ArenaNet.log` and `GFXSettings.Gw2-64.exe.xml`
-- Steam's bootstrap, content, gameprocess and shader logs
+- the logs of 0.2's Windows Steam (bootstrap, content, gameprocess and shader), if the bottle has one
 - arcdps's `arcdps.log` and `arcdps_lastcrash.log`, and the crash dumps (`*.dmp`) of Steam's
   `dumps` folder, the game folder and the game's AppData folder, when they're from the last session
   or the last 24 hours. Dumps go in as they are, at most 10, 5 MB each and 10 MB together; one
@@ -685,8 +675,8 @@ nothing in `/Applications` besides itself.
 | Path | What | Uninstall |
 |---|---|---|
 | `~/Library/Application Support/GW2 on Mac arm64/engine/` | the Wine engine as it ships (`wine.app` with `Contents/SharedSupport/wine` and `bin/`, `lib/`, `share/` links into it), about 1 GB, with Mullion in `lib/wine/dxgi/dxmt`, my `ntdll.so` and `winemac.so` in `lib/wine/aarch64-unix`, my `mmdevapi.dll` in `lib/wine/aarch64-windows`, my FEX's three files unless `fex` is `engine`, and in a release my loader as `wine.app`, the engine's own next to each | removed |
-| `…/GW2 on Mac arm64/bottle/` | the game's Wine prefix with Steam, the game's files and the game's settings. About 75 GB, or no extra space for a clone of files on the same disk or a game moved from 0.1 | removed, with the game |
-| `…/GW2 on Mac arm64/settings.conf`, `state`, `install-manifest.json`, `mullion.conf`, `compatdb.rules`, `compatdb.local`, `dev-switches.conf`, `session`, `session.req`, `reshade-compiler` | settings, install state, what was installed, Mullion's options, the game's compatdb rules and my own, a development build's switches, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
+| `…/GW2 on Mac arm64/bottle/` | the game's Wine prefix, with the game's files and the game's settings. About 75 GB, or no extra space for a clone of files on the same disk or a game moved from 0.1 | removed, with the game |
+| `…/GW2 on Mac arm64/settings.conf`, `state`, `install-manifest.json`, `mullion.conf`, `compatdb.rules`, `compatdb.local`, `dev-switches.conf`, `session`, `session.req`, `steamclient-was`, `reshade-compiler` | settings, install state, what was installed, Mullion's options, the game's compatdb rules and my own, a development build's switches, the current game session and its lock, the sha256 of the compiler the app put next to `Gw2-64.exe` | removed |
 | `…/GW2 on Mac arm64/Guild Wars 2.app` | the game's name, bundle id and icon for macOS, and nothing that runs ([My loader](#my-loader)) | taken out of LaunchServices and removed |
 | `…/GW2 on Mac arm64/callsites/` | the call-site list the app found in an installed game build it has no list for, `<sha256>.txt`, and how many sites it found, `<sha256>.found` | removed |
 | `…/GW2 on Mac arm64/ReShade/` | ReShade's settings, log, presets, shaders, textures and screenshots | kept |
@@ -695,7 +685,7 @@ nothing in `/Applications` besides itself.
 | `…/GW2 on Mac arm64/0.1-addons/` | the addon files GW2 on Mac 0.1 had in the game folder on the day of the move, which *Go back* puts back | removed |
 | `…/GW2 on Mac arm64/move-undo` | only while the move, *Go back* or *Move it back* runs: what it made and renamed, so a run that is killed is undone at the next start | not there |
 | `…/GW2 on Mac arm64/metal-cache-moved` | `mine` once `cz.jandrly.gw2onmac.game/` is this app's, never 0.1.x's to rename aside, and `moved` once Metal's cache has moved into it | kept |
-| `~/Library/Caches/GW2 on Mac arm64/downloads/` | the engine archive, `SteamSetup.exe`, a copy of `Gw2Setup-64.exe`, and in `reshade/` the checked `ReShade64.dll` and fxc2's compiler | removed |
+| `~/Library/Caches/GW2 on Mac arm64/downloads/` | the engine archive, a copy of `Gw2Setup-64.exe`, and in `reshade/` the checked `ReShade64.dll` and fxc2's compiler | removed |
 | `~/Library/Caches/GW2 on Mac arm64/mullion/` | Mullion's shader caches, a folder for each program it draws for: `Gw2-64.exe/`, `CefHost.exe/`, `Blish HUD.exe/` and `steam/` | removed. *Clear shader cache* in Settings empties it too |
 | `~/Library/Caches/GW2 on Mac arm64/dxmt/`, `~/Library/Caches/GW2 on Mac arm64/fork/` | the shader caches 0.2.x's two DXMTs left. Nothing reads them any more | removed, and by *Clear shader cache* too |
 | `~/Library/Caches/GW2 on Mac arm64/reshade/` | ReShade's compiled effects | removed. *Clear shader cache* empties it too |
@@ -719,7 +709,7 @@ folder, and nothing else.
 ## Uninstall
 
 *Uninstall…* in the window asks first and tells you the game's files go with the bottle. Close the
-game and Steam before you run it. It removes everything in the table above except the logs, the
+game before you run it. It removes everything in the table above except the logs, the
 ReShade folder, the move's record and GW2 on Mac 0.1.x's folders, which it never touches. After a
 move the game in the bottle is the only copy, so Uninstall refuses while a game is in the bottle,
 until *Go back* has given it back to 0.1.x. Every removal the app makes works the same way: a folder
@@ -733,19 +723,20 @@ rm -rf ~/Library/"Application Support/GW2 on Mac arm64" ~/Library/Caches/"GW2 on
 rm -rf ~/Library/Logs/"GW2 on Mac arm64"      # the logs, if you want them gone too
 ```
 
-Then move the app to the Bin. A Steam library you added outside the bottle, in Steam › Settings ›
-Storage, stays where it is, and so do Blish HUD's settings and modules in your Mac's Documents.
+Then move the app to the Bin. Steam for Mac stays as it is, and so do a Steam library that 0.2's
+Windows Steam had outside the bottle and Blish HUD's settings and modules in your Mac's Documents.
 
 ## Known limits
 
 - Mullion takes the place of the engine's Direct3D 11 files alone. The engine's `d3d12.dll` stays as
-  it ships, and I haven't tested a D3D12 program with it. Guild Wars 2, Steam and their CEF windows
+  it ships, and I haven't tested a D3D12 program with it. Guild Wars 2 and its CEF windows
   are D3D11.
-- I've installed and played through the app since 2026-11-04, on the Steam route with my existing
-  game files imported, and I now play on the published 0.1.1. A fresh Steam download, the download
-  from ArenaNet and ArenaNet's installer haven't had a real install yet, so the Steam route's
-  `StateFlags` check, the end of a `-image` download and the installer's 1 GB rule are still unchecked
-  against a real download.
+- I've installed and played through the app since 2026-11-04, through 0.2's Windows Steam with my
+  existing game files imported. Playing through Steam for Mac is new in 0.3: Steam has given my
+  adapter a real login ticket and its overlay has drawn over Metal, but the login in the game, the
+  Trading Post and a gem purchase haven't been tried yet. The download from ArenaNet and a dropped
+  installer haven't had a real install either, so the end of a `-image` download and the installer's
+  1 GB rule are still unchecked against a real download.
 - Raw mouse-look comes from SWTOR on Mac, where people have used it for a long time. In Guild
   Wars 2 this Mac driver build has had one in-game test so far, on 2026-11-08.
 - I've played with arcdps on this engine, and it works. I haven't tested the Nexus loader.
@@ -754,8 +745,6 @@ Storage, stays where it is, and so do Blish HUD's settings and modules in your M
   game. The sandbox tests the app's side with stand-in files: the switch, the ReShade folder, the
   import, arcdps's renaming and Collect Logs. The pins are the sha256 of the files reshade.me and
   mozilla/fxc2 served when I checked them.
-- While Steam verifies the game's files, *Checking game files* shows no percentage, because Steam's
-  logs don't give one. A game update shows its progress.
 - There are no keyboard settings. SWTOR on Mac's game keys by keyboard position are in the Mac driver,
   but nothing turns them on. On QWERTZ layouts they swap Z and Y, and I haven't checked how Guild
   Wars 2 names keys in its bindings.
@@ -774,9 +763,10 @@ Storage, stays where it is, and so do Blish HUD's settings and modules in your M
 flowchart LR
     app["GW2 on Mac.app<br/>SwiftUI window"] -->|"runs"| sh["gw2om.sh<br/>install, play, settings"]
     sh -->|"downloads, checks"| engine["Wine engine<br/>Mach9 0.8.1, Wine 12.0-rc2, FEX"]
-    sh -->|"creates"| bottle["Bottle<br/>Steam and the game"]
+    sh -->|"creates"| bottle["Bottle<br/>the game"]
     engine -->|"runs"| game["Gw2-64.exe"]
     bottle --- game
+    game -->|"gw2steamclient"| steam["Steam for Mac"]
     game -->|"Direct3D 11"| mullion["Mullion"]
     mullion -->|"winemetal"| metal["Metal"]
 ```
@@ -817,15 +807,15 @@ Repair runs it.
 
 ### My loader
 
-Every process Wine starts in the bottle runs as the loader in `wine.app`: the game, Steam's web
-helper and the rest. `steam.exe` itself gets no bundle, since the app starts it through
-`bin/wine`, and macOS calls it "wine". Mach9's bundle calls the loader "Mach9", with the bundle id `app.mach9.loader`, so Mission Control and Activity
-Monitor show the game as Mach9, and Metal keeps the game's compiled shaders under that id. A release
-carries my own loader ([ADR 0033](docs/adr/0033-a-release-runs-the-game-as-guild-wars-2-in-a-loader-of-mine.md)):
-the same binary, byte for byte athei's code, in a bundle named "Guild Wars 2" with the bundle id
-`cz.jandrly.gw2onmac.game`, Game Mode's keys, and my provisioning profile for the
-cross-architecture entitlement, signed with my Developer ID by `scripts/release.sh`. The profile
-stays on my Mac. The development builds from GitHub's runners are signed ad hoc and can't carry it.
+Every process Wine starts in the bottle runs as the loader in `wine.app`: the game, its launcher's
+`CefHost.exe` and the rest. Mach9's bundle calls the loader "Mach9", with the bundle id
+`app.mach9.loader`, so Mission Control and Activity Monitor show the game as Mach9, and Metal keeps
+the game's compiled shaders under that id. A release carries my own loader ([ADR
+0033](docs/adr/0033-a-release-runs-the-game-as-guild-wars-2-in-a-loader-of-mine.md)): the same
+binary, byte for byte athei's code, in a bundle named "Guild Wars 2" with the bundle id
+`cz.jandrly.gw2onmac.game`, Game Mode's keys, and my provisioning profile for the cross-architecture
+entitlement, signed with my Developer ID by `scripts/release.sh`. The profile stays on my Mac. The
+development builds from GitHub's runners are signed ad hoc and can't carry it.
 
 My loader also carries the app's icon ([ADR 0044](docs/adr/0044-my-loader-carries-the-apps-icon.md)),
 and the app registers it with LaunchServices (`lsregister -f`) each time it puts it in place.
@@ -880,12 +870,12 @@ mine before it gets into the app at all.
 
 An app update that moves the pin finds the engine of an earlier release. A recognized earlier
 engine still counts as installed (`installed=yes`, `engine_installed=old`), and the window starts
-Repair by itself once per launch with the install's step list and progress, waiting while Steam,
-the game, ArenaNet's installer, or the bottle's Wine runs. Pressing Play with an old engine runs or
+Repair by itself once per launch with the install's step list and progress, waiting while the
+game, ArenaNet's installer, or the bottle's Wine runs. Pressing Play with an old engine runs or
 waits for that Repair and starts the game once it succeeds. An unknown, damaged, or newer engine
 reports `engine_installed=other` and stays on explicit Repair (the *Ready* panel's chip and the
 Engine cell say "Repair to update", and Play refuses and names Repair). Repair downloads the pinned
-engine and replaces the old one atomically, refusing while Steam, the game, or the bottle's Wine
+engine and replaces the old one atomically, refusing while the game or the bottle's Wine
 runs; a failed download leaves the old engine in place, stops without retrying, and says so
 ([ADR 0016](docs/adr/0016-an-engine-of-another-release-is-replaced-by-repair.md)).
 
@@ -907,17 +897,17 @@ only `dxmt` and `wined3d`. So Mullion goes in under that name
 - `dxmt.engine`: the engine's own tree, as it ships, moved aside and never changed. Mullion's tree is
   made from it, and nothing runs on it
 
-Steam's processes and Blish HUD draw with Mullion too. There is no setting for another driver. The
-app makes Mullion's tree next to the one in use, compares every file, and puts it in with two
-renames, only while no session runs or starts, under the session's lock: at install, Repair and
-Play. A switch cut short is finished by the next Play or Repair. What an earlier version left next
-to it, such as `dxmt.fork`, goes once Mullion is in, and a folder there with files the app doesn't
-know stays.
+The launcher's `CefHost.exe` and Blish HUD draw with Mullion too. There is no setting for another
+driver. The app makes Mullion's tree next to the one in use, compares every file, and puts it in
+with two renames, only while no session runs or starts, under the session's lock: at install, Repair
+and Play. A switch cut short is finished by the next Play or Repair. What an earlier version left
+next to it, such as `dxmt.fork`, goes once Mullion is in, and a folder there with files the app
+doesn't know stays.
 
 `status` prints `graphics`: `yes` when this app's Mullion is in, `switch` when the next Play or
 Repair puts it in (an earlier version's driver is there), `other` when the tree has files the app
 doesn't know or files that changed, and `no` without an engine. No session starts on another driver.
-At `switch`, Play puts Mullion in first, and while Steam still runs it asks you to quit Steam. At
+At `switch`, Play puts Mullion in first, and refuses while the last session's Wine still runs. At
 `other`, Play refuses and asks for Repair, which unpacks the engine again and puts Mullion in.
 `status` also prints `mullion_tree` (`mullion`, `old`, `engine`, `other` or `none`, the tree in
 place) and this app's build: `mullion_version` (its `VERSION`'s first line, such as
@@ -972,8 +962,8 @@ names the file in the engine against the engine's own and the app's.
 
 ### My winemac.so
 
-Wine's Mac driver, `lib/wine/aarch64-unix/winemac.so`, draws every window of the bottle: Steam's,
-its web helper's, the game's launcher and the game. My build of it comes from the same fork and
+Wine's Mac driver, `lib/wine/aarch64-unix/winemac.so`, draws every window of the bottle:
+the game's launcher, the game and Blish HUD. My build of it comes from the same fork and
 commit line as my `ntdll.so` and is in the app as `components/macdrv`. The app installs it the same
 way, with its own setting, `macdrv`, so I can take my driver out and keep my `ntdll.so`, or the
 other way round. The engine's own goes aside as `winemac.so.engine`, and the pin is its sha256,
@@ -982,7 +972,7 @@ other way round. The engine's own goes aside as `winemac.so.engine`, and the pin
 
 Its switches are `WINE_MACDRV_*` entries of the game's rule. My driver reads them once in each
 process, and the engine's own ignores them. They reach `Gw2-64.exe` only, which is the launcher too,
-so Steam's windows run my file with every switch unset. With `macdrv` at `engine` the app writes
+so every other program runs my file with every switch unset. With `macdrv` at `engine` the app writes
 none of them and greys the rows that need them. Today that is *Camera speed*. Launcher frames
 (`WINE_MACDRV_SURFACE=copy,skip`: the launcher's window gets a copy of each frame, and a frame equal
 to the last is skipped, against a launcher that flashes) have had no row since #446 ([ADR
@@ -993,11 +983,12 @@ launcher, and the game draws through Metal.
 A build of the app without my file has no `components/macdrv`. It leaves the engine's own in place,
 and greys *Camera speed*.
 
-Since jdrly/wine#60 I bundle only `winemac.so` for the Mac driver. If an earlier build of mine
-left a custom `win32u.so`, the app restores `win32u.so.engine` after checking its pinned SHA-256
-(`1ac94b07…`). Play refuses a mixed pair while Steam is open and finishes the switch after Steam
-quits. If the engine's own file is missing, Play asks for Repair, which unpacks the engine again.
-I can check the current file with `status` under `win32u_file` (`engine`, `other` or `none`).
+Since jdrly/wine#60 I bundle only `winemac.so` for the Mac driver. If an earlier build of mine left
+a custom `win32u.so`, the app restores `win32u.so.engine` after checking its pinned SHA-256
+(`1ac94b07…`). Play refuses a mixed pair while the last session's Wine still runs and finishes the
+switch after it has ended. If the engine's own file is missing, Play asks for Repair, which unpacks
+the engine again. I can check the current file with `status` under `win32u_file` (`engine`, `other`
+or `none`).
 
 ### My FEX
 
@@ -1070,7 +1061,7 @@ build carries no FEX of mine", and the engine's files are never touched.
 
 `gw2om.sh install <route>` runs five phases. A failed or cancelled first install removes what that
 run tracked as created: the engine, the bottle, `settings.conf`, `mullion.conf`, `compatdb.rules`,
-`state`, `install-manifest.json`, and an import's copied game folder with Steam's record. Other
+`state`, `install-manifest.json`, and an import's copied game folder. Other
 files it made can stay, such as cached downloads and logs.
 
 1. **The engine.** Check macOS, download, unpack, take the quarantine off, remove the SDK, check
@@ -1089,37 +1080,38 @@ files it made can stay, such as cached downloads and logs.
    either. A value I set under `AppDefaults` for `Gw2-64.exe` stays as it is. On Mach9 0.8.1 the
    rule `exe=*;emulate_modeset=false` decides instead of both
    ([ADR 0008](docs/adr/0008-the-app-writes-emulatemodeset-off.md)).
-3. **Steam or ArenaNet's installer.** Steam's `SteamSetup.exe` comes from Valve's CDN and runs with
-   `/S`. ArenaNet's installer goes through `gw2om.sh check-setup` first, which uses only macOS's
+3. **The game's own client.** On both routes the game comes from ArenaNet. `install steam` first
+   asks Steam for Mac, as [Play](#what-play-does) does, and downloads nothing until it answers.
+   ArenaNet's installer goes through `gw2om.sh check-setup` first, which uses only macOS's
    `/usr/bin/openssl`. The file must be a PE x86_64 executable. Its Authenticode signature must be
    valid, with the message digest covering the SpcIndirectData content. The signed PE hash must
    match the file, recomputed, with nothing after the signature. The signer's certificate must be
    ArenaNet's and issued by one of the two authorities ArenaNet has used, which I pin
    (`SIGNER_CAS`). The chain up to Windows' root certificates isn't checked, because macOS doesn't
-   have them. `install arenanet --download` fetches the installer before the engine, over https at
-   every redirect and at most 200 MB, into a folder of its own, and it gets its name in the cache only
-   once it has passed ([ADR 0056](docs/adr/0056-arenanets-own-client-downloads-the-whole-game.md)).
-4. **The game's download.** With `--download`, the checked installer runs as `Gw2-64.exe -image` in the
-   game's folder until a run finds nothing left to download, and the same command goes on to the
-   finishing touches. A stop keeps everything (`stage=image`), and running it again resumes. Otherwise
-   Steam opens `steam://install/1284210`, or ArenaNet's installer starts.
-   The command ends with `stage=waiting_game` and the window follows the download. For Steam it
-   reads `BytesDownloaded` and `BytesToDownload` in `appmanifest_1284210.acf` and waits for
-   `StateFlags` 4. For a dropped installer it waits for the 1 GB `Gw2.dat` rule.
+   have them. `install steam` and `install arenanet --download` fetch the installer before the
+   engine, over https at every redirect and at most 200 MB, into a folder of its own, and it gets
+   its name in the cache only once it has passed ([ADR
+   0056](docs/adr/0056-arenanets-own-client-downloads-the-whole-game.md)).
+4. **The game's download.** The checked installer runs as `Gw2-64.exe -image` in the game's folder,
+   `Program Files/Guild Wars 2`, until a run finds nothing left to download, and the same command goes
+   on to the finishing touches. A stop keeps everything (`stage=image`), and running it again resumes.
+   A download 0.2's Windows Steam left unfinished is finished where it is, in
+   `steamapps/common/Guild Wars 2`. An installer you dropped starts with its own window instead. Then
+   the command ends with `stage=waiting_game`, and the window follows the download and waits for the
+   1 GB `Gw2.dat` rule.
 5. **Finishing touches.** `gw2om.sh finish` creates Mullion's cache folders, puts the interface addon
    in if it's on, writes the registry settings, records `stage=finished`, and the window shows
    Ready.
 
 An import, `gw2om.sh install import <folder> [--no-settings]`, runs the engine and bottle phases,
-then Steam on the Steam route, then places the folder in the bottle's
-`steamapps/common/Guild Wars 2` with Steam's record, or in `Program Files/Guild Wars 2` for
-ArenaNet. `gw2om.sh scan` finds the installs and `gw2om.sh check-game <dir>` checks one folder.
-Both only read.
+then places the folder in the bottle's `steamapps/common/Guild Wars 2` for a Steam install, or in
+`Program Files/Guild Wars 2` for ArenaNet. Play finds the game in either. `gw2om.sh scan` finds the
+installs and `gw2om.sh check-game <dir>` checks one folder. Both only read.
 
 A move, `gw2om.sh install move`, runs the same phases from 0.1's install
 ([Moving from GW2 on Mac 0.1](#moving-from-gw2-on-mac-01)). Before the bottle it writes
-`settings.conf` from 0.1's, and on Steam's route 0.1's Steam folder, renamed, replaces the one
-Valve's installer made. It refuses while 0.1's Wine runs, and checks again before the rename,
+`settings.conf` from 0.1's, and on Steam's route 0.1's Steam folder is renamed into the
+bottle. It refuses while 0.1's Wine runs, and checks again before the rename,
 before each folder it clones and after the last. A failed or cancelled move also removes the ReShade folder and
 `reshade-compiler` it brought and `mullion.conf`, so the app's folder is as empty as before, but for
 `.session.lock`, which no removal takes while anyone may hold it. `gw2om.sh status` prints `old_install`, `move` (yes when the window should start it),
@@ -1128,40 +1120,43 @@ Settings › Help's *Start fresh*.
 
 ## The game's environment
 
-The install's own Wine calls, `wineboot` and Valve's Steam installer, get `USER`, `WINEPREFIX`,
+The install's own Wine calls, `wineboot` and ArenaNet's client, get `USER`, `WINEPREFIX`,
 `WINEDEBUG=-all`, `WINEMSYNC=1` and `WINEDLLOVERRIDES=winemenubuilder.exe=d`. I also set
-`WINE_HEAT_NO_AVX=1` when [my FEX](#my-fex) hides AVX with my matching Wine build.
-`USER` is the bottle's Windows user, the name of its folder in `drive_c/users`, or
-`crossover` for a new bottle: Mach9's Wine names the user after it
-([ADR 0019](docs/adr/0019-0.1.x-moves-into-a-new-bottle-at-the-first-start.md)). If the app inherited `WINE_COMPATDB`, `WINE_COMPATDB_FILE`, `WINE_LARGE_ADDRESS_AWARE`
-or `WINE_PROF_SERVICE`, they are removed from every Wine start, because each changes what the
-engine does for every process. The engine's built-in rules already give each process
-the tree Mullion is in, leave Gecko out, keep `rundll32.exe` from offering to install Mono, and set Steam's web helper up.
+`WINE_HEAT_NO_AVX=1` when [my FEX](#my-fex) hides AVX with my matching Wine build. `USER` is the
+bottle's Windows user, the name of its folder in `drive_c/users`, or `crossover` for a new bottle:
+Mach9's Wine names the user after it ([ADR
+0019](docs/adr/0019-0.1.x-moves-into-a-new-bottle-at-the-first-start.md)). If the app inherited
+`WINE_COMPATDB`, `WINE_COMPATDB_FILE`, `WINE_LARGE_ADDRESS_AWARE` or `WINE_PROF_SERVICE`, they are
+removed from every Wine start, because each changes what the engine does for every process. The
+engine's built-in rules already give each process the tree Mullion is in, leave Gecko out, keep
+`rundll32.exe` from offering to install Mono, and set the Windows Steam's web helper up, which
+nothing starts here.
 
 `settings.conf` holds the settings. Every start turns them into three things: the environment of
 the session's first process, `mullion.conf`, and the game's compatdb rules. `gw2om.sh env` and
 `gw2om.sh rules` print what Play would use.
 
-The environment is fixed while Steam runs, because Steam passes its own on to the game. It holds
-`USER`, `WINEPREFIX`, `WINEDEBUG=-all`, `WINEDLLOVERRIDES=winemenubuilder.exe=d`, `WINEMSYNC=1`,
-`MULLION_LOG_PATH` and `MULLION_DIAG_PATH` (the logs folder), `MULLION_LOG_LEVEL=info`,
-`MULLION_SHADER_CACHE_PATH` for Steam's own processes, `WINE_COMPATDB_FILE`, and `WINENCPU` unless the game sees every
-CPU. The AVX switch follows the same rule as at install.
-Debug logging sets `MULLION_LOG_LEVEL=debug` and `WINEDEBUG=err+all,fixme-all`, with
-`,Gw2-64.exe:+macsurface` while my `winemac.so` is in place: my driver's channel, in the launcher
-and the game only. *Fullscreen in its own Space* adds `,Gw2-64.exe:warn+nativefs`, with or without Debug
-logging: my driver's `NATIVEFS:` lines in `wine.log`.
+The environment holds `USER`, `WINEPREFIX`, `WINEDEBUG=-all`,
+`WINEDLLOVERRIDES=winemenubuilder.exe=d`, `WINEMSYNC=1`, `MULLION_LOG_PATH` and `MULLION_DIAG_PATH`
+(the logs folder), `MULLION_LOG_LEVEL=info`, `MULLION_SHADER_CACHE_PATH` for the bottle's other
+processes, `WINE_COMPATDB_FILE`, and `WINENCPU` unless the game sees every CPU. The AVX switch
+follows the same rule as at install. With a Steam account it also has `SteamAppId=1284210` and
+`SteamGameId=1284210`. Debug logging sets `MULLION_LOG_LEVEL=debug` and
+`WINEDEBUG=err+all,fixme-all`, with `,Gw2-64.exe:+macsurface` while my `winemac.so` is in place: my
+driver's channel, in the launcher and the game only. *Fullscreen in its own Space* adds
+`,Gw2-64.exe:warn+nativefs`, with or without Debug logging: my driver's `NATIVEFS:` lines in
+`wine.log`.
 
-The app sets no other `MULLION_*` variable for Steam. `mullion.conf` in the app's folder has
+The app sets no other `MULLION_*` variable there. `mullion.conf` in the app's folder has
 Mullion's options for the game, at most two lines: `d3d11.preferredMaxFrameRate = <cap>` with a frame
 cap and `d3d11.metalSpatialUpscale = True` with *Sharpen Subsample mode* on. The app writes the file
 again when either setting changes, at Repair and at Play. It refuses while a folder or a link is in
 that place. A `dxmt.conf` an earlier version wrote is removed, and one I edited or a link stays.
 
 `compatdb.rules` in the app's folder is the file `WINE_COMPATDB_FILE` names. Every Wine process
-reads it when it starts, so a change reaches the next game start even while Steam runs. Play
-writes it before it starts anything, to a temporary file that it then renames. The rules are in the
-text Mach9's compatdb reads. With everything on and raw mouse-look off they are:
+reads it when it starts, so a change reaches the next game start. Play writes it before it starts
+anything, to a temporary file that it then renames. The rules are in the text Mach9's compatdb
+reads. With everything on and raw mouse-look off they are:
 
 ```text
 exe=Gw2-64.exe;gcmouse=false;metal_hud=true;dll_overrides=d3d11,dxgi=n,b;dll_overrides=version=n,b;env=MULLION_CONFIG_FILE=<app folder>/mullion.conf;env=MULLION_SHADER_CACHE_PATH=<caches>/mullion/Gw2-64.exe
@@ -1175,12 +1170,11 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
 - `metal_hud` is there while the Metal HUD is on. The engine turns it into the `MTL_HUD_` variables
   in the game only. `CefHost.exe`, which the game starts for its launcher and the Trading Post,
   would inherit them, so its rule takes them away.
-- `d3d11,dxgi=n,b` is there while a `d3d11.dll` or `dxgi.dll` is in the game folder, such as
-  arcdps or Nexus. `version=n,b` is there while the larger interface is on, or the interface addon
-  is there for its import bodies alone. Another program's `version.dll` gets it only with the
-  larger interface on, as before. With no such file Wine loads its own. Changing any *Larger
-  interface* row refreshes an existing `compatdb.rules` immediately, so the next start from
-  an open Steam picks up the change. My `compatdb.local` lines still come last.
+- `d3d11,dxgi=n,b` is there while a `d3d11.dll` or `dxgi.dll` is in the game folder, such as arcdps
+  or Nexus. `version=n,b` is there while the larger interface is on, or the interface addon is there
+  for its import bodies alone. Another program's `version.dll` gets it only with the larger
+  interface on, as before. With no such file Wine loads its own. Changing any *Larger interface* row
+  refreshes an existing `compatdb.rules` immediately. My `compatdb.local` lines still come last.
 - `emulate_modeset=false` is always there. Mach9 0.8.1's built-in rules turn it on for every
   process, and Wine takes a rule's value over the registry's `EmulateModeset=N`, so without this
   line the game's Gamma slider does nothing again. It names every process because the session's
@@ -1188,8 +1182,10 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
 - `MULLION_CONFIG_FILE` names `mullion.conf`, so its options reach the game alone. `CefHost.exe`
   gets it removed.
 - `MULLION_SHADER_CACHE_PATH` keeps Mullion's shader cache in the app's cache folder, never in the
-  per-user one another setup may use. The game, `CefHost.exe`, Steam's processes and Blish HUD each
-  have a folder of their own under `mullion/`.
+  per-user one another setup may use. The game, `CefHost.exe`, Blish HUD and the bottle's other
+  processes (`steam/`) each have a folder of their own under `mullion/`.
+- `env=WINE_MAC_STEAM_OVERLAY=1` is in the game's rule for a `play --buy-gems` session and gone at
+  the next Play. My `winemac.so` then loads Steam's overlay into the game. `CefHost.exe` never gets it.
 - The `WINE_HEAT_*` entries are my `ntdll.so`'s switches, which it acts on in `Gw2-64.exe` only.
   They follow the cache path, one `env=` field each, and only while my file is in place. The table
   `HEAT_SWITCHES` in `gw2om.sh` has one row per setting, `<key> <entry>`: *Job wakes* writes
@@ -1223,10 +1219,10 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   `CefHost.exe`'s rule unsets each of them again with an empty value.
 - `WINE_MAC_APP_ICON` comes right after the cache path and tells my `winemac.so` which icon the game
   has in Cmd+Tab and the Dock ([ADR 0044](docs/adr/0044-my-loader-carries-the-apps-icon.md)):
-  `bundle` keeps the icon of [my loader](#my-loader) while it is in place and has one, else it is the
-  path of the app's `AppIcon.icns`. Without it, or with a driver that doesn't know it, the game shows
-  its Windows icon, which has no margin and looks too large. Steam keeps its own icon, and
-  `CefHost.exe`'s rule unsets it.
+  `bundle` keeps the icon of [my loader](#my-loader) while it is in place and has one, else it is
+  the path of the app's `AppIcon.icns`. Without it, or with a driver that doesn't know it, the game
+  shows its Windows icon, which has no margin and looks too large. Other programs of the bottle keep
+  their own icon, and `CefHost.exe`'s rule unsets it.
 - `WINE_MAC_APP_NAME=Guild Wars 2` comes after it, always, and while `Guild Wars 2.app` is in the
   app's folder with an icon, `WINE_MAC_APP_BUNDLE`, its path, and `WINE_MAC_APP_BUNDLE_ID`
   ([ADR 0045](docs/adr/0045-the-game-has-a-bundle-of-its-own-for-macos.md)). With them my `winemac.so`
@@ -1488,13 +1484,13 @@ suite moves the app's icon files and that bundle away for the others.
 
 A setting change that only changes the rules or `mullion.conf` takes effect at the next game start.
 One that changes the environment, the registry or the engine's files (`ncpu`, `debug`, `retina`,
-`wine`, `macdrv`, `fex`) waits until Steam has
-quit.
+`wine`, `macdrv`, `fex`) waits until the session's Wine has ended.
 
 The other settings:
 
 | Key | Sets |
 |---|---|
+| `account` | how Play signs in: `steam` through Steam for Mac, `arenanet` with the launcher's own login. Without a line it follows the way the game was installed (`route` in `state`), so an update from 0.2 keeps working. No row in Settings yet |
 | `retina` | `RetinaMode` in the bottle's `user.reg` |
 | `fpscap` | `d3d11.preferredMaxFrameRate` in `mullion.conf` |
 | `ncpu` | `WINENCPU`, bounded by `sysctl hw.logicalcpu` |
@@ -1515,97 +1511,103 @@ lock, so if a game session holds it, the change waits for the next Play that fin
 sequenceDiagram
     participant W as Window
     participant P as gw2om.sh play
-    participant S as Steam
+    participant S as Steam for Mac
     participant G as Gw2-64.exe
     participant X as Session watcher
     W->>P: Play
+    P->>S: gw2-steam-probe --preflight, with a Steam account
+    S-->>P: running, signed in, has the game
     P->>P: take the session lock
     P->>P: write registry, Mullion's options and compatdb rules
-    P->>S: steam.exe -applaunch 1284210, with -silent once Steam remembers a login
+    P->>G: Gw2-64.exe -provider Steam
     P->>X: start the watcher, hand it the lock
-    S->>G: start the game
+    G->>S: sign in, through gw2steamclient
     X->>X: wait up to 15 minutes for the game
     G-->>X: the game quits
     X->>X: wait 30 seconds in case it restarts
-    opt if Play started Steam hidden, its window stayed hidden and quitsteam is on
-        X->>S: steam.exe -shutdown
-        X->>X: after 20 seconds, wineserver -k if Steam still runs
-    end
+    X->>X: wait for the bottle's Wine to end, put the registry value back
 ```
 
-`gw2om.sh play` runs `steam.exe -applaunch 1284210 <launch options>` on the Steam route, adding
-`-silent` once Steam's `config/loginusers.vdf` has a user with `"RememberPassword" "1"`. On the
-ArenaNet route it runs `Gw2-64.exe <launch options>`. It also writes `session.env` and rotates the
-logs when no session runs. `session.env` records the engine and its Wine and FEX commits, Mullion's version and commit, the
+`gw2om.sh play` runs `Gw2-64.exe -provider Steam <launch options>` for a Steam account, and
+`Gw2-64.exe <launch options>` for an ArenaNet one or with `-provider Portal` in the launch options.
+No Windows `steam.exe` ever starts. It also writes `session.env` and rotates the logs when no session
+runs. `session.env` records the engine and its Wine and FEX commits, Mullion's version and commit, the
 `ntdll.so` and `winemac.so` the session loads (`LIB_wine`, `LIB_macdrv`: mine or the engine's,
-its commit and sha256), the FEX it loads (`LIB_fex`: `mine <commit> <sha256>` or `engine`), the
-settings, the environment and the rules.
+its commit and sha256), the FEX it loads (`LIB_fex`: `mine <commit> <sha256>` or `engine`), my
+`gw2steamclient` (`LIB_gw2steamclient`), how the game signs in (`SIGN_IN`) and whether the session has
+the overlay (`BUY_GEMS`), the settings, the environment and the rules.
+
+### Steam for Mac
+
+`gw2om.sh steam-status` runs the app's helper, `gw2-steam-probe --preflight`, and prints
+`steam_status` and `steam_reason`. The helper checks that `/Applications/Steam.app` is as Valve signed
+it, asks the Steam that runs whether someone is signed in and has the game, and never asks for a
+ticket. `status` prints `steam_status` too, and gives the helper 3 seconds.
+
+| `steam_status` | Means |
+|---|---|
+| `ok` | Steam can serve the game |
+| `not_installed` | no Steam in the Applications folder |
+| `not_running` | Steam isn't open, or hasn't finished its first update |
+| `not_signed_in` | nobody is signed in |
+| `not_subscribed` | the account doesn't have Guild Wars 2 |
+| `untrusted` | the app there isn't as Valve signed it |
+| `error` | anything else, such as a Steam that doesn't answer |
+
+The game loads Steam's client library from the path in
+`HKCU\Software\Valve\Steam\ActiveProcess\SteamClientDll64`. For a Steam session Play puts my
+`gw2steamclient` there, `C:\windows\system32\gw2steamclient.dll`, whose Unix half,
+`lib/wine/aarch64-unix/gw2steamclient.so`, talks to Steam for Mac. It writes what was there before
+to `steamclient-was` in the app's folder, and the watcher puts that back once the session's Wine has
+ended. If the watcher was killed, the next `play`, `repair` or install does it. Install, Repair and
+Play put both files in place. A build of the app without `gw2steamclient` refuses to play with a
+Steam account and says so. Why it works this way is in [ADR
+0057](docs/adr/0057-native-macos-steam-direct-cutover.md).
+
+### The session
 
 Play refuses while a `Gw2-64.exe` of another app runs, such as 0.1.x's or a Mach9.app's: one
 account, one login. While this bottle's game runs, Play brings it to the front instead. Every Wine
 process here runs as the engine's loader, `app.mach9.loader`, or as mine,
-`cz.jandrly.gw2onmac.game`, and so does Steam's, so the window finds the game by the pid that
-`status` and `session-status` print as `game_pid`.
+`cz.jandrly.gw2onmac.game`, so the window finds the game by the pid that `status` and
+`session-status` print as `game_pid`.
 
 One session runs at a time. The session's lock is a kernel `flock` on `.session.lock`, taken by the
 app's helper `helpers/sessionlock`. Play takes it before it writes registry settings, and passes it to the
 watcher, `gw2om.sh watch-session`, which it starts detached so the window can quit. The lock ends
 with the watcher, so nothing stale is left behind. After Play writes the first version of the
-`session` file, the watcher is its only writer. Others append requests to `session.req`: `join` from
-a second Play, `shown` from *Show Steam*. The watcher applies them in order.
+`session` file, the watcher is its only writer. A second Play appends a `join` request to
+`session.req`, and the watcher applies requests in order.
 
-The watcher follows the engine's own processes. It waits up to 15 minutes for `Gw2-64.exe`, since
-Steam may update itself and ask for a sign-in first. When the game quits it waits 30 seconds. Then,
-if this Play started Steam in the background, it runs `steam.exe -shutdown` through the engine with
-the game's environment, and if Steam still runs 20 seconds later, `wineserver -k` for this bottle
-only.
+The watcher follows the engine's own processes. It waits up to 15 minutes for `Gw2-64.exe`. When the
+game quits it waits 30 seconds, since the patcher or a restart may start the game again. After a Steam
+session it then gives the bottle's Wine 20 seconds to end and puts the registry value back. It starts
+nothing but Blish HUD, and it never quits Steam for Mac.
 
-It leaves Steam alone when:
+A second Play during a session joins it. That happens while the game starts, or in the grace after it
+quit. The second Play waits until the watcher has the request, and the watcher waits for the game
+again. Once the session is ending, Play waits for it and starts one of its own. If the watcher doesn't
+answer, Play starts nothing and asks you to try again in a few seconds.
 
-- Steam was running before Play
-- Steam's window showed, before the first sign-in or with *Open Steam in background* off
-- *Quit Steam with game* is off
-- someone brought Steam's window up during the session
-- the game never started, by the timeout or because Steam closed first
-
-Play decides whether Steam belongs to the session by looking at the bottle's processes before it
-starts Steam. The bottle's Steam only ever starts through Play, so a `steam.exe` that changes
-without a request is Steam restarting itself after an update.
-
-A second Play during a session joins it. That happens while Steam starts the game, or in the grace
-after it quit. The second Play waits until the watcher has the request, and the watcher waits for
-the game again. If no Steam ran before that Play, Steam counts as the session's. Once the watcher
-has decided to quit Steam, or if it doesn't answer, Play starts nothing and asks you to try again in
-a few seconds.
-
-The `session` file's `stage` is one of `waiting_game`, `playing`, `grace`, `closing_steam` or
-`done`, with a `result`. The watcher logs to `install.log` under `---- session`, and Uninstall stops
-it.
+The `session` file's `stage` is one of `waiting_game`, `playing`, `grace`, `ending` or `done`, with a
+`result`. The watcher logs to `install.log` under `---- session`, and Uninstall stops it.
 
 ### The start's stages
 
 The window polls `gw2om.sh session-status` once a second while a session runs. It prints `stage`,
-`detail`, `progress`, `elapsed`, `game_elapsed`, `steam`, `game`, `game_pid`, `closing` and
-`quit_steam`. The stages come from these signals:
+`elapsed`, `game_elapsed`, `route`, `game`, `game_pid` and `watching`. `detail`, `progress`, `steam`,
+`closing` and `quit_steam` are still there for the window, and always the same. The stages come from
+these signals:
 
 | Stage | Detected by |
 |---|---|
-| Starting Steam | a start is under way and Steam hasn't signed in |
-| Updating Steam | Steam's `logs/bootstrap_log.txt` verifies Steam's files, or downloads or installs an update, with its percent |
-| Signing in | `steamwebhelper.exe` runs and `logs/connection_log.txt` shows no logon since the start |
-| Checking game files | `logs/content_log.txt` has app 1284210 validating or updating. An update's percent comes from its appmanifest |
-| Starting Guild Wars 2 | Steam has signed in, or `Gw2-64.exe` runs |
+| Starting Guild Wars 2 | a start is under way, or `Gw2-64.exe` runs |
 | Playing | Mullion's log for this session has the device (`Using feature level`) |
 
-Only the session's lines count, meaning Steam's log lines from the session's start on, and only
-their state lines. Nothing from them is printed, so no account name or ID leaves `session-status`. `status`
-prints `session=live` while the watcher waits for the game, follows it, sits in the grace or
-closes Steam, which is how the window picks a session up when it opens. A Steam idling on its own
-doesn't count. A Play that joins a session restarts the stages with `session-status --since <time>`.
-
-`gw2om.sh show-steam` runs `steam.exe steam://open/main` through the engine and sends the watcher a
-`shown` request, so that Steam stays open after the game. If Steam is already quitting, the window
-stays shut.
+`status` prints `session=live` while the watcher waits for the game, follows it or sits in the grace,
+which is how the window picks a session up when it opens. A Play that joins a session restarts the
+stages with `session-status --since <time>`. `gw2om.sh show-steam` starts nothing any more and says
+where Steam is.
 
 ## Game Mode
 
@@ -1613,7 +1615,7 @@ macOS turns Game Mode on only for a process whose executable sits in a bundle wi
 `LSSupportsGameMode`. On this engine every Wine process runs as the loader in `wine.app`, whose
 `Info.plist` carries `LSSupportsGameMode`, `GCSupportsGameMode` and the games category, so the app
 has nothing to switch. The banner's icon comes from `Guild Wars 2.app` ([My loader](#my-loader)). `status` prints `gamemode=engine`. Settings has no row for it since #269. Whether the game gets Game Mode
-when Steam starts it, rather than Launch Services, is still to be seen in play.
+when the script starts it, rather than Launch Services, is still to be seen in play.
 
 ## Raw mouse-look in the driver
 
@@ -1648,7 +1650,7 @@ and `dxgi` as `n,b`, so that addon loads first. The addon then loads `system32\d
 which the compatdb points at the tree Mullion is in. I checked the chain on 2026-11-08, still with DXMT, with arcdps
 1.2026.1023.2303. arcdps loaded system32's `d3d11.dll`, that loaded `winemetal.dll`, and a device
 came up.
-Without an addon the game gets the built-in directly. Steam and the launcher keep Wine's default
+Without an addon the game gets the built-in directly. The launcher keeps Wine's default
 order.
 
 `rundll32.exe` gets the same `d3d11` and `dxgi` as `n,b` while an addon's `d3d11.dll` or
@@ -1710,17 +1712,17 @@ pins in `gw2om.sh`, and Repair or *Reinstall the engine* unpacks it.
 `.lock-claim`, a kernel lock taken through the same `sessionlock` helper. Only the owner removes
 the lock. `.lock-claim` lives in the logs folder, which Uninstall keeps, so it's always the same
 file. Each contender holds the claim only for those steps and releases it before anything else runs,
-so Wine and Steam never inherit it. A contender waits up to 5 seconds for the claim, which
+so Wine never inherits it. A contender waits up to 5 seconds for the claim, which
 `GW2_ON_MAC_LOCK_WAIT` changes.
 
 Repair and *Reinstall the engine* take the install lock first, then the session lock without
 waiting. They check for Wine processes and read the engine's version under both locks and keep
-them through cleanup on failure. Without the session helper, both commands, Play and *Show Steam*
+them through cleanup on failure. Without the session helper, both commands and Play
 refuse to start.
 
-A second Play and *Show Steam* can launch while the watcher holds the session lock. To cover the
-instant the watcher or Steam quits, every engine change takes `.launch-lock` in the logs folder
-after the session lock. Play and *Show Steam* take it before checking the engine again and keep it
+A second Play can launch while the watcher holds the session lock. To cover the
+instant the watcher quits, every engine change takes `.launch-lock` in the logs folder
+after the session lock. Play takes it before checking the engine again and keeps it
 until the new process appears in the engine or exits. Neither lock goes to Wine.
 
 ## Logs in depth
@@ -1876,8 +1878,8 @@ a `<sha256>  <file>` line for each file, and no `base:` line. Staging takes them
 `work/gw2steamclient-arm64/install` (`GW2STEAMCLIENT_BUILD`) into `prebuilt/gw2steamclient` and
 refuses another engine, a file that isn't the one its `VERSION` names or a `.so` without a valid
 signature. `WINE_COMMIT` checks its commit when it's there, and `GW2STEAMCLIENT_COMMIT` requires it.
-The app carries it in `components/gw2steamclient`, and `gw2om.sh` doesn't use it yet: Steam still
-runs in Wine.
+The app carries it in `components/gw2steamclient`, and Play uses it for a Steam account
+([Steam for Mac](#steam-for-mac)).
 
 **Where my FEX comes from.** My FEX fork's `GW2` workflow builds it for this engine (#109) and
 publishes each push to its `gw2-on-mac` as the asset `fex-arm64-<commit>.tar.xz` of jdrly/FEX's
@@ -2069,22 +2071,22 @@ What still needs my Mac is signing with my Developer ID, notarizing and publishi
 (`scripts/release.sh`, which has Sparkle's key and my Developer ID), the checks of ArenaNet's real
 client and the real arcdps, and playing.
 
-`scripts/test-sandbox.sh` tests the backend of a built app end to end in `work/app-sandbox/test`.
-It uses a stand-in engine archive whose `bin/wine` only pretends, plays Steam's and
-ArenaNet's downloads itself, and uses a clone of the game's own ArenaNet-signed `Gw2-64.exe` as the
-installer to check. That's `SIGNED_PE`, by default the copy in my development workspace's bottle.
-Without one, those checks are skipped. The download from ArenaNet has stand-ins of its own, a
-program signed by a certificate the run makes and an https server on localhost
-(`scripts/sandbox/arenanet-fixture.py`). It covers:
+`scripts/test-sandbox.sh` tests the backend of a built app end to end in `work/app-sandbox/test`. It
+uses a stand-in engine archive whose `bin/wine` only pretends, plays ArenaNet's downloads itself,
+has a stand-in for the Steam probe (`GW2_ON_MAC_STEAM_PROBE`), and uses a clone of the game's own
+ArenaNet-signed `Gw2-64.exe` as the installer to check. That's `SIGNED_PE`, by default the copy in
+my development workspace's bottle. Without one, those checks are skipped. The download from ArenaNet
+has stand-ins of its own, a program signed by a certificate the run makes and an https server on
+localhost (`scripts/sandbox/arenanet-fixture.py`). It covers:
 
 - dry runs, both routes, finish, every setting and its effect, and the addon
-- Mullion in the engine's tree with the engine's own next to it as it ships, its link left alone. 0.2.x's
-  trees and an earlier build of Mullion replaced at Play or Repair, a changed, missing, linked or
-  unknown file refused at Play and put right by Repair, a switch killed before and between its
-  renames and finished by the next Play, a switch refused while Steam runs, and an app without
-  Mullion's files starting nothing. `mullion.conf` at every cap, with and without MetalFX, the
-  retired settings refused by `set` and dropped from 0.2.x's `settings.conf`, the generated
-  `dxmt.conf` removed and an edited one kept, and a shader cache folder for each program
+- Mullion in the engine's tree with the engine's own next to it as it ships, its link left alone.
+  0.2.x's trees and an earlier build of Mullion replaced at Play or Repair, a changed, missing,
+  linked or unknown file refused at Play and put right by Repair, a switch killed before and between
+  its renames and finished by the next Play, a switch refused while the bottle's Wine runs, and an
+  app without Mullion's files starting nothing. `mullion.conf` at every cap, with and without
+  MetalFX, the retired settings refused by `set` and dropped from 0.2.x's `settings.conf`, the
+  generated `dxmt.conf` removed and an edited one kept, and a shader cache folder for each program
 - my `ntdll.so` in the engine with the engine's own next to it, the switch to the engine's own and
   back, a switch waiting while a session runs, a switch cut short, an earlier build of mine, a
   foreign file left for Repair, the `WINE_HEAT_*` entries in the rules, the session's record and
@@ -2099,9 +2101,9 @@ program signed by a certificate the run makes and an https server on localhost
   the other registry settings, the `nativefs` channel in `WINEDEBUG` with and without Debug logging,
   `set` refused while the game or the session runs, and the report's block from a stand-in
   `wine.log`
-- my `winemac.so` with the engine's own `win32u.so` restored over an earlier build's copy,
-  Play refusing a mix while Steam runs and finishing the switch after Steam quits, and Repair
-  recovering a missing original
+- my `winemac.so` with the engine's own `win32u.so` restored over an earlier build's copy, Play
+  refusing a mix while the bottle's Wine runs and finishing the switch after it has ended, and
+  Repair recovering a missing original
 - raw mouse-look's registry values, which go to `Gw2-64.exe` only and never set `PhysicalKeyboard`,
   and registry writes waiting while a session holds the lock
 - arcdps on and off from a stand-in deltaconnected.com, set by `GW2_ON_MAC_ARCDPS_URL` to a
@@ -2149,14 +2151,15 @@ program signed by a certificate the run makes and an https server on localhost
   with their `Z:\` paths, Blish HUD's logs with a dummy GW2 API key in them and in its
   `settings.json`, which must be nowhere in the zip, the session report's crash line, a release build's Collect Logs,
   uninstall, and a failed install's rollback
-- Steam's `-silent` with and without a remembered login, and the CPU counts
-- the session's watcher, with stand-in Steam and game processes and shorter times
-  (`GW2_ON_MAC_WATCH_TIMEOUT`, `GW2_ON_MAC_WATCH_GRACE`, `GW2_ON_MAC_WATCH_QUITWAIT`,
-  `GW2_ON_MAC_WATCH_POLL`). Cases: Steam quits after the game, a restart within the grace, a Steam
-  already running, the setting off, Steam's window shown, the timeout, Steam closed before the
-  game, Steam restarting itself, a `shown` request, Play in the grace, Play while Steam quits, one
-  watcher per session including two Plays at once, a stale lock file and a held lock that doesn't
-  answer, the `wineserver -k` fallback, and Uninstall stopping the watcher.
+- Steam for Mac: each answer of the probe and what the app makes of it, my `gw2steamclient` put in and
+  repaired, the registry value written, kept and put back, also after a killed watcher, the direct
+  start with both app ids, `--buy-gems` for one session, `-provider Portal`, an install with a Steam
+  account and 0.2.x's install played where it is
+- the session's watcher, with stand-in game processes and shorter times (`GW2_ON_MAC_WATCH_TIMEOUT`,
+  `GW2_ON_MAC_WATCH_GRACE`, `GW2_ON_MAC_WATCH_QUITWAIT`, `GW2_ON_MAC_WATCH_POLL`): the game
+  quitting, a restart within the grace, the timeout, Play in the grace and while the session ends,
+  one watcher per session including two Plays at once, a stale lock file and a held lock that
+  doesn't answer, and Uninstall stopping the watcher
 - existing game files: stand-in GW2 on Mac 0.1, CrossOver, Whisky and wrapper bottles with a
   sparse `Gw2.dat`, the scan, arcdps and another `d3d11.dll` left behind, a checksum of 0.1's
   folders before and after, 0.1's game refused by the scan, check-game and the import (by its path
@@ -2221,15 +2224,15 @@ The checks are in `scripts/sandbox/`, one file per area, with what all of them n
   before it left.
 - `scripts/test-sandbox.sh --group <group>` runs one of the five groups Checks has a job for (`GROUP`
   in the environment does the same). `settings` is one Steam install's life from the dry runs to
-  Collect Logs, then My loader and Metal's cache and the game's own bundle. `sessions` is Steam in the
-  background to Repair and Settings › Help, and `addons` ReShade to Uninstall, then the ArenaNet route,
+  Collect Logs, then My loader and Metal's cache and the game's own bundle. `sessions` is the busy
+  checks to Repair and Settings › Help, and `addons` ReShade to Uninstall, then the ArenaNet route,
   a failed install, Stop waiting and the download from ArenaNet. Those two make an install of their own first (`fixture_install`).
   `rest` is the `CALL_LIMIT` self-test, existing game files and a development build's switches. `move`
   is the move of GW2 on Mac 0.1's install, which also starts from nothing.
 - `scripts/test-sandbox.sh --slice <area>[,<area>...]` runs an area alone, on an install its fixture
-  makes. `core-smoke` is one more slice: a dry run, an install through Steam and a Play, in well under a
-  minute. A slice that passes is not a pass of its group
-  ([ADR 0047](docs/adr/0047-a-narrow-change-runs-its-own-slices-of-the-sandbox.md)).
+  makes. `core-smoke` is one more slice: a dry run, an install with a Steam account and a Play, in
+  well under a minute. A slice that passes is not a pass of its group ([ADR
+  0047](docs/adr/0047-a-narrow-change-runs-its-own-slices-of-the-sandbox.md)).
 
 On one Mac, run them one at a time: each ends every watch-session of this app. At its end the suite
 prints the seconds each section took, and on a runner it adds them to the job's summary.
@@ -2414,7 +2417,7 @@ src/collect-logs.sh        Collect Logs…
 src/helpers/procpaths.c    every process's real executable, for gw2om.sh's busy checks
 src/helpers/sessionlock.c  the kernel lock (flock) for the game session and the install lock's claim
 src/helpers/steam-probe/   gw2-steam-probe, whether the Steam for Mac that is running can serve the
-                           game: --inspect and --preflight alone. Nothing starts it yet. Its Linux
+                           game: --inspect and --preflight alone. Play and `install steam` ask it. Its Linux
                            tests: make -C src/helpers/steam-probe test-asan
 src/fonts/, src/art/, src/AppIcon.icon, src/make-icon.swift, src/Info.plist
 addon/ui-scale/            the interface addon's source (version.dll) and its native test

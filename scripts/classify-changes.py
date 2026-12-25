@@ -92,10 +92,12 @@ for _slices, _functions in (
         loader_register identity_plist identity_make identity_whole identity_stage
         loader_switch loader_mend loader_settled loader_takes_files engine_files_in"""),
     ("steam", "cmd_end_leftovers cmd_vmmap"),
-    ("watch", """join_session start_watcher watch_stage apply_requests watch_exit watch_poll
-        steam_decision cmd_watch_session"""),
-    ("stages", """etime_seconds steam_update_state steam_content_state steam_signed_in
-        cmd_session_status"""),
+    ("install play", "steam_ready cmd_steam_status"),
+    ("play watch", """steamclient_put steamclient_so steamclient_dll steamclient_set
+        steamclient_restore steamclient_settle"""),
+    ("watch", """join_session session_ending start_watcher watch_stage apply_requests watch_exit
+        watch_poll watch_end cmd_watch_session"""),
+    ("stages", "etime_seconds cmd_session_status"),
     ("stages watch", "session_request session_live"),
     ("repair steam", "libs_other"),
     ("repair watch", "cmd_reinstall_engine"),
@@ -123,7 +125,7 @@ HUBS = frozenset(words("""
     apply_engine_files apply_registry on_install_exit move_recover recover_pending lock wine_do
     wine_cpu_env loader_settle identity_orphan macos_gate move_undo install_moved import_game
     repair_files uninstall_files dev_lines set_arcdps set_reshade
-    sync_uiscale cmd_show_steam cmd_uninstall
+    sync_uiscale cmd_uninstall
 """))
 
 # A change to one of these runs the check of Mach9's and my loader's real signatures, as a whole
@@ -502,7 +504,7 @@ def self_test():
             ("hf_local_out", "dev-switches"), ("sync_arcdps", "arcdps addons"), ("reshade_compiler", "reshade addons"),
             ("preset_effects", "presets"),
             ("dev_gone", "dev-switches"), ("identity_plist", "loader"), ("cmd_vmmap", "steam"), ("watch_poll", "watch"),
-            ("steam_signed_in", "stages"), ("libs_other", "repair steam"), ("cmd_stop_waiting", "uninstall"),
+            ("etime_seconds", "stages"), ("steamclient_put", "watch"), ("libs_other", "repair steam"), ("cmd_stop_waiting", "uninstall"),
             ("uninstall_files", "uninstall move"), ("game_line", "import"), ("addons_restore", "move")):
         is_slices(name + "()", run([BACKEND], name), want)
     for a in SLICES:

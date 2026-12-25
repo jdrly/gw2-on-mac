@@ -5,8 +5,9 @@ wrote them down on 2026-11-17, after 0012 and 0013 had landed, and kept their nu
 those two. Their dates don't follow their numbers. A new decision takes the next free number.
 
 0001, 0002 and 0014 are about 0.1.x and live on `main`. 0003 to 0010, 0012, 0013, 0015 to 0047,
-0051, 0052 and 0054 are about the 0.2 line on this branch, `arm64`. 0011 is on both. The two branches share one set of
-numbers, so a number taken on one is not used on the other.
+0051, 0052 and 0054 are about the 0.2 line on this branch, `arm64`, and 0057 is about 0.3 there. 0011
+is on both. The two branches share one set of numbers, so a number taken on one is not used on the
+other.
 
 | File | Decided | One line |
 |---|---|---|
@@ -62,3 +63,4 @@ numbers, so a number taken on one is not used on the other.
 | [0054](0054-mullion-is-the-only-d3d11-driver.md) | 2026-12-24 | Every build carries Mullion, pinned and checked, in the engine's `lib/wine/dxgi/dxmt`, and no DXMT of mine. No session starts on anything else. The app writes two options and no switch, and `dxmt`, `metal`, `warm` and `vsync` stop being settings. |
 | [0055](0055-the-launcher-kits-window-is-the-only-one.md) | 2026-12-25 | The launcher kit's shell is the app's only window, with Settings as a drawer of four tabs (Game, Display, Addons, Help). `makeAppWindow` sizes it, not the kit, to keep the fix of the macOS 26 layout loop. From its disk image the app only asks to be moved, and a Settings action holds quitting |
 | [0056](0056-arenanets-own-client-downloads-the-whole-game.md) | 2026-12-25 | *Download from ArenaNet* fetches ArenaNet's installer over https alone, checks it and runs it as the game's client with `-image` until nothing is left to download. The script supervises it, a stop keeps everything (`stage=image`), and `check-setup` pins the two authorities that issued ArenaNet's certificates. |
+| [0057](0057-native-macos-steam-direct-cutover.md) | 2026-12-25 | 0.3.x plays a Steam account through Steam for Mac: Play checks it, then starts `Gw2-64.exe -provider Steam` with my `gw2steamclient`. No Windows Steam is downloaded or started. New installs get the game from ArenaNet with `-image`, and `play --buy-gems` loads the overlay for one session. |

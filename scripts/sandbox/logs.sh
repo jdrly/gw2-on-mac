@@ -157,6 +157,10 @@ check "  the session report names the log with ~ for home" \
   [ "$(head -1 "$Z/session-report.txt")" = "Log file: ~/Library/Logs/$APP_FOLDER/Gw2-64_d3d11.log" ]
 check "  the session report says which Mullion ran, and that it measures no frame rate" \
   eval 'has "$Z/session-report.txt" "^Driver that ran: Mullion, $(sed -n 1p "$COMP/mullion/VERSION") (jdrly/mullion $(sed -n "s/^commit: //p" "$COMP/mullion/VERSION" | cut -c1-11))$" && has "$Z/session-report.txt" "^Frame rate, frame times, hitches and compile waits: not measured" && ! grep -q "^Frame rate: " "$Z/session-report.txt"'
+SCV="$(sed -n 's/^commit: //p' "$COMP/gw2steamclient/VERSION")"
+check "  how the game signed in and my gw2steamclient, in the report and in system-info.txt" \
+  eval 'has "$Z/session-report.txt" "^Signed in with: steam, the overlay for buying gems off$" && has "$Z/session-report.txt" "^gw2steamclient in the engine: mine, jdrly/wine $SCV$" &&
+    has "$Z/system-info.txt" "^  gw2steamclient: this app.s .*jdrly/wine ${SCV:0:12}, " && has "$Z/system-info.txt" "^Account mode: steam, Steam for Mac ok; the last session signed in with steam, Steam.s overlay for buying gems off$" && has "$Z/logs/session.env" "^BUY_GEMS=off$"'
 check "  what its log says: the feature level, the warnings, the errors and the last one" \
   eval 'has "$Z/session-report.txt" "^Its log: Direct3D feature level 11.1, 1 warnings, 2 errors$" && has "$Z/session-report.txt" "^  the last error: the last one, at ~/Library$"'
 check "  this session's flight dump and profile named, not an older profile" \

@@ -42,4 +42,5 @@ of its own, `-image`, that downloads the whole game and quits.
   carries a timestamp from before that.
 - What `-image` does under Wine is read from the client's switches and tested with a stand-in only. A
   clean install and one update of the client itself on a Mac come before a release.
-- The Steam route is untouched.
+- The Steam route is untouched. Since [ADR 0057](0057-native-macos-steam-direct-cutover.md) it downloads
+  the game this way too.

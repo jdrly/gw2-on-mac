@@ -39,7 +39,10 @@ end_sandbox_processes() { [ ! -d "$SANDBOX" ] || pkill -f "^$(cd "$SANDBOX" && p
 end_sandbox_processes
 # (and the watchers of an earlier run, which ran that run's clone of the app, below)
 [ ! -d "$SANDBOX/app" ] || pkill -f "^/bin/bash $(cd "$SANDBOX" && pwd -P)/app/.*/Contents/Resources/gw2om.sh watch-session" 2>/dev/null || true
-# sessions_reset: a section that plays starts from no session: no stand-in game or Steam, no
+# (and the web server that stands in for ArenaNet's)
+end_arenanet() { pkill -f "arenanet-fixture.py serve $SANDBOX/arenanet/www " 2>/dev/null || true; }
+end_arenanet
+# sessions_reset: a section that plays starts from no session: no stand-in game, no
 # watcher and no holder of the session's lock left by an earlier check (one that failed leaves
 # them running for minutes, and every check after it would fail on them)
 sessions_reset() {
@@ -48,7 +51,7 @@ sessions_reset() {
   pkill -f "^$APP/Contents/Resources/helpers/sessionlock hold" 2>/dev/null || true
   while pgrep -f "^/bin/bash $GW2OM watch-session" >/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
   # (and a write of them a killed watcher left half done: put's <file>.new.<pid>)
-  rm -f "$AD/session" "$AD/session.req" "$AD"/session.new.* "$AD"/session.req.new.* "$SANDBOX/steam.pid" "$SANDBOX/game.pid"
+  rm -f "$AD/session" "$AD/session.req" "$AD"/session.new.* "$AD"/session.req.new.* "$SANDBOX/game.pid"
 }
 rm -rf "$SANDBOX" "$FAILED"
 mkdir -p "$SANDBOX"
@@ -115,6 +118,15 @@ if [ -f "$COMP/kosmickrisp/libvulkan_kosmickrisp.dylib" ]; then MYKK=yes; else M
 MYKK_COMMIT="$(sed -n 's/^commit: //p' "$COMP/kosmickrisp/VERSION" 2>/dev/null || true)"
 ENGINE_MESA=ec4684d478
 kkb() { [ "$MYKK" = yes ]; }
+# My gw2steamclient (components/gw2steamclient): a Play with a Steam account needs it, so an app
+# without it (a dev build) gets a stand-in here
+if [ ! -f "$COMP/gw2steamclient/VERSION" ]; then
+  mkdir -p "$COMP/gw2steamclient"
+  echo "stand-in gw2steamclient.dll" >"$COMP/gw2steamclient/gw2steamclient.dll"
+  echo "stand-in gw2steamclient.so" >"$COMP/gw2steamclient/gw2steamclient.so"
+  printf 'stand-in\ncommit: %040d\nengine: stand-in record, sha256 %s\n' 0 "$(sed -n 's/^ENGINE_SHA256=\([0-9a-f]*\).*/\1/p' "$G")" >"$COMP/gw2steamclient/VERSION"
+fi
+MYSC_COMMIT="$(sed -n 's/^commit: //p' "$COMP/gw2steamclient/VERSION")"
 # My mmdevapi.dll (components/mmdevapi): in the app or not. Switched by the wine setting (#388)
 if [ -f "$COMP/mmdevapi/mmdevapi.dll" ]; then MYMM=yes; else MYMM=no; fi
 MYMM_COMMIT="$(sed -n 's/^commit: //p' "$COMP/mmdevapi/VERSION" 2>/dev/null || true)"
@@ -197,6 +209,7 @@ finish() {
   echo
   echo "$pass passed, $fail failed"
   end_sandbox_processes
+  end_arenanet
   if [ "$fail" != 0 ]; then
     first=$(grep -m1 '^[0-9]* FAIL ' "$CHECKS/checks.txt")
     { echo "First failed check: ${first#* FAIL }"; echo
@@ -233,6 +246,8 @@ reg() {
 ALL_MAC='Software\\\\Wine\\\\Mac Driver'
 ALL_X11='Software\\\\Wine\\\\X11 Driver'
 GW2_X11='Software\\\\Wine\\\\AppDefaults\\\\Gw2-64.exe\\\\X11 Driver'
+REG_STEAM='Software\\\\Valve\\\\Steam\\\\ActiveProcess'
+SC_DATA='C:\\windows\\system32\\gw2steamclient.dll'
 GW2_MAC='Software\\\\Wine\\\\AppDefaults\\\\Gw2-64.exe\\\\Mac Driver'
 # nfreg <y|n>: Native fullscreen's two values are that, each there once (docs/adr/0042)
 nfreg() {
@@ -294,6 +309,15 @@ watcher_runs() { local p; p=$(sess watcher_pid); [ -n "$p" ] && kill -0 "$p" 2>/
 # Play, then (up to 2 s) its watcher has written its pid
 watcher_up() { local i=0; until watcher_runs || [ $i -ge 20 ]; do sleep 0.1; i=$((i + 1)); done; }
 watch_done() { local i=0; while { watcher_runs || [ "$(sess stage)" != "done" ]; } && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done; ! watcher_runs && [ "$(sess stage)" = "done" ]; }
+# A game and the bottle's Wine: sleepers at the engine's paths (proc_list: game, session), started apart
+# from this shell (launchd reaps them), their pids in game.pid and server.pid. server_down puts the
+# stand-in wineserver back
+game_up() { [ -e "$ENG/bin/Gw2-64.exe" ] || cp "$SANDBOX/sleeper" "$ENG/bin/Gw2-64.exe"; ( "$ENG/bin/Gw2-64.exe" 120 & echo $! >"$SANDBOX/game.pid" ); }
+game_down() { kill "$(cat "$SANDBOX/game.pid")" 2>/dev/null; }
+# (a session: the game starts, runs, quits; it is ended even when the watcher doesn't see it)
+game_session() { local r=0; game_up; wait_stage playing || r=1; game_down; [ $r = 0 ] && wait_stage grace; }
+server_up() { mv "$ENG/bin/wineserver" "$SANDBOX/wineserver.keep" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver" && ( "$ENG/bin/wineserver" 120 & echo $! >"$SANDBOX/server.pid" ); sleep 0.2; }
+server_down() { kill "$(cat "$SANDBOX/server.pid")" 2>/dev/null; rm -f "$SANDBOX/server.pid"; mv -f "$SANDBOX/wineserver.keep" "$ENG/bin/wineserver"; sleep 0.2; }
 PAUSE="$SANDBOX/pause"
 wait_at() { local i=0; until [ -e "$PAUSE.at" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$PAUSE.at" ]; }
 wait_file() { local i=0; until [ -e "$1" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$1" ]; }
@@ -356,6 +380,12 @@ kk_is() {
   fi
   same "$COMP/kosmickrisp/libvulkan_kosmickrisp.dylib" "$KKF" && same "$S/lib/external/libvulkan_kosmickrisp.dylib" "$KKF.engine"
 }
+# steamclient_is: my gw2steamclient's two files where the game's Wine finds them, and nothing unfinished
+SC_SO="$NT/gw2steamclient.so" SC_DLL="$BOTTLE/drive_c/windows/system32/gw2steamclient.dll"
+steamclient_is() {
+  same "$COMP/gw2steamclient/gw2steamclient.so" "$SC_SO" && same "$COMP/gw2steamclient/gw2steamclient.dll" "$SC_DLL" &&
+    [ ! -e "$SC_SO.new" ] && [ ! -e "$SC_DLL.new" ]
+}
 # mmdevapi_is mine|engine: mmdevapi.dll as the app leaves it. mine: the app's
 # components/mmdevapi/mmdevapi.dll (mode 644), the engine's own next to it as mmdevapi.dll.engine.
 # engine: the engine's own, nothing next to it. Never an unfinished mmdevapi.dll.new, and the i386
@@ -386,10 +416,10 @@ fex_is() {
 
 # (the engine as it ships: every file the stand-in's, minus the SDK, plus the app's record of the
 # archive; nothing of the app's in it but its driver trees, ntdll.so, winemac.so, win32u.so,
-# mmdevapi.dll, FEX's three files and KosmicKrisp, which dxgi_is, ntdll_is, winemac_is, win32u_is,
-# mmdevapi_is, fex_is and kk_is check)
+# mmdevapi.dll, FEX's three files, KosmicKrisp and gw2steamclient.so, which dxgi_is, ntdll_is,
+# winemac_is, win32u_is, mmdevapi_is, fex_is, kk_is and steamclient_is check)
 engine_diff() {
-  diff -rq --no-dereference -x dxgi -x 'ntdll.so*' -x 'winemac.so*' -x 'win32u.so*' -x 'mmdevapi.dll*' -x 'xtajit64.dll*' -x 'libarm64ecfex.*' -x 'libvulkan_kosmickrisp.dylib*' "$S" "$ENG" 2>&1 | sed -e "s|$S|S|g" -e "s|$ENG|E|g" | LC_ALL=C sort | tr '\n' '|'
+  diff -rq --no-dereference -x dxgi -x 'ntdll.so*' -x 'winemac.so*' -x 'win32u.so*' -x 'mmdevapi.dll*' -x 'xtajit64.dll*' -x 'libarm64ecfex.*' -x 'libvulkan_kosmickrisp.dylib*' -x 'gw2steamclient.so' "$S" "$ENG" 2>&1 | sed -e "s|$S|S|g" -e "s|$ENG|E|g" | LC_ALL=C sort | tr '\n' '|'
   # (FEX's three files and mmdevapi.dll as settings.conf asks, since the diff leaves them out)
   fex_as_set || printf 'FEX not as settings.conf asks|'
   mmdevapi_as_set || printf 'mmdevapi.dll not as settings.conf asks|'
@@ -399,21 +429,28 @@ fex_as_set() { if fexb && [ "$(sett fex)" = mine ]; then fex_is mine; else fex_i
 # mmdevapi_as_set: mmdevapi_is mine when the app has my mmdevapi.dll and wine is mine, engine otherwise
 mmdevapi_as_set() { if mmb && [ "$(sett wine)" = mine ]; then mmdevapi_is mine; else mmdevapi_is engine; fi; }
 SDK_DIFF="Only in E: .gw2om-source|"
-# the game's folder in the bottle
+# the game's folder in the bottle: where 0.2.x's Windows Steam put it, which most areas start from,
+# and where a new install has it
 GD="$STEAM/steamapps/common/Guild Wars 2"
+AG="$BOTTLE/drive_c/Program Files/Guild Wars 2"
 
 # The fixtures: what an area starts from when the areas before it didn't run (a slice, or a group
 # whose first area isn't install). Each goes on from the one before it here and ends as those areas
 # leave the sandbox. left_* are their steps after the install.
-# fixture_steam: a finished Steam install with the game, every setting at its default, as the
-# install area leaves it
+# from_02x: a finished install as 0.2.x left it: the game in the Windows Steam's folder with Steam's
+# record of it, and no account in settings.conf
+from_02x() {
+  mkdir -p "$GD" "$BOTTLE/drive_c/users/$BUSER/AppData/Local/Steam"
+  printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"4"\n\t"BytesToDownload"\t\t"58900000000"\n\t"BytesDownloaded"\t\t"21400000000"\n}\n' >"$STEAM/steamapps/appmanifest_1284210.acf"
+  echo "stand-in steam" >"$STEAM/steam.exe"
+  echo "stand-in game" >"$GD/Gw2-64.exe"
+  rm -rf "$AG"
+  sed -i '' '/^account=/d' "$AD/settings.conf"
+}
+# fixture_steam: a finished 0.2.x install through Steam, every setting at its default, as the install
+# area leaves it
 fixture_steam() {
-  g install steam >/dev/null 2>&1 || return 1
-  local m="$STEAM/steamapps/appmanifest_1284210.acf"
-  printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"4"\n\t"BytesToDownload"\t\t"58900000000"\n\t"BytesDownloaded"\t\t"21400000000"\n}\n' >"$m"
-  mkdir -p "$STEAM/steamapps/common/Guild Wars 2"
-  echo "stand-in game" >"$STEAM/steamapps/common/Guild Wars 2/Gw2-64.exe"
-  g finish >/dev/null 2>&1
+  GW2_ON_MAC_WATCH_GRACE=0 g install steam >/dev/null 2>&1 && from_02x && g finish >/dev/null 2>&1
 }
 # left <key> <value>: that setting, or which one failed (a fixture must not half succeed)
 left() { g set "$1" "$2" >/dev/null 2>&1 || { echo "  the fixture's set $1 $2 failed"; return 1; }; }
@@ -423,7 +460,7 @@ left_settings() {
   left launchopts -maploadinfo && { [ "$c" -ge 8 ] || left ncpu "$c"; } && { ! fexb || left fex engine; }
 }
 # (found by comparing the two sandboxes where the session checks start: uiscale's size and font, rules'
-# debug and fastlocks, and logs' Steam config/, where the session checks write loginusers.vdf)
+# debug and fastlocks, and logs' Steam config/ and logs/)
 left_later() {
   left uiscale_size 2.0 && left uiscale_sans off && left debug off &&
     { ! mine || left fastlocks off; } &&
@@ -431,11 +468,8 @@ left_later() {
 }
 # (rules leaves this file for play and logs, and logs takes it away)
 left_local() { printf 'exe=Gw2-64.exe;env=FEX_HOSTFEATURES=disableavx\n' >"$AD/compatdb.local"; }
-# (steam: a login Steam remembers, and Retina off)
-left_steam() {
-  printf '"users"\n{\n\t"76561198000000042"\n\t{\n\t\t"AccountName"\t\t"zz_acct_name"\n\t\t"RememberPassword"\t\t"1"\n\t\t"MostRecent"\t\t"1"\n\t}\n}\n' >"$STEAM/config/loginusers.vdf"
-  left retina off
-}
+# (steam: Retina off)
+left_steam() { left retina off; }
 fixture_settings() { fixture_steam && left_settings; }
 fixture_install() { fixture_settings && left_later; }
 fixture_sessions() { fixture_install && left_steam; }
@@ -501,20 +535,25 @@ EOF
 cat >"$S/$LOADER" <<'EOF'
 #!/bin/bash
 # stand-in wine: pretends, and logs each start with the environment the game would get
-{ echo "wine $*"; env | grep -E '^(WINE|DXMT_|MULLION_|MTL_|USER=)' | LC_ALL=C sort | sed 's/^/  /'; } >>"$STANDIN_LOG"
+{ echo "wine $*"; env | grep -E '^(WINE|DXMT_|MULLION_|MTL_|Steam|USER=)' | LC_ALL=C sort | sed 's/^/  /'; } >>"$STANDIN_LOG"
 case "${1:-}" in
   wineboot)
     mkdir -p "$WINEPREFIX/drive_c/windows/system32" "$WINEPREFIX/drive_c/users/Default" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/Documents"
     printf 'WINE REGISTRY Version 2\n;; All keys relative to \\\\Machine\n' >"$WINEPREFIX/system.reg"
     printf 'WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1-5-21\n\n[Software\\\\Wine] 1700000000\n#time=1\n' >"$WINEPREFIX/user.reg"
     cp "$WINEPREFIX/system.reg" "$WINEPREFIX/userdef.reg" ;;
-  *SteamSetup.exe)
-    mkdir -p "$WINEPREFIX/drive_c/Program Files (x86)/Steam/steamapps" "$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/AppData/Local/Steam"
-    echo "stand-in steam" >"$WINEPREFIX/drive_c/Program Files (x86)/Steam/steam.exe"
-    echo "a new Steam's" >"$WINEPREFIX/drive_c/users/${USER:-$(id -un)}/AppData/Local/Steam/htmlcache.txt" ;;
-  # ArenaNet's client downloading the game: what the area arenanet wrote for it
+  # ArenaNet's client downloading the game: what image wrote for it ($gd: the game's
+  # folder, $client: where a sleeper of the client's name goes, $d: the sandbox)
   *'\Gw2-64.exe')
-    [ "${2:-}" != -image ] || { d=$(dirname "$STANDIN_LOG"); . "$d/image.sh"; } ;;
+    if [ "${2:-}" = -image ]; then
+      d=$(dirname "$STANDIN_LOG") gd=${1#C:\\} client="$(dirname "$0")/Gw2-64.exe"
+      gd=${gd%\\*} && gd="$WINEPREFIX/drive_c/${gd//\\//}"
+      . "$d/image.sh"
+    # (wine.delay: a start that hangs before Wine is up, deaf to TERM, as a stopped launcher would;
+    # wine.delay.pid: its pid, which the exec keeps)
+    elif [ -e "$(dirname "$STANDIN_LOG")/wine.delay" ]; then
+      echo $$ >"$(dirname "$STANDIN_LOG")/wine.delay.pid"; trap '' TERM; exec sleep 31.25
+    fi ;;
   # Wine Mono's installer (fails with msiexec.fail; with msiexec.foreign a Blish HUD of the player's
   # comes meanwhile)
   msiexec)
@@ -526,17 +565,6 @@ case "${1:-}" in
   taskkill)
     d=$(dirname "$STANDIN_LOG")
     [ -e "$d/blish.stubborn" ] || kill "$(cat "$d/blish.pid")" 2>/dev/null || true ;;
-  *steam.exe)
-    # -shutdown ends the stand-in Steam (a sleeper whose pid is in steam.pid), unless steam.stubborn;
-    # with steam.autostart, a start of steam.exe starts that sleeper, as Wine starts Steam (once)
-    d=$(dirname "$STANDIN_LOG")
-    # (steam.delay: a start that hangs before Wine is up, deaf to TERM, as a stopped launcher would)
-    # (steam.delay.pid: its pid, which the exec keeps)
-    if [ -e "$d/steam.delay" ] && [ "${2:-}" != -shutdown ]; then echo $$ >"$d/steam.delay.pid"; trap '' TERM; exec sleep 31.25; fi
-    if [ "${2:-}" = -shutdown ] && [ ! -e "$d/steam.stubborn" ] && [ -f "$d/steam.pid" ]; then kill "$(cat "$d/steam.pid")" 2>/dev/null || true
-    elif [ "${2:-}" != -shutdown ] && [ -e "$d/steam.autostart" ] && ! kill -0 "$(cat "$d/steam.pid" 2>/dev/null)" 2>/dev/null; then
-      ( "$(dirname "$0")/steam.exe" 120 </dev/null >/dev/null 2>&1 & echo $! >"$d/steam.pid" )
-    fi ;;
 esac
 EOF
 chmod 755 "$S/$LOADER" "$S/bin/wineserver"
@@ -547,7 +575,6 @@ BUSER=crossover
 # every_wine_as <user>: each Wine start in the stand-in's log has USER=<user> (and there is one)
 every_wine_as() { awk -v u="  USER=$1" '/^wine / { n++ } $0 == u { m++ } END { exit !(n > 0 && n == m) }' "$STANDIN_LOG"; }
 ( cd "$SANDBOX/standin" && tar -cJf ../engine.tar.xz wine )
-echo "stand-in SteamSetup.exe" >"$SANDBOX/SteamSetup.exe"
 export GW2_ON_MAC_ROOT="$SANDBOX"
 export GW2_ON_MAC_ENGINE_URL="file://$SANDBOX/engine.tar.xz"
 GW2_ON_MAC_ENGINE_SHA256="$(shasum -a 256 "$SANDBOX/engine.tar.xz" | cut -d' ' -f1)"
@@ -570,12 +597,11 @@ GW2_ON_MAC_ENGINE_KK_SHA256="$(shasum -a 256 "$S/lib/external/libvulkan_kosmickr
 export GW2_ON_MAC_ENGINE_KK_SHA256
 GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256="$(shasum -a 256 "$S/lib/wine/aarch64-windows/mmdevapi.dll" | cut -d' ' -f1)"
 export GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256
-export GW2_ON_MAC_STEAMSETUP_URL="file://$SANDBOX/SteamSetup.exe"
 export GW2_ON_MAC_MACOS=27.0
 unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER GW2_ON_MAC_MACOS_MIN GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256 GW2_ON_MAC_FEX_SWITCHES GW2_ON_MAC_SIGNER_CAS GW2_ON_MAC_ARENANET_URL GW2_ON_MAC_ARENANET_CA
-# the session's watcher (play starts it), with its times shortened: a 2 s grace, 2 s for Steam to
-# quit, a look every 0.2 s (the 15 minutes for the game to appear only in the timeout check). A
-# Play whose checks end before Wine starts, with no Steam and no second Play after it, runs with
+# the session's watcher (play starts it), with its times shortened: a 2 s grace, 2 s for Wine to
+# end, a look every 0.2 s (the 15 minutes for the game to appear only in the timeout check). A
+# Play whose checks end before Wine starts, with no game and no second Play after it, runs with
 # GW2_ON_MAC_WATCH_GRACE=0: its watcher gives up at its first look, not 2 s later (watch_done)
 export GW2_ON_MAC_WATCH_GRACE=2 GW2_ON_MAC_WATCH_QUITWAIT=2 GW2_ON_MAC_WATCH_POLL=0.2 GW2_ON_MAC_WATCH_TIMEOUT=60
 # A development build's switches (the rows on once, dev-switches.conf) off for every check but those
@@ -585,8 +611,8 @@ export GW2_ON_MAC_DEV_SWITCHES=off
 # (a pass in the groups settings, sessions and rest only, so the five groups' passes keep adding up to
 # the checks there are, and the slices' to the same)
 case "$RUN" in
-  "group settings"|"group sessions"|"group rest"|"group all"|"slice install") ok "stand-in engine ($GW2_ON_MAC_ENGINE_SIZE bytes) and SteamSetup.exe" ;;
-  *) echo "  stand-in engine ($GW2_ON_MAC_ENGINE_SIZE bytes) and SteamSetup.exe" ;;
+  "group settings"|"group sessions"|"group rest"|"group all"|"slice install") ok "stand-in engine ($GW2_ON_MAC_ENGINE_SIZE bytes)" ;;
+  *) echo "  stand-in engine ($GW2_ON_MAC_ENGINE_SIZE bytes)" ;;
 esac
 
 # Stand-in PEs (an x86_64 DLL whose export directory holds the given names; a fixture, not a
@@ -643,6 +669,49 @@ no_home() {
 # (macOS kills copies of /bin/sleep: an ad-hoc signed program of my own keeps its signature)
 printf '#include <unistd.h>\n#include <stdlib.h>\nint main(int c, char **v) { sleep(c > 1 ? atoi(v[1]) : 60); return 0; }\n' >"$SANDBOX/sleeper.c"
 clang -O2 -o "$SANDBOX/sleeper" "$SANDBOX/sleeper.c"
+
+# ArenaNet's installer, as install steam and install arenanet --download get it: a program signed by a
+# certificate of this sandbox's own authority, from a web server on this Mac that serves $AN/www
+AN="$SANDBOX/arenanet"
+mkdir -p "$AN/www"
+FIX="$ROOT/scripts/sandbox/arenanet-fixture.py"
+# an_cert <name> <organisation> [<issuer's name>]: $AN/<name>.pem and .key, self-signed without an issuer
+an_cert() {
+  printf '[req]\ndistinguished_name=d\nprompt=no\n[d]\nO=%s\nCN=%s\n[v]\nbasicConstraints=CA:%s\nsubjectAltName=DNS:localhost\n' \
+    "$2" "$1" "$([ $# = 3 ] && echo FALSE || echo TRUE)" >"$AN/$1.cnf"
+  /usr/bin/openssl req -new -newkey rsa:2048 -nodes -sha256 -config "$AN/$1.cnf" -keyout "$AN/$1.key" -out "$AN/$1.csr" 2>/dev/null || return 1
+  if [ $# = 3 ]; then set -- "$1" -CA "$AN/$3.pem" -CAkey "$AN/$3.key"; else set -- "$1" -signkey "$AN/$1.key"; fi
+  /usr/bin/openssl x509 -req -sha256 -days 30 -set_serial $((RANDOM + 1)) -in "$AN/$1.csr" -extfile "$AN/$1.cnf" -extensions v "${@:2}" -out "$AN/$1.pem" 2>/dev/null
+}
+an_sign() { local out=$1 by=$2; shift 2; /usr/bin/python3 -I "$FIX" sign "$AN/unsigned.exe" "$AN/$by.pem" "$AN/$by.key" "$out" "$@"; }
+SETUP="$AN/www/Gw2Setup-64.exe"
+make_pe "$AN/unsigned.exe" main
+an_cert ca "Sandbox Authority" && an_cert leaf "ArenaNet, LLc" ca && an_cert web "Sandbox Web" && an_sign "$SETUP" leaf "$AN/ca.pem" ||
+  { echo "Could not make the stand-in for ArenaNet's installer" >&2; exit 1; }
+/usr/bin/python3 -I "$FIX" serve "$AN/www" "$AN/web.pem" "$AN/web.key" >/dev/null 2>"$AN/serve.err" &
+wait_file "$AN/www/ports" || { echo "The stand-in for ArenaNet's server didn't start" >&2; exit 1; }
+read -r TLS PLAIN <"$AN/www/ports"
+GW2_ON_MAC_SIGNER_CAS="$(/usr/bin/openssl x509 -in "$AN/ca.pem" -outform DER | shasum -a 256 | cut -d' ' -f1)"
+export GW2_ON_MAC_SIGNER_CAS GW2_ON_MAC_ARENANET_CA="$AN/web.pem" GW2_ON_MAC_ARENANET_URL="https://localhost:$TLS/Gw2Setup-64.exe"
+# image <commands>: what the stand-in client does with -image; without another word, the whole game
+image() { printf '%s\n' "$1" >"$SANDBOX/image.sh"; }
+IMAGE_ALL='mkfile -n 50g "$gd/Gw2.dat"'
+image "$IMAGE_ALL"
+images() { grep -c '^wine .*Gw2-64.exe -image$' "$STANDIN_LOG"; }
+# Steam for Mac as gw2-steam-probe finds it: probe <exit code> [<reason>] sets what the stand-in
+# answers (0: ready), and probe.args has what it was called with
+export GW2_ON_MAC_STEAM_PROBE="$SANDBOX/bin/gw2-steam-probe"
+probe() { printf 'mode=preflight\nticket_requested=no\nreason=%s\nexit=%s\n' "${2:-ok}" "$1" >"$SANDBOX/probe.says"; }
+probe 0
+cat >"$GW2_ON_MAC_STEAM_PROBE" <<EOF
+#!/bin/bash
+echo "\$*" >>"$SANDBOX/probe.args"
+[ ! -e "$SANDBOX/probe.hang" ] || exec sleep 60
+cat "$SANDBOX/probe.says"
+exit "\$(sed -n 's/^exit=//p' "$SANDBOX/probe.says")"
+EOF
+chmod 755 "$GW2_ON_MAC_STEAM_PROBE"
+
 # (a stand-in for macOS's vmmap, $ROOT/bin/vmmap: it notes the pid it was given and prints an
 # excerpt of the first 0.2 session's, with FEX's three code buffers among other regions)
 # (with the file vmmap.hang it hangs instead)

@@ -1,5 +1,5 @@
 // gw2-steam-probe: asks the Steam app already running on this Mac whether it can serve Guild Wars 2.
-// No Wine, no Valve headers or files. Nothing in the app starts it yet.
+// No Wine, no Valve headers or files. gw2om.sh runs --preflight before a Steam account plays.
 //
 //   gw2-steam-probe --inspect
 //   gw2-steam-probe --preflight [--allow-breakpad-crlf-exception]
