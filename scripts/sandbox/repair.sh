@@ -32,7 +32,7 @@ replace_during_start() {
 }
 replace_during_start repair
 check "repair exits 0, unpacking the engine again" eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again"'
-check "graphics=yes after repair, the engine as it ships with Mullion in its tree" eval '[ "$(st graphics)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is mullion'
+check "graphics=yes after repair, the engine as it ships with Mullion in its tree" eval '[ "$(st graphics)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is mullion && steamclient_is'
 check "  repair says what draws the game" eval 'echo "$out" | grep -q "^@done Repaired: .* The game draws with Mullion ("'
 check "  the Retina setting saved during the session is in the registry" reg "$ALL_MAC" RetinaMode n
 g set retina on >/dev/null

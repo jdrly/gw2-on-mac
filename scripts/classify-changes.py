@@ -93,7 +93,7 @@ for _slices, _functions in (
         loader_switch loader_mend loader_settled loader_takes_files engine_files_in"""),
     ("steam", "cmd_end_leftovers cmd_vmmap"),
     ("install play", "steam_ready cmd_steam_status"),
-    ("play watch", """steamclient_put steamclient_so steamclient_dll steamclient_set
+    ("play watch", """steamclient_put steamclient_engine steamclient_dll steamclient_set
         steamclient_restore steamclient_settle"""),
     ("watch", """join_session session_ending start_watcher watch_stage apply_requests watch_exit
         watch_poll watch_end cmd_watch_session"""),

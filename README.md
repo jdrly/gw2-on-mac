@@ -1513,10 +1513,11 @@ ticket. `status` prints `steam_status` too, and gives the helper 3 seconds.
 The game loads Steam's client library from the path in
 `HKCU\Software\Valve\Steam\ActiveProcess\SteamClientDll64`. For a Steam session Play puts my
 `gw2steamclient` there, `C:\windows\system32\gw2steamclient.dll`, whose Unix half,
-`lib/wine/aarch64-unix/gw2steamclient.so`, talks to Steam for Mac. It writes what was there before
+`lib/wine/aarch64-unix/gw2steamclient.so`, talks to Steam for Mac. Wine finds that half only with a
+copy of the DLL in the engine's `lib/wine/aarch64-windows` too. Play writes what was there before
 to `steamclient-was` in the app's folder, and the watcher puts that back once the session's Wine has
 ended. If the watcher was killed, the next `play`, `repair` or install does it. Install, Repair and
-Play put both files in place. A build of the app without `gw2steamclient` refuses to play with a
+Play put all three files in place. A build of the app without `gw2steamclient` refuses to play with a
 Steam account and says so. Why it works this way is in [ADR
 0057](docs/adr/0057-native-macos-steam-direct-cutover.md).
 
