@@ -382,7 +382,7 @@ loader_bundle() {
       lock="$tarball.lock"
       dl_tmp=""
       have_lock=""
-      cleanup() { [ -z "$dl_tmp" ] || rm -rf "$dl_tmp"; [ -z "$have_lock" ] || rm -rf "$lock"; }
+      cleanup() { [ -z "$dl_tmp" ] || rm -rf "$dl_tmp"; dl_tmp=""; [ -z "$have_lock" ] || { have_lock=""; rm -rf "$lock"; }; }
       trap cleanup EXIT
       trap 'cleanup; exit 130' INT
       trap 'cleanup; exit 143' TERM

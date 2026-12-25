@@ -295,6 +295,9 @@ jobs:
       - name: The feed with one item and with two, and the feeds release.sh refuses
         run: scripts/test-appcast.sh
 
+      - name: A stopped script removes its cache lock once, never a sibling's
+        run: scripts/test-cache-lock.sh
+
       # A publishing mode with an extra argument stops at release.sh's argument check, before the
       # publish guard and any gh call, with or without GW2_ON_MAC_PUBLISH. The mode alone still
       # stops at the guard.

@@ -330,7 +330,7 @@ fetch_pinned() {
       lock="$file.lock"
       tmp=""
       have_lock=""
-      cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; [ -z "$have_lock" ] || rm -rf "$lock"; }
+      cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; tmp=""; [ -z "$have_lock" ] || { have_lock=""; rm -rf "$lock"; }; }
       trap cleanup EXIT
       trap 'cleanup; exit 130' INT
       trap 'cleanup; exit 143' TERM
