@@ -97,13 +97,16 @@ for f in "$H/decoy.dmp" "$BOTTLE/drive_c/decoy.dmp" "$H/Library/Logs/DiagnosticR
 # as macOS writes it (/Users/USER/*/...) and the home folder in its images (\/) and in a Windows
 # path (\\). By their path in the engine's folder, in another coalition: one with /, and 9 with \/,
 # the oldest 2 days old, one more than the 10 Collect Logs takes. Not ours: another Wine's game and
-# its wine with the same names and paths, and an unrelated app. And 3 newer hang reports of wine,
-# by their name, which take none of the 10.)
+# its wine with the same names and paths, and an unrelated app. Metal's shader compiler's, both
+# working for a wine: one in this app's coalition, one in another's. And the newest, hang and
+# resource reports in text: 3 of this app's coalition and one by its path in the engine's folder;
+# not ours, another Wine's with this app's wine among the processes sampled below its header, and
+# one of the whole Mac, which has no header of a process. Neither these nor Metal's take any of the 10.)
 DR="$H/Library/Logs/DiagnosticReports"
 jsonp() { printf '%s' "$1" | sed 's|/|\\/|g'; }
 jsonw() { winf "$1" | sed 's/\\/\\\\/g'; }
 ips() {  # <file> <process name> <process path, as in the report> <coalition>
-  printf '{"app_name":"%s","timestamp":"2026-11-19 19:22:18.00 +0000","name":"%s","bug_type":"309"}\n{\n  "procName" : "%s",\n  "coalitionName" : "%s",\n  "procPath" : "%s",\n  "usedImages" : [{"path" : "%s"}, {"path" : "%s"}, {"name" : "wine"}],\n  "notes" : ["%s", "%s"]\n}\n' \
+  printf '{"app_name":"%s","timestamp":"2026-11-19 19:22:18.00 +0000","name":"%s","bug_type":"309"}\n{\n  "procName" : "%s",\n  "coalitionName" : "%s",\n  "responsibleProc" : "wine",\n  "procPath" : "%s",\n  "usedImages" : [{"path" : "%s"}, {"path" : "%s"}, {"name" : "wine"}],\n  "notes" : ["%s", "%s"]\n}\n' \
     "$2" "$2" "$2" "$4" "$3" "$(jsonp "$H/Library/x.dylib")" "$(jsonp "$HOME/Library/y.dylib")" \
     "Z:$(jsonw "$H")\\\\Library\\\\a" "Z:$(jsonw "$HOME")\\\\Library\\\\b" >"$DR/$1"
 }
@@ -115,8 +118,19 @@ touch -t "$(date -v-2d +%Y%m%d%H%M)" "$DR/wine-2026-11-18-000000.ips"
 ips Gw2-64.exe-2026-11-19-192217.ips Gw2-64.exe "\\/Users\\/USER\\/*\\/wine.app\\/Contents\\/MacOS\\/wine" com.example.otherwine
 ips wine-2026-11-19-192217.ips wine "$(jsonp "/Applications/Other Wine.app/Contents/MacOS/wine")" com.example.otherwine
 ips Safari-2026-11-19-192219.ips Safari "\\/Applications\\/Safari.app\\/Contents\\/MacOS\\/Safari" com.apple.Safari
-for n in 1 2 3; do echo "Process: wine [$n]" >"$DR/wine64-preloader_2026-11-19-19222$n.hang"; done
-touch -t "$(date -v+1M +%Y%m%d%H%M)" "$DR"/wine64-preloader_*.hang
+MTLC="\\/System\\/Library\\/Frameworks\\/Metal.framework\\/Versions\\/A\\/XPCServices\\/MTLCompilerService.xpc\\/Contents\\/MacOS\\/MTLCompilerService"
+ips MTLCompilerService-2026-11-19-192219.ips MTLCompilerService "$MTLC" cz.jandrly.gw2onmac
+ips MTLCompilerService-2026-11-19-192217.ips MTLCompilerService "$MTLC" com.example.otherwine
+spindump() {  # <file> <process path> <coalition>: the header, then the processes sampled
+  printf 'OS Version:       macOS 27.0 (Build 26A1)\nReport Version:   72\n\nCommand:          wine\nPath:             %s\nResource Coalition: "%s"(629)\nPID:              42\n\nEvent:            hang\n\n' "$2" "$3" >"$DR/$1"
+  sampled >>"$DR/$1"
+}
+sampled() { printf 'Process:          wine [43]\nPath:             %s\nResource Coalition: "cz.jandrly.gw2onmac"(630)\n\n' "$ENG/$LOADER"; }
+for n in 1 2 3; do spindump "wine64-preloader_2026-11-19-19222$n.hang" "/Users/USER/*/wine" cz.jandrly.gw2onmac; done
+spindump Mach9_2026-11-19-192224.diag "$ENG/$LOADER" com.openssh.sshd.0
+spindump wine64-preloader_2026-11-19-192217.hang "/Users/USER/*/wine" com.example.otherwine
+sampled >"$DR/wine_2026-11-19-192217.spin"
+touch -t "$(date -v+1M +%Y%m%d%H%M)" "$DR"/MTLCompilerService-* "$DR"/*.hang "$DR"/*.diag "$DR"/*.spin
 cp "$SANDBOX/pe/arcdps.dll" "$GD/d3d11.dll"
 # (the heat counters of 4 games in the logs folder, whose name has spaces, each with its server
 # requests, older than session.env so the session report leaves them alone, and a profile)
@@ -484,11 +498,15 @@ done
 check "  the game's crash report, by this app's coalition, the home folder ~ (as \\/ and as \\\\)" \
   eval 'f="$Z/crash-reports/Gw2-64.exe-2026-11-19-192219.ips"; grep -qF "\"path\" : \"~\\/Library\\/x.dylib\"" "$f" && grep -qF "\"path\" : \"~\\/Library\\/y.dylib\"" "$f" && grep -qF "\"Z:~\\\\Library\\\\a\", \"Z:~\\\\Library\\\\b\"" "$f" && ! grep -qiF -e "$(jsonp "$H")" -e "$(jsonp "$HOME")" -e "$(jsonw "$H")" -e "$(jsonw "$HOME")" -e "\\/Users\\/$(id -un)\\/" -e "\\\\Users\\\\$(id -un)\\\\" "$f" && no_home "$f"'
 check "  by their path in the engine's folder, with / and with \\/: the newest 10 of ours, and system-info names the 11th" \
-  eval '[ -f "$Z/crash-reports/Mach9-2026-11-19-192219.ips" ] && grep -qF "\"procPath\" : \"~/Library/Application Support/$APP_FOLDER/engine/" "$Z/crash-reports/Mach9-2026-11-19-192219.ips" && [ -f "$Z/crash-reports/wine-2026-11-18-000008.ips" ] && [ ! -e "$Z/crash-reports/wine-2026-11-18-000000.ips" ] && [ "$(ls "$Z/crash-reports" | grep -c "\.ips$")" = 10 ] && has "$Z/system-info.txt" "^  left out: wine-2026-11-18-000000.ips (more than 10 of the game, Steam and Wine)$"'
+  eval '[ -f "$Z/crash-reports/Mach9-2026-11-19-192219.ips" ] && grep -qF "\"procPath\" : \"~/Library/Application Support/$APP_FOLDER/engine/" "$Z/crash-reports/Mach9-2026-11-19-192219.ips" && [ -f "$Z/crash-reports/wine-2026-11-18-000008.ips" ] && [ ! -e "$Z/crash-reports/wine-2026-11-18-000000.ips" ] && [ "$(ls "$Z/crash-reports" | grep -v "^MTLCompilerService" | grep -c "\.ips$")" = 10 ] && has "$Z/system-info.txt" "^  left out: wine-2026-11-18-000000.ips (more than 10 of the game, Steam and Wine)$"'
 check "  not another Wine's game or wine with the same names, nor an unrelated app, and system-info doesn't name them" \
   eval '[ ! -e "$Z/crash-reports/Gw2-64.exe-2026-11-19-192217.ips" ] && [ ! -e "$Z/crash-reports/wine-2026-11-19-192217.ips" ] && [ ! -e "$Z/crash-reports/Safari-2026-11-19-192219.ips" ] && ! grep -qE "192217|Safari" "$Z/system-info.txt"'
-check "  the hang reports of wine by their name, which take none of the 10" \
-  eval '[ "$(ls "$Z/crash-reports" | grep -c "^wine64-preloader_.*\.hang$")" = 3 ]'
+check "  the hang reports of this app's wine by the coalition in their header, and a .diag by its path in the engine's folder" \
+  eval '[ "$(ls "$Z/crash-reports" | grep -c "^wine64-preloader_.*-19222[123]\.hang$")" = 3 ] && [ -f "$Z/crash-reports/Mach9_2026-11-19-192224.diag" ]'
+check "  not another Wine's hang report of the same name, nor one of the whole Mac, with this app's wine among the processes sampled" \
+  eval '[ ! -e "$Z/crash-reports/wine64-preloader_2026-11-19-192217.hang" ] && [ ! -e "$Z/crash-reports/wine_2026-11-19-192217.spin" ]'
+check "  the shader compiler's report when it worked for this app, not when it worked for another Wine" \
+  eval '[ -f "$Z/crash-reports/MTLCompilerService-2026-11-19-192219.ips" ] && [ ! -e "$Z/crash-reports/MTLCompilerService-2026-11-19-192217.ips" ]'
 # (the crash line from session-report.sh itself: a hardware exception with its code, a crash log
 # without an intercepted line, and one from before the session)
 SR="$APP/Contents/Resources/session-report.sh"
@@ -533,7 +551,7 @@ mv -f "$SANDBOX/loginusers.keep" "$STEAM/config/loginusers.vdf"
 rm -rf "$GD/addons" "$GD/d3d11.dll" "$AD/compatdb.local" "$STEAM/dumps" "$GD/Crash.dmp" "$GW2A/Crash.dmp" "$RELC" \
   "$BOTTLE/drive_c/library" "$SANDBOX/outside" \
   "$H/decoy.dmp" "$BOTTLE/drive_c/decoy.dmp" "$H/Library/Logs/DiagnosticReports/Gw2-64.exe.dmp" \
-  "$DR"/*.ips "$DR"/*.hang
+  "$DR"/*.ips "$DR"/*.hang "$DR"/*.diag "$DR"/*.spin
 # (a dump for each kind of token, two beginning like redact's marker, one in UTF-16, and one without)
 mkdir -p "$STEAM/dumps"
 for f in bearer:'Authorization: Bearer REDACTEDleak665' ghp:ghp_leak665 pat:github_pat_leak665 key:'/v2?key=REDACTEDleak665' access:'/v2?a=1&access_token=leak665'; do
