@@ -37,7 +37,7 @@ onmac_kit_prepare() {
       { echo "The launcher kit $url does not match the sha256 in onmac-kit.lock or can't be downloaded" >&2; return 1; }
     (
       lock="$ONMAC_KIT.lock" tmp="" have_lock=""
-      cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; [ -z "$have_lock" ] || rm -rf "$lock"; }
+      cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; tmp=""; [ -z "$have_lock" ] || { have_lock=""; rm -rf "$lock"; }; }
       trap cleanup EXIT
       trap 'cleanup; exit 130' INT
       trap 'cleanup; exit 143' TERM

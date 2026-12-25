@@ -2015,8 +2015,9 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
   without a Mullion pin and a Mullion archive of another sha256, commit or engine or with a file
   missing or one too many, and refuses a Mac
   driver archive that carries or declares a `win32u.so`. It also tests `build.sh --fast` and what
-  `release.sh` refuses, and that `build.sh` refuses a changed launcher kit and builds again for
-  another pin. It builds the app itself, and a pull request runs it only when it changes one
+  `release.sh` refuses, that `build.sh` refuses a changed launcher kit and builds again for
+  another pin, and that a stopped script removes its cache lock once (`scripts/test-cache-lock.sh`).
+  It builds the app itself, and a pull request runs it only when it changes one
   of those three scripts, `onmac-kit.lock` or the kit's scripts, or a workflow.
 - `sandbox (settings)`, `sandbox (sessions)`, `sandbox (addons)`, `sandbox (rest)` and
   `sandbox (move)`: `test-sandbox.sh` on that build, its five groups (below) as five jobs
@@ -2399,7 +2400,7 @@ patches/                   the patches to Wine in the bundled ntdll.so, wineserv
 onmac-kit.lock             the pinned launcher kit (see Building)
 scripts/                   stage-components, onmac-kit, shared-cache, build-addon, test-sandbox,
                            classify-changes, ui-render, session-report, release, app-files,
-                           check-appcast, test-appcast
+                           check-appcast, test-appcast, test-cache-lock
 scripts/sandbox/           the sandbox suite's checks, one file per area
 release-notes/             the notes of each release
 prebuilt/, dist/, release/, work/, .cache/   build and test output, ignored by git
