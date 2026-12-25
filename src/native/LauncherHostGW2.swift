@@ -91,7 +91,8 @@ private struct StageCompact: View {
       }
       if let refused { message(refused, .danger) }
       if let text = stage.bodyText, refused == nil || stage.bodyTone == .danger { message(text, stage.bodyTone) }
-      stage.customContent
+      // (empty for the links alone, which would still take its spacing)
+      if !stage.sourceCards.isEmpty || stage.bodyTone == .danger { stage.customContent }
       if !stage.summaryChips.isEmpty {
         HStack(spacing: 16) {
           ForEach(stage.summaryChips) { chip in

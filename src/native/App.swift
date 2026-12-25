@@ -165,7 +165,8 @@ final class Installer {
   var steamAnswer: SteamAnswer?
   // Retry waits for the answer
   var retryingSteam = false
-  private var checkingSteam = false
+  // which check is current (an older one's late answer is dropped)
+  private var steamChecks = 0
   // the game's session after Play: its stages, then Playing (Session.swift); nil when none runs
   var session: LaunchSession?
   var sessionTask: Task<Void, Never>?
@@ -346,12 +347,12 @@ final class Installer {
 
   // Asks Steam for Mac again (gw2om.sh steam-status), and what to do about its answer
   func checkSteam(retry: Bool = false) {
-    if retry { retryingSteam = true }
-    guard !checkingSteam else { return }
-    checkingSteam = true
+    retryingSteam = retry
+    steamChecks += 1
+    let check = steamChecks
     Task {
       let values = Installer.parseStatus(await Installer.capture(script: script, arguments: ["steam-status"]))
-      checkingSteam = false
+      guard check == steamChecks else { return }
       retryingSteam = false
       let word = values["steam_status"] ?? "error"
       steamAnswer = SteamAnswer(status: word, reason: values["steam_reason"] ?? "Couldn't check Steam. Try again.")
@@ -372,6 +373,10 @@ final class Installer {
     // (a status without macos_ok, from a backend that failed, waits for the next one)
     if let first = onFirstStatus, let ok = values["macos_ok"] { onFirstStatus = nil; first(ok == "yes") }
     status = values
+    // (newer than the answer a check still waits for)
+    steamChecks += 1
+    let retried = retryingSteam
+    retryingSteam = false
     guard values["macos_ok"] != "no" else { return }
     let engineNext = Installer.engineUpdateNext(values, phase: phase, attempted: engineUpdateAttempted,
                                                 playPending: pendingPlay != nil)
@@ -440,7 +445,7 @@ final class Installer {
         cancelWatch()
       }
     }
-    if asksSteam { checkSteam() }
+    if asksSteam { checkSteam(retry: retried) }
   }
 
   enum EngineUpdateNext: Equatable { case start, wait, none }

@@ -256,7 +256,8 @@ struct GW2Stage {
 
   private func askSteam(uninstall: Bool) -> LauncherActionBar {
     if installer.retryingSteam { return LauncherActionBar(primary: .busy("Checking Steam…")) }
-    let missing = installer.steamProblem == "not_installed"
+    // (never opens a Steam that isn't as Valve signed it)
+    let missing = ["not_installed", "untrusted"].contains(installer.steamProblem)
     return LauncherActionBar(
       primary: .button(missing ? "Get Steam" : "Open Steam", icon: .init(missing ? "arrow.down.to.line" : "arrow.up.right")) {
         NSWorkspace.shared.open(missing ? GW2Stage.steamDownload : GW2Stage.steamApp)

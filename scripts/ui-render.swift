@@ -962,6 +962,26 @@ func checkStage() async {
     b.remove()
   }
 
+  // A slow answer about Steam never replaces a newer status, and Retry asks again while one is out
+  do {
+    let b = FakeBackend(ready.merging(["steam_status": "error"]) { $1 }, [
+      "steam-status": #"if mkdir "$d/first" 2>/dev/null; then hold; echo steam_status=not_running; touch "$d/late"; else cat "$d/steam"; fi"#,
+    ])
+    b.set(["steam_status": "not_signed_in", "steam_reason": "Sign in first."], file: "steam")
+    b.installer.refresh()
+    await b.until("the slow check") { FileManager.default.fileExists(atPath: b.dir.appendingPathComponent("first").path) }
+    b.stage.button("Retry")()
+    await b.until("Retry's own answer") { b.stage.screen.stage.bodyText == "Sign in first." }
+    b.set(ready)
+    b.installer.refresh()
+    await b.until("Steam ready") { b.stage.buttons.first?.title == "Play" }
+    b.go()
+    await b.until("the late answer") { FileManager.default.fileExists(atPath: b.dir.appendingPathComponent("late").path) }
+    try? await Task.sleep(for: .milliseconds(200))
+    guard b.installer.steamProblem == nil, !b.installer.retryingSteam else { stageFail("a late answer about Steam: \(b.installer.steamProblem ?? "")") }
+    b.remove()
+  }
+
   // Who signs in: the launch options' -provider Portal wins over the account, as in gw2om.sh
   for (extra, steam) in [([:], true), (["account": "arenanet"], false), (["launchopts": "-maploadinfo -Provider PORTAL"], false),
                          (["launchopts": "-provider Steam portal"], true), (["launchopts": "-provider"], true)] as [([String: String], Bool)] {
@@ -1138,7 +1158,7 @@ func checkStage() async {
     ("engine-failed", "Ready to play", ["Play"] + quiet), ("ready", "Ready to play", ["Play"] + quiet),
     ("not_installed", "Can't play yet", ["Get Steam", "Uninstall…", "Retry"]), ("not_running", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
     ("not_signed_in", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]), ("not_subscribed", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
-    ("untrusted", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]), ("error", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
+    ("untrusted", "Can't play yet", ["Get Steam", "Uninstall…", "Retry"]), ("error", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
     ("session-starting", "Starting Guild Wars 2", ["Starting Guild Wars 2…"]), ("session-arenanet", "Starting Guild Wars 2", ["Starting Guild Wars 2…"]),
     ("session-playing", "Playing", ["Bring to front"] + quiet),
   ]
