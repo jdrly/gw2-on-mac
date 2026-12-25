@@ -5,6 +5,12 @@
 import AppKit
 import SwiftUI
 
+struct StageAction {
+  let title: String
+  let symbolName: String
+  let action: @MainActor () -> Void
+}
+
 @MainActor
 struct GW2Stage {
   let flow: PanelFlow
@@ -80,7 +86,7 @@ struct GW2Stage {
       (.steam, "Steam", "bag"), (.arenanet, "ArenaNet", "arrow.down.circle"), (.existing, "My files", "externaldrive"),
     ]
     let hint: String? = switch installer.route {
-    case .steam: "Downloads Steam from Valve. Sign in there and install Guild Wars 2."
+    case .steam: "Downloads the whole game from ArenaNet. It signs in through Steam for Mac."
     case .arenanet:
       installer.downloadSetup ? "Downloads the whole game from ArenaNet." : "Opens ArenaNet's own installer."
     case .existing: nil
@@ -91,19 +97,19 @@ struct GW2Stage {
                             text: "\(free) free, needs \(Installer.gigabytes(installer.diskNeeded))")
       : LauncherSummaryChip(id: "disk", symbolName: "internaldrive",
                             text: installer.diskFree > 0 ? "\(free) free" : "Disk space unknown")
-    let failed = result?.failed == true
-    let paused = installer.downloadPaused && installer.route == .arenanet && installer.downloadSetup
+    let failed = result?.failed == true, steam = installer.route == .steam && installer.steamProblem != nil
+    let paused = installer.downloadPaused && installer.downloadsGame && installer.route == installer.installedRoute
     let bytes = Int64(installer.status["game_bytes"] ?? "") ?? 0
     let soFar = "\(Installer.gigabytes(bytes)) downloaded so far."
     let install: LauncherPrimaryAction = .button(paused ? "Resume" : "Install", icon: .init("arrow.down.to.line"),
                                                  enabled: !installer.isBusy, action: flow.askInstall)
     return (LauncherStageState(
               status: failed ? .init(label: "Stopped", tone: .danger)
-                : paused ? .init(indicator: .dash, label: "Paused", tone: .warning, badge: "ArenaNet")
+                : paused ? .init(indicator: .dash, label: "Paused", tone: .warning, badge: routeName)
                 : .init(indicator: .dash, label: "Not installed", tone: .muted),
               header: .heading("Install from"),
-              bodyText: failed ? result?.text : paused ? soFar : installer.downloadPaused ? hint : result?.text ?? hint,
-              bodyTone: failed ? .danger : .muted,
+              bodyText: failed ? result?.text : steam ? installer.steamReason : paused ? soFar : installer.downloadPaused ? hint : result?.text ?? hint,
+              bodyTone: failed ? .danger : steam ? .warning : .muted,
               summaryChips: [.init(id: "macos", symbolName: "checkmark", text: "macOS \(installer.status["macos"] ?? "?")"), disk],
               sourceCards: cards.map { route, title, symbol in
                 LauncherSourceCard(id: route.rawValue, title: title, symbolName: symbol, selected: installer.route == route) {
@@ -112,13 +118,12 @@ struct GW2Stage {
               },
               customContent: extras(route: installer.route)),
             // (what is there of a paused install can be repaired or removed)
-            installer.downloadPaused ? withSetup(install) : LauncherActionBar(primary: install))
+            steam ? askSteam(uninstall: installer.downloadPaused) : installer.downloadPaused ? withSetup(install) : LauncherActionBar(primary: install))
   }
 
   private var installing: Screen {
     let phase = installer.phase, failed = result?.failed == true
     let waiting = phase == .waitingForOld || phase == .waitingForEngine
-    let stalled = phase == .waitingForGame && installer.downloadNeedsSteam
 
     let title: String
     if installer.moving {
@@ -134,8 +139,6 @@ struct GW2Stage {
     let status: LauncherStageStatus
     if failed {
       status = .init(label: "Stopped", tone: .danger)
-    } else if stalled {
-      status = .init(indicator: .dash, label: "Paused", tone: .warning, badge: routeName)
     } else {
       status = .init(indicator: .spinner, label: waiting ? "Waiting" : phase == .waitingForGame || installer.downloading ? "Downloading" : "Working",
                      badge: routeName)
@@ -143,19 +146,18 @@ struct GW2Stage {
 
     let text: String? = switch phase {
     case .failed: result?.text
-    case .waitingForGame: installer.waitingNote
+    case .waitingForGame: "Choose an install folder in ArenaNet's installer and let it download. This window tracks progress automatically."
     case .waitingForOld: installer.status["move_wait"]
     case .waitingForEngine: installer.engineWaitMessage
     default: installer.downloading ? "The whole game is a large download. Keep ArenaNet's window open. You can pause and go on later." : nil
     }
-    let footnote: String? = stalled ? "Steam isn't running. Play opens it to finish the download."
-      : installer.updatingEngine && installer.playAfterEngineUpdate ? "Guild Wars 2 starts once the update finishes." : nil
+    let footnote: String? = installer.updatingEngine && installer.playAfterEngineUpdate ? "Guild Wars 2 starts once the update finishes." : nil
 
     let fraction = installer.progress.flatMap { $0.total > 0 ? min(1, Double($0.done) / Double($0.total)) : nil }
     let steps = installer.steps, current = installer.stepIndex
     // (nothing runs while it waits or after a failure: no bar then)
     let progress = waiting || failed ? nil : LauncherProgressBlock(
-      fraction: fraction ?? (stalled ? 0 : nil),
+      fraction: fraction,
       detail: current.flatMap { steps.indices.contains($0) ? installer.detail(of: steps[$0], at: $0) : nil },
       steps: steps.enumerated().map { index, step in
         .init(id: String(step.id), title: step.title,
@@ -174,9 +176,7 @@ struct GW2Stage {
     case .waitingForEngine:
       actions = .init(primary: .busy("Waiting…"))
     case .waitingForGame:
-      actions = .init(primary: stalled
-                        ? .button("Play", icon: .init("play.fill"), enabled: !installer.launching, action: installer.resumeDownload)
-                        : .busy("Downloading…"),
+      actions = .init(primary: .busy("Downloading…"),
                       secondary: .init(title: "Stop waiting", action: installer.cancel))
     case _ where installer.downloading:
       actions = .init(primary: .busy("Downloading…"), secondary: .init(title: "Pause", action: installer.cancel))
@@ -211,20 +211,21 @@ struct GW2Stage {
   // MARK: Play
 
   private var ready: Screen {
-    let closing = installer.session?.closing ?? false
     let starting = installer.launching || installer.playAfterEngineUpdate
     let failed = result?.failed == true
     let note = installer.versionNote
     // (the kit sets the text beside this pill larger, and the move's summary doesn't fit then)
     let moved = if case .succeeded(.move, _) = installer.phase { true } else { false }
-    let primary: LauncherPrimaryAction = closing ? .busy("Steam is closing…")
-      : starting ? .busy("Starting…")
-      : installer.gameRunning ? .button("Bring to front", icon: .init("macwindow"), action: flow.play)
-      : .button("Play", icon: .init("play.fill"), action: flow.play)
+    if let problem = installer.steamProblem, signsInWithSteam, !failed, !starting, !installer.gameRunning {
+      return steamNeeded(problem, moved: moved)
+    }
+    let primary: LauncherPrimaryAction = starting ? .busy("Starting…")
+      : installer.gameRunning ? .button("Bring to front", icon: .init("macwindow")) { flow.play() }
+      : .button("Play", icon: .init("play.fill")) { flow.play() }
     return (LauncherStageState(
-              status: closing || starting ? .init(indicator: .spinner, label: closing ? "Steam is closing" : "Starting", badge: routeName)
-                : installer.gameRunning ? .init(label: "Running", tone: .good, badge: routeName)
-                : .init(label: "Ready to play", tone: .good, badge: routeName),
+              status: starting ? .init(indicator: .spinner, label: "Starting", badge: signInName)
+                : installer.gameRunning ? .init(label: "Running", tone: .good, badge: signInName)
+                : .init(label: "Ready to play", tone: .good, badge: signInName),
               header: .logo,
               bodyText: result?.text, bodyTone: failed ? .danger : .muted,
               summaryChips: [.init(id: "version", symbolName: note.warn ? "exclamationmark.triangle" : "checkmark", text: note.text)],
@@ -233,28 +234,86 @@ struct GW2Stage {
             withSetup(primary))
   }
 
-  private func starting(_ session: Installer.LaunchSession) -> Screen {
-    let stages = session.stages, current = session.stage.flatMap { stages.firstIndex(of: $0) }
-    let title = session.stage?.title ?? "Starting"
+  // With a Steam account: what Steam for Mac needs before Play
+  private func steamNeeded(_ problem: String, moved: Bool) -> Screen {
+    let title = switch problem {
+    case "not_installed": "Get Steam for Mac"
+    case "not_running": "Open Steam"
+    case "not_signed_in": "Sign in to Steam"
+    case "not_subscribed": "Not on this account"
+    case "untrusted": "Reinstall Steam"
+    default: "Steam isn't ready"
+    }
+    let note = installer.versionNote
     return (LauncherStageState(
-              status: .init(indicator: .spinner, label: title,
-                            badge: session.arenanet ? "ArenaNet" : session.steamWindow ? "Steam window" : "Steam"),
+              status: .init(indicator: .dash, label: "Can't play yet", tone: .warning, badge: signInName),
+              header: .heading(title),
+              bodyText: installer.steamReason, footnoteText: result?.text,
+              summaryChips: note.warn ? [.init(id: "version", symbolName: "exclamationmark.triangle", text: note.text)] : [],
+              inlinePill: moved ? nil : .init(title: "Repair", symbolName: "wrench.and.screwdriver", enabled: !installer.isBusy, action: flow.askRepair)),
+            askSteam(uninstall: true))
+  }
+
+  private func askSteam(uninstall: Bool) -> LauncherActionBar {
+    if installer.retryingSteam { return LauncherActionBar(primary: .busy("Checking Steam…")) }
+    // (never opens a Steam that isn't as Valve signed it)
+    let missing = ["not_installed", "untrusted"].contains(installer.steamProblem)
+    return LauncherActionBar(
+      primary: .button(missing ? "Get Steam" : "Open Steam", icon: .init(missing ? "arrow.down.to.line" : "arrow.up.right")) {
+        NSWorkspace.shared.open(missing ? GW2Stage.steamDownload : GW2Stage.steamApp)
+      },
+      auxiliaryIcon: uninstall ? uninstallIcon : nil,
+      secondary: .init(title: "Retry") { installer.checkSteam(retry: true) })
+  }
+
+  static let steamDownload = URL(string: "https://store.steampowered.com/about/")!
+  // (the one gw2om.sh asks, and no other)
+  static let steamApp = URL(fileURLWithPath: "/Applications/Steam.app")
+
+  // As gw2om.sh's sign_in_into: the setting account, and ArenaNet while the launch options have
+  // -provider Portal
+  var signsInWithSteam: Bool {
+    let options = (settings.values["launchopts"] ?? "").lowercased().split(whereSeparator: \.isWhitespace)
+    if zip(options, options.dropFirst()).contains(where: { $0 == "-provider" && $1 == "portal" }) { return false }
+    return (settings.values["account"] ?? installer.status["account"]) != "arenanet"
+  }
+  private var signInName: String { signsInWithSteam ? "Steam" : "ArenaNet" }
+
+  // Buy gems: the game with Steam's overlay, where the Gem Store's purchases open, for one session
+  var canBuyGems: Bool {
+    place == .fine && installer.loaded && !installer.gated && installer.panel == .ready && signsInWithSteam
+      && installer.steamProblem == nil && !installer.gameRunning && !installer.launching && !installer.playAfterEngineUpdate
+  }
+  func askBuyGems() {
+    flow.question = .init(id: "buy-gems", title: "Start the game to buy gems?",
+                          message: "Turns on Steam's overlay for this one session, so Steam can open its purchase window over the Gem Store. "
+                            + "The next Play starts without it.",
+                          yes: "Start game") { flow.play(buyGems: true) }
+  }
+
+  // What the ready stage links to (StageExtras), where a failure or the move's summary leaves room
+  var links: [StageAction] {
+    if case .succeeded(.move, _) = installer.phase { return [] }
+    return canBuyGems && result?.failed != true ? [.init(title: "Buy gems…", symbolName: "cart", action: askBuyGems)] : []
+  }
+
+  private func starting(_ session: Installer.LaunchSession) -> Screen {
+    let title = "Starting Guild Wars 2"
+    return (LauncherStageState(
+              status: .init(indicator: .spinner, label: title, badge: signInName),
               header: .heading("Starting", trailingMetric: Installer.clock(session.elapsed)),
-              bodyText: session.tip, bodyTone: session.tipWarns ? .warning : .muted,
-              progress: .init(fraction: session.progress, detail: session.detail, steps: stages.enumerated().map { index, stage in
-                .init(id: stage.rawValue, title: stage.title,
-                      state: current.map { index < $0 ? .done : index == $0 ? .current : .pending } ?? .pending)
-              })),
-            LauncherActionBar(primary: .busy(title + "…"),
-                              secondary: session.arenanet ? nil
-                                : .init(title: "Show Steam", enabled: session.steamRunning, action: installer.showSteam)))
+              bodyText: session.buyGems ? "Steam's overlay is on for this session only. Buy your gems in the Gem Store."
+                : signsInWithSteam ? "The game signs in through Steam. Keep Steam open while you play."
+                : "Log in and press Play in ArenaNet's launcher. Your login stays inside the launcher.",
+              progress: .init()),
+            LauncherActionBar(primary: .busy(title + "…")))
   }
 
   private func playing(_ session: Installer.LaunchSession) -> Screen {
     (LauncherStageState(
-       status: .init(label: "Playing", tone: .good, badge: routeName),
+       status: .init(label: "Playing", tone: .good, badge: signInName),
        header: .heading("Guild Wars 2"),
-       bodyText: session.quitsSteam ? "Steam closes when you quit the game." : nil,
+       bodyText: session.buyGems ? "Steam's overlay is on for this session only." : nil,
        session: .init(elapsedText: Installer.clock(session.gameElapsed))),
      withSetup(.button("Bring to front", icon: .init("macwindow"), action: installer.bringGameToFront)))
   }
@@ -264,8 +323,12 @@ struct GW2Stage {
   private func withSetup(_ primary: LauncherPrimaryAction) -> LauncherActionBar {
     LauncherActionBar(
       primary: primary,
-      auxiliaryIcon: .init(symbolName: "trash", accessibilityLabel: "Uninstall…", enabled: !installer.isBusy, action: flow.askUninstall),
+      auxiliaryIcon: uninstallIcon,
       secondary: .init(title: "Repair", enabled: !installer.isBusy, action: flow.askRepair))
+  }
+
+  private var uninstallIcon: LauncherAuxiliaryIconAction {
+    .init(symbolName: "trash", accessibilityLabel: "Uninstall…", enabled: !installer.isBusy, action: flow.askUninstall)
   }
 
   // How the last operation ended. (Repair's own answer names the graphics driver)
@@ -293,7 +356,7 @@ struct GW2Stage {
 
   private func extras(route: Installer.Route? = nil) -> AnyView? {
     let failed = result?.failed == true
-    guard failed || route == .arenanet || route == .existing else { return nil }
+    guard failed || !links.isEmpty || route == .arenanet || route == .existing else { return nil }
     return AnyView(StageExtras(installer: installer, logs: logs, route: route, showLog: failed ? { flow.showLog = true } : nil))
   }
 

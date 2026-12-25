@@ -2,11 +2,12 @@
 // app does next on its stage and Settings, Community, Legal and the release notes in its drawer. It runs
 // Resources/gw2om.sh (status, install, finish, repair, uninstall, play), which does the actual work
 // and streams its progress back as "@" lines (see the header of src/gw2om.sh). Also here: the menus
-// (About, Check for Updates…, Settings…, Collect Logs…, Show Steam, Bring Game to Front), with
+// (About, Check for Updates…, Settings…, Collect Logs…, Buy Gems…, Bring Game to Front), with
 // Updates.swift (Sparkle, off until there is a feed).
 //
 // Unlike SWTOR on Mac, the app changes no existing install: it creates its own engine, bottle
-// and graphics, and installs the game into them through Steam or ArenaNet's own installer.
+// and graphics, and installs the game into them with ArenaNet's own client. With a Steam account the
+// game signs in through Steam for Mac (docs/adr/0057).
 //
 // GW2_ON_MAC_ROOT and GW2_ON_MAC_DRY_RUN in the app's environment are passed on to gw2om.sh (and
 // collect-logs.sh), so the window can be tried against a sandbox:
@@ -57,7 +58,7 @@ final class Installer {
   enum Phase: Equatable {
     case idle
     case working(Operation)
-    // Steam or ArenaNet's installer is downloading the game; the window follows it (status)
+    // ArenaNet's installer is downloading the game; the window follows it (status)
     case waitingForGame
     // the move waits while something of GW2 on Mac 0.1 runs (status: move_busy, move_wait)
     case waitingForOld
@@ -65,7 +66,7 @@ final class Installer {
     case succeeded(Operation, String)
     case failed(Operation, String)
   }
-  // A step of the timeline: gw2om.sh announces each with "@phase <n>"
+  // A step of the timeline: gw2om.sh announces each with "@phase <id>"
   struct Step: Identifiable, Equatable {
     let id: Int
     let title: String
@@ -74,7 +75,8 @@ final class Installer {
   struct Progress: Equatable { var label: String; var done: Int64; var total: Int64 }
 
   // imported: the game's files come from the Mac (a clone or a copy) instead of a download;
-  // downloaded: from ArenaNet with its client alone, without its installer (install arenanet --download)
+  // downloaded: from ArenaNet with its client alone, without its installer (install steam, install
+  // arenanet --download). A Steam account's import has no phase 3
   static func installSteps(_ route: Route, interface: Bool, imported: Bool = false, downloaded: Bool = false) -> [Step] {
     let finishingDetail = interface ? "Interface scaling and shader cache" : "Shader cache and final setup"
     let finishing = Step(id: 5, title: "Finishing up", detail: finishingDetail)
@@ -85,36 +87,21 @@ final class Installer {
     let files = "Copying files while keeping your originals"
     if imported {
       return route == .steam
-        ? common + [
-          Step(id: 3, title: "Steam", detail: "Installing Steam from Valve"),
-          Step(id: 4, title: "Your game files", detail: files),
-          finishing,
-        ]
+        ? common + [Step(id: 4, title: "Your game files", detail: files), finishing]
         : common + [
           Step(id: 3, title: "Your game files", detail: files),
           Step(id: 4, title: "Finishing up", detail: finishingDetail),
         ]
     }
-    switch route {
-    case .steam, .existing:
-      return common + [
-        Step(id: 3, title: "Steam", detail: "Installing Steam from Valve"),
-        Step(id: 4, title: "Install Guild Wars 2", detail: "Sign in to Steam and install the game"),
-        finishing,
-      ]
-    case .arenanet where downloaded:
-      return common + [
-        Step(id: 3, title: "ArenaNet", detail: "Getting ArenaNet's download ready"),
-        Step(id: 4, title: "Install Guild Wars 2", detail: "Downloading the whole game from ArenaNet"),
-        finishing,
-      ]
-    case .arenanet:
-      return common + [
-        Step(id: 3, title: "ArenaNet installer", detail: "Starting the installer you chose"),
-        Step(id: 4, title: "Install Guild Wars 2", detail: "Download the game in ArenaNet's installer"),
-        finishing,
-      ]
-    }
+    return common + (route != .arenanet || downloaded ? [
+      Step(id: 3, title: "ArenaNet", detail: "Getting ArenaNet's download ready"),
+      Step(id: 4, title: "Install Guild Wars 2", detail: "Downloading the whole game from ArenaNet"),
+      finishing,
+    ] : [
+      Step(id: 3, title: "ArenaNet installer", detail: "Starting the installer you chose"),
+      Step(id: 4, title: "Install Guild Wars 2", detail: "Download the game in ArenaNet's installer"),
+      finishing,
+    ])
   }
   // The move from GW2 on Mac 0.1 (gw2om.sh install move): as an import, its files from 0.1's install
   static func moveSteps(_ route: Route, interface: Bool) -> [Step] {
@@ -123,16 +110,12 @@ final class Installer {
       Step(id: 1, title: "Game engine", detail: "Downloading and setting up the engine"),
       Step(id: 2, title: "Game setup", detail: "Preparing the environment and settings"),
     ]
-    let files = Step(id: route == .arenanet ? 3 : 4, title: "Move from GW2 on Mac 0.1",
-                     detail: route == .arenanet ? "Moving the game, settings, and addons"
-                       : "Moving Steam, Guild Wars 2, settings, and addons")
-    return route == .arenanet
-      ? common + [files, Step(id: 4, title: "Finishing up", detail: finishingDetail)]
-      : common + [Step(id: 3, title: "Steam", detail: "Preparing Steam before moving your library"), files,
-                  Step(id: 5, title: "Finishing up", detail: finishingDetail)]
+    let first = route == .arenanet ? 3 : 4
+    return common + [Step(id: first, title: "Move from GW2 on Mac 0.1", detail: "Moving the game, settings, and addons"),
+                     Step(id: first + 1, title: "Finishing up", detail: finishingDetail)]
   }
   static let uninstallSteps = [
-    Step(id: 1, title: "Stop the game", detail: "Closing Guild Wars 2 and Steam"),
+    Step(id: 1, title: "Stop the game", detail: "Closing Guild Wars 2"),
     Step(id: 2, title: "Remove game files", detail: "Deleting the installed game and setup"),
     Step(id: 3, title: "Remove engine and caches", detail: "Cleaning up app settings while keeping logs"),
   ]
@@ -153,6 +136,7 @@ final class Installer {
       // (kept only once status says this Mac runs the engine: nothing writes before that)
       if macosChecked { UserDefaults.standard.set(route.rawValue, forKey: "route") }
       if route == .existing && oldValue != .existing { scanGames() }
+      if asksSteam, steamAnswer?.status != steamProblem { checkSteam() }
     }
   }
   var setupFile: URL?
@@ -174,7 +158,15 @@ final class Installer {
   var updatingEngine = false
   var playAfterEngineUpdate = false
   private var engineUpdateAttempted = false
-  private var pendingPlay: ((_ message: String?, _ started: Bool) -> Void)?
+  typealias PendingPlay = (buyGems: Bool, then: (_ message: String?, _ started: Bool) -> Void)
+  private var pendingPlay: PendingPlay?
+  // What gw2om.sh steam-status said last: status has its word too, but not what to do about it
+  struct SteamAnswer: Equatable { let status: String, reason: String }
+  var steamAnswer: SteamAnswer?
+  // Retry waits for the answer
+  var retryingSteam = false
+  // which check is current (an older one's late answer is dropped)
+  private var steamChecks = 0
   // the game's session after Play: its stages, then Playing (Session.swift); nil when none runs
   var session: LaunchSession?
   var sessionTask: Task<Void, Never>?
@@ -215,9 +207,7 @@ final class Installer {
   var appleSilicon: Bool { status["arch"].map { $0 == "arm64" } ?? true }
   // the setup (engine, bottle and graphics) is in place
   var installed: Bool { status["installed"] == "yes" }
-  // (a finished install has its game during a session too, though status says game=no then:
-  // ArenaNet's route counts it only while neither its installer nor the game runs, and Steam's
-  // appmanifest isn't "fully installed" while Steam updates or verifies the game; Play itself
+  // (a finished install has its game during a session too, whatever status says then; Play itself
   // still checks for the game before it starts)
   var gameInstalled: Bool {
     status["game"] == "yes" || status["stage"] == "finished" && (status["busy"] == "game" || status["session"] == "live")
@@ -233,10 +223,23 @@ final class Installer {
   // the release the macOS gate offers below MACOS_MIN, and its DMG (gw2om.sh's MACOS_FALLBACKS)
   var fallbackVersion: String { status["fallback_version"] ?? "" }
   var fallbackDMG: URL? { URL(string: status["fallback_dmg"] ?? "") }
-  // ArenaNet's download was paused or cut short: Install picks it up (gw2om.sh install arenanet --download)
+  // the route chosen downloads the whole game with ArenaNet's client (gw2om.sh install steam, install
+  // arenanet --download)
+  var downloadsGame: Bool { route == .steam || route == .arenanet && downloadSetup }
+  // that download was paused or cut short: Install picks it up
   var downloadPaused: Bool { status["stage"] == "image" }
-  // that download runs now
-  var downloading: Bool { phase == .working(.install) && route == .arenanet && downloadSetup && stepIndex == 3 }
+  // it runs now
+  var downloading: Bool { phase == .working(.install) && downloadsGame && stepIndex == 3 }
+  // Steam for Mac can't sign the game in now: gw2om.sh's word for why (not_installed, not_running,
+  // not_signed_in, not_subscribed, untrusted, error)
+  var steamProblem: String? { status["steam_status"].flatMap { $0 == "ok" || $0.isEmpty ? nil : $0 } }
+  var steamReason: String {
+    if let answer = steamAnswer, answer.status == steamProblem { answer.reason } else { "Checking Steam…" }
+  }
+  // the stage shows that problem (GW2Stage, which knows the launch options too)
+  private var asksSteam: Bool {
+    steamProblem != nil && (panel == .choose && route == .steam || panel == .ready && status["account"] != "arenanet")
+  }
   var appVersion: String { credits["version"] ?? "?" }
   var installedVersion: String { status["installed_version"] ?? appVersion }
   var installedOtherVersion: Bool { installed && installedVersion != appVersion }
@@ -261,36 +264,23 @@ final class Installer {
     if case .working(.install) = phase {
       return route == .existing
         ? Installer.installSteps(chosenGame?.route ?? .steam, interface: interface, imported: true)
-        : Installer.installSteps(route, interface: interface, downloaded: downloadSetup)
+        : Installer.installSteps(route, interface: interface, downloaded: downloadsGame)
     }
     return Installer.installSteps(installedRoute ?? (route == .existing ? chosenGame?.route ?? .steam : route),
                                   interface: interface, imported: imported)
   }
   // the game's files came from the Mac (gw2om.sh install import)
   var imported: Bool { status["origin"] == "import" }
-  // the move from GW2 on Mac 0.1 runs, waits, failed while it can still go ahead, or Steam brings
-  // the moved game up to date
+  // the move from GW2 on Mac 0.1 runs, waits, or failed while it can still go ahead
   var moving: Bool {
     switch phase {
     case .working(.move), .waitingForOld: return true
     case .failed(.move, _): return status["move"] == "yes"
-    case .waitingForGame: return status["origin"] == "move"
     default: return false
     }
   }
 
-  // While Steam or ArenaNet's installer downloads the game: what to do there
-  var waitingNote: String {
-    if moving { return "Steam is updating Guild Wars 2 and may ask you to sign in once. This window tracks progress." }
-    if imported { return "Sign in to Steam to update Guild Wars 2. This window tracks progress automatically." }
-    return installedRoute == .arenanet
-      ? "Choose an install folder in ArenaNet's installer and let it download. This window tracks progress automatically."
-      : "Sign in to Steam and install Guild Wars 2. This window tracks the download automatically."
-  }
-  // that download needs Steam, and no Steam runs: Play starts it (resumeDownload)
-  var downloadNeedsSteam: Bool { installedRoute != .arenanet && busy != "steam" }
-
-  // A step's detail; the current one's shows what it downloads ("SteamSetup.exe · 2.1 of 3.4 MB")
+  // A step's detail; the current one's shows what it downloads ("Gw2Setup-64.exe · 2.1 of 3.4 MB")
   func detail(of step: Step, at index: Int) -> String {
     guard index == stepIndex, let p = progress else { return step.detail }
     if p.total <= 0 { return p.done > 0 ? "\(p.label) · \(Installer.gigabytes(p.done)) so far" : step.detail }
@@ -355,6 +345,21 @@ final class Installer {
 
   // MARK: Actions
 
+  // Asks Steam for Mac again (gw2om.sh steam-status), and what to do about its answer
+  func checkSteam(retry: Bool = false) {
+    retryingSteam = retry
+    steamChecks += 1
+    let check = steamChecks
+    Task {
+      let values = Installer.parseStatus(await Installer.capture(script: script, arguments: ["steam-status"]))
+      guard check == steamChecks else { return }
+      retryingSteam = false
+      let word = values["steam_status"] ?? "error"
+      steamAnswer = SteamAnswer(status: word, reason: values["steam_reason"] ?? "Couldn't check Steam. Try again.")
+      status["steam_status"] = word
+    }
+  }
+
   func refresh(then: (() -> Void)? = nil) {
     guard !isOperating else { then?(); return }
     Task {
@@ -368,18 +373,21 @@ final class Installer {
     // (a status without macos_ok, from a backend that failed, waits for the next one)
     if let first = onFirstStatus, let ok = values["macos_ok"] { onFirstStatus = nil; first(ok == "yes") }
     status = values
+    // (newer than the answer a check still waits for)
+    steamChecks += 1
+    let retried = retryingSteam
+    retryingSteam = false
     guard values["macos_ok"] != "no" else { return }
     let engineNext = Installer.engineUpdateNext(values, phase: phase, attempted: engineUpdateAttempted,
                                                 playPending: pendingPlay != nil)
-    // a session runs (the window opened while the game starts or runs, or Steam closes after it):
-    // follow it. (Not for Steam alone, which may just idle after a session; nor right after a
-    // session ended.)
+    // a session runs (the window opened while the game starts or runs): follow it. (Not right after
+    // a session ended.)
     if !isOperating, engineNext == .none, ready, session == nil, sessionTask == nil,
        values["busy"] == "game" || values["session"] == "live",
        Date().timeIntervalSince(sessionEnded) > 3 {
       followSession(fromPlay: false)
     }
-    // A game install that waits for Steam or ArenaNet's installer picks up where it was after
+    // A game install that waits for ArenaNet's installer picks up where it was after
     // the app restarts; once the game is there, the finishing touches run (once: a failed finish
     // waits for Install or Repair)
     guard !isOperating else { return }
@@ -403,21 +411,22 @@ final class Installer {
         updatingEngine = false
         cancelWatch()
         if let resume = takePendingPlay(), ready, values["engine_installed"] == "yes" {
-          play(then: resume)
+          play(buyGems: resume.buyGems, then: resume.then)
         }
       }
     }
-    // (after Rollback the game is in 0.1's folder: nothing to follow until Move in)
+    // (after Rollback the game is in 0.1's folder: nothing to follow until Move in. A download that
+    // 0.2's Windows Steam left unfinished is Install's to complete)
     if values["stage"] == "waiting_game" && values["move_game"] != "01" {
       if values["game"] == "yes" {
         if phase != .failed(.finish, lastFinishError) { start(.finish) }
-      } else if !repairFailedOnOld(values) {
+      } else if values["route"] == "arenanet", !repairFailedOnOld(values) {
         operation = .install
         phase = .waitingForGame
         stepIndex = 3
-        let done = Int64(values["game_bytes"] ?? "") ?? 0, total = Int64(values["game_total"] ?? "") ?? 0
-        // (ArenaNet's installer: how much is there, no total)
-        progress = done > 0 || total > 0 ? Progress(label: "Guild Wars 2", done: done, total: total) : nil
+        // (how much is there: ArenaNet's installer gives no total)
+        let done = Int64(values["game_bytes"] ?? "") ?? 0
+        progress = done > 0 ? Progress(label: "Guild Wars 2", done: done, total: 0) : nil
         scheduleGameWatch()
       }
     } else if phase == .waitingForGame {
@@ -436,6 +445,7 @@ final class Installer {
         cancelWatch()
       }
     }
+    if asksSteam { checkSteam(retry: retried) }
   }
 
   enum EngineUpdateNext: Equatable { case start, wait, none }
@@ -471,7 +481,8 @@ final class Installer {
     case "game":
       return "Guild Wars 2 is running. Quit it, and the engine update starts."
     case "steam":
-      return "Steam is running. Quit Steam (Steam › Exit), and the engine update starts."
+      return "The Windows Steam of an earlier version is still running. Quit it (Steam › Exit), and the engine update starts. "
+        + "Your Steam for Mac can stay open."
     case "installer":
       return "ArenaNet's installer is running. Let it finish or quit it, and the engine update starts."
     case "blishhud":
@@ -480,15 +491,14 @@ final class Installer {
       return "The game engine is still shutting down\(detail). The engine update starts once it finishes."
     }
   }
-  func setPendingPlay(_ callback: @escaping (_ message: String?, _ started: Bool) -> Void) {
-    pendingPlay = callback
+  func setPendingPlay(_ play: PendingPlay) {
+    pendingPlay = play
     playAfterEngineUpdate = true
   }
-  func takePendingPlay() -> ((_ message: String?, _ started: Bool) -> Void)? {
-    let callback = pendingPlay
-    pendingPlay = nil
-    playAfterEngineUpdate = false
-    return callback
+  func takePendingPlay() -> PendingPlay? {
+    let play = pendingPlay
+    clearPendingPlay()
+    return play
   }
   func clearPendingPlay() {
     pendingPlay = nil
@@ -516,8 +526,8 @@ final class Installer {
     return ""
   }
 
-  // While Steam or ArenaNet's installer downloads the game: a look every few seconds (status
-  // reads Steam's appmanifest or the game folder; nothing else runs)
+  // While ArenaNet's installer downloads the game: a look every few seconds (status reads the game
+  // folder; nothing else runs)
   @ObservationIgnored private nonisolated(unsafe) var watch: DispatchWorkItem?
   func cancelWatch() {
     watch?.cancel()
@@ -614,7 +624,7 @@ final class Installer {
     }
     phase = .working(operation)
     self.operation = operation
-    stepIndex = operation == .finish ? 4 : nil
+    stepIndex = operation == .finish ? steps.count - 1 : nil
     step = operation == .uninstall ? "Removing…" : "Starting…"
     progress = nil
     log = []
@@ -686,7 +696,7 @@ final class Installer {
       progress = nil
       log.append("▸ " + step)
     } else if line.hasPrefix("@phase ") {
-      if let n = Int(line.dropFirst(7)), n >= 1, n <= steps.count { stepIndex = n - 1; progress = nil }
+      if let n = Int(line.dropFirst(7)), let i = steps.firstIndex(where: { $0.id == n }) { stepIndex = i; progress = nil }
     } else if line.hasPrefix("@progress ") {
       let parts = line.split(separator: " ")
       if parts.count >= 4, let done = Int64(parts[parts.count - 2]), let total = Int64(parts[parts.count - 1]) {
@@ -720,7 +730,7 @@ final class Installer {
     }
     lastError = nil
     doneMessage = nil
-    let resumePlay: ((_ message: String?, _ started: Bool) -> Void)?
+    let resumePlay: PendingPlay?
     if operation == .repair && status == 0, let play = pendingPlay {
       pendingPlay = nil
       resumePlay = play
@@ -732,9 +742,9 @@ final class Installer {
       guard let self, let resumePlay else { return }
       self.playAfterEngineUpdate = false
       if !self.isOperating, self.ready, self.status["engine_installed"] == "yes" {
-        self.play(then: resumePlay)
+        self.play(buyGems: resumePlay.buyGems, then: resumePlay.then)
       } else if !self.isOperating {
-        resumePlay("The game engine could not be updated. Click Repair to try again.", false)
+        resumePlay.then("The game engine could not be updated. Click Repair to try again.", false)
       }
     }
     onIdle?()
@@ -973,7 +983,9 @@ struct AppCommands: Commands {
   let installer: Installer
   let updates: Updates
   let logs: LogCollector
+  let stage: GW2Stage
   let openSettings: () -> Void
+  let buyGems: () -> Void
 
   var body: some Commands {
     CommandGroup(replacing: .appInfo) {
@@ -992,8 +1004,8 @@ struct AppCommands: Commands {
     CommandGroup(replacing: .newItem) {}
     // The stage's own buttons, each while the stage has it
     CommandMenu("Game") {
-      Button("Show Steam") { installer.showSteam() }
-        .disabled(installer.panel != .starting || installer.session?.arenanet != false || installer.session?.steamRunning != true)
+      Button("Buy Gems…") { buyGems() }
+        .disabled(!stage.canBuyGems)
       Button("Bring Game to Front") { installer.bringGameToFront() }
         .disabled(!installer.gameRunning && installer.panel != .playing)
     }
@@ -1052,7 +1064,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   let updates = Updates()
   let settings = GameSettings()
   let logs = LogCollector()
-  private let stage: GW2Stage
+  let stage: GW2Stage
   private var window: NSWindow?
 
   override init() {
@@ -1111,13 +1123,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if stage.modal == nil { stage.navigation.openSettings(from: .topSettings) }
   }
 
+  func buyGems() {
+    showWindow()
+    if stage.modal == nil { stage.askBuyGems() }
+  }
+
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
   func applicationWillTerminate(_ notification: Notification) {
     installer.cancelWatch()
   }
 
-  // Not while something runs. (Waiting for Steam or ArenaNet's installer to download the game doesn't
+  // Not while something runs. (Waiting for ArenaNet's installer to download the game doesn't
   // hold it: the next start picks up.)
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard isBusy else { return .terminateNow }
@@ -1146,7 +1163,8 @@ struct GW2onMacApp: App {
     Settings { EmptyView() }
       .commands {
         AppCommands(installer: delegate.installer, updates: delegate.updates,
-                    logs: delegate.logs, openSettings: { delegate.showSettings() })
+                    logs: delegate.logs, stage: delegate.stage, openSettings: { delegate.showSettings() },
+                    buyGems: { delegate.buyGems() })
       }
   }
 }

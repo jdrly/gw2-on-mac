@@ -26,8 +26,10 @@ struct LauncherHostGW2: View {
     let version = stage.flow.installer.appVersion
     let snapshot = stage.snapshot(legal: legal, releases: .gw2(installed: version, offered: offer.version))
     LauncherShellView(profile: .gw2,
-                      snapshot: low && !snapshot.stage.sourceCards.isEmpty ? snapshot.compact(stage.flow.installer) : snapshot,
+                      snapshot: low && (!snapshot.stage.sourceCards.isEmpty || snapshot.stage.inlinePill != nil)
+                        ? snapshot.compact(stage) : snapshot,
                       navigation: navigation)
+      .environment(\.stageLinks, stage.links)
       .onGeometryChange(for: Bool.self) { $0.size.height < LauncherShellMetrics.referenceHeight } action: { low = $0 }
       .follows(stage.flow, settings: stage.settings)
       .onAppear {
@@ -55,45 +57,69 @@ struct LauncherHostGW2: View {
 }
 
 extension LauncherSnapshot {
-  // The install choice in a low window. The kit's cards take all of its column there, so StageCompact
-  // shows the same state in the room that is left under the heading (108 points at 760×540)
-  @MainActor func compact(_ installer: Installer) -> LauncherSnapshot {
-    LauncherSnapshot(stage: LauncherStageState(status: stage.status, header: stage.header,
-                                               customContent: AnyView(StageCompact(stage: stage, installer: installer))),
-                     actions: actions, settings: settings, legal: legal, releases: releases, modal: modal, notice: notice,
-                     onOpenURL: onOpenURL)
+  // The install choice, and a state with a pill, in a low window. The kit's cards take all of its column
+  // there and its pill goes behind the buttons, so StageCompact shows the same state in the room that
+  // is left under the heading (108 points at 760×540; 62 under the logo, too low for a message)
+  @MainActor func compact(_ gw2: GW2Stage) -> LauncherSnapshot {
+    let header = stage.header == .logo && stage.bodyText != nil ? .heading("Guild Wars 2") : stage.header
+    return LauncherSnapshot(stage: LauncherStageState(status: stage.status, header: header,
+                                                      customContent: AnyView(StageCompact(stage: stage, gw2: gw2))),
+                            actions: actions, settings: settings, legal: legal, releases: releases, modal: modal, notice: notice,
+                            onOpenURL: onOpenURL)
   }
 }
 
 extension EnvironmentValues {
   @Entry fileprivate var stageCompact = false
+  @Entry fileprivate var stageLinks: [StageAction] = []
 }
 
 private struct StageCompact: View {
   let stage: LauncherStageState
-  let installer: Installer
+  let gw2: GW2Stage
   @Environment(\.launcherPalette) private var palette
+  @Environment(\.stageLinks) private var links
 
   var body: some View {
+    let installer = gw2.flow.installer
     // (why a dropped installer was refused takes the hint's place)
     let refused: String? = if installer.route == .arenanet, !installer.downloadSetup, case .bad(let why) = installer.setupCheck { why } else { nil }
     VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 6) {
-        ForEach(stage.sourceCards) { StageTile($0.title, $0.symbolName, selected: $0.selected, action: $0.select) }
+      if !stage.sourceCards.isEmpty {
+        HStack(spacing: 6) {
+          ForEach(stage.sourceCards) { StageTile($0.title, $0.symbolName, selected: $0.selected, action: $0.select) }
+        }
       }
       if let refused { message(refused, .danger) }
       if let text = stage.bodyText, refused == nil || stage.bodyTone == .danger { message(text, stage.bodyTone) }
-      stage.customContent
-      HStack(spacing: 16) {
-        ForEach(stage.summaryChips) { chip in
-          HStack(spacing: 6) {
-            Image(systemName: chip.symbolName).foregroundStyle(palette.accent).accessibilityHidden(true)
-            Text(chip.text).foregroundStyle(palette.textMuted).monospacedDigit().lineLimit(1)
+      // (empty for the links alone, which would still take its spacing)
+      if !stage.sourceCards.isEmpty || stage.bodyTone == .danger { stage.customContent }
+      // (a failure's message and its log take the version's room)
+      if !stage.summaryChips.isEmpty, !stage.sourceCards.isEmpty || stage.bodyTone != .danger {
+        HStack(spacing: 16) {
+          ForEach(stage.summaryChips) { chip in
+            HStack(spacing: 6) {
+              Image(systemName: chip.symbolName).foregroundStyle(palette.accent).accessibilityHidden(true)
+              Text(chip.text).foregroundStyle(palette.textMuted).monospacedDigit().lineLimit(1)
+            }
+            .font(.system(size: 12.5))
+            .accessibilityElement(children: .combine)
           }
-          .font(.system(size: 12.5))
-          .accessibilityElement(children: .combine)
         }
       }
+      if stage.inlinePill != nil || !links.isEmpty {
+        HStack(spacing: 18) {
+          if let pill = stage.inlinePill {
+            StageLink(pill.title, pill.symbolName ?? "circle") {
+              if pill.kind == .patchNotes { gw2.navigation.openDrawer(.patchNotes, from: .stagePatchNotes) }
+              pill.action?()
+            }
+            .disabled(!pill.enabled)
+          }
+          StageLinks(links: links)
+        }
+      }
+      if let note = stage.footnoteText { message(note, .muted) }
     }
     .environment(\.stageCompact, true)
   }
@@ -144,9 +170,12 @@ struct StageExtras: View {
   // after a failure
   let showLog: (() -> Void)?
   @Environment(\.stageCompact) private var compact
+  @Environment(\.stageLinks) private var links
 
   var body: some View {
     VStack(alignment: .leading, spacing: compact ? 6 : 12) {
+      // (StageCompact has them next to the pill)
+      if !compact, !links.isEmpty { HStack(spacing: 18) { StageLinks(links: links) } }
       // (above the log: after a failed download, what to do instead fits the default window)
       if route == .arenanet { StageArenaNet(installer: installer) }
       if compact, route == .existing { StageGameFolders(installer: installer) }
@@ -162,14 +191,22 @@ struct StageExtras: View {
   }
 }
 
+private struct StageLinks: View {
+  let links: [StageAction]
+
+  var body: some View {
+    ForEach(links, id: \.title) { StageLink($0.title, $0.symbolName, action: $0.action) }
+  }
+}
+
 private struct StageLink: View {
   let title: String
   let symbolName: String
-  let action: () -> Void
+  let action: @MainActor () -> Void
   @Environment(\.launcherPalette) private var palette
   @Environment(\.isEnabled) private var isEnabled
 
-  init(_ title: String, _ symbolName: String, action: @escaping () -> Void) {
+  init(_ title: String, _ symbolName: String, action: @escaping @MainActor () -> Void) {
     self.title = title
     self.symbolName = symbolName
     self.action = action

@@ -50,7 +50,7 @@ extension GW2Stage {
     let tab = navigation.selectedSettingsTabID.flatMap(SettingsTab.init(rawValue:)) ?? .game
     let caption = !settings.loaded ? "Reading settings…"
       : !settings.installed ? "Install Guild Wars 2 to change settings"
-      : settings.running && tab != .game ? "Quit the game and Steam to change dimmed rows"
+      : settings.running && tab != .game ? "Quit the game to change dimmed rows"
       : "Changes apply the next time the game starts"
     return LauncherSettingsModel(footerCaption: caption, tabs: SettingsTab.allCases.map { tab in
       let sections = switch tab {
@@ -67,15 +67,11 @@ extension GW2Stage {
   // MARK: Tabs
 
   private var gameSections: [LauncherSettingsSection] {
-    let steam = settings.values["route"] != "arenanet"
     var start: [Row] = []
     if settings.installed {
-      start.append(Row(id: "route", title: "Installed through", kind: .value(text: steam ? "Steam" : "ArenaNet")))
+      start.append(Row(id: "route", title: "Installed through", kind: .value(text: settings.values["route"] == "arenanet" ? "ArenaNet" : "Steam")))
     }
-    if steam {
-      start.append(toggle("steambg", "Open Steam in background"))
-      if settings.values["steambg"] == "on" { start.append(toggle("quitsteam", "Quit Steam with game")) }
-    }
+    start.append(menu("account", "Sign-in method", [("steam", "Steam"), ("arenanet", "ArenaNet")], "steam"))
     start.append(Row(id: "launchopts", title: "Launch options", error: failure("launchopts"), dimmed: locked,
                      kind: .custom(AnyView(DrawerLaunchOptions(settings: settings).disabled(locked)))))
     start.append(Row(id: "quitAfterLaunch", title: "Quit \(appName) after launch", dimmed: locked,
