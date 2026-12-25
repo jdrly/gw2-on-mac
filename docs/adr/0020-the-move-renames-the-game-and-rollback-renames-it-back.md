@@ -1,6 +1,8 @@
 # The move renames the game into 0.2, and Rollback renames it back
 
-Decided on 2026-11-19 at 08:30, mine. Status: accepted. `arm64` only. It supersedes the clone and
+Decided on 2026-11-19 at 08:30, mine. Status: accepted, and superseded by
+[ADR 0058](0058-game-folder-only-move-from-01x.md) for what a new move renames. `arm64`
+only. It supersedes the clone and
 "only reads" parts of ADR 0019, and decision 8 of the update plan (GW2 on Mac workspace
 `advisor-plans/2026-11-19-update-path/PLAN.md`, "Changed on 2026-11-19 at 08:30").
 

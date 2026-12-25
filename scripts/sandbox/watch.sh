@@ -7,6 +7,10 @@ splay() { : >"$STANDIN_LOG"; g play "$@" >/dev/null 2>&1; started; watcher_up; }
 wine_is() { [ "$(grep -c "^wine " "$STANDIN_LOG")" = "$1" ] && [ "$(grep -c "^wine .*Gw2-64.exe -provider Steam" "$STANDIN_LOG")" = "$1" ] && ! has "$STANDIN_LOG" "^wineserver"; }
 sc_mine() { reg "$REG_STEAM" SteamClientDll64 "$SC_DATA"; }
 sc_none() { noreg "$REG_STEAM" SteamClientDll64 && [ ! -e "$AD/steamclient-was" ]; }
+# rules_after_set: a setting's change writes the rules again (the mark goes). overlay: the game's rule
+# has Steam's overlay
+rules_after_set() { echo "# before the change" >>"$AD/compatdb.rules" && g set uiscale_size "$(sett uiscale_size)" >/dev/null && ! grep -q "^# before the change" "$AD/compatdb.rules"; }
+overlay() { grep "^exe=Gw2-64.exe;" "$AD/compatdb.rules" | grep -q "env=WINE_MAC_STEAM_OVERLAY=1\(;\|$\)"; }
 sessions_reset
 # (the player's own Steam for Mac, which no session ends)
 mkdir -p "$SANDBOX/Applications/Steam.app/Contents/MacOS" && cp "$SANDBOX/sleeper" "$SANDBOX/Applications/Steam.app/Contents/MacOS/steam_osx"
@@ -16,11 +20,14 @@ splay --buy-gems
 check "Play: stage=waiting_game, the sign-in and the overlay, the watcher's pid" \
   eval '[ "$(sess stage)/$(sess sign_in)/$(sess buy_gems)" = waiting_game/steam/yes ] && kill -0 "$(sess watcher_pid)"'
 server_up
+check "  a setting changed meanwhile keeps the overlay in the game's rule, and in no setting" \
+  eval 'overlay && rules_after_set && overlay && ! grep -qi "overlay\|gems" "$AD/settings.conf"'
 check "  stage=playing once Gw2-64.exe runs, grace once it quits" game_session
 check "  then ending: the bottle's Wine still runs, and the registry value stays with it" eval 'wait_stage ending && sc_mine'
 server_down
 check "  Wine has ended: the value goes back, result=quit" eval 'watch_done && [ "$(sess result)" = quit ] && sc_none'
 check "  the game was the only start, Wine ended by itself, and the player's Steam runs on" eval 'wine_is 1 && kill -0 $steam'
+check "  a setting changed after the session: no overlay any more" eval 'overlay && rules_after_set && ! overlay'
 check "  the timestamps" eval '[ -n "$(sess started)" ] && [ -n "$(sess game_started)" ] && [ -n "$(sess game_ended)" ] && [ -n "$(sess updated)" ]'
 check "  install.log: the session under ---- session" has "$LOGS/install.log" " ---- session .* sign_in=steam buy_gems=yes"
 
@@ -136,9 +143,11 @@ check "rawmouse off, then a Play that joins the session: its rule with gcmouse=f
   eval '[ "$(sess replay)" = 1 ] && rules_recorded && has "$LOGS/session.env" "^RULE=exe=Gw2-64.exe;gcmouse=false;"'
 check "  its overlay too; the rest as the session started (STARTED, SETTING_rawmouse=on)" \
   eval 'has "$LOGS/session.env" "^BUY_GEMS=on$" && [ "$(sed -n "s/^STARTED=//p" "$LOGS/session.env")" = "$t0" ] && has "$LOGS/session.env" "^SETTING_rawmouse=on$"'
+check "  a setting changed after it keeps that Play's overlay" eval 'rules_after_set && overlay'
 g set rawmouse on >/dev/null; splay
 check "  rawmouse on again, another Play: the rule without it, and no overlay" \
   eval 'rules_recorded && ! grep -q -e gcmouse -e STEAM_OVERLAY=1 "$LOGS/session.env" && has "$LOGS/session.env" "^BUY_GEMS=off$"'
+check "  a setting changed now brings none back" eval 'rules_after_set && ! overlay'
 game_session; server_down; watch_done
 
 # Play in the grace, and its game only after the grace: the watcher waits for that Play's game
