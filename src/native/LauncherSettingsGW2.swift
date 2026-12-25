@@ -1,5 +1,6 @@
-// The kit's Settings drawer for GW2 on Mac: four tabs over GameSettings (Settings.swift). A row is a title and one control. Under it stands
-// only why it can't change now, or why its last change failed. LauncherHostGW2.swift shows it.
+// The kit's Settings drawer for GW2 on Mac: four tabs over GameSettings (Settings.swift). A row is a
+// title and one control. Under it stands only why it can't change now, or why its last change failed.
+// LauncherHostGW2.swift shows it.
 
 import AppKit
 import SwiftUI

@@ -302,7 +302,7 @@ struct GW2Stage {
     return nil
   }
 
-  // PanelFlow's open question or sheet. The kit gives a dialog's first action the focus: Cancel,
+  // PanelFlow's open question. The kit gives a dialog's first action the focus: Cancel,
   // where a yes copies or deletes the game.
   var modal: LauncherModal? {
     func close() {

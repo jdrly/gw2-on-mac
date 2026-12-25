@@ -197,7 +197,7 @@ func installer(_ state: String) -> Installer {
     st["graphics"] = "no"
     i.phase = .failed(.install, "The download of the Wine engine failed (curl status 6). Check your internet connection and try again.")
   case "existing", "existing-none", "importing":
-    // Game files I already have: what a scan of other Wine apps found
+    // My files: what a scan of other Wine apps found
     st = st.merging(["installed": "no", "engine_installed": "no", "graphics": "no", "game": "no",
                      "stage": "none", "steam": "no", "route": "", "installed_version": ""]) { $1 }
     i.route = .existing
@@ -249,7 +249,7 @@ func installer(_ state: String) -> Installer {
                          + "Changed from GW2 on Mac 0.1: Faster locks is on, this version's default. Steam may ask you to sign in once. "
                          + "To play on GW2 on Mac 0.1 again, choose Go back to 0.1.4 in Settings › Help. Press Play.")
   case "rolled-back", "moving-in":
-    // after Rollback: installed, the game back in 0.1's folder; then Move it in again running
+    // after Rollback: installed, the game back in 0.1's folder; then Move it back running
     st = st.merging(["origin": "moved", "old_install": "yes", "move": "no", "move_record": "moved", "move_game": "01",
                      "game": "no", "steam": "no", "rollback_version": "0.1.4",
                      "rollback_dmg": "https://github.com/jdrly/gw2-on-mac/releases/download/v0.1.4/GW2-on-Mac-0.1.4.dmg"]) { $1 }

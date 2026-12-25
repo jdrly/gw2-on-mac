@@ -23,7 +23,7 @@ final class PanelFlow {
 
   let installer: Installer
   var confirmUninstall = false
-  // Game files I already have: the copy only after a yes to this folder at this size (gw2om.sh
+  // My files: the copy only after a yes to this folder at this size (gw2om.sh
   // install import --copy --confirm-path --confirm-bytes, with the folder the question showed)
   var confirmCopy: Installer.GameFolder?
   var showLog = false

@@ -2,7 +2,7 @@
 // the game in the bottle, the way the route installed it (Steam: steam.exe -applaunch 1284210;
 // ArenaNet: the game's own launcher, Gw2-64.exe), with the settings of the Settings drawer. If the
 // game already runs, the button brings it to the front instead. While the game starts and runs,
-// the panel follows its session (Session.swift).
+// the stage follows its session (Session.swift).
 //
 // Every Wine process of this engine runs as its loader, Steam's too: the engine's own (bundle id
 // app.mach9.loader, as a player's own Mach9.app has it) or mine (cz.jandrly.gw2onmac.game,
@@ -40,7 +40,7 @@ extension Installer {
     }
     guard !launching else { return }
     launching = true
-    // the panel shows the start's stages right away (Session.swift)
+    // the stage shows the start's steps right away (Session.swift)
     followSession(fromPlay: true)
     let script = script
     Task {
@@ -82,8 +82,8 @@ extension Installer {
   }
 
   // An install that waits for Steam's download while no Steam runs (a move's too, if the app was
-  // stopped before it started Steam): the waiting panel's Play, gw2om.sh play, starts Steam on the
-  // game's install page, and the panel goes on following the download
+  // stopped before it started Steam): the waiting stage's Play, gw2om.sh play, starts Steam on the
+  // game's install page, and the stage goes on following the download
   func resumeDownload() {
     guard !launching else { return }
     launching = true

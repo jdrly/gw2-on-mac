@@ -5317,7 +5317,7 @@ import_refused() {
     if [ "$(head -1 "$MOVE_RECORD" 2>/dev/null || true)" = skipped ]; then
       IMPORT_WHY="$IMPORT_WHY Start fresh was chosen here, so install the game with Steam or ArenaNet's installer."
     elif [ "$(move_game)" = 01 ]; then
-      IMPORT_WHY="$IMPORT_WHY Move it in again, in the main window, renames it back into this app without extra space."
+      IMPORT_WHY="$IMPORT_WHY Move it back, in the main window, renames it back into this app without extra space."
     else
       IMPORT_WHY="$IMPORT_WHY At its first start $APP_NAME moves it in by a rename, without extra space."
     fi
@@ -8243,7 +8243,7 @@ cmd_start_fresh() {
   [ -n "$DRY" ] || mkdir -p "$APPDIR"
   echo skipped | put "$MOVE_RECORD" 644
   log "start fresh: $OLD_LABEL's install doesn't move by itself any more"
-  echo "@done $APP_NAME starts fresh: choose how to install Guild Wars 2 in the main window.$back $OLD_LABEL's game files are under My files."
+  echo "@done $APP_NAME starts fresh: choose how to install Guild Wars 2 in the main window.$back"
 }
 
 cmd_end_leftovers() {

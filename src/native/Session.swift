@@ -1,5 +1,5 @@
 // The game's session as the launcher's stage follows it: after Play the stage shows the start's
-// stages (Starting), then Playing with Bring to Front, and Ready again once the game has quit
+// stages (Starting), then Playing with Bring to front, and Ready again once the game has quit
 // (with "Steam is closing…" while the watcher closes Steam). The window polls gw2om.sh
 // session-status every second while a session runs, the same way it follows an install's
 // progress, and stops when the session ends.
@@ -54,7 +54,7 @@ extension Installer {
     var watching: Bool { values["watching"] == "yes" }
     var quitsSteam: Bool { values["quit_steam"] == "yes" }
 
-    // The stages the panel lists: Steam's (the optional ones once they happened) and the game's
+    // The stages the window lists: Steam's (the optional ones once they happened) and the game's
     var stages: [Stage] {
       let all: [Stage] = arenanet ? [.startingGame, .loading] : Stage.allCases.filter { $0 != .playing }
       return all.filter { !$0.optional || seen.contains($0) || stage == $0 }
@@ -140,7 +140,7 @@ extension Installer {
     session = nil
   }
 
-  // The latest session-status; false once the session has ended (the panel is Ready again)
+  // The latest session-status; false once the session has ended (the stage is Ready again)
   @discardableResult
   func applySession(_ values: [String: String]) -> Bool {
     guard var s = session, !values.isEmpty else { return session != nil }
@@ -166,7 +166,7 @@ extension Installer {
     return true
   }
 
-  // Bring to Front: the game's process (Play.swift, gameApp)
+  // Bring to front: the game's process (Play.swift, gameApp)
   func bringGameToFront() {
     gameApp?.activate()
   }

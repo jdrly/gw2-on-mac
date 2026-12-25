@@ -588,7 +588,7 @@ final class Installer {
     }
   }
 
-  // copying: the game folder I said yes to (Game files I already have), as the alert showed it
+  // copying: the game folder I said yes to (My files), as the question showed it
   func start(_ operation: Operation, copying: GameFolder? = nil) {
     guard !isOperating else { return }
     if operation == .repair {

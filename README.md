@@ -2106,7 +2106,7 @@ Without one, those checks are skipped. It covers:
   `mv` of it. Another volume is refused through the test switch and through a disk image mounted in
   0.1's bottle, and a linked folder on the way, with nothing written. Rollback is refused while
   Wine runs and while 0.1's place is taken, killed half-way, done (0.1 as it was, file by file),
-  done twice, and followed by Move it in again, on both routes. Uninstall refuses while the moved
+  done twice, and followed by *Move it back*, on both routes. Uninstall refuses while the moved
   game is in the bottle, and Start fresh without the move's record.
 - play, the busy checks, repair, reset-shaders, reinstall-engine and the lock
 - Collect Logs' redaction, arcdps's logs and the crash dumps (recent ones in, older ones, one
