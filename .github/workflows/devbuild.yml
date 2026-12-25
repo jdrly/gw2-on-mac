@@ -42,8 +42,10 @@
 #               passed, with all my components, runs settings and rest alone of the groups.
 #   package     scripts/release.sh --adhoc on the app the build job made (it never builds again):
 #               the DMG, its app compared with build.sh's file list, the record
-#               GW2-on-Mac-<version>.build.txt, and with publish the pre-release. Only this
-#               job may write to the repository. Its refusals are proved on copies first.
+#               GW2-on-Mac-<version>.build.txt and the notes, as the artifact
+#               devbuild-<version>. Its refusals are proved on copies first.
+#   publish     with publish, the pre-release from that artifact, on GitHub's own runner: the one
+#               job that may write to the repository.
 #
 # Run by hand on arm64: gh workflow run devbuild.yml --ref arm64 [-f mullion_commit=<sha>]
 # [-f wine_commit=<sha>] [-f macdrv_commit=<sha>] [-f fex_commit=<sha>] [-f kosmickrisp_commit=<sha>]
@@ -619,10 +621,9 @@ jobs:
     needs: [plan, components, checks]
     runs-on: nomac
     timeout-minutes: 30
-    # The one job that may write, for the pre-release. plan allows publishing only for a manual run on
-    # arm64; the token goes to the steps that read releases and, with publish, to release.sh.
+    # Read only: nomac is NoMac's machine, so no token that can write goes there (#669)
     permissions:
-      contents: write
+      contents: read
     env:
       DEVELOPER_DIR: /Applications/Xcode-27.2.app/Contents/Developer
       MACOSX_DEPLOYMENT_TARGET: "26.0"
@@ -849,7 +850,7 @@ jobs:
             'if [ "$1" = api ] && [[ $2 == */git/ref/tags/* ]]; then echo "{\"ref\":\"refs/tags/x\"}"; exit 0; fi' \
             'echo "stand-in gh: $*" >&2; exit 1' >"$RUNNER_TEMP/fake-gh/gh"
           chmod +x "$RUNNER_TEMP/fake-gh/gh"
-          PATH="$RUNNER_TEMP/fake-gh:$PATH" GW2_ON_MAC_PUBLISH=1 refuse "a tag that exists" "Tag v$VERSION already exists" --adhoc
+          PATH="$RUNNER_TEMP/fake-gh:$PATH" refuse "a tag that exists" "Tag v$VERSION already exists" --adhoc
           # A stand-in hdiutil whose create fails with HDIUTIL_SAYS (the rest goes to the real one):
           # release.sh prints what it said, tries Resource busy 3 times and anything else once
           mkdir -p "$RUNNER_TEMP/fake-hdiutil"
@@ -868,7 +869,6 @@ jobs:
 
       - name: release.sh --adhoc
         env:
-          GW2_ON_MAC_PUBLISH: ${{ needs.plan.outputs.publish == 'true' && '1' || '' }}
           GH_TOKEN: ${{ needs.plan.outputs.publish == 'true' && github.token || '' }}
         run: |
           if [ "$PUBLISH" = true ]; then scripts/release.sh --adhoc; else scripts/release.sh --adhoc --no-release; fi
@@ -881,7 +881,6 @@ jobs:
           cat "$out/$dashed-$VERSION.build.txt"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: needs.plan.outputs.publish != 'true'
         with:
           name: devbuild-${{ needs.plan.outputs.version }}
           path: |
@@ -890,3 +889,48 @@ jobs:
             release/${{ needs.plan.outputs.version }}/notes.md
           retention-days: 7
           if-no-files-found: error
+
+  # plan allows publish only for a manual run on arm64. The tag, its commit and the title come from
+  # the checkout and the plan, not from the package job's machine: only the files and the notes do.
+  publish:
+    needs: [plan, package]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: devbuild-${{ needs.plan.outputs.version }}
+          path: ${{ runner.temp }}/release
+
+      - name: The pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          name="$(sed -n 's/^APP_NAME="\(.*\)"$/\1/p' src/gw2om.sh)"
+          case "$VERSION" in *-rc.*) kind="release candidate" ;; *) kind="development build" ;; esac
+          cd "$RUNNER_TEMP/release"
+          dmg="${name// /-}-$VERSION.dmg" record="${name// /-}-$VERSION.build.txt"
+          grep -qxF "dmg $(sha256sum "$dmg" | cut -d' ' -f1)  $dmg" "$record" || fail "$dmg is not the one $record names"
+          # A tag without a release would become this release's tag, on another commit
+          if out="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" 2>&1)"; then
+            fail "The tag v$VERSION already exists"
+          elif ! grep -q 'HTTP 404' <<<"$out"; then
+            fail "Could not ask GitHub for the tag v$VERSION: $out"
+          fi
+          # A pre-release is never releases/latest, the feed every 0.1.x install reads; check it anyway
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "$name $VERSION ($kind)" --notes-file notes.md "$dmg" "$record"
+          now="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          [ "$now" = "$latest" ] || fail "releases/latest moved from $latest to $now"
+          echo "::notice title=Pre-release::v$VERSION; releases/latest is still $latest"

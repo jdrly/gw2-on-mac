@@ -282,8 +282,9 @@ Once the game is up, the window shows how long you've played and a *Bring to fro
 open the app while the game starts or runs, it picks the session up. The app never starts or quits
 Steam for Mac.
 
-To buy gems with your Steam account, the game needs Steam's overlay. `gw2om.sh play --buy-gems`
-starts the game with it for that one session. The window has no button for it yet.
+To buy gems with your Steam account, the game needs Steam's overlay. *Buy gems…* in the window or in
+the *Game* menu starts the game with it for that one session, as `gw2om.sh play --buy-gems` does.
+It is there while Play is ready and the game isn't running.
 
 Some details:
 
@@ -342,13 +343,13 @@ default) or the engine's own (`engine`), and `fex` picks my FEX
 (`mine`, the default) or the engine's own (`engine`). They are for my comparisons from Terminal,
 with `gw2om.sh set`. The fourth, `imports` (on by default), is for a player with a problem:
 `gw2om.sh set imports off` takes out the interface addon's import bodies ([Larger
-interface](#larger-interface)). The rows that need one of my files are greyed while the engine's own is
+interface](#larger-interface)). `steambg` and `quitsteam`, the old Steam rows, are still
+saved but do nothing: the app neither starts nor quits Steam for Mac. The rows that need one of my files are greyed while the engine's own is
 chosen. `gw2om.sh status` names the files in place.
 
 | Tab | Setting | Key | Default | From 0.1 | What it does |
 |---|---|---|---|---|---|
-| Game | Open Steam in background | `steambg` | on | kept | nothing any more: the game uses Steam for Mac, which the app neither starts nor quits |
-| | Quit Steam with game | `quitsteam` | on | kept | nothing any more, as above |
+| Game | Sign-in method | `account` | as installed | new | how Play signs in: *Steam* through Steam for Mac, *ArenaNet* with the launcher's own login |
 | | Launch options | `launchopts` | none | kept | arguments for `Gw2-64.exe`, using letters, digits and `-_.:=,/+` |
 | | Quit GW2 on Mac after launch | | off | kept | the app quits once Play has started the game |
 | | Direct mouse input | `rawmouse` | on | kept | on, the game's raw input is the mouse's own counts from GameController; off, it is the pointer's movement, see below |
@@ -1490,7 +1491,7 @@ The other settings:
 
 | Key | Sets |
 |---|---|
-| `account` | how Play signs in: `steam` through Steam for Mac, `arenanet` with the launcher's own login. Without a line it follows the way the game was installed (`route` in `state`), so an update from 0.2 keeps working. No row in Settings yet |
+| `account` | how Play signs in: `steam` through Steam for Mac, `arenanet` with the launcher's own login. Without a line it follows the way the game was installed (`route` in `state`), so an update from 0.2 keeps working |
 | `retina` | `RetinaMode` in the bottle's `user.reg` |
 | `fpscap` | `d3d11.preferredMaxFrameRate` in `mullion.conf` |
 | `ncpu` | `WINENCPU`, bounded by `sysctl hw.logicalcpu` |
@@ -2006,8 +2007,9 @@ Tests never touch a real install, and never run while Wine, Steam or the game is
 
 **On GitHub.** The Checks workflow ([`.github/workflows/checks.yml`](.github/workflows/checks.yml))
 runs on every pull request and every push to `main`, on GitHub's and NoMac's runners, so none of it
-needs my Mac. Its macOS jobs run on `nomac` (macOS 26.6, Xcode 27.2), except `addon`, which starts
-Mach9's real Wine and needs macOS 27, so it stays on GitHub's `xcode-27`. The workflow has
+needs my Mac. Its macOS jobs run on `nomac` (macOS 26.6, Xcode 27.2). `addon` starts Mach9's real Wine
+and needs macOS 27, so it is a workflow of its own on Depot CI's `depot-macos-27`
+([`.depot/workflows/addon.yml`](.depot/workflows/addon.yml)). Checks has
 read-only access and no secrets, and its actions are pinned by commit. A pull request runs the jobs
 its files can reach, and a new push to it cancels the run before. A push to `main`, the
 nightly run and `gh workflow run checks.yml --ref arm64` run every job. GitHub starts the nightly run
@@ -2057,7 +2059,7 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
   `renders` artifact. A pull request that changes only scripts, helpers,
   workflows, `prebuilt.lock` or docs skips it, unless it changes a line of `src/gw2om.sh` the
   pictures or the Swift model read. A file `scripts/classify-changes.py` doesn't list runs it.
-- `addon`: `scripts/build-addon.sh` with Homebrew's mingw-w64, so the addon compiles and its native
+- `addon`, on Depot CI: `scripts/build-addon.sh` with Homebrew's mingw-w64, so the addon compiles and its native
   test runs, then the import bodies' stress test under Mach9's release with my FEX from
   `prebuilt.lock`: eight threads on four critical sections and two SLists for 10 million rounds,
   half through the bodies and half through kernel32, with a ninth thread unmapping entries of one
@@ -2310,7 +2312,8 @@ A later 0.1.x takes the last two steps again, with its own version. A later 0.3.
   it as a GitHub pre-release with no feed, so `releases/latest` stays on 0.1.x. A release
   candidate goes out the same way, titled "(release candidate)" where a development build's says
   "(development build)".
-- `--adhoc` does the same without my Developer ID, for the Dev build workflow. It keeps
+- `--adhoc` does the same without my Developer ID, for the Dev build workflow, whose `publish` job
+  makes the pre-release from its files. It keeps
   `build.sh`'s ad hoc signatures and only verifies them, makes an unsigned DMG, and doesn't
   notarize. It refuses a version below `build.sh`'s `DEV_VERSION`, a tag that exists and an app without Mullion or with a stand-in
   `ntdll.so` or `winemac.so`. It
@@ -2378,7 +2381,9 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
 - The addon is built on the runner from the commit, with Homebrew's mingw-w64.
 - Checks' jobs run on that build: `lint`, `compatdb`, `build`, `packaging-checks`, `sandbox` and
   `renders`. Then `release.sh --adhoc` packages
-  the app the `build` job made and never builds it again. When Checks has passed on that
+  the app the `build` job made and never builds it again, and the `publish` job makes the
+  pre-release from those files. Only `publish` may write to the repository, and it runs on GitHub's
+  own runner. When Checks has passed on that
   commit, or on the head of the pull request squashed into it with the same git tree, and the build
   has all my components, only `sandbox (settings)` and `sandbox (rest)` run, without `renders`. A
   notice on the run says which it was, or why everything runs ([ADR 0022](docs/adr/0022-a-pull-requests-dry-run-runs-settings-alone.md)).

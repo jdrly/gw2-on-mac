@@ -1,5 +1,5 @@
 /* The stress test of imports.S's bodies (#404) and barging CS (#451), a Win64 program for Wine:
- * the arm64 engine on the runner (Checks' addon job), and x86_64 Wine, where the same binary has
+ * the arm64 engine on the runner (the addon job), and x86_64 Wine, where the same binary has
  * to pass.
  *
  * Default mode (imports=count, GW2_UI_SCALE_BARGE_CS unset): installs the standard bodies into its

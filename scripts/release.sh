@@ -4,7 +4,7 @@
 # this app (paths below are relative to the repository root).
 #
 # Releases go out from here. 0.1.0 and 0.1.1 are published, with their feed. As a safety stop,
-# every mode that creates or changes a GitHub release (the default, --ci, --dev, --adhoc, --feed) stops
+# every mode that creates or changes a GitHub release (the default, --ci, --dev, --feed) stops
 # unless GW2_ON_MAC_PUBLISH=1. A feed needs an app built with GW2_ON_MAC_FEED_URL and GW2_ON_MAC_ED_PUBLIC_KEY (./build.sh
 # puts them into Info.plist's SUFeedURL and SUPublicEDKey; without them Sparkle stays off).
 #
@@ -47,8 +47,10 @@
 #                                    runners (.github/workflows/devbuild.yml), without my
 #                                    Developer ID: the app as build.sh
 #                                    signed it (ad hoc, verified, never re-signed), an unsigned DMG,
-#                                    no notarization, then a GitHub pre-release with the DMG and the
-#                                    build's record. The version may not be lower than build.sh's
+#                                    no notarization, the build's record and the notes. It checks what
+#                                    a pre-release needs on GitHub and only reads there: the
+#                                    workflow's publish job makes the pre-release from these files.
+#                                    The version may not be lower than build.sh's
 #                                    DEV_VERSION.
 #                                    The app in the DMG must match the file list build.sh wrote
 #                                    (APP_FILES, default dist/<name>.files). BUILD_RECORD is the
@@ -67,7 +69,7 @@
 #                                    FEX's VERSION names, with its DLL's sha256, and KK_COMMIT,
 #                                    if set, the commit my bundled KosmicKrisp's VERSION names,
 #                                    with its dylib's sha256.
-#   scripts/release.sh --adhoc --no-release the same without the pre-release
+#   scripts/release.sh --adhoc --no-release the same without the checks on GitHub
 #   scripts/release.sh --feed-min <appcast.xml>  only what the feed's build does to its item's
 #                                    minimum macOS, on that file (the Checks workflow runs it on
 #                                    fixture feeds)
@@ -134,7 +136,7 @@ case "$MODE" in
 esac
 # (see the header: these modes need GW2_ON_MAC_PUBLISH=1)
 case "$MODE:${2:-}" in
-  :|--ci:|--dev:|--adhoc:|--feed:*)
+  :|--ci:|--dev:|--feed:*)
     [ "${GW2_ON_MAC_PUBLISH:-}" = 1 ] || {
       echo "This mode creates or changes a GitHub release. Set GW2_ON_MAC_PUBLISH=1 to publish, or use --sign-only, --no-notarize or --no-release." >&2
       exit 1; } ;;
@@ -788,19 +790,12 @@ case "$MODE" in
       { print }
       END { if (!done) { print ""; insert() } }' "$NOTES" >"$OUT/notes.md"
     if [ -n "$DEV_NO_RELEASE" ]; then
-      echo "[release] $DMG ($(du -h "$DMG" | cut -f1)), $record; no GitHub pre-release (--no-release)"
+      echo "[release] $DMG ($(du -h "$DMG" | cut -f1)), $record; not checked for a pre-release (--no-release)"
       exit 0
     fi
     head=$(git rev-parse HEAD)
     git branch -r --contains "$head" | grep -q . || { echo "Push $head first" >&2; exit 1; }
-    # A pre-release is never releases/latest, the feed every 0.1.x install reads; check it anyway
-    latest="$(gh api "repos/$REPO/releases/latest" --jq .tag_name)"
-    echo "[release] creating the GitHub pre-release v$VERSION (DMG and record, no feed; releases/latest is $latest)"
-    gh release create "v$VERSION" --repo "$REPO" --prerelease --latest=false --target "$head" \
-      --title "$APP_NAME $VERSION ($KIND)" --notes-file "$OUT/notes.md" "$DMG" "$record"
-    now="$(gh api "repos/$REPO/releases/latest" --jq .tag_name)"
-    [ "$now" = "$latest" ] || { echo "releases/latest moved from $latest to $now" >&2; exit 1; }
-    echo "[release] $DMG ($(du -h "$DMG" | cut -f1)); pre-release v$VERSION; releases/latest still $latest"
+    echo "[release] $DMG ($(du -h "$DMG" | cut -f1)), $record; ready for the pre-release v$VERSION"
     exit 0 ;;
   --dev)
     if [ -n "$DEV_NO_RELEASE" ]; then

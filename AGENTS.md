@@ -23,8 +23,9 @@ over workarounds, one push per PR after review) live in
 - Run `scripts/verify.sh --scope auto` (against `--base origin/arm64` by default) to execute only
   the local gates touched by my diff (`lint`, `compatdb`, `swift`, `renders`, `sandbox:*`, `addon`).
   Use `--scope <area>...` for targeted re-runs or `--scope full` when a full sweep is warranted.
-- `scripts/classify-changes.py` decides what a change runs, for `checks.yml` and `scripts/verify.sh`
-  alike (`docs/adr/0047`). Its header says what each job needs. Pure Swift/UI PRs skip the sandbox,
+- `scripts/classify-changes.py` decides what a change runs, for `checks.yml`, `.depot/workflows/addon.yml`
+  (the `addon` job, on Depot CI) and `scripts/verify.sh` alike (`docs/adr/0047`). Its header says
+  what each job needs. Pure Swift/UI PRs skip the sandbox,
   `prebuilt.lock`-only PRs (docs allowed) skip it too and run `addon` as a smoke test only when a
   `fex_` line changed, and `session-report.sh` / `collect-logs.sh`-only PRs run every group but `move`.
 - A `src/gw2om.sh` PR runs `core-smoke` and one or two areas as `sandbox-slice (...)` jobs when `OWN`
@@ -34,7 +35,7 @@ over workarounds, one push per PR after review) live in
 - A sandbox check goes into its area's file in `scripts/sandbox/`. Run it with
   `scripts/test-sandbox.sh --slice <area>`; what it reads from an earlier area has to be in the area's
   fixture too (`fixture_of`).
-- A new addon stress mode goes into `addon/ui-scale/test/run-stress.sh`, never into `checks.yml`.
+- A new addon stress mode goes into `addon/ui-scale/test/run-stress.sh`, never into a workflow.
 - A PR starts a Dev build dry run only when it changes `devbuild.yml` or `scripts/release.sh`. Fix a
   red PR with a push to the same PR (`docs/adr/0011`, `docs/adr/0046`).
 - Every `#!/bin/bash` script must stay macOS `/bin/bash` 3.2 compatible (no `declare -A`, no
