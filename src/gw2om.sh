@@ -6398,9 +6398,13 @@ der_hex() { od -An -v -tx1 -j "$DER_BODY" -N $((DER_END - DER_BODY)) "$1" | tr -
 # attrs.der: the signed attributes as they were signed (a SET); sig.bin: the signature over them
 sig_read() {
   local t=$1 f="$1/sig.der" b e sb se n
-  # ContentInfo { signedData, [0] { SignedData } }
-  der_child "$f" 0 "$(stat -f %z "$f")" 1 48 && b=$DER_BODY e=$DER_END &&
-    der_child "$f" "$b" "$e" 1 6 && [ "$(der_hex "$f")" = 2a864886f70d010702 ] &&
+  # ContentInfo { signedData, [0] { SignedData } }, then only the zeros that align it to 8 bytes (the
+  # PE hash covers neither the table nor its length)
+  e=$(stat -f %z "$f")
+  der_child "$f" 0 "$e" 1 48 && [ $((e - DER_END)) -lt 8 ] &&
+    [ -z "$(tail -c +$((DER_END + 1)) "$f" | od -An -v -tx1 | tr -d ' \n0')" ] || return 1
+  b=$DER_BODY e=$DER_END
+  der_child "$f" "$b" "$e" 1 6 && [ "$(der_hex "$f")" = 2a864886f70d010702 ] &&
     der_child "$f" "$b" "$e" 2 160 && der_child "$f" "$DER_BODY" "$DER_END" 1 48 || return 1
   sb=$DER_BODY se=$DER_END
   # its third: { SPC_INDIRECT_DATA, [0] { SpcIndirectDataContent { data, { { algorithm }, hash } } } }
