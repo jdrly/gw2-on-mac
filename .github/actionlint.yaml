@@ -1,7 +1,6 @@
-# Labels actionlint 1.7.12 does not know: nomac is NoMac's Mac (macOS 26.6, Xcode 27.2). The depot-
-# ones are Depot CI's (.depot/workflows/addon.yml): a Mac with macOS 27.2, and Linux.
+# Labels actionlint 1.7.12 does not know: nomac is NoMac's Mac (macOS 26.6, Xcode 27.2). depot-macos-27
+# is Depot CI's (.depot/workflows/addon.yml), a Mac with macOS 27.2.
 self-hosted-runner:
   labels:
     - nomac
     - depot-macos-27
-    - depot-ubuntu-24.04

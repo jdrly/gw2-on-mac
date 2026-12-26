@@ -15,6 +15,10 @@ Amended on 2026-12-25 (#674): `addon` runs on Depot CI's `depot-macos-27` (macOS
 `publish` job on GitHub's own runner, the one job that may write to the repository. `package`, on
 `nomac`, only reads.
 
+Amended on 2026-12-26 (#689, ADR 0060): no pull request, push or schedule starts a macOS job any more.
+The nightly run and the Dev build's dry run are gone, and what a change reaches is what
+`scripts/verify.sh` runs on my Mac.
+
 I measured my last 68 to 113 workflow runs. A pull request's Checks took 16.7 to 17.4 minutes in the
 median. It queued 6 to 10 `xcode-27` jobs, about 3,165 seconds of macOS runner time, and my account
 runs five macOS jobs at once. Every failure those runs caught was in the part the pull request had

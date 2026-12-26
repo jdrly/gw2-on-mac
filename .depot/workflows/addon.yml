@@ -2,79 +2,29 @@
 # of its import bodies on the arm64 engine. It is one of Checks' jobs in all but the runner. The stress
 # test starts Mach9's real wine, which is built for macOS 27.0 (minos), and dyld refuses it on the
 # macOS 26.6 of the nomac runners checks.yml uses (exit 134). depot-macos-27 is Depot's Mac with
-# macOS 27.2. No secrets and read-only access.
+# macOS 27.2, and it is paid. No secrets and read-only access.
 #
-# A pull request into arm64 runs addon when scripts/classify-changes.py says its files reach it
-# (docs/adr/0013, docs/adr/0047). A push to arm64, the nightly run and a run by hand (depot ci
-# dispatch --repo jdrly/gw2-on-mac --workflow addon.yml --ref arm64) always do. Depot starts a schedule
-# from the default branch alone, as GitHub does, so the cron starts nothing while this file is only
-# on arm64 (docs/adr/0046).
+# It runs only when I start it, for a public release or a release candidate (docs/adr/0060):
+#
+#   depot ci dispatch --repo jdrly/gw2-on-mac --workflow addon.yml --ref arm64
 name: Addon
 
 on:
-  pull_request:
-    branches: [arm64]
-  push:
-    branches: [arm64]
-  schedule:
-    - cron: "0 4 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
-
-# As in checks.yml: a new push to a pull request cancels the run before it, and nothing else is cancelled
-concurrency:
-  group: addon-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
     shell: bash
 
 jobs:
-  changes:
-    runs-on: depot-ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      addon: ${{ steps.look.outputs.addon }}
-    env:
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-    steps:
-      # (2: a pull request's merge commit and its two parents, the base and the pull request's head)
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-
-      - name: Whether this change can reach the addon
-        id: look
-        run: |
-          addon=1 why="everything runs"
-          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
-            # (a pull request can't narrow its own run by changing what narrows it)
-            if ! git diff --quiet HEAD^1 HEAD -- scripts/classify-changes.py; then
-              why="scripts/classify-changes.py changed, or its diff can't be read"
-            elif out=$(scripts/classify-changes.py --merge-of "$HEAD_SHA") &&
-              got=$(sed -n 's/^addon=//p' <<<"$out") && [[ $got =~ ^(0|1|smoke)$ ]]; then
-              addon=$got why="scripts/classify-changes.py"
-            else
-              why="couldn't read what this pull request changes"
-              echo "::warning::Couldn't read what this pull request changes, so addon runs"
-            fi
-          fi
-          echo "addon=$addon" >>"$GITHUB_OUTPUT"
-          echo "addon=$addon ($why)" | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # Checks' jobs take the addon's version.dll prebuilt from the components archive, so on a pull
-  # request this is the one job that compiles addon/ui-scale and runs its native test
-  # (addon/ui-scale/test/test.c), with Homebrew's mingw-w64, the toolchain the shipped addon is
-  # built with, and the stress test of its import bodies (addon/ui-scale/test/stress.c) on the
-  # arm64 engine. A dev build's components job (devbuild.yml) runs the same script, but not the
-  # stress test.
+  # Checks' jobs take the addon's version.dll prebuilt from the components archive, so this is the one
+  # job that runs addon/ui-scale's stress test (addon/ui-scale/test/stress.c) on the arm64 engine. It
+  # builds the addon with Homebrew's mingw-w64, the toolchain the shipped one is built with, and runs its
+  # native test (addon/ui-scale/test/test.c), as a dev build's package job (devbuild.yml) does.
   addon:
-    needs: changes
-    if: needs.changes.outputs.addon != '0'
     runs-on: depot-macos-27
     timeout-minutes: 30
     env:
@@ -106,8 +56,6 @@ jobs:
       # so a new one changes no workflow.
       - name: The import bodies' stress test on the arm64 engine
         timeout-minutes: 15
-        env:
-          STRESS: ${{ needs.changes.outputs.addon == 'smoke' && 'smoke' || 'full' }}
         run: |
           url=$(sed -n 's/^ENGINE_URL=//p' src/gw2om.sh | head -1)
           sha=$(sed -n 's/^ENGINE_SHA256=//p' src/gw2om.sh | head -1)
@@ -131,7 +79,7 @@ jobs:
           cp "$RUNNER_TEMP/addon/imports-stress.exe" "$w/"
           cd "$w"
           rc=0
-          "$GITHUB_WORKSPACE/addon/ui-scale/test/run-stress.sh" "$e/bin/wine" imports-stress.exe "$STRESS" || rc=$?
+          "$GITHUB_WORKSPACE/addon/ui-scale/test/run-stress.sh" "$e/bin/wine" imports-stress.exe full || rc=$?
           echo "--- gw2-ui-scale.log"
           cat gw2-ui-scale.log || true
           "$e/bin/wineserver" -k || true

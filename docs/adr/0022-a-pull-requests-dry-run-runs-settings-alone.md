@@ -1,6 +1,7 @@
 # A pull request's dry run runs the settings group alone, and no renders
 
-Decided 2026-11-19. Status: accepted. `arm64` only. It narrows two lines of earlier records for a
+Decided 2026-11-19. Status: superseded by ADR 0060 (#689): no pull request starts a dry run, and a dev
+build runs no Checks job. `arm64` only. It narrows two lines of earlier records for a
 pull request's dry run: 0013's "a dev build runs `renders`" and 0015's "`package` waits for all
 the groups". A dev build I dispatch keeps both.
 

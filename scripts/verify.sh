@@ -1,9 +1,9 @@
 #!/bin/bash
 # Runs the local verification gates touched by the current branch (or an explicit scope), cleanly
-# on Linux or macOS. scripts/classify-changes.py picks them, as it does for Checks, so narrow edits
-# skip untouched sandbox and render gates. Its packaging-checks job has no gate here: those checks are
-# steps of the workflow, and a changed build.sh, release.sh, stage-components.sh, launcher kit pin
-# (onmac-kit.lock) or its scripts, or workflow runs it.
+# on Linux or macOS. scripts/classify-changes.py picks them, so narrow edits skip untouched sandbox and
+# render gates. Day to day this is the only place the macOS gates run: Checks' macOS jobs start by hand,
+# for a release (docs/adr/0060). Its packaging-checks job has no gate here, since those checks are steps
+# of the workflow.
 #
 #   scripts/verify.sh [--scope auto|<area>...|full] [--base <ref>] [--dry-run]
 #
@@ -100,7 +100,7 @@ done
 
 [ -n "$SCOPE_MODE" ] || SCOPE_MODE=auto
 
-# scripts/classify-changes.py decides it, as in Checks (docs/adr/0047). When it can't, everything runs
+# scripts/classify-changes.py decides it (docs/adr/0047). When it can't, everything runs
 classify_auto() {
   git rev-parse --verify "$BASE" >/dev/null 2>&1 ||
     { echo "verify: base ref '$BASE' not found (pass --base <ref>)" >&2; exit 1; }
@@ -148,6 +148,7 @@ run_lint() {
   local bash_scripts=() zsh_scripts=() f line
   scripts/check-safe-rm.sh
   scripts/classify-changes.py --self-test
+  scripts/pin-bleed-report.py --self-test
   while IFS= read -r f; do
     [ -f "$f" ] || continue
     IFS= read -r line <"$f" || true

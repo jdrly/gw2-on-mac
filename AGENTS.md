@@ -23,21 +23,34 @@ over workarounds, one push per PR after review) live in
 - Run `scripts/verify.sh --scope auto` (against `--base origin/arm64` by default) to execute only
   the local gates touched by my diff (`lint`, `compatdb`, `swift`, `renders`, `sandbox:*`, `addon`).
   Use `--scope <area>...` for targeted re-runs or `--scope full` when a full sweep is warranted.
-- `scripts/classify-changes.py` decides what a change runs, for `checks.yml`, `.depot/workflows/addon.yml`
-  (the `addon` job, on Depot CI) and `scripts/verify.sh` alike (`docs/adr/0047`). Its header says
-  what each job needs. Pure Swift/UI PRs skip the sandbox,
-  `prebuilt.lock`-only PRs (docs allowed) skip it too and run `addon` as a smoke test only when a
-  `fex_` line changed, and `session-report.sh` / `collect-logs.sh`-only PRs run every group but `move`.
-- A `src/gw2om.sh` PR runs `core-smoke` and one or two areas as `sandbox-slice (...)` jobs when `OWN`
-  in that script names every changed function. Anything else runs all five `sandbox (<group>)` jobs.
-  A new area function gets its slices in `OWN`; a shared helper stays out of it. Never name a job
-  that runs less than a whole group `sandbox (<group>)`: `devbuild.yml` counts that as the group's pass.
+- Day-to-day macOS work (dev builds, sandbox, renders) runs on my M5 Max with `./build.sh --fast` and
+  `scripts/verify.sh`. On Linux, use the harnesses that run there: `lint`, `compatdb`, the addon's
+  build, and the sandbox slices and Swift model checks with stand-ins.
+- **Paid macOS CI is for public releases and RCs only, and only by hand** (`docs/adr/0060`). A PR and a
+  push run `lint`, `compatdb` and `changes` on `ubuntu-latest` and nothing else. Never give a workflow
+  with a `nomac` or `depot-macos-27` job a `pull_request`, `push` or `schedule` run of that job. With
+  the go for a paid run:
+  - `gh workflow run checks.yml --ref arm64`: every macOS check, on NoMac.
+  - `depot ci dispatch --repo jdrly/gw2-on-mac --workflow addon.yml --ref arm64`: the addon's stress
+    test, on Depot.
+  - `gh workflow run devbuild.yml --ref arm64 [-f publish=false]`: one `nomac` job that stages, builds
+    and packages a dev build or RC. It runs no sandbox, renders or packaging checks.
+- `scripts/classify-changes.py` decides what a change runs in `scripts/verify.sh` (`docs/adr/0047`), and
+  a PR's `changes` job prints the same list. Its header says what each part needs. Pure Swift/UI changes
+  skip the sandbox, `prebuilt.lock`-only ones (docs allowed) skip it too and run `addon` only when a
+  `fex_` line changed, and `session-report.sh` / `collect-logs.sh`-only ones run every group but `move`.
+- A `src/gw2om.sh` change runs `core-smoke` and one or two areas as `sandbox-slice` gates when `OWN`
+  in that script names every changed function. Anything else runs all five `sandbox` groups.
+  A new area function gets its slices in `OWN`; a shared helper stays out of it.
+- **Every PR that changes a pin in `prebuilt.lock` has a pin-bump bleed report in its body**, one per
+  fork whose commit moved: `scripts/pin-bleed-report.py --repo <local clone> <old sha> <new sha>`. Read
+  each commit it flags as always on and say in the PR what it does to the game. A commit that names a
+  switch still needs a look: the script can't prove all of it is behind the switch.
 - A sandbox check goes into its area's file in `scripts/sandbox/`. Run it with
   `scripts/test-sandbox.sh --slice <area>`; what it reads from an earlier area has to be in the area's
   fixture too (`fixture_of`).
 - A new addon stress mode goes into `addon/ui-scale/test/run-stress.sh`, never into a workflow.
-- A PR starts a Dev build dry run only when it changes `devbuild.yml` or `scripts/release.sh`. Fix a
-  red PR with a push to the same PR (`docs/adr/0011`, `docs/adr/0046`).
+- No PR starts a Dev build. Fix a red PR with a push to the same PR (`docs/adr/0011`, `docs/adr/0046`).
 - Every `#!/bin/bash` script must stay macOS `/bin/bash` 3.2 compatible (no `declare -A`, no
   `${var,,}`, no `mapfile`) and pass `/bin/bash -n` and `shellcheck -S warning`; workflows must
   pass `actionlint`.

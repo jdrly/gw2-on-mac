@@ -3,6 +3,9 @@
 Decided 2026-12-24. Status: accepted. `arm64` only. Issue #571. Amends ADR 0013 and ADR 0015, and
 goes on from ADR 0046.
 
+Amended on 2026-12-26 (#689, ADR 0060): the slices run in `scripts/verify.sh` on my Mac. Checks started
+by hand runs the five whole groups, and the Dev build runs no group and looks for no pass.
+
 After ADR 0046, a pull request that touches `src/gw2om.sh` still ran the whole sandbox suite: five
 macOS jobs of 389 to 482 s, for a change that often reaches one row of Settings. I wanted a narrow
 change checked in under five minutes, and everything else checked as before.

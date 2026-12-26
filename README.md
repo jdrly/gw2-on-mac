@@ -1951,26 +1951,28 @@ renders a review sheet of every appearance and size.
 Tests never touch a real install, and never run while Wine, Steam or the game is open on my screen.
 
 **On GitHub.** The Checks workflow ([`.github/workflows/checks.yml`](.github/workflows/checks.yml))
-runs on every pull request and every push to `main`, on GitHub's and NoMac's runners, so none of it
-needs my Mac. Its macOS jobs run on `nomac` (macOS 26.6, Xcode 27.2). `addon` starts Mach9's real Wine
-and needs macOS 27, so it is a workflow of its own on Depot CI's `depot-macos-27`
-([`.depot/workflows/addon.yml`](.depot/workflows/addon.yml)). Checks has
-read-only access and no secrets, and its actions are pinned by commit. A pull request runs the jobs
-its files can reach, and a new push to it cancels the run before. A push to `main`, the
-nightly run and `gh workflow run checks.yml --ref arm64` run every job. GitHub starts the nightly run
-from `main`'s `checks.yml` alone, so it begins when this one is there
-([ADR 0046](docs/adr/0046-checks-run-what-a-change-reaches-and-the-rest-at-night.md)).
+runs `lint`, `compatdb` and `changes` on every pull request and every push to `main` and `arm64`, on
+GitHub's free Linux runners. Its macOS jobs run on NoMac's paid `nomac` (macOS 26.6, Xcode 27.2), and
+only when I start them for a public release or a release candidate: `gh workflow run checks.yml --ref
+arm64` runs all of them. `addon` starts Mach9's real Wine and needs macOS 27, so it is a workflow of its
+own on Depot CI's paid `depot-macos-27` ([`.depot/workflows/addon.yml`](.depot/workflows/addon.yml)),
+and starts by hand too: `depot ci dispatch --repo jdrly/gw2-on-mac --workflow addon.yml --ref arm64`.
+Day to day I run what a change reaches on my Mac with `scripts/verify.sh`
+([ADR 0060](docs/adr/0060-paid-mac-ci-is-for-releases-and-starts-by-hand.md)). Checks has read-only
+access and no secrets, and its actions are pinned by commit. A new push to a pull request cancels the
+run before.
 
 - `lint`: `shellcheck -S warning` on the bash scripts, `actionlint` on the workflows, and
   `scripts/check-safe-rm.sh`: `gw2om.sh` has no recursive `rm` outside its `safe_rm`, and
-  `scripts/classify-changes.py --self-test`, the tests of what picks a pull request's jobs,
-  and the Steam probe's tests under ASan and UBSan
+  `scripts/classify-changes.py --self-test`, the tests of what picks a change's checks,
+  `scripts/pin-bleed-report.py --self-test`, and the Steam probe's tests under ASan and UBSan
 - `compatdb`: `scripts/compatdb-check`, a small Rust program, reads each rules text the sandbox
   suite pins with Mach9 0.8.1's `compatdb-core` (`Table::parse_strict`) and checks that it writes
   back byte for byte. It needs `cargo`, so it runs only there, never in the app's build.
+- `changes`: writes what a pull request's files reach into the run's summary
 - `build`: `bash -n` (macOS's 3.2) on the scripts, `stage-components.sh --fetch`, `./build.sh`,
   then the build's `VERSIONS` and component hashes in the run's summary. `build.sh` writes
-  `dist/<name>.files`, every file's sha256, which a dev build's DMG is compared with.
+  `dist/<name>.files`, every file's sha256.
   `stage-components.sh --standin` adds a stand-in for any component `prebuilt.lock` does not pin (a
   no-op while `prebuilt.lock` pins all five).
 - `packaging-checks`: checks that `build.sh` refuses a Mullion file, an `ntdll.so` or
@@ -1984,37 +1986,25 @@ from `main`'s `checks.yml` alone, so it begins when this one is there
   that the app's Steam probe has no ticket mode, and what
   `release.sh` refuses, that `build.sh` refuses a changed launcher kit and builds again for
   another pin, and that a stopped script removes its cache lock once (`scripts/test-cache-lock.sh`).
-  It builds the app itself, and a pull request runs it only when it changes one
-  of those three scripts, the job's own tests (`test-cache-lock.sh`, `test-appcast.sh`), the Steam
-  probe, `onmac-kit.lock` or the kit's scripts, or a workflow.
+  It builds the app itself.
 - `sandbox (settings)`, `sandbox (sessions)`, `sandbox (addons)`, `sandbox (rest)` and
   `sandbox (move)`: `test-sandbox.sh` on that build, its five groups (below) as five jobs
   side by side. Without my workspace, the checks of ArenaNet's real client and the real arcdps are skipped, and each
   skip shows as a notice on the run. `settings` also runs `gw2om.sh check-engine` on Mach9's
   pinned release, with and without a file of mine in it and inside my signed loader from my 0.2.4
   release, and it has to refuse a changed `Info.plist`. It starts nothing of either.
-  A pull request whose every changed line reaches one or two areas I know runs `sandbox-slice (...)`
-  in their place: `core-smoke` and those areas, on one or two jobs
-  ([ADR 0047](docs/adr/0047-a-narrow-change-runs-its-own-slices-of-the-sandbox.md)). Any other change
-  runs all five.
-  Pull requests that change only docs or addon files unreachable
-  by `build.sh` skip `build`, `sandbox` and `renders`, and one that changes only `prebuilt.lock` and
-  docs skips `sandbox` and `renders` ([ADR 0013](docs/adr/0013-checks-skip-renders-and-addon-by-change.md)).
 - `renders`: `ui-render.sh`, next to `build` and without its app, with the PNGs as the run's
-  `renders` artifact. A pull request that changes only scripts, helpers,
-  workflows, `prebuilt.lock` or docs skips it, unless it changes a line of `src/gw2om.sh` the
-  pictures or the Swift model read. A file `scripts/classify-changes.py` doesn't list runs it.
+  `renders` artifact
 - `addon`, on Depot CI: `scripts/build-addon.sh` with Homebrew's mingw-w64, so the addon compiles and its native
   test runs, then the import bodies' stress test under Mach9's release with my FEX from
   `prebuilt.lock`: eight threads on four critical sections and two SLists for 10 million rounds,
   half through the bodies and half through kernel32, with a ninth thread unmapping entries of one
   list while the others pop. The same program then tests the barging lock, the user-space clock and
   the queue's probe, and the queue's lock-free pool with 17 workers, 10 s in each of three processes.
-  A pull request that only pins another FEX runs the same modes with a shorter probe and pool.
   The app's build takes `version.dll` from the components archive instead.
 
-The Dev build workflow calls the same jobs with the Mullion I name and the addon built on the
-runner instead of the archive and the stand-in ([Releasing](#releasing)).
+The Dev build workflow runs none of these. It stages the Mullion I name and an addon built on the
+runner, and builds and packages the app from them ([Releasing](#releasing)).
 
 What still needs my Mac is signing with my Developer ID, notarizing and publishing a release
 (`scripts/release.sh`, which has Sparkle's key and my Developer ID), the checks of ArenaNet's real
@@ -2166,7 +2156,7 @@ The checks are in `scripts/sandbox/`, one file per area, with what all of them n
 
 - `scripts/test-sandbox.sh` runs all of them in file order, each going on from the install the one
   before it left.
-- `scripts/test-sandbox.sh --group <group>` runs one of the five groups Checks has a job for (`GROUP`
+- `scripts/test-sandbox.sh --group <group>` runs one of the five groups Checks has a macOS job for (`GROUP`
   in the environment does the same). `settings` is one Steam install's life from the dry runs to
   Collect Logs, then My loader and Metal's cache and the game's own bundle. `sessions` is the busy
   checks to Repair and Settings › Help, and `addons` ReShade to Uninstall, then the ArenaNet route,
@@ -2181,9 +2171,12 @@ The checks are in `scripts/sandbox/`, one file per area, with what all of them n
 On one Mac, run them one at a time: each ends every watch-session of this app. At its end the suite
 prints the seconds each section took, and on a runner it adds them to the job's summary.
 
-`scripts/classify-changes.py` says which of them a change needs, for Checks and for
-`scripts/verify.sh`. `scripts/classify-changes.py --base origin/arm64` prints the gates of my working
-tree, with the reason, and `--self-test` runs its unit tests.
+`scripts/classify-changes.py` says which of them a change needs, and `scripts/verify.sh` runs those. A
+change whose every line reaches one or two areas I know runs `core-smoke` and those areas, and any
+other the whole suite. Docs, the addon and `prebuilt.lock` alone skip the sandbox
+([ADR 0013](docs/adr/0013-checks-skip-renders-and-addon-by-change.md)).
+`scripts/classify-changes.py --base origin/arm64` prints the gates of my working tree, with the reason,
+and `--self-test` runs its unit tests.
 
 `scripts/ui-render.sh` renders the window's states headlessly into `work/app-renders/`, eight at a
 time. It needs no built app. Nothing shows on screen and the app never activates. The `launcher-*.png`
@@ -2317,14 +2310,12 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
   of jdrly/mesa's `arm64-builds`, checked against GitHub's digest and refused on copies as my FEX
   is. A build with it puts it into the engine; one without it leaves the engine's own.
 - The addon is built on the runner from the commit, with Homebrew's mingw-w64.
-- Checks' jobs run on that build: `lint`, `compatdb`, `build`, `packaging-checks`, `sandbox` and
-  `renders`. Then `release.sh --adhoc` packages
-  the app the `build` job made and never builds it again, and the `publish` job makes the
-  pre-release from those files. Only `publish` may write to the repository, and it runs on GitHub's
-  own runner. When Checks has passed on that
-  commit, or on the head of the pull request squashed into it with the same git tree, and the build
-  has all my components, only `sandbox (settings)` and `sandbox (rest)` run, without `renders`. A
-  notice on the run says which it was, or why everything runs ([ADR 0022](docs/adr/0022-a-pull-requests-dry-run-runs-settings-alone.md)).
+- One `nomac` job, `package`, stages those files, builds the app once with `build.sh` and packages it
+  with `release.sh --adhoc`, and the `publish` job makes the pre-release from its files. Only `publish`
+  may write to the repository, and it runs on GitHub's own runner.
+- It runs no sandbox group, no `renders` and no `packaging-checks`. I run `scripts/verify.sh` on my Mac
+  before I start it, and Checks by hand before a public release
+  ([ADR 0060](docs/adr/0060-paid-mac-ci-is-for-releases-and-starts-by-hand.md)).
 - The notes are `release-notes/<version>.md` when the commit has one. Otherwise the run writes
   them: the app's, Mullion's and the forks' commits, and a link to Mullion's changes since the previous
   dev build's Mullion. The record names each commit.
@@ -2334,9 +2325,7 @@ gh release download v0.2.0-dev.5 -R jdrly/gw2-on-mac -p '*.dmg' -D ~/Downloads
   another commit, base or engine, a file that isn't the one its `VERSION` names and a `.so` without
   a valid signature. `release.sh` checks that the DMG's app has that commit's file with the sha256
   its `VERSION` names.
-- A pull request that changes the workflow or `release.sh` runs it with `publish` false, without
-  the sandbox, `packaging-checks` and `renders`, which Checks runs on the same commit
-  ([ADR 0022](docs/adr/0022-a-pull-requests-dry-run-runs-settings-alone.md)).
+- No pull request, push or schedule starts it.
 
 A dev build is signed ad hoc and not notarized. `gh release download` sets no quarantine
 attribute, so macOS opens it. After a download in a browser, `xattr -dr com.apple.quarantine
@@ -2369,7 +2358,7 @@ addon/ui-scale/            the interface addon's source (version.dll) and its na
 patches/                   the patches to Wine in the bundled ntdll.so, wineserver and Mac driver
 onmac-kit.lock             the pinned launcher kit (see Building)
 scripts/                   stage-components, onmac-kit, shared-cache, build-addon, test-sandbox,
-                           classify-changes, ui-render, session-report, release, app-files,
+                           classify-changes, pin-bleed-report, ui-render, session-report, release, app-files,
                            check-appcast, test-appcast, test-cache-lock
 scripts/sandbox/           the sandbox suite's checks, one file per area
 release-notes/             the notes of each release
