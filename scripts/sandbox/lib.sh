@@ -384,6 +384,29 @@ steamclient_is() {
   same "$COMP/gw2steamclient/gw2steamclient.so" "$SC_SO" && same "$COMP/gw2steamclient/gw2steamclient.dll" "$SC_ENG" &&
     same "$COMP/gw2steamclient/gw2steamclient.dll" "$SC_DLL" && [ ! -e "$SC_SO.new" ] && [ ! -e "$SC_ENG.new" ] && [ ! -e "$SC_DLL.new" ]
 }
+# unixlibs_lost: what keeps Wine from the Unix half of a builtin DLL in components/ (a <name>.dll, .drv
+# or .exe with a <name>.so in the same component), one line each; nothing when all is well. Wine looks for
+# <tree>/aarch64-unix/<name>.so only once it has found the DLL in <tree>/aarch64-windows (its
+# find_builtin_dll), so a DLL in system32 alone doesn't load (#681)
+unixlibs_lost() {
+  local so pe name tree found pairs=0
+  while IFS= read -r so; do
+    name="${so##*/}"; name="${name%.so}"
+    pe="${so#"$COMP/"}"
+    pe="$(find "$COMP/${pe%%/*}" -type f ! -path '*/i386-windows/*' \( -name "$name.dll" -o -name "$name.drv" -o -name "$name.exe" \) | head -1)"
+    [ -n "$pe" ] || continue
+    pairs=$((pairs + 1)) found=""
+    while IFS= read -r tree; do
+      same "$so" "$tree" || continue
+      found=yes tree="${tree%/*/*}"
+      same "$pe" "$tree/aarch64-windows/${pe##*/}" ||
+        echo "${pe##*/} isn't in ${tree#"$ENG/"}/aarch64-windows, so Wine never loads the $name.so next to it. Copy components/${pe#"$COMP/"} there in apply_engine_files (src/gw2om.sh), as steamclient_engine does."
+    done < <(find "$ENG/lib/wine/" -type f -path '*/aarch64-unix/*' -name "$name.so" | sed 's|//*|/|g')
+    [ -n "$found" ] ||
+      echo "$name.so isn't in any aarch64-unix folder of the engine's lib/wine. Copy components/${so#"$COMP/"} there in apply_engine_files (src/gw2om.sh), and ${pe##*/} into the aarch64-windows folder next to it."
+  done < <(find "$COMP" -type f -name '*.so' | LC_ALL=C sort)
+  [ "$pairs" -gt 0 ] || echo "No DLL with a .so in $COMP: unixlibs_lost (scripts/sandbox/lib.sh) no longer finds the pairs."
+}
 MMDEVF="$ENG/lib/wine/aarch64-windows/mmdevapi.dll"
 fex_is() {
   local f

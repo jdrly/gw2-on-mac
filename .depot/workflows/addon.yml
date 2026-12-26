@@ -1,8 +1,8 @@
 # The interface addon on Depot CI: scripts/build-addon.sh with its native test, then the stress test
-# of its import bodies on the arm64 engine. It is one of Checks' jobs in all but the runner. The stress
-# test starts Mach9's real wine, which is built for macOS 27.0 (minos), and dyld refuses it on the
-# macOS 26.6 of the nomac runners checks.yml uses (exit 134). depot-macos-27 is Depot's Mac with
-# macOS 27.2, and it is paid. No secrets and read-only access.
+# of its import bodies on the arm64 engine, and a load of my gw2steamclient there. It is one of
+# Checks' jobs in all but the runner. Both start Mach9's real wine, which is built for macOS 27.0
+# (minos), and dyld refuses it on the macOS 26.6 of the nomac runners checks.yml uses (exit 134).
+# depot-macos-27 is Depot's Mac with macOS 27.2, and it is paid. No secrets and read-only access.
 #
 # It runs only when I start it, for a public release or a release candidate (docs/adr/0060):
 #
@@ -84,3 +84,8 @@ jobs:
           cat gw2-ui-scale.log || true
           "$e/bin/wineserver" -k || true
           exit "$rc"
+
+      # My gw2steamclient where gw2om.sh puts it, loaded by the same engine (#684)
+      - name: gw2steamclient.dll loads its Unix half on the arm64 engine
+        timeout-minutes: 5
+        run: scripts/test-unixlib.sh "$RUNNER_TEMP/engine-run"
