@@ -954,9 +954,10 @@ renders a review sheet of every appearance and size.
 Tests never touch a real install, and never run while Wine, Steam or the game is open on my screen.
 
 **On GitHub.** The Checks workflow ([`.github/workflows/checks.yml`](.github/workflows/checks.yml))
-runs on every pull request and every push to `main`, the macOS jobs on NoMac's runners (macOS 26,
-Xcode 27.2) and the rest on GitHub's, so none of it needs my Mac. It has read-only access and no
-secrets, and its actions are pinned by commit.
+runs `lint` on every pull request and every push to `main`, on GitHub's free Linux runner. Its macOS
+jobs run on NoMac's paid runners (macOS 26, Xcode 27.2), and only when I start them for a release or a
+release candidate: `gh workflow run checks.yml --ref main` runs all of them. None of it needs my Mac.
+It has read-only access and no secrets, and its actions are pinned by commit.
 
 - `lint`: `shellcheck -S warning` on the bash scripts and `actionlint` on the workflows
 - `build`: `bash -n` (macOS's 3.2) on the scripts, `stage-components.sh --fetch`, `./build.sh`,
