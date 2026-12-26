@@ -52,7 +52,7 @@ struct LauncherHostGW2: View {
         try? await Task.sleep(for: .seconds(5))
         if !Task.isCancelled { stage.settings.finished = nil }
       }
-      .dropDestination(for: URL.self) { urls, _ in stage.dropReshade(urls) }
+      .dropDestination(for: URL.self) { urls, _ in return stage.dropReshade(urls) }
   }
 }
 
@@ -61,7 +61,7 @@ extension LauncherSnapshot {
   // there and its pill goes behind the buttons, so StageCompact shows the same state in the room that
   // is left under the heading (108 points at 760×540; 62 under the logo, too low for a message)
   @MainActor func compact(_ gw2: GW2Stage) -> LauncherSnapshot {
-    let header = stage.header == .logo && stage.bodyText != nil ? .heading("Guild Wars 2") : stage.header
+    let header = stage.header == .logo && (stage.bodyText != nil || stage.footnoteText != nil) ? .heading("Guild Wars 2") : stage.header
     return LauncherSnapshot(stage: LauncherStageState(status: stage.status, header: header,
                                                       customContent: AnyView(StageCompact(stage: stage, gw2: gw2))),
                             actions: actions, settings: settings, legal: legal, releases: releases, modal: modal, notice: notice,
