@@ -76,8 +76,10 @@ final class Installer {
 
   // imported: the game's files come from the Mac (a clone or a copy) instead of a download;
   // downloaded: from ArenaNet with its client alone, without its installer (install steam, install
-  // arenanet --download). A Steam account's import has no phase 3
-  static func installSteps(_ route: Route, interface: Bool, imported: Bool = false, downloaded: Bool = false) -> [Step] {
+  // arenanet --download). A Steam account's import has no phase 3. repair: gw2om.sh repair and finish
+  // end on phase 5, ArenaNet's import on 4
+  static func installSteps(_ route: Route, interface: Bool, imported: Bool = false, downloaded: Bool = false,
+                           repair: Bool = false) -> [Step] {
     let finishingDetail = interface ? "Interface scaling and shader cache" : "Shader cache and final setup"
     let finishing = Step(id: 5, title: "Finishing up", detail: finishingDetail)
     let common = [
@@ -90,7 +92,7 @@ final class Installer {
         ? common + [Step(id: 4, title: "Your game files", detail: files), finishing]
         : common + [
           Step(id: 3, title: "Your game files", detail: files),
-          Step(id: 4, title: "Finishing up", detail: finishingDetail),
+          repair ? finishing : Step(id: 4, title: "Finishing up", detail: finishingDetail),
         ]
     }
     return common + (route != .arenanet || downloaded ? [
@@ -216,6 +218,8 @@ final class Installer {
   var installedRoute: Route? { Route(rawValue: status["route"] ?? "") }
   // after Rollback: installed, the game back in GW2 on Mac 0.1's folder (status move_game=01)
   var rolledBack: Bool { installed && status["move_game"] == "01" }
+  // why GW2 on Mac 0.1 must not start while its game is here
+  var moveWarning: String? { status["move_warning"].flatMap { $0.isEmpty ? nil : $0 } }
   // the 0.1.x release Rollback names, and its DMG (gw2om.sh's LAST_01)
   var rollbackVersion: String { status["rollback_version"] ?? "" }
   var rollbackDMG: URL? { URL(string: status["rollback_dmg"] ?? "") }
@@ -268,7 +272,7 @@ final class Installer {
         : Installer.installSteps(route, interface: interface, downloaded: downloadsGame)
     }
     return Installer.installSteps(installedRoute ?? (route == .existing ? chosenGame?.route ?? .steam : route),
-                                  interface: interface, imported: imported)
+                                  interface: interface, imported: imported, repair: true)
   }
   // the game's files came from the Mac (gw2om.sh install import)
   var imported: Bool { status["origin"] == "import" }

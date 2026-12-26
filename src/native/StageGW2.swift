@@ -226,8 +226,9 @@ struct GW2Stage {
               status: starting ? .init(indicator: .spinner, label: "Starting", badge: signInName)
                 : installer.gameRunning ? .init(label: "Running", tone: .good, badge: signInName)
                 : .init(label: "Ready to play", tone: .good, badge: signInName),
-              header: .logo,
-              bodyText: result?.text, bodyTone: failed ? .danger : .muted,
+              // (under the logo the move's summary leaves no room for its warning)
+              header: moved ? .heading("Guild Wars 2") : .logo,
+              bodyText: result?.text, bodyTone: failed ? .danger : .muted, footnoteText: installer.moveWarning,
               summaryChips: [.init(id: "version", symbolName: note.warn ? "exclamationmark.triangle" : "checkmark", text: note.text)],
               inlinePill: moved ? nil : .init(title: "Release notes", symbolName: "doc.text", kind: .patchNotes),
               customContent: extras()),
@@ -245,10 +246,11 @@ struct GW2Stage {
     default: "Steam isn't ready"
     }
     let note = installer.versionNote
+    let footnotes = [result?.text, installer.moveWarning].compactMap { $0 }
     return (LauncherStageState(
               status: .init(indicator: .dash, label: "Can't play yet", tone: .warning, badge: signInName),
               header: .heading(title),
-              bodyText: installer.steamReason, footnoteText: result?.text,
+              bodyText: installer.steamReason, footnoteText: footnotes.isEmpty ? nil : footnotes.joined(separator: "\n\n"),
               summaryChips: note.warn ? [.init(id: "version", symbolName: "exclamationmark.triangle", text: note.text)] : [],
               inlinePill: moved ? nil : .init(title: "Repair", symbolName: "wrench.and.screwdriver", enabled: !installer.isBusy, action: flow.askRepair)),
             askSteam(uninstall: true))

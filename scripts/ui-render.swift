@@ -267,7 +267,8 @@ func installer(_ state: String) -> Installer {
     }
   case "moved":
     // Ready after the move (the summary under the panel)
-    st = st.merging(["origin": "move", "old_install": "no", "move": "no", "move_record": "moved", "move_game": "here"]) { $1 }
+    st = st.merging(["origin": "move", "old_install": "no", "move": "no", "move_record": "moved", "move_game": "here",
+                     "move_warning": moveWarning]) { $1 }
     i.phase = .succeeded(.move, "Your install moved from GW2 on Mac 0.1: Guild Wars 2 (moved on this disk, no extra space), "
                          + "your game settings, your addons as they were (arcdps, ReShade with your presets) and your settings. "
                          + "Changed from GW2 on Mac 0.1: Faster locks is on, this version's default. "
@@ -312,6 +313,10 @@ func installer(_ state: String) -> Installer {
   i.status = st
   return i
 }
+
+// status move_warning while the moved game is here (old_warning)
+let moveWarning = "Don't start GW2 on Mac 0.1 while Guild Wars 2 is in this app: it no longer finds the game and may download it again, "
+  + "and then Go back to 0.1.4 has no place to put this one."
 
 // What gw2om.sh steam-status says to do (steam_check)
 let steamReasons = [
@@ -880,6 +885,43 @@ func checkStage() async {
     b.remove()
   }
 
+  // Repair ends on its last step, whichever way the game came in (gw2om.sh repair: phases 1, 2 and 5)
+  for (route, origin) in [("steam", "download"), ("steam", "import"), ("arenanet", "download"), ("arenanet", "import")] {
+    let b = FakeBackend(ready.merging(["route": route, "account": route, "origin": origin]) { $1 }, ["repair": #"""
+      echo "@phase 1"; echo "@phase 2"; echo "@phase 5"; echo "@step Finishing touches"
+      hold
+      echo "@done Repaired."
+      """#])
+    b.stage.button("Repair")()
+    await b.until("Repair's last step") { b.installer.step == "Finishing touches" }
+    guard let steps = b.stage.screen.stage.progress?.steps, let last = steps.last, last.title == "Finishing up", last.state == .current,
+          steps.dropLast().allSatisfy({ $0.state == .done }) else {
+      stageFail("Repair of \(route) \(origin) shows \(String(describing: b.stage.screen.stage.progress?.steps))")
+    }
+    b.go()
+    await b.until("Repair's end") { !b.installer.isBusy }
+    b.remove()
+  }
+
+  // Why 0.1 must not start: under Play while status says so, next to the move's summary too
+  do {
+    let b = FakeBackend(ready.merging(["move_game": "here", "move_warning": moveWarning]) { $1 })
+    guard b.stage.screen.stage.footnoteText == moveWarning else { stageFail("the moved game without its warning") }
+    b.installer.status["steam_status"] = "not_setup"
+    guard b.stage.screen.stage.footnoteText == moveWarning else { stageFail("the warning goes when Steam needs something") }
+    b.installer.status = ready.merging(["move_warning": ""]) { $1 }
+    guard b.stage.screen.stage.footnoteText == nil else { stageFail("an empty warning shows") }
+    b.remove()
+    let moved = gw2Stage(installer("moved"))
+    guard moved.screen.stage.bodyText?.hasPrefix("Your install moved") == true, moved.screen.stage.footnoteText == moveWarning else {
+      stageFail("the end of the move: \(moved.screen.stage.footnoteText ?? "no warning")")
+    }
+    moved.flow.installer.status["steam_status"] = "not_setup"
+    guard let note = moved.screen.stage.footnoteText, note.hasPrefix("Your install moved"), note.hasSuffix(moveWarning) else {
+      stageFail("the end of the move without Steam: \(moved.screen.stage.footnoteText ?? "no warning")")
+    }
+  }
+
   // Cancel stops the script, which cleans up; Stop waiting only asks gw2om.sh to stop following
   do {
     let b = FakeBackend(empty, ["install": #"""
@@ -1437,6 +1479,9 @@ func renderStage(_ dir: URL) async {
     ("moving", "moving", large, { _ in }),
     ("move-failed", "move-failed", large, { _ in }),
     ("moved", "moved", large, { _ in }),
+    ("moved-small", "moved", small, { _ in }),
+    ("moved-ready", "moved", large, { $0.flow.installer.phase = .idle }),
+    ("moved-ready-small", "moved", small, { $0.flow.installer.phase = .idle }),
     ("rolled-back", "rolled-back", large, { _ in }),
     ("moving-in", "moving-in", large, { _ in }),
     ("engine-waiting", "engine-waiting", large, { _ in }),
@@ -1450,6 +1495,7 @@ func renderStage(_ dir: URL) async {
     ("rolled-back-small", "rolled-back", small, { _ in }),
     ("steam-checking", "not_setup", large, { $0.flow.installer.retryingSteam = true }),
     ("steam-moved", "moved", large, { needSteam($0, "not_installed") }),
+    ("steam-moved-ready-small", "moved", small, { $0.flow.installer.phase = .idle; needSteam($0, "not_installed") }),
     ("buy-gems", "ready", large, { $0.askBuyGems() }),
     ("buy-gems-small", "ready", small, { $0.askBuyGems() }),
     ("starting-gems", "session-starting-gems", large, { _ in }),
