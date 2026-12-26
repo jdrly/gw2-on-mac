@@ -12,8 +12,8 @@ A commit is flagged as always on, one that acts without a switch, when it
     a switch",
   - adds an option to a Config.json.in with a default other than off, changes a default or removes an
     option,
-  - or changes code that ships (CODE) and reads no switch in the lines it adds.
-Every other commit that changes such code names the switches it reads. That doesn't prove the whole
+  - or changes a file that may ship (all but NOT_SHIPPED) and reads no switch in the lines it adds.
+Every other commit that changes such a file names the switches it reads. That doesn't prove the whole
 commit is behind them, and a flag may be wrong too: a change behind a switch an older commit added is
 flagged, for one. I read both before I pin.
 """
@@ -24,13 +24,16 @@ import subprocess
 import sys
 import tempfile
 
-# The folders of the forks whose files end up in what I ship: Wine's, FEX's, and Mullion's and Mesa's src
-CODE = ("dlls", "include", "libs", "loader", "programs", "server", "tools", "FEXCore", "Source", "External", "external", "src",
-        "configure", "configure.ac", "meson.build")
+# What never ends up in the app: folders with one of these names, dot folders and Markdown. Any other
+# file counts, build files too, so a folder nobody thought of is flagged
+NOT_SHIPPED = {"docs", "documentation", "test", "tests", "unittests"}
 # How many folders name a subsystem (dlls/ntdll, FEXCore/Source/Interface/Core)
 DEPTH = {"FEXCore": 4, "Source": 3, "docs": 1, "tests": 1}
-# A switch being read: Wine's environment and registry options, and FEX's config
-READS = re.compile(r'getenv\(\s*"(\w+)"|get_config_key\([^"]*"(\w+)"|\bConfig\.([A-Z]\w+)|\bFEX_CONFIG_OPT\(\s*\w+,\s*(\w+)')
+# A switch being read: my forks' environment variables, Wine's registry options, and FEX's options. A
+# Config.<name> that FEX_CONFIG has no option for is a plain field
+READS = re.compile(r'getenv\(\s*"((?:WINE|D9MT|FEX|MULLION|MESA|KK)_\w+)"|get_config_key\([^"]*"(\w+)"')
+READS_FEX = re.compile(r'\bConfig\.([A-Z]\w+)|\bFEX_CONFIG_OPT\(\s*\w+,\s*(\w+)')
+FEX_CONFIG = "FEXCore/Source/Interface/Config/Config.json.in"
 OFF = ("", "0", "false", "off", "none")
 
 
@@ -70,7 +73,7 @@ def added(repo, sha, paths):
 
 def ships(path):
     parts = path.split("/")
-    return parts[0] in CODE and not {"tests", "test", "unittests"} & {p.lower() for p in parts}
+    return not (NOT_SHIPPED & {p.lower() for p in parts[:-1]} or parts[0].startswith(".") or path.endswith(".md"))
 
 
 def subsystem(path):
@@ -115,11 +118,29 @@ def is_off(default):
     return default.split("::")[-1].lower() in OFF
 
 
+def plain(name):
+    return name.replace("_", "").lower()
+
+
+def reads(repo, sha, paths):
+    """The switches read in the lines a commit adds to the paths."""
+    code = [l for l in added(repo, sha, paths) if not re.match(r"\s*(//|/\*|\* )", l)]
+    found = {n for l in code for m in READS.findall(l) for n in m if n}
+    fex = {n for l in code for m in READS_FEX.findall(l) for n in m if n}
+    if fex:
+        try:
+            known = {plain(o) for o in options(git(repo, "show", sha + ":" + FEX_CONFIG)) or ()}
+        except Failed:
+            known = set()
+        found |= {n for n in fex if plain(n) in known}
+    return sorted(found)
+
+
 def look(repo, sha, parents):
-    """(subsystems, why it is always on, the switches it reads) of a commit."""
+    """(subsystems, why it is always on, the switches it reads, the options it adds) of a commit."""
     merge = len(parents) > 1
     files = changed(repo, sha, merge)
-    why, switches = [], set()
+    why, new_options = [], []
 
     def at(rev, path, there):
         return git(repo, "show", "%s:%s" % (rev, path)) if there else ""
@@ -144,14 +165,12 @@ def look(repo, sha, parents):
                 elif o not in old and not is_off(new[o]):
                     why.append("%s is new with default %s" % (o, new[o]))
                 elif o not in old:
-                    switches.add(o)
+                    new_options.append(o)
     code = [p for _, p in files if ships(p) and not p.endswith("Config.json.in")]
-    for line in added(repo, sha, code):
-        if not re.match(r"\s*(//|/\*|\* )", line):
-            switches.update(n for m in READS.findall(line) for n in m if n)
+    switches = reads(repo, sha, code)
     if code and not switches and not why:
         why.append(("the merge's own edits" if merge else "code") + " in %s, and no switch read" % ", ".join(sorted({subsystem(p) for p in code})))
-    return sorted({subsystem(p) for _, p in files}), why, sorted(switches), bool(code)
+    return sorted({subsystem(p) for _, p in files}), why, switches, new_options
 
 
 def text_cell(s):
@@ -176,9 +195,16 @@ def report(repo, old, new):
     log = git(repo, "log", "-z", "--reverse", "--topo-order", "--format=%H%x1f%P%x1f%s", "%s..%s" % (old, new))
     for entry in filter(None, log.split("\0")):
         sha, parents, subject = entry.strip("\n").split("\x1f", 2)
-        places, why, switches, code = look(repo, sha, parents.split())
+        places, why, switches, new_options = look(repo, sha, parents.split())
         flagged += bool(why)
-        kind = "**Always on**: " + some(why) if why else "Reads " + some(switches) if switches else "No code that ships"
+        if why:
+            kind = "**Always on**: " + some(why)
+        elif switches:
+            kind = "Reads " + some(switches)
+        elif new_options:
+            kind = "Adds %s, off by default" % some(new_options)
+        else:
+            kind = "No code that ships"
         rows.append("| %s | %s | %s | %s |" % (link(sha), text_cell(subject), some(places) or "none", kind))
     out = ["### Pin-bump bleed report: %s %s..%s" % (slug or text_cell(os.path.basename(os.path.abspath(repo))), link(old), link(new)), ""]
     dropped = git(repo, "rev-list", "--count", "%s..%s" % (new, old)).strip()
@@ -239,7 +265,10 @@ def self_test():
         quiet("a dlls/ edit behind getenv", commit("Gated", {"dlls/ntdll/a.c": 'x = getenv( "WINE_HEAT_X" );\n'}), "Reads `WINE_HEAT_X`")
         quiet("a registry option", commit("Registry", {"dlls/winemac.drv/m.c": 'if (!get_config_key(hkey, appkey, "NativeX", buffer, sizeof(buffer)))\n'}), "Reads `NativeX`")
         flagged("a switch in a comment alone", commit("Comment", {"dlls/ntdll/b.c": '/* getenv("WINE_HEAT_X") */\nint c;\n'}))
-        quiet("a test", commit("Test", {"dlls/ntdll/tests/t.c": "int t;\n", "docs/x.md": "x\n"}), "No code that ships")
+        quiet("a test", commit("Test", {"dlls/ntdll/tests/t.c": "int t;\n", "docs/x.md": "x\n", ".github/x.yml": "x\n"}), "No code that ships")
+        flagged("a folder nobody listed", commit("Emitter", {"CodeEmitter/CodeEmitter/a.inl": "int e;\n"}), "CodeEmitter/CodeEmitter")
+        flagged("a build file", commit("CMake", {"CMakeLists.txt": "x\n"}), "CMakeLists.txt")
+        flagged("an environment variable that is no switch", commit("Home", {"dlls/ntdll/h.c": 'getenv("HOME");\n'}))
         r = commit("Row", {up: hooks + "| `a.c` | x | none | #1 |\n| `b.c` | a \\| b | none | #2 |\n| `c.c` | y | `EVPOOL` | none |\n" + fixes,
                            "dlls/ntdll/a.c": 'getenv("WINE_HEAT_Y");\n'})
         flagged("a new UPSTREAM.md row with switch none, next to a gated edit", r, "no switch for b.c")
@@ -249,6 +278,9 @@ def self_test():
         quiet("an option off by default", commit("Off", {conf: config(Old="true", Gone="false", New="true", Quiet="false", Enum="A::B::OFF")}), "`Quiet`")
         flagged("a changed default and a removed option", commit("Flip", {conf: config(Old="false", New="true", Quiet="false", Enum="A::B::OFF")}), "Old's default goes from true to false", "Gone is gone")
         quiet("FEX code that reads an option", commit("Opt", {"FEXCore/Source/Interface/Core/C.cpp": "if (CTX->Config.Quiet()) {}\n"}), "Reads `Quiet`")
+        flagged("a Config field that is no option", commit("Field", {"Source/Windows/M.cpp": "x = Config.LoopTopAddress;\n"}))
+        flagged("an option added next to code that doesn't read it", commit("Both", {
+            conf: config(Old="false", New="true", Quiet="false", Enum="A::B::OFF", More="0"), "Source/Windows/M.cpp": "int m;\n"}))
         flagged("a Config.json.in that isn't JSON", commit("Broken", {conf: "{"}), "can't be read")
         flagged("a deleted file", (os.remove(os.path.join(d, "dlls/ntdll/b.c")), commit("Delete", {}))[1])
 
