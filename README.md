@@ -340,10 +340,8 @@ default) or the engine's own (`engine`), and `fex` picks my FEX
 (`mine`, the default) or the engine's own (`engine`). They are for my comparisons from Terminal,
 with `gw2om.sh set`. The fourth, `imports` (on by default), is for a player with a problem:
 `gw2om.sh set imports off` takes out the interface addon's import bodies ([Larger
-interface](#larger-interface)). `steambg` and `quitsteam`, the old Steam rows, are still
-saved but do nothing: the app starts Steam for Mac only when Play needs it, and never quits it. The
-rows that need one of my files are greyed while the engine's own is chosen. `gw2om.sh status` names
-the files in place.
+interface](#larger-interface)). The rows that need one of my files are greyed while the engine's own
+is chosen. `gw2om.sh status` names the files in place.
 
 | Tab | Setting | Key | Default | From 0.1 | What it does |
 |---|---|---|---|---|---|
@@ -990,12 +988,7 @@ neither the engine's own nor this app's and says to Repair. `status` prints `kos
 `LIB_kosmickrisp`, `VERSIONS` its line `kosmickrisp <commit> <sha256>`, and Collect Logs's
 `system-info.txt` the file in the engine against the engine's own and the app's.
 
-FEX's options are `FEX_*` variables, and a rule's `env=` sets them for the game. The table
-`FEX_SWITCHES` in `gw2om.sh` has one row per setting, `<key> <entry> <needs>`, where `<needs>` is
-`fork` for an option only my FEX has and `any` for one the engine's FEX has too. An entry goes into
-the game's rule while its setting isn't off and, for `fork`, while my FEX is in place and its
-`VERSION`'s `switches:` line names the variable. A setting whose FEX is missing is greyed with the
-reason, and `set` refuses it. The table is empty: each switch of mine adds its row. Nineteen
+FEX's options are `FEX_*` variables, and a rule's `env=` sets them for the game. Nineteen
 options have no setting: with my FEX in place, the game's rule has each of `FEX_DEFAULTS` whenever
 its `VERSION` names it, `FEX_INITIALCODEBUFFERMB=128` (ADR 0028), the eight of 0.2.2 (ADR 0030),
 `FEX_HARDWARETSOSYSCALLS=keep`, `FEX_HOSTFEATURES=disableavx` (joined with `enableapflg` when my
@@ -1193,9 +1186,9 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   switches and before the counters. The comma needs no escape. *Camera speed* writes `WINE_MACDRV_MOUSE_SCALE` with
   its value after that, and nothing at 1 or while *Direct mouse input* is off. An entry whose variable
   the driver's `VERSION` doesn't list on its `switches:` line stays out, as for my `ntdll.so`.
-- The `FEX_*` entries are rows of `FEX_SWITCHES` ([My FEX](#my-fex)), after all of the above, and
-  `CefHost.exe`'s rule unsets each. The table is empty today. Then, while my FEX is in place and its
-  `VERSION` names it, `FEX_INITIALCODEBUFFERMB=128` (#112, ADR 0028): FEX's first code buffer is
+- The `FEX_*` entries ([My FEX](#my-fex)) come after all of the above, and `CefHost.exe`'s rule
+  unsets each. While my FEX is in place and its `VERSION` names it,
+  `FEX_INITIALCODEBUFFERMB=128` goes in (#112, ADR 0028): FEX's first code buffer is
   128 MB instead of 16. At 16 MB GW2 throws its translations away twice in the first minutes of
   every session. At 128 MB the buffer never moved in 20 session reports, and held 57.8 MB at most.
   It has no setting, and the engine's own FEX gets nothing. `CefHost.exe`'s rule unsets it.
@@ -1561,9 +1554,8 @@ The `session` file's `stage` is one of `waiting_game`, `playing`, `grace`, `endi
 ### The start's stages
 
 The window polls `gw2om.sh session-status` once a second while a session runs. It prints `stage`,
-`elapsed`, `game_elapsed`, `route`, `game`, `game_pid` and `watching`. `detail`, `progress`, `steam`,
-`closing` and `quit_steam` are still there for the window, and always the same. The stages come from
-these signals:
+`elapsed`, `game_elapsed`, `route`, `game`, `game_pid` and `watching`. The stages
+come from these signals:
 
 | Stage | Detected by |
 |---|---|
@@ -1572,8 +1564,7 @@ these signals:
 
 `status` prints `session=live` while the watcher waits for the game, follows it or sits in the grace,
 which is how the window picks a session up when it opens. A Play that joins a session restarts the
-stages with `session-status --since <time>`. `gw2om.sh show-steam` starts nothing any more and says
-where Steam is.
+stages with `session-status --since <time>`.
 
 ## Game Mode
 

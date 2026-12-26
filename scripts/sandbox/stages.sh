@@ -51,8 +51,6 @@ kill $gp 2>/dev/null; wait $gp 2>/dev/null
 rm -f "$ENG/bin/Gw2-64.exe"
 session_file ending
 check "the bottle's Wine ending: over for the window" eval '[ "$(ss stage)/$(ss watching)/$(st session)" = none/no/none ]'
-: >"$STANDIN_LOG"
-check "show-steam, until the window's button goes: an answer, nothing started" eval 'g show-steam | grep -q "^@done" && [ ! -s "$STANDIN_LOG" ] && [ ! -s "$AD/session.req" ]'
 session_file waiting_game
 # (its sleep first: a TERM ends the stand-in's bash, not the sleep it waits on)
 pkill -P $wp; kill $wp 2>/dev/null; wait $wp 2>/dev/null
