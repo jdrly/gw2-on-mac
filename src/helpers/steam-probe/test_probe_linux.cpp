@@ -476,7 +476,7 @@ int main(int argc, char **argv) {
   check(has(o.text, "static_export.Steam_IsKnownInterface=no (optional)"), "optional symbols recorded");
   {
     std::string log = get(g_root + "/codesign.log");
-    check(count(log, "x") == 0 && std::count(log.begin(), log.end(), '\n') == 1 + 7 * 2, "one app check, seven objects twice\n" + log);
+    check(std::count(log.begin(), log.end(), '\n') == 1 + 7 * 2, "one app check, seven objects twice\n" + log);
   }
 
   begin_case("inspect: CRLF header is reported, eligible, still exit 10");

@@ -210,6 +210,28 @@ chmod u+w "${WA%/*}"
 check "  a failed rename is reported and leaves the whole copy for another try" \
   eval '[ "$rc" = 0 ] && has <(echo "$out") "recovery failed" && [ "$(kv "$out" installed)" = no ] && [ -d "$WA.new/Contents/SharedSupport/wine" ]'
 check "  status finishes it (recover) and says installed" eval 'out=$(CALL_LIMIT=15 g status) && [ "$(kv "$out" installed)" = yes ] && loader_is mine && dxgi_is mullion'
+# Contents/SharedSupport lost, with no wine.app or with one without it: nothing to finish the switch
+# with, so every bundle stays where and as it is
+mv "$WA/Contents/SharedSupport" "$SANDBOX/ss.away"
+cp -Rp "$WA" "$WA.new"; cp -Rp "$WA" "$WA.old"
+bundles() { (cd "$ENG" && find wine.app* -type f -exec shasum -a 256 {} + | LC_ALL=C sort); }
+before=$(bundles)
+out=$(CALL_LIMIT=15 g status 2>&1) && rc=0 || rc=$?
+check "Contents/SharedSupport in no bundle: status says the recovery failed, and removes none of them" \
+  eval '[ "$rc" = 0 ] && has <(echo "$out") "recovery failed" && [ -d "$WA.new" ] && [ -d "$WA.old" ] && [ "$(bundles)" = "$before" ]'
+for b in new old engine; do
+  mv "$WA" "$SANDBOX/wa.away"
+  for x in new old engine; do [ "$x" = "$b" ] || mv "$WA.$x" "$SANDBOX/wa.$x"; done
+  before=$(bundles)
+  out=$(CALL_LIMIT=15 g status 2>&1) && rc=0 || rc=$?
+  check "  no wine.app, and wine.app.$b alone: it stays under its name" \
+    eval '[ "$rc" = 0 ] && has <(echo "$out") "recovery failed" && [ ! -e "$WA" ] && [ -n "$before" ] && [ "$(bundles)" = "$before" ]'
+  [ ! -e "$WA" ] || mv "$WA" "$WA.$b"
+  for x in new old engine; do [ "$x" = "$b" ] || mv "$SANDBOX/wa.$x" "$WA.$x"; done
+  mv "$SANDBOX/wa.away" "$WA"
+done
+rm -rf "$WA.new" "$WA.old"; mv "$SANDBOX/ss.away" "$WA/Contents/SharedSupport"
+check "  with it back: whole again" loader_is mine
 # A leftover non-engine wine.app.engine in the way: loader_switch stops BEFORE moving
 # Contents/SharedSupport into wine.app.new, never stranding SharedSupport in .new
 engine_loader_back

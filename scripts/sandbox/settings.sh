@@ -8,9 +8,7 @@ check "defaults: fastlocks on, ncpu 8, uiscale off, cinematic dialogue off, no f
 check "  settings.conf of a fresh install: settings_version=4, fastlocks on, wine, macdrv and fex mine, none of the retired keys" \
   eval 'grep -qx settings_version=4 "$AD/settings.conf" && grep -qx fastlocks=on "$AD/settings.conf" && ! grep -qE "^(dxmt|metal|warm|vsync)=" "$AD/settings.conf" && grep -qx wine=mine "$AD/settings.conf" && grep -qx macdrv=mine "$AD/settings.conf" && grep -qx fex=mine "$AD/settings.conf"'
 
-check "default: Steam in the background on" [ "$(kv "$SET_OUT" steambg)" = on ]
-check "default: Quit Steam with game on" [ "$(kv "$SET_OUT" quitsteam)" = on ]
-check "settings: a state for each of the 26 keys" [ "$(printf '%s\n' "$SET_OUT" | grep -cE '^[a-z_]+_state=(ok|off:.+)$')" = 26 ]
+check "settings: a state for each of the 24 keys" [ "$(printf '%s\n' "$SET_OUT" | grep -cE '^[a-z_]+_state=(ok|off:.+)$')" = 24 ]
 # Launcher frames left Settings in #446 (docs/adr/0035): a settings.conf with its key reads as
 # before, and the next write drops the line
 cp "$AD/settings.conf" "$SANDBOX/settings.lf"
@@ -334,7 +332,6 @@ check "  a bottle with nativefs on and no MonitorBelowHousing gets y with the ot
 g set nativefs off >/dev/null && sed -i '' 's/^"MonitorBelowHousing"="n"$/"MonitorBelowHousing"="y"/' "$BOTTLE/user.reg"
 check "  and with nativefs off a leftover y goes back to n" \
   eval 'reg "$ALL_MAC" MonitorBelowHousing y && g set retina on >/dev/null && nfreg n'
-check "status: gamemode=engine (nothing to switch)" [ "$(st gamemode)" = engine ]
 check "settings: rawmouse=on, mousespeed=1 by default" [ "$(sett rawmouse mousespeed)" = on/1 ]
 check "  no physkeys setting (refused, exit 2; not in the settings)" sh -c "'$G' set physkeys on >/dev/null; [ \$? = 2 ] && ! '$G' settings | grep -q '^physkeys='"
 check "  nothing of the mouse in the registry (this engine reads the mouse itself)" sh -c "! grep -q RawMouse '$BOTTLE/user.reg'"
@@ -342,14 +339,13 @@ check "mousespeed 4 refused (exit 2)" sh -c "'$G' set mousespeed 4 >/dev/null; [
 # A Play holds the session's lock from before it starts Wine (and its watcher for the session): a
 # setting saved meanwhile leaves user.reg alone, and a Play can't start while a registry write
 # holds the lock (the same flock, one holder at a time)
-"$APP/Contents/Resources/helpers/sessionlock" hold "$AD/.session.lock" 30 & hp=$!
-i=0; until "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock" || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+lock_up
 check "set retina off while a Play holds the session's lock: saved" sh -c "'$G' set retina off | grep -q '@done' && [ \"\$('$G' settings | sed -n 's/^retina=//p')\" = off ]"
 check "  but the registry is left alone" reg "$ALL_MAC" RetinaMode y
 check "  and the lock is still the Play's" "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock"
 check "set nativefs on while a Play holds the session's lock: refused, the setting and the registry kept" \
   eval '! "$G" set nativefs on >"$SANDBOX/nf.txt" 2>&1 && has "$SANDBOX/nf.txt" "^@error Quit Guild Wars 2 first: Fullscreen in its own Space" && [ "$(sett nativefs)" = off ] && nfreg n'
-kill $hp 2>/dev/null; wait $hp 2>/dev/null
+lock_down
 check "  once it's free, a setting writes the registry and lets the lock go" sh -c "'$G' set retina off >/dev/null && ! '$APP/Contents/Resources/helpers/sessionlock' held '$AD/.session.lock'"
 check "  RetinaMode=n" reg "$ALL_MAC" RetinaMode n
 g set retina on >/dev/null
@@ -357,5 +353,5 @@ check "set launchopts -maploadinfo" g set launchopts "-maploadinfo"
 check "launchopts with a ; refused" sh -c "! '$G' set launchopts '-x; rm -rf /' >/dev/null"
 check "unknown value refused (exit 2)" sh -c "'$G' set fpscap 50 >/dev/null; [ \$? = 2 ]"
 check "unknown key refused" sh -c "! '$G' set colour red >/dev/null"
-check "settings.conf has every key and settings_version" [ "$(grep -c '=' "$AD/settings.conf")" = 28 ]
+check "settings.conf has every key and settings_version" [ "$(grep -c '=' "$AD/settings.conf")" = 26 ]
 

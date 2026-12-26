@@ -164,6 +164,12 @@ cp "$SANDBOX/pe/nexus.dll" "$GD/d3d11.dll"; cp "$SANDBOX/pe/arcdps.dll" "$GD/$CH
 check "Nexus as d3d11.dll, arcdps at the chain path: ReShade blocked by d3d11.dll alone" eval '[ "$(st arcdps_state arcdps_foreign reshade_state reshade_blocker)" = on/d3d11.dll/blocked/d3d11.dll ]'
 check "  set reshade on refused, naming d3d11.dll; Repair renames nothing; keys off" eval '! "$G" set reshade on >"$SANDBOX/rs.txt" 2>&1 && has "$SANDBOX/rs.txt" "^@error The game folder has another d3d11.dll (Nexus" && "$G" repair >/dev/null 2>&1 && [ "$(places)" = "$before" ] && [ "$(keys)" != 1 ]'
 rm -f "$GD/d3d11.dll"; rm -rf "$GD/addons"
+# (an addons folder that is a link: the files there are the other folder's)
+mkdir -p "$SANDBOX/addons.shared/arcdps/chain"; cp "$SANDBOX/pe/nexus.dll" "$SANDBOX/addons.shared/arcdps/chain/d3d11.dll"
+ln -s "$SANDBOX/addons.shared" "$GD/addons"
+check "Nexus at the chain path of a linked addons folder: not counted, so ReShade isn't blocked and goes in" \
+  eval '[ "$(st arcdps_state arcdps_foreign reshade_state reshade_blocker)" = off//off/ ] && g set reshade on >/dev/null 2>&1 && [ "$(st reshade_state)" = on ] && same "$SANDBOX/pe/nexus.dll" "$SANDBOX/addons.shared/arcdps/chain/d3d11.dll"'
+g set reshade off >/dev/null 2>&1; rm -f "$GD/addons"; rm -rf "$SANDBOX/addons.shared"
 g set reshade on >/dev/null 2>&1; cp "$SANDBOX/pe/nexus.dll" "$GD/dxgi.dll"; before=$(places)
 check "Nexus as dxgi.dll next to ReShade: set arcdps on refused, naming dxgi.dll, nothing changes" eval '! "$G" set arcdps on >"$SANDBOX/arc.txt" 2>&1 && has "$SANDBOX/arc.txt" "^@error The game folder has another dxgi.dll (Nexus" && [ "$(places)" = "$before" ]'
 rm -f "$GD/dxgi.dll"; g set reshade off >/dev/null 2>&1

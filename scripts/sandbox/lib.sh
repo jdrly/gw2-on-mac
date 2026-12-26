@@ -317,6 +317,9 @@ PAUSE="$SANDBOX/pause"
 wait_at() { local i=0; until [ -e "$PAUSE.at" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$PAUSE.at" ]; }
 wait_file() { local i=0; until [ -e "$1" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done; [ -e "$1" ]; }
 LK="$APP/Contents/Resources/helpers/sessionlock"
+# lock_up: the session's lock held, as a Play that is starting holds it; lock_down lets it go
+lock_up() { local i=0; "$LK" hold "$AD/.session.lock" 30 & hp=$!; until "$LK" held "$AD/.session.lock" || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done; }
+lock_down() { kill "$hp" 2>/dev/null; wait "$hp" 2>/dev/null; }
 
 # apply_files: the app's files into the engine, as at any switch of one, with no setting changed.
 # FILES_KEY: the setting that does it, one whose files this app has; empty without any
@@ -561,7 +564,7 @@ export GW2_ON_MAC_ENGINE_KK_SHA256
 GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256="$(shasum -a 256 "$S/lib/wine/aarch64-windows/mmdevapi.dll" | cut -d' ' -f1)"
 export GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256
 export GW2_ON_MAC_MACOS=27.0
-unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER GW2_ON_MAC_MACOS_MIN GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256 GW2_ON_MAC_FEX_SWITCHES GW2_ON_MAC_SIGNER_CAS GW2_ON_MAC_ARENANET_URL GW2_ON_MAC_ARENANET_CA
+unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER GW2_ON_MAC_MACOS_MIN GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256 GW2_ON_MAC_SIGNER_CAS GW2_ON_MAC_ARENANET_URL GW2_ON_MAC_ARENANET_CA
 # the session's watcher (play starts it), with its times shortened: a 2 s grace, 2 s for Wine to
 # end, a look every 0.2 s (the 15 minutes for the game to appear only in the timeout check). A
 # Play whose checks end before Wine starts, with no game and no second Play after it, runs with

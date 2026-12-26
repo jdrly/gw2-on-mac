@@ -2,11 +2,6 @@
 # What runs from the engine, and what waits for it. Slice steam, group sessions.
 
 section "Busy checks (a sleeper at the engine's paths)"
-# (the window still has the two rows of the Windows Steam: saved, and without a use)
-: >"$STANDIN_LOG"; g set steambg off >/dev/null; g set quitsteam off >/dev/null; GW2_ON_MAC_WATCH_GRACE=0 g play >/dev/null 2>&1; started
-check "set steambg off and quitsteam off: saved, and Play starts the game alone as before" \
-  eval '[ "$(sett steambg quitsteam)" = off/off ] && [ "$(grep -c "^wine " "$STANDIN_LOG")" = 1 ] && has "$STANDIN_LOG" "Gw2-64.exe -provider Steam -maploadinfo$" && watch_done'
-g set steambg on >/dev/null; g set quitsteam on >/dev/null
 # (with ArenaNet's sign-in, which needs nothing from a Wine that still runs)
 g set account arenanet >/dev/null
 cp "$SANDBOX/sleeper" "$ENG/bin/leftover"

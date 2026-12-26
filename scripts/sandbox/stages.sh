@@ -21,7 +21,7 @@ rm -f "$LOGS/Gw2-64_d3d11.log"
 rm -f "$AD/session"
 check "after play, nothing up yet, no watcher: starting_game (from session.env)" [ "$(ss stage)" = starting_game ]
 session_file waiting_game
-check "the watcher waits for the game: starting_game, no Steam of the bottle's for the window" eval '[ "$(ss stage)/$(ss steam)/$(ss quit_steam)" = starting_game/none/no ]'
+check "the watcher waits for the game: starting_game" [ "$(ss stage)" = starting_game ]
 check "  elapsed since the session's start" eval 'e=$(ss elapsed); [ "$e" -ge 60 ] && [ "$e" -le 65 ]'
 check "  status: session=live (the window picks it up when it opens)" [ "$(st session)" = live ]
 check "  a Play that joined the session (--since its time): elapsed from then" eval 'e=$(g session-status --since $((now - 5)) | sed -n "s/^elapsed=//p"); [ "$e" -ge 5 ] && [ "$e" -le 10 ]'
@@ -43,7 +43,7 @@ GS=$(($(date +%s) - 72)) session_file playing
 check "  game_elapsed from the watcher's game_started" eval 'e=$(ss game_elapsed); [ "$e" -ge 72 ] && [ "$e" -le 75 ]'
 kill $gp 2>/dev/null; wait $gp 2>/dev/null
 session_file grace
-check "the game quit, the watcher's grace: stage=none, watching=yes, session=live" eval '[ "$(ss stage)/$(ss closing)/$(ss game)/$(ss watching)/$(st session)" = none/no/no/yes/live ]'
+check "the game quit, the watcher's grace: stage=none, watching=yes, session=live" eval '[ "$(ss stage)/$(ss game)/$(ss watching)/$(st session)" = none/no/yes/live ]'
 "$ENG/bin/Gw2-64.exe" 120 & gp=$!
 sleep 0.3
 check "  the game back within the grace: playing again" eval '[ "$(ss stage)/$(ss game)" = playing/yes ]'

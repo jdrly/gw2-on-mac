@@ -22,6 +22,14 @@ rg() { GW2OM="$RELR/gw2om.sh" GW2_ON_MAC_ROOT="$RROOT" GW2_ON_MAC_DEV_SWITCHES='
 dgr() { GW2OM="$DEVR/gw2om.sh" GW2_ON_MAC_ROOT="$RROOT" GW2_ON_MAC_DEV_SWITCHES='' "$G" "$@"; }
 DAD="$DROOT/home/Library/Application Support/$APP_FOLDER" DLOGS="$DROOT/home/Library/Logs/$APP_FOLDER"
 RAD="$RROOT/home/Library/Application Support/$APP_FOLDER"
+# A stand-in game in a bottle's Steam library. stand_in_game <Steam's folder> <Gw2-64.exe's text>
+DSTEAM="$DAD/bottle/drive_c/Program Files (x86)/Steam"
+DGD="$DSTEAM/steamapps/common/Guild Wars 2"
+stand_in_game() {
+  mkdir -p "$1/steamapps/common/Guild Wars 2"
+  printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"4"\n}\n' >"$1/steamapps/appmanifest_1284210.acf"
+  echo "$2" >"$1/steamapps/common/Guild Wars 2/Gw2-64.exe"
+}
 DEVF="$DAD/dev-switches.conf" RDEVF="$RAD/dev-switches.conf"
 # The table's rows, "<piece> <NAME=value>", and its version, read from gw2om.sh: the newest of its
 # rows and of the rows taken out of it (DEV_GONE)
@@ -293,6 +301,28 @@ dev_files() { dg status >"$SANDBOX/dev-status.txt" 2>&1; dg rules >"$SANDBOX/dev
 rule_has() { sed -n 1p "$SANDBOX/dev-rules.txt" | grep -E ";env=$1(;|\$)" >/dev/null; }
 in_status() { line_has "$SANDBOX/dev-status.txt" "dev_switches=" "$1"; }
 out_status() { line_has "$SANDBOX/dev-status.txt" "dev_switches_out=" "$1"; }
+# rows_file <build> <version> <rows, "label|ref|line" a line>: the file as it was before the build's
+# rows left the table (devf.now<build + 1>) at <version>, then each row as a build at version <build> wrote it
+rows_file() {
+  local label ref l
+  { echo "version=$2"; sed 1d "$SANDBOX/devf.now$(($1 + 1))"
+    printf '%s\n' "$3" | while IFS='|' read -r label ref l; do
+      [ -n "$l" ] || continue
+      echo; echo "# $label ($ref), unplayed: what the build of version $1 said"; echo "$l"
+    done; }
+}
+# off_under <version> <NAME=off> <the row's line>: the file has NAME=off right under the comment
+# dev_gone writes for a row that left the table at <version>
+off_under() { awk -v l="$2" -v c="# Commented out before version $1. $3 is on without this line now, so this keeps it off." '$0 == l && index(p, c) == 1 { f = 1 } { p = $0 } END { exit !f }' "$DEVF"; }
+# own_lines <entries> in|out: the rule's own, not the file's: each in the game's rule and unset for
+# CefHost.exe, or in neither, and not in status's dev_switches either way
+own_lines() { # <entries> in|out
+  local e
+  for e in $1; do
+    if [ "$2" = in ]; then rule_has "$e" && ! in_status "${e%%=*}" && ! out_status "${e%%=*}" && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -qE ";env=${e%%=*}=(;|\$)" || return 1
+    else ! grep -q "env=${e%%=*}=" "$SANDBOX/dev-rules.txt" && ! in_status "${e%%=*}" && ! out_status "${e%%=*}" || return 1; fi
+  done
+}
 dev_active() {
   local e
   for e in "$@"; do
@@ -439,11 +469,7 @@ if fexb; then
   dev_files
   check "  one that names them: ten in the game's rule right after FEX_INITIALCODEBUFFERMB=128, FEX_DYNAMICL1CACHE=0 among them, unset for CefHost.exe, not in status" own_fex in
   check "  FEX_INLINECALLS without a game: neither it nor FEX_INLINECALLSITES, callsites=none" eval 'no_sites && cs_status none'
-  DSTEAM="$DAD/bottle/drive_c/Program Files (x86)/Steam"
-  DGD="$DSTEAM/steamapps/common/Guild Wars 2"
-  mkdir -p "$DGD"
-  printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"4"\n}\n' >"$DSTEAM/steamapps/appmanifest_1284210.acf"
-  echo "stand-in game" >"$DGD/Gw2-64.exe"
+  stand_in_game "$DSTEAM" "stand-in game"
   dev_files
   check "  a game build without a list, which isn't a PE the patterns can scan: the same" eval 'own_fex in && no_sites && cs_status none'
   SITES="$APP/Contents/Resources/callsites/$(shasum -a 256 "$DGD/Gw2-64.exe" | cut -d' ' -f1).txt"
@@ -484,22 +510,15 @@ if fexb; then
   # The six FEX switches promoted in 0.2.3 (#393, #454, #455, #456, #394, #410; #479, docs/adr/0039):
   # the rule's own in FEX_DEFAULTS (not in status's dev_switches), out while my FEX's record doesn't
   # name them, in once it does (unset for CefHost.exe), and out with the engine's own FEX
-  fex_own_lines() { # <entries> in|out
-    local e
-    for e in $1; do
-      if [ "$2" = in ]; then rule_has "$e" && ! in_status "${e%%=*}" && ! out_status "${e%%=*}" && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -qE ";env=${e%%=*}=(;|\$)" || return 1
-      else ! grep -q "env=${e%%=*}=" "$SANDBOX/dev-rules.txt" && ! in_status "${e%%=*}" && ! out_status "${e%%=*}" || return 1; fi
-    done
-  }
   dev_files
-  check "0.2.3's six FEX switches in FEX_DEFAULTS, record without them: none in the rule or status" fex_own_lines "$V25FEX" out
+  check "0.2.3's six FEX switches in FEX_DEFAULTS, record without them: none in the rule or status" own_lines "$V25FEX" out
   # shellcheck disable=SC2086
   dev_switches_line fex FEX_INITIALCODEBUFFERMB $V25FEXN
   dev_files
-  check "  record naming them: all six in the game's rule, unset for CefHost.exe, not in status" fex_own_lines "$V25FEX" in
+  check "  record naming them: all six in the game's rule, unset for CefHost.exe, not in status" own_lines "$V25FEX" in
   dg set fex engine >/dev/null 2>&1
   dev_files
-  check "  the engine's own FEX: none of them in the rule" fex_own_lines "$V25FEX" out
+  check "  the engine's own FEX: none of them in the rule" own_lines "$V25FEX" out
   dg set fex mine >/dev/null 2>&1
   dev_switches_line fex FEX_INITIALCODEBUFFERMB
   # Apple hardware PF/AF pair (WINE_HEAT_APFLG=1 + FEX_HOSTFEATURES=enableapflg, #463, #397, #479,
@@ -606,20 +625,15 @@ if mine; then
   # line, in once it does (unset for CefHost.exe), and out with the engine's own ntdll.so.
   # WINE_HEAT_GAME_PRIO (#453) left the table at version 27 (#473), so it stays out even when my
   # ntdll.so's record names it.
-  wine_own() { # <entry> in|out
-    local e=$1
-    if [ "$2" = in ]; then rule_has "$e" && ! in_status "${e%%=*}" && ! out_status "${e%%=*}" && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -qE ";env=${e%%=*}=(;|\$)"
-    else ! grep -q "env=${e%%=*}=" "$SANDBOX/dev-rules.txt" && ! in_status "${e%%=*}" && ! out_status "${e%%=*}"; fi
-  }
   dev_files
-  check "WINE_HEAT_APFLG in HEAT_SWITCHES, record without it: out of rule and status" wine_own "$V26WINE" out
+  check "WINE_HEAT_APFLG in HEAT_SWITCHES, record without it: out of rule and status" own_lines "$V26WINE" out
   dev_switches_line ntdll WINE_HEAT_APFLG WINE_HEAT_COUNT WINE_HEAT_EVPOOL WINE_HEAT_GAME_PRIO WINE_HEAT_LOG WINE_HEAT_MSYNC_UNREG WINE_HEAT_SPIN WINE_HEAT_WAKE
   dev_files
   check "  record naming it (and WINE_HEAT_GAME_PRIO): WINE_HEAT_APFLG=1 in the game's rule (not status), unset for CefHost.exe; no WINE_HEAT_GAME_PRIO" \
-    eval 'wine_own "$V26WINE" in && ! grep -q WINE_HEAT_GAME_PRIO "$DEVF" "$SANDBOX/dev-rules.txt" "$SANDBOX/dev-status.txt"'
+    eval 'own_lines "$V26WINE" in && ! grep -q WINE_HEAT_GAME_PRIO "$DEVF" "$SANDBOX/dev-rules.txt" "$SANDBOX/dev-status.txt"'
   dg set wine engine >/dev/null 2>&1
   dev_files
-  check "  the engine's own ntdll.so: WINE_HEAT_APFLG out" wine_own "$V26WINE" out
+  check "  the engine's own ntdll.so: WINE_HEAT_APFLG out" own_lines "$V26WINE" out
   dg set wine mine >/dev/null 2>&1
   dev_switches_line ntdll WINE_HEAT_COUNT WINE_HEAT_EVPOOL WINE_HEAT_LOG WINE_HEAT_MSYNC_UNREG WINE_HEAT_SPIN WINE_HEAT_WAKE
 else
@@ -632,21 +646,10 @@ fi
 # CefHost.exe and not in status, none with a foreign version.dll, with an addon that doesn't name
 # them, with imports off or with the addon gone. For that, a game in the development build's bottle,
 # taken away after.
-addon_own() { # <entries> in|out
-  local e
-  for e in $1; do
-    if [ "$2" = in ]; then rule_has "$e" && ! in_status "${e%%=*}" && ! out_status "${e%%=*}" && sed -n 2p "$SANDBOX/dev-rules.txt" | grep -qE ";env=${e%%=*}=(;|\$)" || return 1
-    else ! grep -q "env=${e%%=*}=" "$SANDBOX/dev-rules.txt" && ! in_status "${e%%=*}" && ! out_status "${e%%=*}" || return 1; fi
-  done
-}
 ADDONALL="GW2_UI_SCALE_IMPORTS=1 $V25ADDON"
 dev_files
-check "addon switches (IMPORTS, BARGE_CS, FAST_QPC) without a game: none in rule or status" addon_own "$ADDONALL" out
-DSTEAM="$DAD/bottle/drive_c/Program Files (x86)/Steam"
-DGD="$DSTEAM/steamapps/common/Guild Wars 2"
-mkdir -p "$DGD"
-printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"4"\n}\n' >"$DSTEAM/steamapps/appmanifest_1284210.acf"
-echo "stand-in game" >"$DGD/Gw2-64.exe"
+check "addon switches (IMPORTS, BARGE_CS, FAST_QPC) without a game: none in rule or status" own_lines "$ADDONALL" out
+stand_in_game "$DSTEAM" "stand-in game"
 # (uiscale off, imports on: the default since 0.2.2, where sync_uiscale installs version.dll at
 # enabled=0. Stage the real bundled DLL UIREAL, which carries imports-only, launcher-size, barge_cs
 # and fast_qpc from components-2026-12-14, and restore the sandbox's pre-#404 stand-in right after)
@@ -655,20 +658,20 @@ cp "$UIREAL" "$COMP/ui-scale/version.dll"
 dg set imports on >/dev/null 2>&1
 dev_files
 check "  uiscale off with bundled real addon installed via sync_uiscale: version=n,b, IMPORTS, BARGE_CS and FAST_QPC in rule (not status), unset for CefHost.exe" \
-  eval '[ -f "$DGD/version.dll" ] && sed -n 1p "$SANDBOX/dev-rules.txt" | grep -q ";dll_overrides=version=n,b" && addon_own "$ADDONALL" in'
+  eval '[ -f "$DGD/version.dll" ] && sed -n 1p "$SANDBOX/dev-rules.txt" | grep -q ";dll_overrides=version=n,b" && own_lines "$ADDONALL" in'
 cp "$SANDBOX/dev-ui-dll.keep" "$COMP/ui-scale/version.dll"
 printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0' >"$DGD/version.dll"
 dev_files
 check "  an addon naming only IMPORTS and BARGE_CS: those two in, FAST_QPC out" \
-  eval 'addon_own "GW2_UI_SCALE_IMPORTS=1 GW2_UI_SCALE_BARGE_CS=1" in && addon_own GW2_UI_SCALE_FAST_QPC=1 out'
+  eval 'own_lines "GW2_UI_SCALE_IMPORTS=1 GW2_UI_SCALE_BARGE_CS=1" in && own_lines GW2_UI_SCALE_FAST_QPC=1 out'
 printf 'x\0other addon\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0' >"$DGD/version.dll"
 dev_files
-check "  a foreign version.dll: none of the three addon switches in the rule" addon_own "$ADDONALL" out
+check "  a foreign version.dll: none of the three addon switches in the rule" own_lines "$ADDONALL" out
 rm -f "$DGD/version.dll"
 dg set uiscale on >/dev/null 2>&1
 printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0' >"$DGD/version.dll"
 dev_files
-check "  uiscale on, the game's addon names all three: IMPORTS, BARGE_CS and FAST_QPC in, unset for CefHost.exe" addon_own "$ADDONALL" in
+check "  uiscale on, the game's addon names all three: IMPORTS, BARGE_CS and FAST_QPC in, unset for CefHost.exe" own_lines "$ADDONALL" in
 printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0GW2_UI_SCALE_QUEUE_PROBE\0' >"$DGD/version.dll"
 dev_files
 check "  an addon from before the lock-free pool (#555): GW2_UI_SCALE_QUEUE_LOCKFREE stays out of the rules and status says why" \
@@ -680,17 +683,17 @@ check "  an addon that names it: GW2_UI_SCALE_QUEUE_LOCKFREE=1 in the game and s
 printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0' >"$DGD/version.dll"
 dev_files
 check "  an addon from before #451 and #452: IMPORTS in, BARGE_CS and FAST_QPC out" \
-  eval 'addon_own GW2_UI_SCALE_IMPORTS=1 in && addon_own "$V25ADDON" out'
+  eval 'own_lines GW2_UI_SCALE_IMPORTS=1 in && own_lines "$V25ADDON" out'
 printf 'x\0gw2-on-mac ui-scale\0' >"$DGD/version.dll"
 dev_files
-check "  an addon from before #404: none" addon_own "$ADDONALL" out
+check "  an addon from before #404: none" own_lines "$ADDONALL" out
 dg set imports off >/dev/null 2>&1
 printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0' >"$DGD/version.dll"
 dev_files
-check "  imports off (even with uiscale on and all three named): none of the three" addon_own "$ADDONALL" out
+check "  imports off (even with uiscale on and all three named): none of the three" own_lines "$ADDONALL" out
 dg set uiscale off >/dev/null 2>&1
 dev_files
-check "  the larger interface and imports both off, which takes the addon out: none" addon_own "$ADDONALL" out
+check "  the larger interface and imports both off, which takes the addon out: none" own_lines "$ADDONALL" out
 dg set imports on >/dev/null 2>&1
 rm -rf "$DGD" "$DSTEAM/steamapps/appmanifest_1284210.acf"
 rm -f "$DLOGS"/gw2-ui-scale-*.log
@@ -931,38 +934,28 @@ the interface addon|#404|GW2_UI_SCALE_IMPORTS=1
 my FEX|#406|FEX_LOOKUPCACHEUNMARKFIRST=1
 my FEX|#407|FEX_EXITDOORBELLFROMFRAME=1
 my FEX|#408|FEX_INLINECALLS=256"
-v22_file() { # <version> <rows, "label|ref|line" a line>: devf.now23 at <version>, then each row as a version-22 build wrote it
-  local label ref l
-  { echo "version=$1"; sed 1d "$SANDBOX/devf.now23"
-    printf '%s\n' "$2" | while IFS='|' read -r label ref l; do
-      [ -n "$l" ] || continue
-      echo; echo "# $label ($ref), unplayed: what the build of version 22 said"; echo "$l"
-    done; }
-}
-v22_file 22 "$V22ROWS" >"$DEVF"
+rows_file 22 22 "$V22ROWS" >"$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 22 with the nine lines the rule has now: Play would switch nothing on and say they left the list (dry run)" \
   eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE23 $GONE24 $GONE27 $GONE29 $GONE33 $GONE34" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the nine lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now23"
-v22_file 22 "" >"$DEVF"
+rows_file 22 22 "" >"$DEVF"
 dg repair >/dev/null 2>&1
 check "  a version-22 file without them (deleted): the table's version, nothing added" same "$DEVF" "$SANDBOX/devf.now23"
 if fexb; then dev_switches_line fex FEX_INITIALCODEBUFFERMB FEX_ABIFLAGS; fi
 V22HAND=$(printf '%s\n' "$V22ROWS" | sed -e 's/|FEX_ABIFLAGS=both$/|FEX_ABIFLAGS=ret/' -e 's/|GW2_UI_SCALE_IMPORTS=1$/|GW2_UI_SCALE_IMPORTS=count/' -e 's/|FEX_INLINECALLS=256$/|FEX_INLINECALLS=64/')
-v22_file 22 "$V22HAND" >"$DEVF"
-v22_file "$DEVVER" "$(printf '%s\n' "$V22HAND" | grep -e '=ret$' -e '=count$' -e '=64$')" >"$SANDBOX/devf.v22hand"
+rows_file 22 22 "$V22HAND" >"$DEVF"
+rows_file 22 "$DEVVER" "$(printf '%s\n' "$V22HAND" | grep -e '=ret$' -e '=count$' -e '=64$')" >"$SANDBOX/devf.v22hand"
 dg repair >/dev/null 2>&1
 dev_files
 check "  FEX_ABIFLAGS=ret, GW2_UI_SCALE_IMPORTS=count and FEX_INLINECALLS=64 (values I changed): kept with their comments, the other six gone, each in the rule as it is, FEX_ABIFLAGS=ret after the rule's own" \
   eval 'same "$DEVF" "$SANDBOX/devf.v22hand" && rule_has FEX_ABIFLAGS=ret && rule_has GW2_UI_SCALE_IMPORTS=count && rule_has FEX_INLINECALLS=64 && { ! fexb || sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=FEX_ABIFLAGS=both;(.*;)?env=FEX_ABIFLAGS=ret(;|\$)"; }'
-v22_file 22 "$(printf '%s\n' "$V22ROWS" | sed -E 's/[|](FEX_EXITFPCRCHECK|FEX_ABIFLAGS|FEX_GUESTADDRESSLITERALS|GW2_UI_SCALE_IMPORTS)=/|#\1=/')" >"$DEVF"
+rows_file 22 22 "$(printf '%s\n' "$V22ROWS" | sed -E 's/[|](FEX_EXITFPCRCHECK|FEX_ABIFLAGS|FEX_GUESTADDRESSLITERALS|GW2_UI_SCALE_IMPORTS)=/|#\1=/')" >"$DEVF"
 dg repair >/dev/null 2>&1
 dev_files
-# off23 <NAME=off> <the row's line>: the file has NAME=off right under the comment dev_gone writes
-off23() { awk -v l="$1" -v c="# Commented out before version 23. $2 is on without this line now, so this keeps it off." '$0 == l && index(p, c) == 1 { f = 1 } { p = $0 } END { exit !f }' "$DEVF"; }
 check "  commented out: FEX_EXITFPCRCHECK=always, FEX_ABIFLAGS=off, FEX_GUESTADDRESSLITERALS=0 and GW2_UI_SCALE_IMPORTS=0 in their places, each under a comment saying why, and in the rule; the other five gone" \
-  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && off23 FEX_EXITFPCRCHECK=always FEX_EXITFPCRCHECK=afp && off23 FEX_ABIFLAGS=off FEX_ABIFLAGS=both && off23 FEX_GUESTADDRESSLITERALS=0 FEX_GUESTADDRESSLITERALS=1 && off23 GW2_UI_SCALE_IMPORTS=0 GW2_UI_SCALE_IMPORTS=1 && ! grep -qE "^#(FEX_EXITFPCRCHECK|FEX_ABIFLAGS|FEX_GUESTADDRESSLITERALS|GW2_UI_SCALE_IMPORTS)=|^(FEX_FOLDBRANCHPASTMARKERS|FEX_SKIPRETURNSITESUSPENDCHECK|FEX_LOOKUPCACHEUNMARKFIRST|FEX_EXITDOORBELLFROMFRAME|FEX_INLINECALLS)=" "$DEVF" && rule_has FEX_ABIFLAGS=off && rule_has GW2_UI_SCALE_IMPORTS=0'
+  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && off_under 23 FEX_EXITFPCRCHECK=always FEX_EXITFPCRCHECK=afp && off_under 23 FEX_ABIFLAGS=off FEX_ABIFLAGS=both && off_under 23 FEX_GUESTADDRESSLITERALS=0 FEX_GUESTADDRESSLITERALS=1 && off_under 23 GW2_UI_SCALE_IMPORTS=0 GW2_UI_SCALE_IMPORTS=1 && ! grep -qE "^#(FEX_EXITFPCRCHECK|FEX_ABIFLAGS|FEX_GUESTADDRESSLITERALS|GW2_UI_SCALE_IMPORTS)=|^(FEX_FOLDBRANCHPASTMARKERS|FEX_SKIPRETURNSITESUSPENDCHECK|FEX_LOOKUPCACHEUNMARKFIRST|FEX_EXITDOORBELLFROMFRAME|FEX_INLINECALLS)=" "$DEVF" && rule_has FEX_ABIFLAGS=off && rule_has GW2_UI_SCALE_IMPORTS=0'
 if fexb; then dev_switches_line fex FEX_INITIALCODEBUFFERMB; fi
 cp "$SANDBOX/devf.now23" "$DEVF"
 # The table (version 24 took out the other twelve lines I played on 0.2.2-dev.8: the game's rule has
@@ -985,38 +978,28 @@ my DXMT fork|jdrly/dxmt#316|DXMT_DRAIN_SPLITS=1
 my DXMT fork|jdrly/dxmt#314|DXMT_REFRESH_REQUERY=1
 my DXMT fork|jdrly/dxmt#314|DXMT_STEADY_SLEEP=1
 my FEX|#343|FEX_RETURNLOOKUPOUTOFLINE=1"
-v23_file() { # <version> <rows, "label|ref|line" a line>: devf.now24 at <version>, then each row as a version-23 build wrote it
-  local label ref l
-  { echo "version=$1"; sed 1d "$SANDBOX/devf.now24"
-    printf '%s\n' "$2" | while IFS='|' read -r label ref l; do
-      [ -n "$l" ] || continue
-      echo; echo "# $label ($ref), unplayed: what the build of version 23 said"; echo "$l"
-    done; }
-}
-v23_file 23 "$V23ROWS" >"$DEVF"
+rows_file 23 23 "$V23ROWS" >"$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 23 with the twelve lines the rule has now: Play would switch nothing on and say they left the list (dry run)" \
   eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE24 $GONE27 $GONE29 $GONE33 $GONE34" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the twelve lines, their comments and the empty lines above them gone, the table's version, the rest as it was" same "$DEVF" "$SANDBOX/devf.now24"
-v23_file 23 "" >"$DEVF"
+rows_file 23 23 "" >"$DEVF"
 dg repair >/dev/null 2>&1
 check "  a version-23 file without them (deleted): the table's version, nothing added" same "$DEVF" "$SANDBOX/devf.now24"
 if fexb; then dev_switches_line fex FEX_INITIALCODEBUFFERMB FEX_HOSTFEATURES=disableavx; fi
 V23HAND=$(printf '%s\n' "$V23ROWS" | sed -e 's/|DXMT_RENAME_TRIM=600$/|DXMT_RENAME_TRIM=300/' -e 's/|DXMT_WARM_JOBS=2$/|DXMT_WARM_JOBS=3/' -e 's/|FEX_HOSTFEATURES=disableavx$/|FEX_HOSTFEATURES=disableavx,enableafp/')
-v23_file 23 "$V23HAND" >"$DEVF"
-v23_file "$DEVVER" "$(printf '%s\n' "$V23HAND" | grep -e '=300$' -e '=3$' -e '=disableavx,enableafp$')" >"$SANDBOX/devf.v23hand"
+rows_file 23 23 "$V23HAND" >"$DEVF"
+rows_file 23 "$DEVVER" "$(printf '%s\n' "$V23HAND" | grep -e '=300$' -e '=3$' -e '=disableavx,enableafp$')" >"$SANDBOX/devf.v23hand"
 dg repair >/dev/null 2>&1
 dev_files
 check "  DXMT_WARM_JOBS=3, FEX_HOSTFEATURES=disableavx,enableafp and DXMT_RENAME_TRIM=300 (values I changed): kept with their comments, the other nine gone, FEX's in the rule after the rule's own entry and DXMT's two out of it" \
   eval 'same "$DEVF" "$SANDBOX/devf.v23hand" && ! grep -q DXMT_ "$SANDBOX/dev-rules.txt" && { ! fexb || sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=FEX_HOSTFEATURES=disableavx;(.*;)?env=FEX_HOSTFEATURES=disableavx,enableafp(;|\$)"; }'
-v23_file 23 "$(printf '%s\n' "$V23ROWS" | sed -E 's/[|](FEX_HARDWARETSOSYSCALLS|FEX_DYNAMICL1CACHE|DXMT_WARM_JOBS|FEX_HOSTFEATURES|DXMT_SKIP_SAME_SRV)=/|#\1=/')" >"$DEVF"
+rows_file 23 23 "$(printf '%s\n' "$V23ROWS" | sed -E 's/[|](FEX_HARDWARETSOSYSCALLS|FEX_DYNAMICL1CACHE|DXMT_WARM_JOBS|FEX_HOSTFEATURES|DXMT_SKIP_SAME_SRV)=/|#\1=/')" >"$DEVF"
 dg repair >/dev/null 2>&1
 dev_files
-# off24 <NAME=off> <the row's line>: the file has NAME=off right under the comment dev_gone writes
-off24() { awk -v l="$1" -v c="# Commented out before version 24. $2 is on without this line now, so this keeps it off." '$0 == l && index(p, c) == 1 { f = 1 } { p = $0 } END { exit !f }' "$DEVF"; }
 check "  commented out: FEX_HARDWARETSOSYSCALLS=switch, FEX_DYNAMICL1CACHE=1 and FEX_HOSTFEATURES=enableavx in their places, each under a comment saying why, and in the rule; #DXMT_WARM_JOBS=2 and #DXMT_SKIP_SAME_SRV=1 as they were; the other seven gone" \
-  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && off24 FEX_HARDWARETSOSYSCALLS=switch FEX_HARDWARETSOSYSCALLS=keep && off24 FEX_DYNAMICL1CACHE=1 FEX_DYNAMICL1CACHE=0 && off24 FEX_HOSTFEATURES=enableavx FEX_HOSTFEATURES=disableavx && grep -qx "#DXMT_WARM_JOBS=2" "$DEVF" && grep -qx "#DXMT_SKIP_SAME_SRV=1" "$DEVF" && ! grep -qE "^#(FEX_HARDWARETSOSYSCALLS|FEX_DYNAMICL1CACHE|FEX_HOSTFEATURES)=|^(DXMT_COMPILE_DEMAND|DXMT_RENAME_TRIM|DXMT_PRESENT_SKIP_NIL|DXMT_DRAIN_SPLITS|DXMT_REFRESH_REQUERY|DXMT_STEADY_SLEEP|FEX_RETURNLOOKUPOUTOFLINE)=" "$DEVF" && rule_has FEX_HARDWARETSOSYSCALLS=switch && rule_has FEX_DYNAMICL1CACHE=1 && ! grep -q DXMT_ "$SANDBOX/dev-rules.txt" && { ! fexb || rule_has FEX_HOSTFEATURES=enableavx; }'
+  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && off_under 24 FEX_HARDWARETSOSYSCALLS=switch FEX_HARDWARETSOSYSCALLS=keep && off_under 24 FEX_DYNAMICL1CACHE=1 FEX_DYNAMICL1CACHE=0 && off_under 24 FEX_HOSTFEATURES=enableavx FEX_HOSTFEATURES=disableavx && grep -qx "#DXMT_WARM_JOBS=2" "$DEVF" && grep -qx "#DXMT_SKIP_SAME_SRV=1" "$DEVF" && ! grep -qE "^#(FEX_HARDWARETSOSYSCALLS|FEX_DYNAMICL1CACHE|FEX_HOSTFEATURES)=|^(DXMT_COMPILE_DEMAND|DXMT_RENAME_TRIM|DXMT_PRESENT_SKIP_NIL|DXMT_DRAIN_SPLITS|DXMT_REFRESH_REQUERY|DXMT_STEADY_SLEEP|FEX_RETURNLOOKUPOUTOFLINE)=" "$DEVF" && rule_has FEX_HARDWARETSOSYSCALLS=switch && rule_has FEX_DYNAMICL1CACHE=1 && ! grep -q DXMT_ "$SANDBOX/dev-rules.txt" && { ! fexb || rule_has FEX_HOSTFEATURES=enableavx; }'
 # (ADR 0031 regressions: #FEX_HOSTFEATURES=disableavx next to active FEX_HOSTFEATURES=enableafp stays
 # commented out so disableavx stays on through the join, and a commented comma list
 # #FEX_HOSTFEATURES=disableavx,enableafp stays untouched without losing its other items)
@@ -1085,39 +1068,29 @@ the interface addon|#452|GW2_UI_SCALE_FAST_QPC=1
 my ntdll.so|#463|WINE_HEAT_APFLG=1
 my FEX|#397|FEX_HOSTFEATURES=enableapflg
 my DXMT fork|jdrly/dxmt#384|DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1"
-v28_file() { # <version> <rows, "label|ref|line" a line>: devf.now29 at <version>, then each row as a version-28 build wrote it
-  local label ref l
-  { echo "version=$1"; sed 1d "$SANDBOX/devf.now29"
-    printf '%s\n' "$2" | while IFS='|' read -r label ref l; do
-      [ -n "$l" ] || continue
-      echo; echo "# $label ($ref), unplayed: what the build of version 28 said"; echo "$l"
-    done; }
-}
-v28_file 28 "$V28ROWS" >"$DEVF"
+rows_file 28 28 "$V28ROWS" >"$DEVF"
 out=$(GW2_ON_MAC_DRY_RUN=1 dg play 2>&1)
 check "a file at version 28 with the eleven lines the rule has now: Play would switch nothing on and say they left the list (dry run)" \
   eval 'grep -qxF "dev-switches.conf: version $DEVVER, switched on: nothing; out of the list: $GONE29 $GONE33 $GONE34" <<<"$out"'
 dg repair >/dev/null 2>&1
 check "  updated: the eleven lines, their comments and the empty lines above them gone, version $DEVVER, the rest as it was" same "$DEVF" "$SANDBOX/devf.now29"
-v28_file 28 "" >"$DEVF"
+rows_file 28 28 "" >"$DEVF"
 dg repair >/dev/null 2>&1
 check "  a version-28 file without them (deleted): version $DEVVER, nothing added" same "$DEVF" "$SANDBOX/devf.now29"
 if fexb; then dev_switches_line fex FEX_INITIALCODEBUFFERMB FEX_MEMCPYTAIL FEX_HOSTFEATURES=disableavx FEX_HOSTFEATURES=enableapflg; fi
 if mine; then dev_switches_line ntdll WINE_HEAT_APFLG WINE_HEAT_COUNT WINE_HEAT_EVPOOL WINE_HEAT_LOG WINE_HEAT_MSYNC_UNREG WINE_HEAT_SPIN WINE_HEAT_WAKE; fi
 V28HAND=$(printf '%s\n' "$V28ROWS" | sed -e 's/|FEX_MEMCPYTAIL=1$/|FEX_MEMCPYTAIL=2/' -e 's/|GW2_UI_SCALE_BARGE_CS=1$/|GW2_UI_SCALE_BARGE_CS=0/' -e 's/|FEX_HOSTFEATURES=enableapflg$/|FEX_HOSTFEATURES=enableapflg,enableafp/' -e 's/|DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1$/|DXMT_MTL4_RENDER_FENCE_ALL_STAGES=0/')
-v28_file 28 "$V28HAND" >"$DEVF"
-v28_file "$DEVVER" "$(printf '%s\n' "$V28HAND" | grep -e '=2$' -e 'BARGE_CS=0$' -e '=enableapflg,enableafp$' -e 'RENDER_FENCE_ALL_STAGES=0$')" >"$SANDBOX/devf.v28hand"
+rows_file 28 28 "$V28HAND" >"$DEVF"
+rows_file 28 "$DEVVER" "$(printf '%s\n' "$V28HAND" | grep -e '=2$' -e 'BARGE_CS=0$' -e '=enableapflg,enableafp$' -e 'RENDER_FENCE_ALL_STAGES=0$')" >"$SANDBOX/devf.v28hand"
 dg repair >/dev/null 2>&1
 dev_files
 check "  edited lines (FEX_MEMCPYTAIL=2, GW2_UI_SCALE_BARGE_CS=0, FEX_HOSTFEATURES=enableapflg,enableafp, DXMT_MTL4_RENDER_FENCE_ALL_STAGES=0): kept with their comments, the other seven gone, each but DXMT's in the rule after the rule's own entry" \
   eval 'same "$DEVF" "$SANDBOX/devf.v28hand" && rule_has GW2_UI_SCALE_BARGE_CS=0 && ! grep -q DXMT_ "$SANDBOX/dev-rules.txt" && { ! fexb || { sed -n 1p "$SANDBOX/dev-rules.txt" | grep -qE ";env=FEX_MEMCPYTAIL=1;(.*;)?env=FEX_MEMCPYTAIL=2(;|\$)" && rule_has FEX_HOSTFEATURES=disableavx,enableapflg,enableafp; }; }'
-v28_file 28 "$(printf '%s\n' "$V28ROWS" | sed -E 's/[|](FEX_MEMCPYTAIL|GW2_UI_SCALE_BARGE_CS|WINE_HEAT_APFLG|FEX_HOSTFEATURES|DXMT_MTL4_RENDER_FENCE_ALL_STAGES)=/|#\1=/')" >"$DEVF"
+rows_file 28 28 "$(printf '%s\n' "$V28ROWS" | sed -E 's/[|](FEX_MEMCPYTAIL|GW2_UI_SCALE_BARGE_CS|WINE_HEAT_APFLG|FEX_HOSTFEATURES|DXMT_MTL4_RENDER_FENCE_ALL_STAGES)=/|#\1=/')" >"$DEVF"
 dg repair >/dev/null 2>&1
 dev_files
-# off29 <NAME=off> <the row's line>: the file has NAME=off right under the comment dev_gone writes
-off29() { awk -v l="$1" -v c="# Commented out before version 29. $2 is on without this line now, so this keeps it off." '$0 == l && index(p, c) == 1 { f = 1 } { p = $0 } END { exit !f }' "$DEVF"; }
 check "  commented out: FEX_MEMCPYTAIL=0, GW2_UI_SCALE_BARGE_CS=0, WINE_HEAT_APFLG=0 and FEX_HOSTFEATURES=disableapflg in their places under comments, #DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1 as it was, other six gone, off-values in the rule" \
-  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && off29 FEX_MEMCPYTAIL=0 FEX_MEMCPYTAIL=1 && off29 GW2_UI_SCALE_BARGE_CS=0 GW2_UI_SCALE_BARGE_CS=1 && off29 WINE_HEAT_APFLG=0 WINE_HEAT_APFLG=1 && off29 FEX_HOSTFEATURES=disableapflg FEX_HOSTFEATURES=enableapflg && grep -qx "#DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1" "$DEVF" && ! grep -qE "^#(FEX_MEMCPYTAIL|GW2_UI_SCALE_BARGE_CS|WINE_HEAT_APFLG|FEX_HOSTFEATURES)=|^(FEX_BITTESTFOLD|FEX_COPYPROP|FEX_INLINERETELIDE|FEX_INDIRECTCALLCACHE|FEX_SUSPENDWITHOUTPOLL|GW2_UI_SCALE_FAST_QPC)=" "$DEVF" && rule_has FEX_MEMCPYTAIL=0 && rule_has GW2_UI_SCALE_BARGE_CS=0 && rule_has WINE_HEAT_APFLG=0 && { ! fexb || rule_has FEX_HOSTFEATURES=disableavx,disableapflg; }'
+  eval '[ "$(head -1 "$DEVF")" = "version=$DEVVER" ] && off_under 29 FEX_MEMCPYTAIL=0 FEX_MEMCPYTAIL=1 && off_under 29 GW2_UI_SCALE_BARGE_CS=0 GW2_UI_SCALE_BARGE_CS=1 && off_under 29 WINE_HEAT_APFLG=0 WINE_HEAT_APFLG=1 && off_under 29 FEX_HOSTFEATURES=disableapflg FEX_HOSTFEATURES=enableapflg && grep -qx "#DXMT_MTL4_RENDER_FENCE_ALL_STAGES=1" "$DEVF" && ! grep -qE "^#(FEX_MEMCPYTAIL|GW2_UI_SCALE_BARGE_CS|WINE_HEAT_APFLG|FEX_HOSTFEATURES)=|^(FEX_BITTESTFOLD|FEX_COPYPROP|FEX_INLINERETELIDE|FEX_INDIRECTCALLCACHE|FEX_SUSPENDWITHOUTPOLL|GW2_UI_SCALE_FAST_QPC)=" "$DEVF" && rule_has FEX_MEMCPYTAIL=0 && rule_has GW2_UI_SCALE_BARGE_CS=0 && rule_has WINE_HEAT_APFLG=0 && { ! fexb || rule_has FEX_HOSTFEATURES=disableavx,disableapflg; }'
 if fexb; then dev_switches_line fex FEX_INITIALCODEBUFFERMB; fi
 if mine; then dev_switches_line ntdll WINE_HEAT_COUNT WINE_HEAT_EVPOOL WINE_HEAT_LOG WINE_HEAT_MSYNC_UNREG WINE_HEAT_SPIN WINE_HEAT_WAKE; fi
 cp "$SANDBOX/devf.now29" "$DEVF"
@@ -1219,9 +1192,7 @@ if fexb; then rg set fex mine >/dev/null 2>&1; dev_switches_line fex FEX_INITIAL
 if mine; then dev_switches_line ntdll WINE_HEAT_ALERT_PARK WINE_HEAT_APFLG WINE_HEAT_COUNT WINE_HEAT_EVPOOL WINE_HEAT_GAME_PRIO WINE_HEAT_LOG WINE_HEAT_MSYNC_UNREG WINE_HEAT_SEM_ONE_SPIN WINE_HEAT_SPIN WINE_HEAT_SPIN_ISB WINE_HEAT_WAKE; fi
 RSTEAM="$RAD/bottle/drive_c/Program Files (x86)/Steam"
 RGD="$RSTEAM/steamapps/common/Guild Wars 2"
-mkdir -p "$RGD"
-printf '"AppState"\n{\n\t"appid"\t\t"1284210"\n\t"installdir"\t\t"Guild Wars 2"\n\t"StateFlags"\t\t"4"\n}\n' >"$RSTEAM/steamapps/appmanifest_1284210.acf"
-echo "the release's stand-in game" >"$RGD/Gw2-64.exe"
+stand_in_game "$RSTEAM" "the release's stand-in game"
 printf 'x\0gw2-on-mac ui-scale\0GW2_UI_SCALE_IMPORTS\0GW2_UI_SCALE_BARGE_CS\0GW2_UI_SCALE_FAST_QPC\0GW2_UI_SCALE_QUEUE_PROBE\0GW2_UI_SCALE_QUEUE_LOCKFREE\0' >"$RGD/version.dll"
 RSITES="$APP/Contents/Resources/callsites/$(shasum -a 256 "$RGD/Gw2-64.exe" | cut -d' ' -f1).txt"
 cp "$SHIPPED" "$RSITES"
@@ -1329,9 +1300,9 @@ rsett() { kv "$(rg settings)" "$@"; }
 sed -i '' 's/^fastlocks=.*/fastlocks=off/' "$RAD/settings.conf"
 check "a release build over it reads the rows at their defaults (fast locks on, raw mouse-look on, Debug logging off) and fex as set there, $RFEX" \
   eval 'grep -qx dev_version=2 "$RAD/settings.conf" && grep -qx fastlocks=off "$RAD/settings.conf" && [ "$(rsett fex fastlocks rawmouse debug)" = $RFEX/on/on/off ] && grep -qx dev_version=2 "$RAD/settings.conf"'
-rg set quitsteam off >/dev/null
+rg set hud on >/dev/null
 check "  its next write: no dev_version line, the rows at their defaults, my change in" \
-  eval '! grep -q "^dev_version=" "$RAD/settings.conf" && grep -qx fex=$RFEX "$RAD/settings.conf" && grep -qx fastlocks=on "$RAD/settings.conf" && grep -qx rawmouse=on "$RAD/settings.conf" && grep -qx debug=off "$RAD/settings.conf" && grep -qx quitsteam=off "$RAD/settings.conf"'
+  eval '! grep -q "^dev_version=" "$RAD/settings.conf" && grep -qx fex=$RFEX "$RAD/settings.conf" && grep -qx fastlocks=on "$RAD/settings.conf" && grep -qx rawmouse=on "$RAD/settings.conf" && grep -qx debug=off "$RAD/settings.conf" && grep -qx hud=on "$RAD/settings.conf"'
 dgr repair >/dev/null 2>&1
 check "  a development build after it turns the rows on again" rows_on "$RAD/settings.conf"
 mkdir -p "$SANDBOX/relzip"

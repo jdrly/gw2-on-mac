@@ -73,17 +73,13 @@ g set rawmouse on >/dev/null
 check "  gone: the override deleted" compiler_rule off
 g set reshade on >/dev/null 2>&1
 # nothing changes while a session runs, or while a Play holds the session's lock
-mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
-"$ENG/bin/wineserver" 60 & sp=$!
-sleep 0.3
+server_up
 before=$(gdsnap)
 check "while a session runs: set reshade off and on refused, nothing changes" eval '! "$G" set reshade off >"$SANDBOX/rs.txt" 2>&1 && has "$SANDBOX/rs.txt" "Quit Guild Wars 2 first" && ! "$G" set reshade on >/dev/null 2>&1 && [ "$(gdsnap)" = "$before" ] && [ "$(sett reshade)" = on ]'
-kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
-mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
-"$APP/Contents/Resources/helpers/sessionlock" hold "$AD/.session.lock" 30 & hp=$!
-i=0; until "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock" || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+server_down
+lock_up
 check "while a Play holds the session's lock: set reshade off refused, nothing changes" eval '! "$G" set reshade off >"$SANDBOX/rs.txt" 2>&1 && has "$SANDBOX/rs.txt" "session is starting" && [ "$(gdsnap)" = "$before" ]'
-kill $hp 2>/dev/null; wait $hp 2>/dev/null
+lock_down
 check "dry run of on: places nothing" eval '"$G" set reshade off >/dev/null && GW2_ON_MAC_DRY_RUN=1 "$G" set reshade on | grep -q "would be in the game folder" && [ ! -e "$GD/d3d11.dll" ]'
 # (Play, Repair and the caches)
 g set reshade on >/dev/null 2>&1

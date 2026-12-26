@@ -728,7 +728,7 @@ static inline void print_trust(FILE *f, const TrustResult &t) {
 
 #ifdef __APPLE__
 struct ProcInfo {
-  pid_t pid, parent;
+  pid_t pid;
   std::string path;
 };
 static inline std::vector<ProcInfo> my_processes() {
@@ -738,9 +738,7 @@ static inline std::vector<ProcInfo> my_processes() {
   for (int i = 0; i < bytes / int(sizeof(pid_t)); i++) {
     char path[PROC_PIDPATHINFO_MAXSIZE];
     if (pids[i] <= 0 || proc_pidpath(pids[i], path, sizeof path) <= 0) continue;
-    struct proc_bsdinfo info;
-    pid_t parent = proc_pidinfo(pids[i], PROC_PIDTBSDINFO, 0, &info, sizeof info) == int(sizeof info) ? pid_t(info.pbi_ppid) : 0;
-    out.push_back({pids[i], parent, path});
+    out.push_back({pids[i], path});
   }
   return out;
 }
@@ -925,11 +923,9 @@ struct SteamSession {
     if (r.logged_on != T_YES) return {EXIT_LOGIN, R_not_logged_on};
     r.subscribed = tri(vcall<bool>(apps, AP_SUBSCRIBED, kAppId));
     if (r.subscribed != T_YES) return {EXIT_NO_LICENCE, R_not_subscribed};
-    r.overlay_enabled = tri(overlay_enabled());
+    r.overlay_enabled = tri(vcall<bool>(utils, UT_OVERLAY));
     return kPass;
   }
-
-  bool overlay_enabled() { return vcall<bool>(utils, UT_OVERLAY); }
 
   // One frame, then at most 64 callbacks. The handler gets a leased message and returns false to stop.
   // Each fetched message is freed exactly once, before the next fetch, whatever the handler says.

@@ -26,8 +26,8 @@ final class Updates: NSObject, SPUUpdaterDelegate {
   // 0.1.x's id, which 0.2 takes so that a 0.1.x install updates to it (ADR 0018; build.sh's APP_ID)
   static let appBundleID = "cz.jandrly.gw2onmac"
   static let feedOverrideKey = "GW2UpdateFeedURL"
-  // build.sh compiles development builds with GW2_DEV (and writes GW2Channel dev into
-  // Info.plist for som.sh); release binaries contain none of the dev-only UI.
+  // build.sh compiles development builds with GW2_DEV; release binaries contain none
+  // of the dev-only UI.
   #if GW2_DEV
   static let isDevBuild = true
   #else

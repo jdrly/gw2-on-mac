@@ -67,7 +67,7 @@ extension Installer {
       setPendingPlay(play)
       return
     }
-    guard !isOperating else { return }
+    guard !isBusy else { return }
     setPendingPlay(play)
     refresh { [weak self] in
       guard let self, self.playAfterEngineUpdate else { return }
