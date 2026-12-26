@@ -194,8 +194,7 @@ final class Installer {
 
   // MARK: Derived state
 
-  var isOperating: Bool { if case .working = phase { true } else { false } }
-  var isBusy: Bool { isOperating }
+  var isBusy: Bool { if case .working = phase { true } else { false } }
   var loaded: Bool { !status.isEmpty }
   var macosOK: Bool { status["macos_ok"] != "no" }
   // Below the engine's macOS (status macos_ok=no) the app opens only to send the player to the
@@ -363,7 +362,7 @@ final class Installer {
   }
 
   func refresh(then: (() -> Void)? = nil) {
-    guard !isOperating else { then?(); return }
+    guard !isBusy else { then?(); return }
     Task {
       let values = Installer.parseStatus(await Installer.capture(script: script, arguments: ["status"]))
       applyStatus(values)
@@ -384,7 +383,7 @@ final class Installer {
                                                 playPending: pendingPlay != nil)
     // a session runs (the window opened while the game starts or runs): follow it. (Not right after
     // a session ended.)
-    if !isOperating, engineNext == .none, ready, session == nil, sessionTask == nil,
+    if !isBusy, engineNext == .none, ready, session == nil, sessionTask == nil,
        values["busy"] == "game" || values["session"] == "live",
        Date().timeIntervalSince(sessionEnded) > 3 {
       followSession(fromPlay: false)
@@ -392,7 +391,7 @@ final class Installer {
     // A game install that waits for ArenaNet's installer picks up where it was after
     // the app restarts; once the game is there, the finishing touches run (once: a failed finish
     // waits for Install or Repair)
-    guard !isOperating else { return }
+    guard !isBusy else { return }
     switch engineNext {
     case .start:
       stopSession()
@@ -614,7 +613,7 @@ final class Installer {
 
   // copying: the game folder I said yes to (My files), as the question showed it
   func start(_ operation: Operation, copying: GameFolder? = nil) {
-    guard !isOperating else { return }
+    guard !isBusy else { return }
     if operation == .repair {
       updatingEngine = status["engine_installed"] == "old"
       if updatingEngine { engineUpdateAttempted = true }
@@ -629,6 +628,8 @@ final class Installer {
     progress = nil
     log = []
     warnings = []
+    lastError = nil
+    doneMessage = nil
     cancelWatch()
 
     var arguments = [script.path, operation == .move ? "install" : operation.rawValue]
@@ -652,27 +653,12 @@ final class Installer {
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = pipe
-    let reader = GW2LineReader { [weak self] line in
-      Task { @MainActor in self?.handle(line) }
-    }
-    pipe.fileHandleForReading.readabilityHandler = { handle in
-      let data = handle.availableData
-      if data.isEmpty {
-        handle.readabilityHandler = nil
-        reader.finish()
-      } else {
-        reader.feed(data)
-      }
-    }
-    process.terminationHandler = { [weak self] p in
-      let status = p.terminationStatus
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-        MainActor.assumeIsolated { self?.finished(operation, status) }
-      }
-    }
     do {
       try process.run()
       self.process = process
+      Installer.follow(process, pipe) { [weak self] in self?.handle($0) } ended: { [weak self] in
+        self?.finished(operation, $0)
+      }
     } catch {
       updatingEngine = false
       clearPendingPlay()
@@ -741,9 +727,9 @@ final class Installer {
     refresh { [weak self] in
       guard let self, let resumePlay else { return }
       self.playAfterEngineUpdate = false
-      if !self.isOperating, self.ready, self.status["engine_installed"] == "yes" {
+      if !self.isBusy, self.ready, self.status["engine_installed"] == "yes" {
         self.play(buyGems: resumePlay.buyGems, then: resumePlay.then)
-      } else if !self.isOperating {
+      } else if !self.isBusy {
         resumePlay.then("The game engine could not be updated. Click Repair to try again.", false)
       }
     }
@@ -751,6 +737,22 @@ final class Installer {
   }
 
   // MARK: Helpers
+
+  // Each line a started process writes to the pipe, in order, then its exit status once the pipe has
+  // ended. Everything goes through the main queue, first in, first out, so `ended` follows the last line
+  nonisolated static func follow(_ process: Process, _ pipe: Pipe, line: @escaping @MainActor (String) -> Void,
+                                 ended: @escaping @MainActor (Int32) -> Void) {
+    DispatchQueue.global().async {
+      let reader = GW2LineReader { text in
+        DispatchQueue.main.async { MainActor.assumeIsolated { line(text) } }
+      }
+      while case let data = pipe.fileHandleForReading.availableData, !data.isEmpty { reader.feed(data) }
+      reader.finish()
+      process.waitUntilExit()
+      let status = process.terminationStatus
+      DispatchQueue.main.async { MainActor.assumeIsolated { ended(status) } }
+    }
+  }
 
   static func capture(script: URL, arguments: [String]) async -> String {
     await withCheckedContinuation { continuation in
@@ -864,18 +866,12 @@ enum AppActions {
       + "Developed by \(credits["author"] ?? "Jan Drlý")\n\n"
       + "An unofficial fan project. " + disclaimer + "\n"
       + "Get help from Pharaphobia on Discord or on GitHub, not ArenaNet support.\n", attributes: body)
-    for link in [Support.discord, Support.issues] {
+    let pages = ["repo", "github"].compactMap { credits[$0].flatMap(URL.init(string:)) }
+    for link in [Support.discord, Support.issues] + pages {
       var attributes = body
       attributes[.link] = link
       text.append(NSAttributedString(string: "\n", attributes: body))
       text.append(NSAttributedString(string: link.absoluteString.replacingOccurrences(of: "https://", with: ""), attributes: attributes))
-    }
-    for key in ["repo", "github"] {
-      guard let url = credits[key], !url.isEmpty, let link = URL(string: url) else { continue }
-      var attributes = body
-      attributes[.link] = link
-      text.append(NSAttributedString(string: "\n", attributes: body))
-      text.append(NSAttributedString(string: url.replacingOccurrences(of: "https://", with: ""), attributes: attributes))
     }
     #if GW2_DEV
     let devSuffix = (credits["version"] ?? "").contains("-rc.") ? " (release candidate)" : " (development build)"
@@ -938,8 +934,14 @@ final class LogCollector {
       var zip: String?, problem: String?
       do {
         try process.run()
+        // (both at once: a script that fills one pipe waits, and never ends the other)
+        nonisolated(unsafe) var errorData = Data()
+        let errorsRead = DispatchGroup()
+        DispatchQueue.global(qos: .userInitiated).async(group: errorsRead) {
+          errorData = errors.fileHandleForReading.readDataToEndOfFile()
+        }
         let data = output.fileHandleForReading.readDataToEndOfFile()
-        let errorData = errors.fileHandleForReading.readDataToEndOfFile()
+        errorsRead.wait()
         process.waitUntilExit()
         let path = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
           .components(separatedBy: "\n").last ?? ""

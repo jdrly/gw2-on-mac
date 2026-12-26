@@ -134,18 +134,14 @@ mkdir "$SANDBOX/outside2" && mv "$RSF/ReShade.ini" "$SANDBOX/ini.keep" && ln -s 
 check "  ReShade.ini a link to a folder: refused, nothing moved into it" eval '! use Night.ini && err_has "ReShade.ini in the ReShade folder is a folder or a link to one" && [ -z "$(ls -A "$SANDBOX/outside2")" ]'
 rm -f "$RSF/ReShade.ini"; mv "$SANDBOX/ini.keep" "$RSF/ReShade.ini"
 # while a session runs: the import adds, reshade use is refused
-mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
-"$ENG/bin/wineserver" 60 & sp=$!
-sleep 0.3
+server_up
 printf 'Techniques=Vibrance@Vibrance.fx\n' >"$IM/Running.ini"
 check "while a session runs: the import adds, and says to pick the preset in ReShade's menu" eval 'imp "$IM/Running.ini" && [ -f "$RSF/Presets/Running.ini" ] && grep -q "^@done .* Guild Wars 2 is running: pick the preset in ReShade.s menu (Home key).$" "$SANDBOX/imp.txt"'
 check "  reshade use refused, saying to pick it in ReShade's menu; ReShade.ini as it was" eval '! use Running.ini && err_has "Guild Wars 2 is running, and ReShade rewrites its settings while it runs. Pick Running.ini in ReShade.s menu (Home key) instead." && same "$SANDBOX/ini.before" "$RSF/ReShade.ini"'
-kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
-mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
-"$APP/Contents/Resources/helpers/sessionlock" hold "$AD/.session.lock" 30 & hp=$!
-i=0; until "$APP/Contents/Resources/helpers/sessionlock" held "$AD/.session.lock" || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+server_down
+lock_up
 check "  while a Play holds the session's lock: reshade use refused" eval '! use Running.ini && err_has "A game session is starting" && same "$SANDBOX/ini.before" "$RSF/ReShade.ini"'
-kill $hp 2>/dev/null; wait $hp 2>/dev/null
+lock_down
 check "no staging folder is left in the cache" [ ! -e "$CACHE/downloads/reshade/import" ]
 rm -rf "$RSF"; [ ! -e "$SANDBOX/rsf.keep" ] || mv "$SANDBOX/rsf.keep" "$RSF"
 

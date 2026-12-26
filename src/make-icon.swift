@@ -15,7 +15,6 @@
 //
 // build.sh compiles the document with actool into Assets.car and a fallback AppIcon.icns.
 import AppKit
-import CoreImage
 import CoreText
 
 let args = CommandLine.arguments

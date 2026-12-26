@@ -161,17 +161,6 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       }
       return res s
     }
-    # "-set <key> <value>" pairs on a command line (as SWTOR'"'"'s launcher passes its account):
-    # every -set value goes.
-    function setargs(s,    res) {
-      res = ""
-      while (match(s, /-set[ \t]+[A-Za-z0-9_.]+[ \t]+/)) {
-        res = res substr(s, 1, RSTART + RLENGTH - 1)
-        s = substr(s, RSTART + RLENGTH)
-        if (match(s, /^("[^"]*"|[^ \t"]+)/)) { res = res "REDACTED"; s = substr(s, RLENGTH + 1) }
-      }
-      return res s
-    }
     # IPv4 addresses, except 127.0.0.1 and version numbers ("Version: 7.2.207.0", "v1.2.3.4")
     function ipv4(s,    out, pre, m) {
       out = ""
@@ -296,16 +285,8 @@ redact() {  # [game] stdin → stdout (game: also game_rules)
       if (gamelog) s = game_rules(s)
       for (i = 1; i <= nl; i++) s = rep(s, lit[i], "NAME", 0)
       for (i = 1; i <= ns; i++) s = rep(s, short[i], "NAME", 1)
-      # session tokens and sessions on command lines, JWT-style tokens
-      # (a value in quotes, also JSON-escaped ones, \"...\", is one value with its spaces)
-      gsub("--registry-token[ \t]+-t[ \t]+\\\\*\"[^\"]*\"", "--registry-token -t TOKEN", s)
-      gsub("--registry-token[ \t]+-t[ \t]+\\\\*\047[^\047]*\047", "--registry-token -t TOKEN", s)
-      gsub("--registry-token[ \t]+-t[ \t]+[^ \t\"\047\\\\]+", "--registry-token -t TOKEN", s)
-      gsub("--session=\\\\*\"[^\"]*\"", "--session=REDACTED", s)
-      gsub("--session=\\\\*\047[^\047]*\047", "--session=REDACTED", s)
-      gsub("--session=[^ \t\"\047\\\\]+", "--session=REDACTED", s)
+      # JWT-style tokens
       gsub(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?/, "TOKEN", s)
-      s = setargs(s)
       s = secrets(s)
       gsub(/(gh[pousr]|github_pat)_[A-Za-z0-9_.-]+/, "TOKEN", s)
       print emails(s)
@@ -471,7 +452,7 @@ gpu_errors() {  # → stdout; the count's line also into $work/gpu-summary
   [ ! -e "$work/gpu-timeout" ] || timedout=1
   # (a line: date time type process[pid:tid] (sender) message; only other apps' names have spaces)
   LC_ALL=C awk -v lines="$GPU_LINES" -v mlines="$METAL_LINES" -v st="$st" -v timedout="$timedout" \
-      -v summary="$work/gpu-summary" -v mdbfull="$work/gpu-mdbfull" '
+      -v summary="$work/gpu-summary" '
     !/^[0-9][0-9][0-9][0-9]-/ { next }
     { name = $4; sub(/\[.*/, "", name); ours = name ~ /^wine/ || tolower(name) == "gw2-64.exe" }
     name == "kernel" {
@@ -491,7 +472,7 @@ gpu_errors() {  # → stdout; the count's line also into $work/gpu-summary
     }
     /MDB_MAP_FULL/ { if (ours) cachefull++; next }
     !ours { next }
-    /IOGPUMetalError/ || name == "kernel" { gpu[++g] = $0; next }
+    /IOGPUMetalError/ { gpu[++g] = $0; next }
     { metal[++m] = $0 }
     END {
       if (timedout) print "(the query ran out of time: what came until then)"
@@ -500,7 +481,6 @@ gpu_errors() {  # → stdout; the count's line also into $work/gpu-summary
       if (other) s = s ", " other " in other apps"
       print s; print s >summary
       for (i = 1; i <= keys; i++) print "  " order[i] ": " n[order[i]] ", " first[order[i]] " to " last[order[i]]
-      print cachefull + 0 >mdbfull
       if (cachefull) print "Metal'"'"'s archive usage index full (MDB_MAP_FULL) in the game and Wine: " cachefull " lines; compiled shaders are still cached"
       print ""
       print "The last " lines " lines of them and of the GPU driver (AGX):"
@@ -761,15 +741,10 @@ pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$RES/gw2om.sh"; }
 } 2>&1 | redact >"$out/system-info.txt"
 
 # The leak check: a file that still has one of the names above, a home folder's path or an
-# account name, session or token on a command line is left out (left-out.txt names it). (A
-# redacted value may end a quoted string, REDACTED" or REDACTED\", not go on after one; a token
-# that begins as a JWT's header, eyJ..., is one even when cut off.)
+# account name or token is left out (left-out.txt names it). (A token that begins as a JWT's
+# header, eyJ..., is one even when cut off.)
 cat >"$work/leak-patterns" <<'EOF'
---registry-token[[:space:]]+-t[[:space:]]+[^T]
---session=[^R]
 7656119[0-9]{10}
---session=REDACTED[^[:space:],;)}"'\\]
---session=REDACTED\\*["'][A-Za-z0-9]
 eyJ[A-Za-z0-9_-]{8}
 [0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{20}
 (gh[pousr]|github_pat)_[A-Za-z0-9_.-]

@@ -93,8 +93,8 @@
 #                              registry value back;
 #                              play starts it detached, one per session. It never touches Steam for Mac
 #   gw2om.sh session-status [--since EPOCH]
-#                              KEY=VALUE lines: how far the game's start is (stage, detail,
-#                              elapsed, game...), from the session's processes, Mullion's log and
+#                              KEY=VALUE lines: how far the game's start is (stage, elapsed,
+#                              game...), from the session's processes, Mullion's log and
 #                              the watcher's session file; the window polls it
 #   gw2om.sh show-steam        says that Steam for Mac has its own window (until the window's button goes)
 #   gw2om.sh settings          KEY=VALUE lines: the settings (Settings' tabs), and for each
@@ -172,8 +172,6 @@
 #                              unix_lib, mmdevapi_restore, fex_file, kk_file)
 #   GW2_ON_MAC_LSREGISTER      a stand-in for macOS's lsregister (ls_register). Without it a
 #                              sandbox registers nothing
-#   GW2_ON_MAC_FEX_SWITCHES    rows for FEX_SWITCHES, whose table is empty until a switch of mine
-#                              has one (the rules check's fork and any rows)
 #   GW2_ON_MAC_MACOS           the macOS version preflight sees
 #   GW2_ON_MAC_MACOS_MIN       another MACOS_MIN (for testing fallback tiers below MACOS_MIN)
 #   GW2_ON_MAC_STEAM_PROBE     a stand-in for gw2-steam-probe. Without it a sandbox asks no Steam
@@ -876,13 +874,6 @@ get_reg_raw() {
     index($0, "[") == 1 { insec = (substr($0, 1, length(k)) == k && substr($0, length(k) + 1, 1) == " ") }
     insec && index($0, n) == 1 { print substr($0, length(n) + 1) }' "$BOTTLE/user.reg" 2>/dev/null || true
 }
-# get_reg <key> <name>: its value, if set
-get_reg() {
-  K="[$1]" N="\"$2\"=\"" awk '
-    BEGIN { k = ENVIRON["K"]; n = ENVIRON["N"] }
-    index($0, "[") == 1 { insec = (substr($0, 1, length(k)) == k && substr($0, length(k) + 1, 1) == " ") }
-    insec && index($0, n) == 1 { v = substr($0, length(n) + 1); sub(/"$/, "", v); print v }' "$BOTTLE/user.reg" 2>/dev/null || true
-}
 REG_MAC='Software\\Wine\\Mac Driver'
 REG_GW2_MAC='Software\\Wine\\AppDefaults\\Gw2-64.exe\\Mac Driver'
 REG_X11='Software\\Wine\\X11 Driver'
@@ -973,12 +964,10 @@ apply_registry() {
 # channel for Gw2-64.exe (game_env), for its NATIVEFS: lines in wine.log. set changes it only while
 # the game is closed. account (steam|arenanet, docs/adr/0057) is how Play
 # signs in (sign_in_into), whichever way the game's files came (state route): the files are the same.
-# A file from before it has no line, and then it follows the route. steambg and quitsteam were about
-# the Windows Steam: they keep their values and do nothing, until their rows leave Settings. On this engine some
-# of the keys need pieces of mine that come in later steps: setting_state says so, Settings
-# greys them with the reason, set refuses them, and they keep what settings.conf says without
-# an effect.
-SETTING_KEYS="account retina fpscap metalfx hud fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema launcher imports launchopts rawmouse mousespeed updates debug steambg quitsteam wine jobwakes macdrv eventpool fex reshade nativefs"
+# A file from before it has no line, and then it follows the route. On this engine some of the keys
+# need pieces of mine that come in later steps: setting_state says so, Settings greys them with the
+# reason, set refuses them, and they keep what settings.conf says without an effect.
+SETTING_KEYS="account retina fpscap metalfx hud fastlocks ncpu uiscale uiscale_size uiscale_sans uiscale_cinema launcher imports launchopts rawmouse mousespeed updates debug wine jobwakes macdrv eventpool fex reshade nativefs"
 RETIRED_KEYS="dxmt metal warm vsync"
 # settings.conf's version, its line settings_version=. Install and Repair write every key with its
 # value, so a file holds the defaults it was written with, as if I had chosen them. A default that
@@ -1007,7 +996,8 @@ SETTINGS_RESETS="
 # such setting here. 0.1.x's settings.conf has no version line and every key in it, chosen or not
 # (main's write_settings), so a kept value is what 0.1.x ran with. Keys of this version that 0.1.x
 # doesn't have start at their defaults. warm: none here, since Mullion has no such setting
-# (docs/adr/0054). blishhud: not on this line (docs/adr/0059). fastlocks: 0.1.x's default was on, a
+# (docs/adr/0054). blishhud: not on this line (docs/adr/0059). steambg, quitsteam: about the Windows
+# Steam, which this line has none of (docs/adr/0057). fastlocks: 0.1.x's default was on, a
 # spin in CrossOver's msync; here it is another port, with its own default, on since #372. gamemode: always on here, the
 # engine's loader is a Game Mode app. coolworkers: none here (docs/adr/0006). mousespeed is a factor
 # on GameController's counts here, on the pointer's speed there: the same choice in Settings.
@@ -1030,8 +1020,8 @@ rawmouse kept on Direct mouse input
 mousespeed kept 1 Camera speed
 updates kept on Check automatically for updates
 debug kept off Debug logging
-steambg kept on Open Steam in background
-quitsteam kept on Quit Steam with game
+steambg dropped on Open Steam in background
+quitsteam dropped on Quit Steam with game
 reshade kept off ReShade
 nativefs kept off Fullscreen in its own Space
 blishhud dropped off Blish HUD
@@ -1102,7 +1092,7 @@ setting_default_into() { # <variable> <key>
   local _setting_default=""
   case "$2" in
     account) state_into _setting_default route; [ "$_setting_default" = arenanet ] || _setting_default=steam ;;
-    retina|uiscale_sans|imports|rawmouse|updates|steambg|quitsteam|jobwakes|eventpool|fastlocks) _setting_default=on ;;
+    retina|uiscale_sans|imports|rawmouse|updates|jobwakes|eventpool|fastlocks) _setting_default=on ;;
     metalfx|hud|uiscale|uiscale_cinema|launcher|reshade|nativefs) _setting_default=off ;;
     mousespeed) _setting_default=1 ;;
     debug) if [ "$CHANNEL" = dev ]; then _setting_default=on; else _setting_default=off; fi ;;
@@ -1118,7 +1108,7 @@ setting_default() { local v; setting_default_into v "$1"; printf '%s\n' "$v"; }
 setting_valid() { # <key> <value>
   case "$1" in
     account) [ "$2" = steam ] || [ "$2" = arenanet ] ;;
-    retina|metalfx|hud|fastlocks|uiscale|uiscale_sans|uiscale_cinema|imports|rawmouse|updates|debug|steambg|quitsteam|jobwakes|eventpool|reshade|nativefs)
+    retina|metalfx|hud|fastlocks|uiscale|uiscale_sans|uiscale_cinema|imports|rawmouse|updates|debug|jobwakes|eventpool|reshade|nativefs)
       [ "$2" = on ] || [ "$2" = off ] ;;
     mousespeed) in_list "$2" "$MOUSE_SPEEDS" ;;
     fpscap) in_list "$2" "$FPS_CAPS" ;;
@@ -1178,26 +1168,21 @@ setting_state_into() { # <variable> <key>
     macdrv) lib_bundled macdrv || _setting_state="off:This build of the app has no Mac driver of mine." ;;
     fex) fex_bundled || _setting_state="off:This build carries no FEX of mine." ;;
     *)
-      fex_switch_row_into _setting_state_e "$2"
-      if [ -n "$_setting_state_e" ]; then
-        _setting_state=$(fex_switch_state "${_setting_state_e% *}" "${_setting_state_e##* }")
+      switch_entry_into _setting_state_e "$2"
+      switch_lib_into _setting_state_l "$_setting_state_e"
+      [ -z "$_setting_state_l" ] || lib_want_into _setting_state_n "$_setting_state_l"
+      if [ -z "$_setting_state_l" ]; then :
+      elif [ "$_setting_state_n" != mine ]; then
+        if [ "$_setting_state_l" = macdrv ]; then _setting_state_n="my Mac driver"; else _setting_state_n="my Wine build"; fi
+        if lib_bundled "$_setting_state_l"; then _setting_state="off:Needs $_setting_state_n, and the engine's own $LIB is chosen."
+        else _setting_state="off:Needs $_setting_state_n, which this build of the app doesn't have."
+        fi
+      elif switch_in_file "$_setting_state_e"; then
+        ! dev_sets "$_setting_state_e" || _setting_state="off:Set in dev-switches.conf (${_setting_state_e%%=*}). Take its line out there to use this row."
       else
-        switch_entry_into _setting_state_e "$2"
-        switch_lib_into _setting_state_l "$_setting_state_e"
-        [ -z "$_setting_state_l" ] || lib_want_into _setting_state_n "$_setting_state_l"
-        if [ -z "$_setting_state_l" ]; then :
-        elif [ "$_setting_state_n" != mine ]; then
-          if [ "$_setting_state_l" = macdrv ]; then _setting_state_n="my Mac driver"; else _setting_state_n="my Wine build"; fi
-          if lib_bundled "$_setting_state_l"; then _setting_state="off:Needs $_setting_state_n, and the engine's own $LIB is chosen."
-          else _setting_state="off:Needs $_setting_state_n, which this build of the app doesn't have."
-          fi
-        elif switch_in_file "$_setting_state_e"; then
-          ! dev_sets "$_setting_state_e" || _setting_state="off:Set in dev-switches.conf (${_setting_state_e%%=*}). Take its line out there to use this row."
-        else
-          lib_commit_into _setting_state_n "$_setting_state_l"
-          if [ "$_setting_state_l" = macdrv ]; then _setting_state="off:My Mac driver in this app (jdrly/wine ${_setting_state_n:0:11}) doesn't have this switch."
-          else _setting_state="off:My Wine build in this app (jdrly/wine ${_setting_state_n:0:11}) doesn't have this switch."
-          fi
+        lib_commit_into _setting_state_n "$_setting_state_l"
+        if [ "$_setting_state_l" = macdrv ]; then _setting_state="off:My Mac driver in this app (jdrly/wine ${_setting_state_n:0:11}) doesn't have this switch."
+        else _setting_state="off:My Wine build in this app (jdrly/wine ${_setting_state_n:0:11}) doesn't have this switch."
         fi
       fi ;;
   esac
@@ -1358,7 +1343,7 @@ game_env() {
   return 0
 }
 
-# cdb_value <text>: <text> as a value of a compatdb rule (the crate's wire.rs, encode_into): %, ;
+# cdb_value_into: a text as a value of a compatdb rule (the crate's wire.rs, encode_into): %, ;
 # and every ASCII control character as %XX, everything else as it is
 cdb_value_into() { # <variable> <value>
   local _cdb_value=$2 _cdb_value_out="" _cdb_value_c _cdb_value_i LC_ALL=C
@@ -1375,7 +1360,6 @@ cdb_value_into() { # <variable> <value>
   esac
   printf -v "$1" %s "$_cdb_value"
 }
-cdb_value() { local v; cdb_value_into v "$1"; printf '%s' "$v"; }
 
 # rules_text: the game's compatdb rules, one line each, in the canonical text of Mach9's compatdb
 # 0.8.1 (Table's Display: the fields in the order of Key::ALL, words in lowercase), which CI's
@@ -1549,7 +1533,7 @@ switch_named() {
 # wine_apflg_active: my ntdll.so is in the engine and its VERSION's switches: line names
 # WINE_HEAT_APFLG, so the game's rule emits WINE_HEAT_APFLG=1 (heat_entries)
 wine_apflg_active() { local lib; lib_in_use_into lib wine; [ "$lib" = mine ] && switch_named WINE_HEAT_APFLG; }
-# heat_entries: the entries for the game's rule, one a line and already through cdb_value (a
+# heat_entries: the entries for the game's rule, one a line and already through cdb_value_into (a
 # newline in the logs folder's path can't split one): the switches that are on and whose file is
 # mine and, with Debug logging and my ntdll.so, its counters (WINE_HEAT_COUNT), which it writes to
 # the logs folder as heat-<pid>.log every 5 s, and, with my FEX in place too, FEX's counters
@@ -1588,15 +1572,6 @@ heat_entries() {
   fi
   echo FEX_SILENTLOG=0
 }
-# FEX's switches, one row per setting: "<setting> <entry> <needs>", built like HEAT_SWITCHES (an
-# entry ending in = takes the setting's value and stays out at its default). <needs> is fork for
-# an option only my FEX has (jdrly/FEX), any for one the engine's FEX has too. The entry goes into
-# the game's rule while the setting isn't off and, for fork, my FEX is in place (fex_in_use) and
-# its VERSION's "switches:" line names the variable: that line lists every FEX_* option my commits
-# add, so a build without the option leaves it out. Empty until a switch of mine has a row.
-FEX_SWITCHES="
-"
-[ -z "$ROOT" ] || FEX_SWITCHES="${GW2_ON_MAC_FEX_SWITCHES:-$FEX_SWITCHES}"
 # The switches of my FEX that the game's rule has in every build while my FEX is in place and its
 # VERSION names them (fex_entries), each once a line of dev-switches.conf:
 # FEX_INITIALCODEBUFFERMB=128 (#112, docs/adr/0028), the first code buffer at 128 MB instead of 16,
@@ -1621,17 +1596,6 @@ FEX_SWITCHES="
 # cache (#394), and polling-free suspend via SIGUSR1 out-of-line step (#410: if the game hangs in
 # SuspendThread, FEX_SUSPENDWITHOUTPOLL=0 in compatdb.local).
 FEX_DEFAULTS="FEX_INITIALCODEBUFFERMB=128 FEX_HARDWARETSOSYSCALLS=keep FEX_DYNAMICL1CACHE=0 FEX_HOSTFEATURES=disableavx FEX_RETURNLOOKUPOUTOFLINE=1 FEX_GUESTADDRESSLITERALS=1 FEX_EXITFPCRCHECK=afp FEX_FOLDBRANCHPASTMARKERS=1 FEX_SKIPRETURNSITESUSPENDCHECK=1 FEX_ABIFLAGS=both FEX_LOOKUPCACHEUNMARKFIRST=1 FEX_EXITDOORBELLFROMFRAME=1 FEX_INLINECALLS=256 FEX_MEMCPYTAIL=1 FEX_BITTESTFOLD=1 FEX_COPYPROP=1 FEX_INLINERETELIDE=1 FEX_INDIRECTCALLCACHE=1 FEX_SUSPENDWITHOUTPOLL=1"
-# fex_switch_row_into: its row's entry and needs, or nothing
-fex_switch_row_into() { # <variable> <setting>
-  local _fex_switch_row="" _fex_switch_row_k _fex_switch_row_e _fex_switch_row_n
-  case "$FEX_SWITCHES" in
-    *"$2"*)
-      while read -r _fex_switch_row_k _fex_switch_row_e _fex_switch_row_n _; do
-        if [ "$_fex_switch_row_k" = "$2" ]; then _fex_switch_row="$_fex_switch_row_e $_fex_switch_row_n"; break; fi
-      done <<<"$FEX_SWITCHES" ;;
-  esac
-  printf -v "$1" %s "$_fex_switch_row"
-}
 # fex_in_version <entry>: my FEX's VERSION names the entry's variable on its switches: line. A
 # word there can carry a value, such as FEX_HOSTFEATURES=disableavx (jdrly/FEX#12) or
 # FEX_HOSTFEATURES=enableapflg (#397: upstream's variable, values only mine honours). With no =
@@ -1668,15 +1632,6 @@ fex_in_version() {
       }
       exit 0
     }'
-}
-# fex_switch_state <entry> <needs>: setting_state for a row of FEX_SWITCHES
-fex_switch_state() {
-  if [ "$2" != fork ]; then echo ok
-  elif ! fex_bundled; then echo "off:Needs my FEX, which this build of the app doesn't have."
-  elif ! setting_is fex mine; then echo "off:Needs my FEX, and the engine's own is chosen."
-  elif fex_in_version "$1"; then echo ok
-  else echo "off:My FEX in this app (jdrly/FEX $(fex_commit | cut -c1-11)) doesn't have this switch."
-  fi
 }
 # rule_hostfeatures: the value of the game rule's own FEX_HOSTFEATURES entry (without the key),
 # or nothing when my FEX isn't in place or its VERSION names neither feature. enableapflg (#397)
@@ -1720,29 +1675,19 @@ wine_cpu_env() {
   esac
 }
 
-# fex_entries: the entries of FEX_SWITCHES for the game's rule, one a line, through cdb_value, then
-# FEX_DEFAULTS, each while my FEX is in place and its record names the switch (FEX_DYNAMICL1CACHE,
-# upstream's option, while my FEX is in place; FEX_HOSTFEATURES via rule_hostfeatures). They have no
-# setting, and the engine's own FEX gets none. A compatdb.local rule for the game that sets
-# FEX_HOSTFEATURES comes later and replaces the rule's (hf_local_out says what to write there for
-# both). FEX_INLINECALLS=256 also needs a call-site list for the installed game build, shipped or
-# found by the app's patterns (callsite_list), which FEX_INLINECALLSITES names right after it
-# (inline_sites), and the record to name that one too: without a list FEX would inline every call
-# that qualifies, so neither goes in. The launcher may update the game after Play wrote the rule, and that
-# session reads the last build's list: it picks other call sites or none, and FEX checks each
-# callee whatever the list says.
+# fex_entries: FEX_DEFAULTS for the game's rule, one a line, each while my FEX is in place and its
+# record names the switch (FEX_DYNAMICL1CACHE, upstream's option, while my FEX is in place;
+# FEX_HOSTFEATURES via rule_hostfeatures). They have no setting, and the engine's own FEX gets none.
+# A compatdb.local rule for the game that sets FEX_HOSTFEATURES comes later and replaces the rule's
+# (hf_local_out says what to write there for both). FEX_INLINECALLS=256 also needs a call-site list
+# for the installed game build, shipped or found by the app's patterns (callsite_list), which
+# FEX_INLINECALLSITES names right after it (inline_sites), and the record to name that one too:
+# without a list FEX would inline every call that qualifies, so neither goes in. The launcher may
+# update the game after Play wrote the rule, and that session reads the last build's list: it picks
+# other call sites or none, and FEX checks each callee whatever the list says.
 fex_entries() {
-  local k e n v fex sites hf
+  local e fex sites hf
   fex_in_use_into fex
-  while read -r k e n; do
-    [ -n "$k" ] || continue
-    setting_into v "$k"
-    [ "$v" != off ] || continue
-    case "$e" in *=) setting_default_into hf "$k"; [ "$v" != "$hf" ] || continue; e=$e$v ;; esac
-    [ "$n" != fork ] || { [ "$fex" = mine ] && fex_in_version "$e"; } || continue
-    cdb_value_into e "$e"
-    echo "$e"
-  done <<<"$FEX_SWITCHES"
   [ "$fex" = mine ] || return 0
   for e in $FEX_DEFAULTS; do
     if [ "${e%%=*}" = FEX_HOSTFEATURES ]; then
@@ -2315,7 +2260,8 @@ dev_lines() {
     if [ -z "$why" ]; then echo "in $l"; else echo "out $l ($why)"; fi
   done
 }
-# dev_entries: the lines of dev_lines that go in, for the game's rule, one a line, through cdb_value
+# dev_entries: the lines of dev_lines that go in, for the game's rule, one a line, through
+# cdb_value_into
 dev_entries() {
   local l
   [ -n "$DEV_ON" ] || return 0
@@ -3383,13 +3329,6 @@ loader_mend() {
       rename_dir "$LOADER_APP.old" "$LOADER_APP" || return 1
     elif [ -d "$LOADER_APP.engine" ] && real_dir "$LOADER_APP.engine/Contents/SharedSupport"; then
       rename_dir "$LOADER_APP.engine" "$LOADER_APP" || return 1
-    elif [ -d "$LOADER_APP.new" ]; then
-      rename_dir "$LOADER_APP.new" "$LOADER_APP" || return 1
-      reg=1
-    elif [ -d "$LOADER_APP.old" ]; then
-      rename_dir "$LOADER_APP.old" "$LOADER_APP" || return 1
-    elif [ -d "$LOADER_APP.engine" ]; then
-      rename_dir "$LOADER_APP.engine" "$LOADER_APP" || return 1
     fi
     [ -x "$LOADER_APP/Contents/MacOS/wine" ] && real_dir "$LOADER_APP/Contents/SharedSupport" || return 1
     log "the loader: a switch cut short mended ($(loader_file "$LOADER_APP") in place)"
@@ -3401,6 +3340,7 @@ loader_mend() {
       rename_dir "$LOADER_APP.engine/Contents/SharedSupport" "$LOADER_APP/Contents/SharedSupport" || return 1
     fi
   fi
+  real_dir "$LOADER_APP/Contents/SharedSupport" || return 1
   if there "$LOADER_APP.new"; then
     ! there "$LOADER_APP.new/Contents/SharedSupport" || return 1
     safe_rm --quiet "$LOADER_APP.new" || return 1
@@ -3410,7 +3350,6 @@ loader_mend() {
     safe_rm --quiet "$LOADER_APP.old" || return 1
     reg=1
   fi
-  real_dir "$LOADER_APP/Contents/SharedSupport" || return 1
   [ -z "$reg" ] || loader_register
 }
 
@@ -4389,6 +4328,7 @@ reshade_state() {
   [ -n "$GAME_DIR" ] || { RSH=nogame; return 0; }
   for n in $ARCDPS_DLLS; do
     [ -f "$GAME_DIR/$n" ] || continue
+    [ "$n" != "$ARC_CHAIN" ] || chain_ok || continue
     if [ "$n" != "$ARC_CHAIN" ] && our_reshade "$GAME_DIR/$n"; then RSH_DLL=${RSH_DLL:+$RSH_DLL }$n
     elif [ "$n" != "$ARC_CHAIN" ] && is_reshade "$GAME_DIR/$n"; then foreign=${foreign:+$foreign }$n
     elif [ "$ADDONS_LAYOUT" = together ] && is_arcdps "$GAME_DIR/$n"; then :
@@ -6560,15 +6500,18 @@ status_busy() {
   done <<<"$l"
   echo "game_pid=$game_pid"
 }
-status_addons() {
-  local v
-  setting_into v uiscale
-  echo "uiscale=$v"
+arcdps_lines() {   # (status, settings)
   arcdps_state
   if [ "$ARC" = on ]; then echo "arcdps=on"; else echo "arcdps=off"; fi
   echo "arcdps_state=$ARC"
   echo "arcdps_foreign=$ARC_FOREIGN"
   echo "arcdps_dll=$ARC_DLL"
+}
+status_addons() {
+  local v
+  setting_into v uiscale
+  echo "uiscale=$v"
+  arcdps_lines
   setting_into v reshade
   echo "reshade=$v"
   reshade_lines
@@ -6593,11 +6536,7 @@ settings() {
     echo "${k}_state=$v"
   done
   echo "uiscale_addon=$(uiscale_state)"
-  arcdps_state
-  if [ "$ARC" = on ]; then echo "arcdps=on"; else echo "arcdps=off"; fi
-  echo "arcdps_state=$ARC"
-  echo "arcdps_foreign=$ARC_FOREIGN"
-  echo "arcdps_dll=$ARC_DLL"
+  arcdps_lines
   reshade_lines
   echo "cpus=$CPU_MAX"
   # (Help's Start fresh: shown over the moved install, origin move or moved, or before
@@ -7998,8 +7937,6 @@ cmd_session_status() {
   echo "route=$(state route)"
   echo "game=$game"
   echo "game_pid=$gpid"
-  # (what the window still reads about the Windows Steam, until its rows go)
-  echo "detail="; echo "progress="; echo "steam=none"; echo "closing=no"; echo "quit_steam=no"
   # (the window keeps polling while it does: a game restarted within the grace shows again)
   echo "watching=$([ "$(session_live)" = live ] && echo yes || echo no)"
 }

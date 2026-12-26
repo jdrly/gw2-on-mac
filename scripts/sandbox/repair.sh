@@ -205,14 +205,11 @@ check "  Play refuses an unknown engine, naming Repair" \
 rm -f "$ENG/.gw2om-source"
 check "missing .gw2om-source: installed=yes, engine_installed=other" [ "$(st installed engine_installed)" = yes/other ]
 echo "$OLD_SHA" >"$ENG/.gw2om-source"
-mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
-"$ENG/bin/wineserver" 60 & sp=$!
-sleep 0.3
+server_up
 out=$(g repair 2>&1) && rc=0 || rc=$?
 check "  repair while the old engine's Wine runs: refused, the old engine kept" \
   eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error " && [ "$(cat "$ENG/.gw2om-source")" = "$OLD_SHA" ] && [ "$(st engine_installed)" = old ]'
-kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
-mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
+server_down
 cp "$SANDBOX/sleeper" "$ENG/bin/steam.exe"
 "$ENG/bin/steam.exe" 60 & sp=$!
 sleep 0.3

@@ -219,8 +219,10 @@ final class GameSettings {
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = FileHandle.nullDevice
-    let reader = GW2LineReader { [weak self] line in
-      Task { @MainActor in
+    do {
+      try process.run()
+      self[keyPath: job].process = process
+      Installer.follow(process, pipe) { [weak self] line in
         guard let self else { return }
         if line.hasPrefix("@progress ") {
           // (@progress <label, maybe with spaces> <bytes> <total>)
@@ -234,29 +236,15 @@ final class GameSettings {
         } else if line.hasPrefix("@done ") {
           self[keyPath: job].done = String(line.dropFirst(6))
         }
+      } ended: { [weak self] _ in
+        defer { then() }
+        guard let self else { return }
+        let finished = self[keyPath: job]
+        self[keyPath: job] = AddonJob()
+        self.settle(id, saved: finished.done != nil)
+        if finished.done == nil { self.fail(key, finished.failure ?? "Couldn't turn \(name) \(on ? "on" : "off").") }
+        self.reload()
       }
-    }
-    pipe.fileHandleForReading.readabilityHandler = { handle in
-      let data = handle.availableData
-      if data.isEmpty { handle.readabilityHandler = nil; reader.finish() } else { reader.feed(data) }
-    }
-    process.terminationHandler = { [weak self] _ in
-      // (after the last lines: they are handled on the main actor in order)
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-        MainActor.assumeIsolated {
-          defer { then() }
-          guard let self else { return }
-          let finished = self[keyPath: job]
-          self[keyPath: job] = AddonJob()
-          self.settle(id, saved: finished.done != nil)
-          if finished.done == nil { self.fail(key, finished.failure ?? "Couldn't turn \(name) \(on ? "on" : "off").") }
-          self.reload()
-        }
-      }
-    }
-    do {
-      try process.run()
-      self[keyPath: job].process = process
     } catch {
       self[keyPath: job] = AddonJob()
       settle(id, saved: false)

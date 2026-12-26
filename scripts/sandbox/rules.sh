@@ -246,16 +246,15 @@ else
 fi
 ! mine || g set wine mine >/dev/null
 # A home with odd characters, in a fresh root: its settings.conf (the engine's ntdll.so, winemac.so and
-# FEX, Debug logging off, at settings_version 4 so neither is reset, and Metal 3, so no tree's names
-# count) is all there is in it
+# FEX, Debug logging off, at settings_version 4 so neither is reset) is all there is in it
 ODD="$SANDBOX/a%b;c$(printf '\t')d é"
 ODD_CONF="$ODD/home/Library/Application Support/$APP_FOLDER/settings.conf"
-mkdir -p "${ODD_CONF%/*}" && printf 'settings_version=4\nwine=engine\nmacdrv=engine\nfex=engine\ndebug=off\nmetal=3\n' >"$ODD_CONF"
+mkdir -p "${ODD_CONF%/*}" && printf 'settings_version=4\nwine=engine\nmacdrv=engine\nfex=engine\ndebug=off\n' >"$ODD_CONF"
 odd_rules_are() { GW2_ON_MAC_ROOT="$ODD" "$G" rules | sed "s|$SANDBOX/a%25b%3Bc%09d é/home|/Users/a%25b%3Bc%09d é|g" | cmp -s - "$FIX/$1.rules"; }
 odd_only_conf() { [ "$(cd "$ODD" && find . | LC_ALL=C sort | tr '\n' '|')" = ".|./home|./home/Library|./home/Library/Application Support|./home/Library/Application Support/$APP_FOLDER|./home/Library/Application Support/$APP_FOLDER/settings.conf|" ]; }
 check "a home with %, ; and a tab: escaped as %XX, the é as it is" eval 'odd_rules_are escaped && odd_only_conf'
 if mine; then
-  printf 'settings_version=4\nmacdrv=engine\nfex=engine\njobwakes=on\neventpool=off\nfastlocks=off\ndebug=on\nmetal=3\n' >"$ODD_CONF"
+  printf 'settings_version=4\nmacdrv=engine\nfex=engine\njobwakes=on\neventpool=off\nfastlocks=off\ndebug=on\n' >"$ODD_CONF"
   check "  with job wakes and Debug logging on: the logs folder escaped the same way" eval 'odd_rules_are escaped-heat && odd_only_conf'
 fi
 rm -rf "$ODD"

@@ -123,7 +123,7 @@ settings_moved() {
     case "$how" in
       kept) [ "$got" = "$want" ] || { echo "$k: $got, not $want"; return 1; } ;;
       default) [ "$got" = "$(kv "$defaults" "$k")" ] || { echo "$k: $got, not the default"; return 1; } ;;
-      dropped) ! grep -q "^$k=" "$AD/settings.conf" || [ "$k" = gamemode ] || { echo "$k is in settings.conf"; return 1; } ;;
+      dropped) ! grep -q "^$k=" "$AD/settings.conf" || { echo "$k is in settings.conf"; return 1; } ;;
       *) echo "$k: $how?"; return 1 ;;
     esac
   done
@@ -190,8 +190,13 @@ fetch-engine
 vmmap
 GATE
 check "every command that writes is refused, with preflight's sentence only" eval '[ -z "$gate_out" ] || { echo "$gate_out"; false; }'
-# (and what only reads answers: status sees 0.1's install and names the last 0.1.x's DMG)
-for c in settings session-status scan rules env; do GW2_ON_MAC_MACOS=26.4.1 "$G" $c >/dev/null 2>&1; done
+# (and what only reads answers: status too, which sees 0.1's install and names the last 0.1.x's DMG)
+reads_out=""
+for c in settings session-status scan rules env; do
+  out=$(GW2_ON_MAC_MACOS=26.4.1 "$G" $c 2>&1 </dev/null) && rc=0 || rc=$?
+  [ "$rc" = 0 ] && ! grep -q "^@error " <<<"$out" || reads_out="$reads_out [$c: $rc $out]"
+done
+check "settings, session-status, scan, rules and env answer" eval '[ -z "$reads_out" ] || { echo "$reads_out"; false; }'
 out=$(GW2_ON_MAC_MACOS=26.4.1 "$G" status 2>&1)
 V=$(echo "$out" | sed -n 's/^fallback_version=//p')
 RV=$(echo "$out" | sed -n 's/^rollback_version=//p')
@@ -252,15 +257,13 @@ for p in engine settings bottle files profile reshade finish; do
   check "the move failing at $p leaves nothing, and 0.1 as it was" \
     eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error The move failed at $p" && nothing_made && o1_same && [ "$(ino "$O1GAME")" = "$O1INO" ] && [ "$(st move)" = yes ]'
 done
-PAUSE="$SANDBOX/pause"
 # move_paused <signal> <command...>: the command stopped by <signal> at the pause it names
 # (paused: yes when it got to the pause before the signal; rc: its exit status)
 move_paused() {
   local sig=$1; shift
   touch "$PAUSE"
   GW2_ON_MAC_TEST_PAUSE="$PAUSE" "$@" >"$SANDBOX/cancel.txt" 2>&1 & mp=$!
-  i=0; until [ -e "$PAUSE.at" ] || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
-  if [ -e "$PAUSE.at" ]; then paused=yes; else paused=no; fi
+  if wait_at; then paused=yes; else paused=no; fi
   kill "-$sig" "$mp" 2>/dev/null; rm -f "$PAUSE"; wait "$mp"; rc=$?
   rm -f "$PAUSE.at"
 }
@@ -307,6 +310,18 @@ check "0.1's game folder on another disk (forced): refused, nothing written, 0.1
   eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error GW2 on Mac 0.1.s game folder is on another disk .* never by copying it, so nothing changed" && nothing_made && [ "$(logstamp)" = "$LST" ] && o1_same'
 PF="$O1B/drive_c/Program Files (x86)"
 mv "$PF" "$PF.away" && mkdir "$PF"
+# mnt_listed <folder>: a volume is mounted there. (The mount table read whole, no pipe; a mount that
+# fails to list counts as still mounted.) unmount <folder>: the volume there detached for sure before
+# the next check: a runner may still hold it a moment
+mnt_listed() { local m; m=$(mount) || return 0; case "$m" in *" on $1 ("*) return 0 ;; esac; return 1; }
+unmount() {
+  local i=0
+  while mnt_listed "$1" && [ $i -lt 20 ]; do
+    hdiutil detach -quiet -force "$1" >/dev/null 2>&1 || sleep 0.5
+    i=$((i + 1))
+  done
+  ! mnt_listed "$1"
+}
 if hdiutil create -quiet -size 4g -type SPARSE -fs APFS -volname gw2om-o1 "$SANDBOX/o1vol" >/dev/null 2>&1 &&
   hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$PF" "$SANDBOX/o1vol.sparseimage" >/dev/null 2>&1; then
   trap 'hdiutil detach -quiet -force "$PF" 2>/dev/null' EXIT
@@ -314,7 +329,9 @@ if hdiutil create -quiet -size 4g -type SPARSE -fs APFS -volname gw2om-o1 "$SAND
   out=$(g install move 2>&1) && rc=0 || rc=$?
   check "0.1's game folder on another volume (a disk image mounted in 0.1's bottle, no link): refused, nothing written" \
     eval '[ "$(st old_install)" = yes ] && [ "$rc" != 0 ] && has <(echo "$out") "^@error GW2 on Mac 0.1.s game folder is on another disk" && nothing_made && [ "$(logstamp)" = "$LST" ] && [ -f "$PF/Steam/steam.exe" ]'
-  hdiutil detach -quiet -force "$PF" >/dev/null 2>&1; trap - EXIT
+  # (the EXIT trap that detaches goes only once it is detached)
+  check "  the volume is detached again" unmount "$PF"
+  mnt_listed "$PF" || trap - EXIT
 else
   echo "  skip the disk image (hdiutil could not attach one); the forced refusal above covers the branch"
 fi
@@ -420,7 +437,7 @@ check "  the settings, key by key as SETTINGS_FROM_01 says, at this version; fps
   eval 'settings_moved && grep -q "^settings_version=" "$AD/settings.conf" && ! grep -q -e "^coolworkers=" -e "^gamemode=" -e "^warm=" "$AD/settings.conf"'
 check "  no DXMT or ReShade cache of 0.1's came along" eval '[ -z "$(find "$CACHE" -type f \( -name shaders.bin -o -name effect.bin \) 2>/dev/null)" ]'
 check "  the summary: what came along, what changed, the way back, 0.1 as it was" \
-  eval 'has <(mv_done) "^Your install moved from GW2 on Mac 0.1: Guild Wars 2 (moved on this disk, no extra space), your game settings, your addons as they were (arcdps, ReShade with your presets, the larger interface) and your settings\. Changed from GW2 on Mac 0\.1: Frame limit is 45: 40 isn.t a choice here; Shader warming isn.t a setting on this engine; Cooler job workers isn.t a setting on this engine; Faster locks is on, this version.s default; Game Mode is always on here; Blish HUD isn.t a setting on this engine\. To play on GW2 on Mac 0\.1 again, choose Go back to 0\.1\.4 in Settings › Help\. Press Play\.$" || { mv_done; false; }'
+  eval 'has <(mv_done) "^Your install moved from GW2 on Mac 0.1: Guild Wars 2 (moved on this disk, no extra space), your game settings, your addons as they were (arcdps, ReShade with your presets, the larger interface) and your settings\. Changed from GW2 on Mac 0\.1: Frame limit is 45: 40 isn.t a choice here; Shader warming isn.t a setting on this engine; Cooler job workers isn.t a setting on this engine; Faster locks is on, this version.s default; Game Mode is always on here; Open Steam in background isn.t a setting on this engine; Quit Steam with game isn.t a setting on this engine; Blish HUD isn.t a setting on this engine\. To play on GW2 on Mac 0\.1 again, choose Go back to 0\.1\.4 in Settings › Help\. Press Play\.$" || { mv_done; false; }'
 check "  0.1's folders as they were, but for the game folder" o1_rest_same "$O1GAME"
 c=$(play_cmd)
 check "  Play: the game itself with Steam's sign-in, as crossover" eval 'every_wine_as crossover && [[ "$c" == *"common\Guild Wars 2\Gw2-64.exe -provider Steam"* ]]'
@@ -491,7 +508,7 @@ check "install move (Steam, arcdps alone, an older settings file with coolworker
 check "  arcdps as d3d11.dll, no ReShade, no ReShade folder made" \
   eval 'same "$SANDBOX/pe/arcdps.dll" "$GD/d3d11.dll" && [ "$(st arcdps_state reshade_state)" = on/off ] && [ ! -e "$AD/ReShade" ]'
 check "  the keys the file lacks read as 0.1's defaults (uiscale_cinema on), the rest as kept, ncpu=99 as this Mac's 8; coolworkers dropped" \
-  eval '[ "$(sett fpscap uiscale_cinema steambg fastlocks ncpu)" = 60/on/on/on/8 ] && ! grep -q "^coolworkers=" "$AD/settings.conf"'
+  eval '[ "$(sett fpscap uiscale_cinema fastlocks ncpu)" = 60/on/on/8 ] && ! grep -q "^coolworkers=" "$AD/settings.conf"'
 check "  the summary names Cooler job workers and the CPUs, not Faster locks, on as 0.1's default was" \
   has <(mv_done) "Changed from GW2 on Mac 0.1: Cooler job workers isn.t a setting on this engine; CPUs the game sees is 8: 99 isn.t a choice here; Blish HUD isn.t a setting on this engine\."
 c=$(play_cmd)
@@ -500,29 +517,27 @@ check "  Play starts the game itself, with Steam's sign-in" \
 sessions_reset
 check "  0.1's folders as they were, but for the game folder" o1_rest_same "$O1GAME"
 # Go back to 0.1.4 (Settings › Help): refused while this app's Wine runs
-mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
-"$ENG/bin/wineserver" 30 & sp=$!
-sleep 0.3
+server_up
 out=$(g rollback 2>&1) && rc=0 || rc=$?
-kill "$sp" 2>/dev/null; wait "$sp" 2>/dev/null; mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
+server_down
 check "Rollback while this app's Wine runs: refused, the game stays here" \
   eval '[ "$rc" != 0 ] && [ "$(st move_game)" = here ] && [ ! -e "$O1GAME" ] && [ "$(ino "$GD")" = "$O1INO" ]'
 # (a file 0.1's addon list names, missing from what was kept: refused, nothing changed, the
 # snapshot of this app's put back by the undo. gw2-ui-scale.ini comes after version.dll, which
 # differs between the two (0.1's has its own mark), so the restore has really changed a file first)
-GSNAP0=$(find "$GD" -path "$GD/Gw2.dat" -prune -o -type f -exec shasum -a 256 {} + | LC_ALL=C sort)
+gsnap() { find "$GD" -path "$GD/Gw2.dat" -prune -o -type f -exec shasum -a 256 {} + | LC_ALL=C sort; }
+GSNAP0=$(gsnap)
 mv "$AD/0.1-addons/files/gw2-ui-scale.ini" "$SANDBOX/kept-ini"
 out=$(g rollback 2>&1) && rc=0 || rc=$?
 check "Rollback with one of 0.1's kept addon files missing, after another went back: refused, the game here, its addon files as they were" \
-  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error GW2 on Mac couldn.t put back GW2 on Mac 0.1.s addon files" && [ "$(ino "$GD")" = "$O1INO" ] && [ ! -e "$AD/move-undo" ] && [ "$(find "$GD" -path "$GD/Gw2.dat" -prune -o -type f -exec shasum -a 256 {} + | LC_ALL=C sort)" = "$GSNAP0" ]'
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error GW2 on Mac couldn.t put back GW2 on Mac 0.1.s addon files" && [ "$(ino "$GD")" = "$O1INO" ] && [ ! -e "$AD/move-undo" ] && [ "$(gsnap)" = "$GSNAP0" ]'
 mv "$SANDBOX/kept-ini" "$AD/0.1-addons/files/gw2-ui-scale.ini"
 mv "$AD/0.1-addons/list" "$SANDBOX/kept-list"
 out=$(g rollback 2>&1) && rc=0 || rc=$?
 check "Rollback without the list of 0.1's kept addon files: refused, nothing changed" \
-  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error GW2 on Mac didn.t find GW2 on Mac 0.1.s addon files" && [ "$(ino "$GD")" = "$O1INO" ] && [ ! -e "$AD/move-undo" ] && [ "$(find "$GD" -path "$GD/Gw2.dat" -prune -o -type f -exec shasum -a 256 {} + | LC_ALL=C sort)" = "$GSNAP0" ]'
+  eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error GW2 on Mac didn.t find GW2 on Mac 0.1.s addon files" && [ "$(ino "$GD")" = "$O1INO" ] && [ ! -e "$AD/move-undo" ] && [ "$(gsnap)" = "$GSNAP0" ]'
 mv "$SANDBOX/kept-list" "$AD/0.1-addons/list"
 # (0.1's place taken: refused before anything changes, this app's addon files as they were)
-gsnap() { find "$GD" -path "$GD/Gw2.dat" -prune -o -type f -exec shasum -a 256 {} + | LC_ALL=C sort; }
 GSNAP=$(gsnap)
 mkdir "$O1GAME"
 out=$(g rollback 2>&1) && rc=0 || rc=$?
@@ -555,17 +570,8 @@ if hdiutil create -quiet -size 20m -type SPARSE -fs APFS -volname gw2om-mnt "$SA
   out=$(g uninstall 2>&1) && rc=0 || rc=$?
   check "Uninstall with another volume mounted in the bottle: refused, the bottle (a file beside the mount too) and the volume's file stay" \
     eval '[ "$rc" != 0 ] && has <(echo "$out") "^@error GW2 on Mac kept its bottle" && has "$BOTTLE/drive_c/sentinel.txt" beside && has "$MNT/kept.txt" "another volume" && has "$LOGS/install.log" "another volume is mounted inside it"'
-  # (detached for sure before the next check: a runner may still hold the volume a moment. The
-  # mount table read whole, no pipe; a mount that fails to list counts as still mounted. The EXIT
-  # trap that detaches goes only once it is detached)
-  mnt_listed() { local m; m=$(mount) || return 0; case "$m" in *" on $MNT ("*) return 0 ;; esac; return 1; }
-  i=0
-  while mnt_listed && [ $i -lt 20 ]; do
-    hdiutil detach -quiet -force "$MNT" >/dev/null 2>&1 || sleep 0.5
-    i=$((i + 1))
-  done
-  check "  the volume is detached again" eval '! mnt_listed'
-  mnt_listed || trap - EXIT
+  check "  the volume is detached again" unmount "$MNT"
+  mnt_listed "$MNT" || trap - EXIT
 else
   echo "  skip the mounted volume (hdiutil could not attach one)"
 fi
