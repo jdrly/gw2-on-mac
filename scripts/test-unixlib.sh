@@ -22,14 +22,15 @@ echo "$sum  $W/gw2steamclient.tar.xz" | shasum -a 256 -c -
 tar -xJf "$W/gw2steamclient.tar.xz" -C "$W/components/gw2steamclient"
 
 # gw2om.sh's own paths and copies, with what they take from the rest of it
-code="$(sed -n '/^STEAMCLIENT_COMP=/,/^# steamclient_in:/p' src/gw2om.sh)"
+code="$(awk '/^STEAMCLIENT_COMP=/ { on = 1 } /^steamclient_in\(\)/ { found = on; exit } on { print } END { exit !found }' src/gw2om.sh)" ||
+  { echo "test-unixlib.sh: src/gw2om.sh has no STEAMCLIENT_COMP= line with steamclient_in() after it any more. Read the paths and copies from where they are now." >&2; exit 1; }
 # shellcheck disable=SC2034
 COMP="$W/components" ENG="$W/engine" BOTTLE="$W/prefix" APPDIR="$W" DRY=""
 run() { "$@"; }
 say() { echo "$*"; }
 eval "$code"
 [ "$(type -t steamclient_engine)" = function ] && [ "$(type -t steamclient_dll)" = function ] ||
-  { echo "test-unixlib.sh: src/gw2om.sh has no steamclient_engine and steamclient_dll between STEAMCLIENT_COMP= and steamclient_in any more. Read the new ones here." >&2; exit 1; }
+  { echo "test-unixlib.sh: src/gw2om.sh has no steamclient_engine and steamclient_dll between STEAMCLIENT_COMP= and steamclient_in() any more. Call the new ones here." >&2; exit 1; }
 steamclient_engine
 steamclient_dll
 

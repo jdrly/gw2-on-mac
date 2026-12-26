@@ -38,7 +38,7 @@ over workarounds, one push per PR after review) live in
 - `scripts/classify-changes.py` decides what a change runs in `scripts/verify.sh` (`docs/adr/0047`), and
   a PR's `changes` job prints the same list. Its header says what each part needs. Pure Swift/UI changes
   skip the sandbox, `prebuilt.lock`-only ones (docs allowed) skip it too and run `addon` only when a
-  `fex_` line changed, and `session-report.sh` / `collect-logs.sh`-only ones run every group but `move`.
+  `fex_` or `gw2steamclient_` line changed, and `session-report.sh` / `collect-logs.sh`-only ones run every group but `move`.
 - A `src/gw2om.sh` change runs `core-smoke` and one or two areas as `sandbox-slice` gates when `OWN`
   in that script names every changed function. Anything else runs all five `sandbox` groups.
   A new area function gets its slices in `OWN`; a shared helper stays out of it.

@@ -15,7 +15,8 @@ app: the build and the sandbox; 0 when no changed file can reach build.sh or the
 renders: 0 when every changed file is one the pictures and the Swift model can't depend on. A file
   that isn't on the list runs it. scripts/ui-render.swift reads four lines of gw2om.sh, so a change
   to one of those runs it too.
-addon: 1 for addon/, scripts/build-addon.sh, its workflow, scripts/test-unixlib.sh, or the engine's or my FEX's pin.
+addon: 1 for addon/, scripts/build-addon.sh, its workflow, scripts/test-unixlib.sh, or the pin
+  of the engine, my FEX or my gw2steamclient.
 packaging: build.sh, release.sh, stage-components.sh, the launcher kit's pin and scripts, the Steam
   probe, the packaging job's own tests (PACKAGING_TESTS, which reach nothing else), and the workflows.
 sandbox: the five groups, unless every changed line is in a place this file knows. A changed line of
@@ -365,7 +366,7 @@ def classify(files, patch, texts):
                 full.append(str(e))
         else:
             full.append(f)
-    # The pins alone, or with docs: the build checks them, and the stress test my FEX. With any other
+    # The pins alone, or with docs: the build checks them, and the addon job my FEX and gw2steamclient. With any other
     # file, everything they reach
     lock_only = lock and not more_than_lock
     if lock and more_than_lock:
@@ -373,7 +374,7 @@ def classify(files, patch, texts):
         out["addon"] = 1
     elif lock_only and out["addon"] == 0:
         pins = patch("prebuilt.lock")
-        if not hunks(pins) or re.search(r"^[-+]fex_", pins, re.M):
+        if not hunks(pins) or re.search(r"^[-+](fex|gw2steamclient)_", pins, re.M):
             out["addon"] = 1
     if BACKEND in files:
         backend = patch(BACKEND)
@@ -585,6 +586,7 @@ def self_test():
     jobs("a sandbox area", run(["scripts/sandbox/rules.sh"]), 1, 0, 0, 0)
     pins = "@@ -3 +3 @@\n-%s=1\n+%s=2\n"
     jobs("the pins with a FEX line", run(["prebuilt.lock", "docs/x.md"], patches={"prebuilt.lock": pins % ("fex_url", "fex_url")}), 1, 0, 1, 0)
+    jobs("the pins with a gw2steamclient line", run(["prebuilt.lock"], patches={"prebuilt.lock": pins % ("gw2steamclient_url", "gw2steamclient_url")}), 1, 0, 1, 0)
     jobs("the pins without one", run(["prebuilt.lock"], patches={"prebuilt.lock": pins % ("ntdll_url", "ntdll_url")}), 1, 0, 0, 0)
     check("the pins alone: no sandbox", run(["prebuilt.lock"])["sandbox_jobs"] == [])
     jobs("the pins without a patch", run(["prebuilt.lock"]), 1, 0, 1, 0)
