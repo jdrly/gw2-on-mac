@@ -292,7 +292,7 @@ jobs:
         run: |
           d="$RUNNER_TEMP/release-components"
           mkdir -p "$d/scripts" "$d/src"
-          cp scripts/release.sh scripts/stage-components.sh "$d/scripts/"
+          cp scripts/release.sh scripts/stage-components.sh scripts/shared-cache.sh "$d/scripts/"
           cp src/gw2om.sh "$d/src/" && cp build.sh prebuilt.lock "$d/"
           apps=(dist/*.app)
           a="$d/${apps[0]}/Contents"
@@ -392,41 +392,15 @@ jobs:
           if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a file the Mullion record doesn't name"; exit 1; fi
           grep "prebuilt/mullion has files its record" "$RUNNER_TEMP/build.txt"
           rm prebuilt/mullion/i386-windows/d3d12.dll
-          if [ -d prebuilt/ntdll ]; then
-            cp -R prebuilt/ntdll "$RUNNER_TEMP/ntdll"
-            printf x >>prebuilt/ntdll/ntdll.so
-            if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took an ntdll.so that isn't its record's"; exit 1; fi
-            grep 'prebuilt/ntdll does not match its record' "$RUNNER_TEMP/build.txt"
-            rm -rf prebuilt/ntdll && cp -R "$RUNNER_TEMP/ntdll" prebuilt/ntdll
-          fi
-          if [ -d prebuilt/macdrv ]; then
-            cp -R prebuilt/macdrv "$RUNNER_TEMP/macdrv"
-            printf x >>prebuilt/macdrv/winemac.so
-            if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a winemac.so that isn't its record's"; exit 1; fi
-            grep 'prebuilt/macdrv does not match its record' "$RUNNER_TEMP/build.txt"
-            rm -rf prebuilt/macdrv && cp -R "$RUNNER_TEMP/macdrv" prebuilt/macdrv
-          fi
-          if [ -d prebuilt/gw2steamclient ]; then
-            cp -R prebuilt/gw2steamclient "$RUNNER_TEMP/gw2steamclient"
-            printf x >>prebuilt/gw2steamclient/gw2steamclient.so
-            if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a gw2steamclient that isn't its record's"; exit 1; fi
-            grep 'prebuilt/gw2steamclient does not match its record' "$RUNNER_TEMP/build.txt"
-            rm -rf prebuilt/gw2steamclient && cp -R "$RUNNER_TEMP/gw2steamclient" prebuilt/gw2steamclient
-          fi
-          if [ -d prebuilt/fex ]; then
-            cp -R prebuilt/fex "$RUNNER_TEMP/fex"
-            printf x >>prebuilt/fex/aarch64-unix/libarm64ecfex.so
-            if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a FEX that isn't its record's"; exit 1; fi
-            grep 'prebuilt/fex does not match its record' "$RUNNER_TEMP/build.txt"
-            rm -rf prebuilt/fex && cp -R "$RUNNER_TEMP/fex" prebuilt/fex
-          fi
-          if [ -d prebuilt/kosmickrisp ]; then
-            cp -R prebuilt/kosmickrisp "$RUNNER_TEMP/kosmickrisp"
-            printf x >>prebuilt/kosmickrisp/libvulkan_kosmickrisp.dylib
-            if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a KosmicKrisp that isn't its record's"; exit 1; fi
-            grep 'prebuilt/kosmickrisp does not match its record' "$RUNNER_TEMP/build.txt"
-            rm -rf prebuilt/kosmickrisp && cp -R "$RUNNER_TEMP/kosmickrisp" prebuilt/kosmickrisp
-          fi
+          for f in ntdll/ntdll.so macdrv/winemac.so gw2steamclient/gw2steamclient.so fex/aarch64-unix/libarm64ecfex.so kosmickrisp/libvulkan_kosmickrisp.dylib; do
+            k="${f%%/*}"
+            [ -d "prebuilt/$k" ] || continue
+            cp -R "prebuilt/$k" "$RUNNER_TEMP/$k"
+            printf x >>"prebuilt/$f"
+            if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a $k that isn't its record's"; exit 1; fi
+            grep "prebuilt/$k does not match its record" "$RUNNER_TEMP/build.txt"
+            rm -rf "prebuilt/$k" && cp -R "$RUNNER_TEMP/$k" "prebuilt/$k"
+          done
           cp prebuilt/ui-scale/gw2-ui-scale.ini "$RUNNER_TEMP/gw2-ui-scale.ini"
           printf 'zz_new_setting=1\n' >>addon/ui-scale/gw2-ui-scale.ini
           if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a version.dll without a new setting"; exit 1; fi
@@ -521,18 +495,11 @@ jobs:
           grep -Fx "macdrv $commit winemac.so $(sum "$RUNNER_TEMP/macdrv-asset/files/winemac.so")" prebuilt/STAGED
           grep "^fex $commit libarm64ecfex.dll " prebuilt/STAGED
           grep "^kosmickrisp $commit libvulkan_kosmickrisp.dylib " prebuilt/STAGED
-          lock "$other" "$(sum "$md")" "$(sum "$fx")" >prebuilt.lock
-          if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took an ntdll.so archive with another sha256"; exit 1; fi
-          grep "ntdll-arm64-$commit.tar.xz does not match the sha256 in prebuilt.lock" "$RUNNER_TEMP/stage.txt"
-          lock "$(sum "$nt")" "$other" "$(sum "$fx")" >prebuilt.lock
-          if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a winemac.so archive with another sha256"; exit 1; fi
-          grep "macdrv-arm64-$commit.tar.xz does not match the sha256 in prebuilt.lock" "$RUNNER_TEMP/stage.txt"
-          lock "$(sum "$nt")" "$(sum "$md")" "$other" >prebuilt.lock
-          if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a FEX archive with another sha256"; exit 1; fi
-          grep "fex-arm64-$commit.tar.xz does not match the sha256 in prebuilt.lock" "$RUNNER_TEMP/stage.txt"
-          lock "$(sum "$nt")" "$(sum "$md")" "$(sum "$fx")" "$other" >prebuilt.lock
-          if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a KosmicKrisp archive with another sha256"; exit 1; fi
-          grep "kosmickrisp-arm64-$commit.tar.xz does not match the sha256 in prebuilt.lock" "$RUNNER_TEMP/stage.txt"
+          for k in ntdll macdrv fex kosmickrisp; do
+            lock "$(sum "$nt")" "$(sum "$md")" "$(sum "$fx")" | sed "s/^${k}_sha256=.*/${k}_sha256=$other/" >prebuilt.lock
+            if scripts/stage-components.sh --fetch >"$RUNNER_TEMP/stage.txt" 2>&1; then echo "stage-components.sh took a $k archive with another sha256"; exit 1; fi
+            grep "$k-arm64-$commit.tar.xz does not match the sha256 in prebuilt.lock" "$RUNNER_TEMP/stage.txt"
+          done
           # A KosmicKrisp archive whose VERSION names another base, or a dylib that isn't the file
           # VERSION names, pinned by its own sha256: refused after the download
           for what in base file; do

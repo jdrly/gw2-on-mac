@@ -4,45 +4,6 @@
 # development build is; only its name differs (docs/adr/0017). I download it with
 # `gh release download`, which sets no quarantine attribute.
 #
-#   plan        the Mullion commit (a full sha on jdrly/mullion's gw2-on-mac, by default the one
-#               prebuilt.lock's mullion_url names; docs/adr/0054), the Wine
-#               and Mac driver commits (full shas on jdrly/wine's gw2-on-mac, by default none), the
-#               FEX commit (a full sha on jdrly/FEX's gw2-on-mac, by default none), the KosmicKrisp
-#               commit (a full sha on jdrly/mesa's gw2-on-mac, by default the one prebuilt.lock's
-#               kosmickrisp_url names, or none) and the version (by default build.sh's DEV_VERSION)
-#   package     everything the Mac does, in one nomac job that may only read the repository.
-#               Mullion's build of that commit: the release asset mullion-gw2-<commit>.tar.xz of
-#               jdrly/mullion's gw2-builds, checked against the digest GitHub reports. The interface
-#               addon built here by scripts/build-addon.sh. Both staged by
-#               scripts/stage-components.sh, which refuses another commit, another engine, a file
-#               missing or one too many, or a winemetal.so without a valid signature; the refusals
-#               are proved on copies. With a
-#               Wine commit, my ntdll.so: the release asset ntdll-arm64-<commit>.tar.xz of
-#               jdrly/wine's arm64-builds, checked against the digest GitHub reports, which
-#               stage-components.sh refuses for another commit, another base or engine, a file its
-#               VERSION doesn't name or no valid signature, proved on copies too; and my
-#               gw2steamclient (gw2steamclient-arm64-<commit>.tar.xz) when arm64-builds has it for that
-#               commit, checked the same way (no signature check for its PE DLL), so it always matches ntdll.so.
-#               Without one the
-#               app has no ntdll.so of mine and leaves the engine's own in place. The same for my
-#               winemac.so with a Mac driver commit: the asset macdrv-arm64-<commit>.tar.xz. With a
-#               FEX commit, my FEX: the release asset fex-arm64-<commit>.tar.xz of jdrly/FEX's
-#               arm64-builds, checked against the digest GitHub reports, which stage-components.sh
-#               refuses for another commit, base or engine, a file its VERSION doesn't name or a
-#               libarm64ecfex.so without a valid signature, proved on copies. Without one the app
-#               has no FEX of mine; with one it starts on it (docs/adr/0025). With a KosmicKrisp commit, my KosmicKrisp:
-#               the release asset kosmickrisp-arm64-<commit>.tar.xz of jdrly/mesa's arm64-builds,
-#               checked against the digest GitHub reports, which stage-components.sh refuses for
-#               another commit, base or engine, a dylib its VERSION doesn't name or one without a
-#               valid signature, proved on copies. The app puts it into the engine whenever it
-#               carries it (#339).
-#               Then build.sh builds the app from them, once, and scripts/release.sh --adhoc
-#               packages it: the DMG, its app compared with build.sh's file list, the record
-#               GW2-on-Mac-<version>.build.txt and the notes, as the artifact
-#               devbuild-<version>. Its refusals are proved on copies first.
-#   publish     with publish, the pre-release from that artifact, on GitHub's own runner: the one
-#               job that may write to the repository.
-#
 # Run by hand on arm64: gh workflow run devbuild.yml --ref arm64 [-f mullion_commit=<sha>]
 # [-f wine_commit=<sha>] [-f macdrv_commit=<sha>] [-f fex_commit=<sha>] [-f kosmickrisp_commit=<sha>]
 # [-f version=X.Y.Z-dev.N|X.Y.Z-rc.N]
@@ -198,28 +159,47 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Unpacked where stage-components.sh looks with the checkout as the workspace
-      # (work/mullion-arm64/install; work/ is ignored by git)
-      - name: Mullion for the commit
+      # Each unpacked where stage-components.sh looks with the checkout as the workspace
+      # (work/<component>-arm64/install; work/ is ignored by git). With a component's commit set it
+      # stages that build or fails.
+      - name: Mullion and my Wine, FEX and KosmicKrisp builds for their commits
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           fail() { echo "::error::$*"; exit 1; }
-          name="mullion-gw2-$MULLION_COMMIT" dl="$RUNNER_TEMP/mullion" dir=work/mullion-arm64/install
-          mkdir -p "$dl" "$dir"
-          asset="$(gh api "repos/$MULLION_REPO/releases/tags/gw2-builds" \
-            --jq ".assets[] | select(.name == \"$name.tar.xz\") | [.browser_download_url, .digest] | @tsv")" ||
-            fail "Could not read $MULLION_REPO's gw2-builds release"
-          [ -n "$asset" ] || fail "$MULLION_REPO's gw2-builds has no asset $name.tar.xz"
-          IFS=$'\t' read -r url digest <<<"$asset"
-          [[ $digest == sha256:* ]] || fail "GitHub reports no sha256 for $url"
-          curl -fL --retry 3 --no-progress-meter -o "$dl/$name.tar.xz" "$url"
-          sha="$(shasum -a 256 "$dl/$name.tar.xz" | cut -d' ' -f1)"
-          [ "sha256:$sha" = "$digest" ] || fail "$url is $sha, GitHub reports $digest"
-          tar -xJf "$dl/$name.tar.xz" -C "$dir"
-          find "$dir" -type f | LC_ALL=C sort
-          cat "$dir/VERSION"
-          { echo "MULLION_FROM=$MULLION_REPO $MULLION_COMMIT, release asset $url"; echo "MULLION_ARCHIVE_SHA256=$sha"; } >>"$GITHUB_ENV"
+          # fetch <component> <repo> <commit> <variables' prefix> [optional]: the release asset with that
+          # build, checked against the digest GitHub reports
+          fetch() {
+            local release=arm64-builds name="$1-arm64-$3" dl="$RUNNER_TEMP/$1" dir="work/$1-arm64/install" asset url digest sha
+            [ "$1" != mullion ] || release=gw2-builds name="mullion-gw2-$3"
+            asset="$(gh api "repos/$2/releases/tags/$release" \
+              --jq ".assets[] | select(.name == \"$name.tar.xz\") | [.browser_download_url, .digest] | @tsv")" ||
+              fail "Could not read $2's $release release"
+            if [ -z "$asset" ]; then
+              [ "${5:-}" = optional ] || fail "$2's $release has no asset $name.tar.xz"
+              echo "::notice title=$1::$2's $release has no asset $name.tar.xz; this app has no $1 of mine"
+              return 0
+            fi
+            mkdir -p "$dl" "$dir"
+            IFS=$'\t' read -r url digest <<<"$asset"
+            [[ $digest == sha256:* ]] || fail "GitHub reports no sha256 for $url"
+            curl -fL --retry 3 --no-progress-meter -o "$dl/$name.tar.xz" "$url"
+            sha="$(shasum -a 256 "$dl/$name.tar.xz" | cut -d' ' -f1)"
+            [ "sha256:$sha" = "$digest" ] || fail "$url is $sha, GitHub reports $digest"
+            tar -xJf "$dl/$name.tar.xz" -C "$dir"
+            find "$dir" -type f | LC_ALL=C sort
+            cat "$dir/VERSION"
+            { echo "$4_COMMIT=$3"; echo "$4_FROM=$2 $3, release asset $url"; echo "$4_ARCHIVE_SHA256=$sha"; } >>"$GITHUB_ENV"
+          }
+          fetch mullion "$MULLION_REPO" "$MULLION_COMMIT" MULLION
+          if [ -n "$WINE_COMMIT" ]; then
+            fetch ntdll "$WINE_REPO" "$WINE_COMMIT" WINE
+            # (older Wine commits have no gw2steamclient)
+            fetch gw2steamclient "$WINE_REPO" "$WINE_COMMIT" GW2STEAMCLIENT optional
+          fi
+          if [ -n "$MACDRV_COMMIT" ]; then fetch macdrv "$WINE_REPO" "$MACDRV_COMMIT" MACDRV; fi
+          if [ -n "$FEX_COMMIT" ]; then fetch fex "$FEX_REPO" "$FEX_COMMIT" FEX; fi
+          if [ -n "$KK_COMMIT" ]; then fetch kosmickrisp "$MESA_REPO" "$KK_COMMIT" KK; fi
 
       # The commit and engine checks run before stage-components.sh writes anything
       - name: stage-components.sh refuses a Mullion of another commit or engine, a missing or an extra file, or no valid signature
@@ -244,107 +224,15 @@ jobs:
           c="$(copy)"; codesign --remove-signature "$c/aarch64-unix/winemetal.so"
           refuse "has no valid signature" "$c" "with a winemetal.so that codesign --verify rejects"
 
-      # Unpacked where stage-components.sh looks (work/ntdll-arm64/install,
-      # work/gw2steamclient-arm64/install, work/macdrv-arm64/install);
-      # with WINE_COMMIT or MACDRV_COMMIT set it stages those builds or fails (gw2steamclient is
-      # optional for older Wine commits without the asset)
-      - name: My ntdll.so, gw2steamclient and winemac.so for their commits
-        if: env.WINE_COMMIT != '' || env.MACDRV_COMMIT != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          fail() { echo "::error::$*"; exit 1; }
-          # fetch <kind> <commit> <file> <variables' prefix> [optional]: jdrly/wine's asset
-          # <kind>-arm64-<commit>.tar.xz
-          fetch() {
-            local name="$1-arm64-$2" dl="$RUNNER_TEMP/$1" dir="work/$1-arm64/install" asset url digest sha
-            asset="$(gh api "repos/$WINE_REPO/releases/tags/arm64-builds" \
-              --jq ".assets[] | select(.name == \"$name.tar.xz\") | [.browser_download_url, .digest] | @tsv")" ||
-              fail "Could not read $WINE_REPO's arm64-builds release"
-            if [ -z "$asset" ]; then
-              if [ "${5:-}" = optional ]; then
-                echo "::notice title=$1::$WINE_REPO's arm64-builds has no asset $name.tar.xz; this app has no $3 of mine"
-                return 1
-              fi
-              fail "$WINE_REPO's arm64-builds has no asset $name.tar.xz"
-            fi
-            mkdir -p "$dl" "$dir"
-            IFS=$'\t' read -r url digest <<<"$asset"
-            [[ $digest == sha256:* ]] || fail "GitHub reports no sha256 for $url"
-            curl -fL --retry 3 --no-progress-meter -o "$dl/$name.tar.xz" "$url"
-            sha="$(shasum -a 256 "$dl/$name.tar.xz" | cut -d' ' -f1)"
-            [ "sha256:$sha" = "$digest" ] || fail "$url is $sha, GitHub reports $digest"
-            tar -xJf "$dl/$name.tar.xz" -C "$dir"
-            find "$dir" -type f | LC_ALL=C sort
-            grep -E "^(wine-|commit:|file:|switches:|base:|engine:|$3:)" "$dir/VERSION"
-            { echo "$4_FROM=$WINE_REPO $2, release asset $url"; echo "$4_ARCHIVE_SHA256=$sha"; } >>"$GITHUB_ENV"
-          }
-          if [ -n "$WINE_COMMIT" ]; then
-            fetch ntdll "$WINE_COMMIT" ntdll.so WINE
-            if fetch gw2steamclient "$WINE_COMMIT" gw2steamclient GW2STEAMCLIENT optional; then
-              echo "GW2STEAMCLIENT_COMMIT=$WINE_COMMIT" >>"$GITHUB_ENV"
-            fi
-          fi
-          [ -z "$MACDRV_COMMIT" ] || fetch macdrv "$MACDRV_COMMIT" winemac.so MACDRV
-
-      # Unpacked where stage-components.sh looks (work/fex-arm64/install); with FEX_COMMIT set it
-      # stages that build or fails
-      - name: My FEX for its commit
-        if: env.FEX_COMMIT != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          fail() { echo "::error::$*"; exit 1; }
-          name="fex-arm64-$FEX_COMMIT" dl="$RUNNER_TEMP/fex" dir=work/fex-arm64/install
-          mkdir -p "$dl" "$dir"
-          asset="$(gh api "repos/$FEX_REPO/releases/tags/arm64-builds" \
-            --jq ".assets[] | select(.name == \"$name.tar.xz\") | [.browser_download_url, .digest] | @tsv")" ||
-            fail "Could not read $FEX_REPO's arm64-builds release"
-          [ -n "$asset" ] || fail "$FEX_REPO's arm64-builds has no asset $name.tar.xz"
-          IFS=$'\t' read -r url digest <<<"$asset"
-          [[ $digest == sha256:* ]] || fail "GitHub reports no sha256 for $url"
-          curl -fL --retry 3 --no-progress-meter -o "$dl/$name.tar.xz" "$url"
-          sha="$(shasum -a 256 "$dl/$name.tar.xz" | cut -d' ' -f1)"
-          [ "sha256:$sha" = "$digest" ] || fail "$url is $sha, GitHub reports $digest"
-          tar -xJf "$dl/$name.tar.xz" -C "$dir"
-          find "$dir" -type f | LC_ALL=C sort
-          grep -E "^(FEX-|commit:|switches:|base:|engine:|aarch64-)" "$dir/VERSION"
-          { echo "FEX_FROM=$FEX_REPO $FEX_COMMIT, release asset $url"; echo "FEX_ARCHIVE_SHA256=$sha"; } >>"$GITHUB_ENV"
-
-      # Unpacked where stage-components.sh looks (work/kosmickrisp-arm64/install); with KK_COMMIT
-      # set it stages that build or fails
-      - name: My KosmicKrisp for its commit
-        if: env.KK_COMMIT != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          fail() { echo "::error::$*"; exit 1; }
-          name="kosmickrisp-arm64-$KK_COMMIT" dl="$RUNNER_TEMP/kosmickrisp" dir=work/kosmickrisp-arm64/install
-          mkdir -p "$dl" "$dir"
-          asset="$(gh api "repos/$MESA_REPO/releases/tags/arm64-builds" \
-            --jq ".assets[] | select(.name == \"$name.tar.xz\") | [.browser_download_url, .digest] | @tsv")" ||
-            fail "Could not read $MESA_REPO's arm64-builds release"
-          [ -n "$asset" ] || fail "$MESA_REPO's arm64-builds has no asset $name.tar.xz"
-          IFS=$'\t' read -r url digest <<<"$asset"
-          [[ $digest == sha256:* ]] || fail "GitHub reports no sha256 for $url"
-          curl -fL --retry 3 --no-progress-meter -o "$dl/$name.tar.xz" "$url"
-          sha="$(shasum -a 256 "$dl/$name.tar.xz" | cut -d' ' -f1)"
-          [ "sha256:$sha" = "$digest" ] || fail "$url is $sha, GitHub reports $digest"
-          tar -xJf "$dl/$name.tar.xz" -C "$dir"
-          find "$dir" -type f | LC_ALL=C sort
-          grep -E "^(commit:|version:|base:|engine:|libvulkan_kosmickrisp\.dylib:)" "$dir/VERSION"
-          { echo "KK_FROM=$MESA_REPO $KK_COMMIT, release asset $url"; echo "KK_ARCHIVE_SHA256=$sha"; } >>"$GITHUB_ENV"
-
       - name: The interface addon
         run: |
           brew install mingw-w64
           scripts/build-addon.sh
           echo "MINGW=$(x86_64-w64-mingw32-gcc --version | head -1)" >>"$GITHUB_ENV"
 
-      # On copies, with the addon there: stage-components.sh checks my Wine builds after Mullion and
+      # On copies, with the addon there: stage-components.sh checks these builds after Mullion and
       # the addon, and before it writes anything
-      - name: stage-components.sh refuses an ntdll.so, gw2steamclient or winemac.so of another commit, base or engine, another file or no valid signature
-        if: env.WINE_COMMIT != '' || env.MACDRV_COMMIT != ''
+      - name: stage-components.sh refuses a Wine, FEX or KosmicKrisp build of another commit, base or engine, another file or no valid signature
         run: |
           zero=0000000000000000000000000000000000000000
           # refuse <message> <the build's variable> <dir> <what it took>
@@ -355,96 +243,47 @@ jobs:
             cat "$RUNNER_TEMP/stage.txt"
             grep -qF "$1" "$RUNNER_TEMP/stage.txt"
           }
-          # copy <kind>: a copy of the unpacked build, printed
+          # copy <component>: a copy of the unpacked build, printed
           copy() { rm -rf "$RUNNER_TEMP/$1-copy" && cp -R "work/$1-arm64/install" "$RUNNER_TEMP/$1-copy" && echo "$RUNNER_TEMP/$1-copy"; }
-          # refusals <kind> <file> <its build's variable> <commit>
+          # refusals <component> <its build's variable> <commit> <its base's pin, or nothing> <file>...
           refusals() {
-            local c old
-            c="$(copy "$1")"
+            local k=$1 var=$2 commit=$3 base=$4 c f old
+            shift 4
+            c="$(copy "$k")"
             sed -i '' "s/^commit: .*/commit: $zero/" "$c/VERSION"
-            refuse "is not commit $4" "$3" "$c" "whose VERSION names another commit"
-            # (gw2steamclient's VERSION names no base)
-            if [ "$1" != gw2steamclient ]; then
-              c="$(copy "$1")"
+            refuse "is not commit $commit" "$var" "$c" "whose VERSION names another commit"
+            if [ -n "$base" ]; then
+              c="$(copy "$k")"
               sed -i '' "s/^base: .*/base: $zero/" "$c/VERSION"
-              refuse "names another base than ENGINE_WINE" "$3" "$c" "whose VERSION names another base"
+              refuse "names another base than $base" "$var" "$c" "whose VERSION names another base"
             fi
-            c="$(copy "$1")"
+            c="$(copy "$k")"
             sed -i '' -E "s/^(engine: .*sha256 )[0-9a-f]{64}/\1$zero${zero:0:24}/" "$c/VERSION"
-            refuse "names another engine than ENGINE_SHA256" "$3" "$c" "whose VERSION names another engine"
-            c="$(copy "$1")"
-            printf x >>"$c/$2"
-            refuse "is not the file its VERSION names" "$3" "$c" "with a $2 that isn't the file its VERSION names"
-            # (Mach-O only: VERSION names the unsigned file, so only the signature is wrong)
-            case "$2" in
-              *.dll) ;;
-              *)
-                c="$(copy "$1")"
-                old="$(shasum -a 256 "$c/$2" | cut -d' ' -f1)"
-                codesign --remove-signature "$c/$2"
-                sed -i '' "s/$old/$(shasum -a 256 "$c/$2" | cut -d' ' -f1)/" "$c/VERSION"
-                refuse "has no valid signature" "$3" "$c" "with a $2 that codesign --verify rejects" ;;
-            esac
+            refuse "names another engine than ENGINE_SHA256" "$var" "$c" "whose VERSION names another engine"
+            for f in "$@"; do
+              c="$(copy "$k")"
+              printf x >>"$c/$f"
+              refuse "$f is not the file its VERSION names" "$var" "$c" "with a $f that isn't the file its VERSION names"
+              # (Mach-O only: VERSION names the unsigned file, so only the signature is wrong)
+              case "$f" in *.dll) continue ;; esac
+              c="$(copy "$k")"
+              old="$(shasum -a 256 "$c/$f" | cut -d' ' -f1)"
+              codesign --remove-signature "$c/$f"
+              sed -i '' "s/$old/$(shasum -a 256 "$c/$f" | cut -d' ' -f1)/" "$c/VERSION"
+              refuse "has no valid signature" "$var" "$c" "with a $f that codesign --verify rejects"
+            done
           }
-          [ -z "$WINE_COMMIT" ] || refusals ntdll ntdll.so NTDLL_BUILD "$WINE_COMMIT"
+          if [ -n "$WINE_COMMIT" ]; then refusals ntdll NTDLL_BUILD "$WINE_COMMIT" ENGINE_WINE ntdll.so; fi
+          # (gw2steamclient's VERSION names no base)
           if [ -n "${GW2STEAMCLIENT_COMMIT:-}" ]; then
-            for f in gw2steamclient.dll gw2steamclient.so; do refusals gw2steamclient "$f" GW2STEAMCLIENT_BUILD "$GW2STEAMCLIENT_COMMIT"; done
+            refusals gw2steamclient GW2STEAMCLIENT_BUILD "$GW2STEAMCLIENT_COMMIT" "" gw2steamclient.dll gw2steamclient.so
           fi
-          [ -z "$MACDRV_COMMIT" ] || refusals macdrv winemac.so MACDRV_BUILD "$MACDRV_COMMIT"
+          if [ -n "$MACDRV_COMMIT" ]; then refusals macdrv MACDRV_BUILD "$MACDRV_COMMIT" ENGINE_WINE winemac.so; fi
+          if [ -n "$FEX_COMMIT" ]; then
+            refusals fex FEX_BUILD "$FEX_COMMIT" ENGINE_FEX aarch64-windows/libarm64ecfex.dll aarch64-unix/libarm64ecfex.so
+          fi
+          if [ -n "$KK_COMMIT" ]; then refusals kosmickrisp KK_BUILD "$KK_COMMIT" ENGINE_MESA libvulkan_kosmickrisp.dylib; fi
 
-      # The same on copies of my FEX, after Mullion, the addon and my Wine builds
-      - name: stage-components.sh refuses a FEX of another commit, base or engine, another file or a .so without a valid signature
-        if: env.FEX_COMMIT != ''
-        run: |
-          zero=0000000000000000000000000000000000000000
-          refuse() { # <message> <dir> <what it took>
-            if GW2_ON_MAC_WORKSPACE="$PWD" FEX_BUILD="$2" scripts/stage-components.sh >"$RUNNER_TEMP/stage.txt" 2>&1; then
-              echo "::error::stage-components.sh took a FEX build $3"; exit 1
-            fi
-            cat "$RUNNER_TEMP/stage.txt"
-            grep -qF "$1" "$RUNNER_TEMP/stage.txt"
-          }
-          copy() { rm -rf "$RUNNER_TEMP/fex-copy" && cp -R work/fex-arm64/install "$RUNNER_TEMP/fex-copy" && echo "$RUNNER_TEMP/fex-copy"; }
-          so=aarch64-unix/libarm64ecfex.so
-          c="$(copy)"; sed -i '' "s/^commit: .*/commit: $zero/" "$c/VERSION"
-          refuse "is not commit $FEX_COMMIT" "$c" "whose VERSION names another commit"
-          c="$(copy)"; sed -i '' "s/^base: .*/base: $zero/" "$c/VERSION"
-          refuse "names another base than ENGINE_FEX" "$c" "whose VERSION names another base"
-          c="$(copy)"; sed -i '' -E "s/^(engine: .*sha256 )[0-9a-f]{64}/\1$zero${zero:0:24}/" "$c/VERSION"
-          refuse "names another engine than ENGINE_SHA256" "$c" "whose VERSION names another engine"
-          c="$(copy)"; printf x >>"$c/aarch64-windows/libarm64ecfex.dll"
-          refuse "libarm64ecfex.dll is not the file its VERSION names" "$c" "with a libarm64ecfex.dll that isn't the file its VERSION names"
-          # (VERSION names the unsigned file, so only the signature is wrong)
-          c="$(copy)"; codesign --remove-signature "$c/$so"
-          sed -i '' "s|^$so: sha256 .*|$so: sha256 $(shasum -a 256 "$c/$so" | cut -d' ' -f1)|" "$c/VERSION"
-          refuse "has no valid signature" "$c" "with a libarm64ecfex.so that codesign --verify rejects"
-
-      # The same on copies of my KosmicKrisp
-      - name: stage-components.sh refuses a KosmicKrisp of another commit, base or engine, another file or one without a valid signature
-        if: env.KK_COMMIT != ''
-        run: |
-          zero=0000000000000000000000000000000000000000
-          refuse() { # <message> <dir> <what it took>
-            if GW2_ON_MAC_WORKSPACE="$PWD" KK_BUILD="$2" scripts/stage-components.sh >"$RUNNER_TEMP/stage.txt" 2>&1; then
-              echo "::error::stage-components.sh took a KosmicKrisp build $3"; exit 1
-            fi
-            cat "$RUNNER_TEMP/stage.txt"
-            grep -qF "$1" "$RUNNER_TEMP/stage.txt"
-          }
-          copy() { rm -rf "$RUNNER_TEMP/kk-copy" && cp -R work/kosmickrisp-arm64/install "$RUNNER_TEMP/kk-copy" && echo "$RUNNER_TEMP/kk-copy"; }
-          f=libvulkan_kosmickrisp.dylib
-          c="$(copy)"; sed -i '' "s/^commit: .*/commit: $zero/" "$c/VERSION"
-          refuse "is not commit $KK_COMMIT" "$c" "whose VERSION names another commit"
-          c="$(copy)"; sed -i '' "s/^base: .*/base: $zero/" "$c/VERSION"
-          refuse "names another base than ENGINE_MESA" "$c" "whose VERSION names another base"
-          c="$(copy)"; sed -i '' -E "s/^(engine: .*sha256 )[0-9a-f]{64}/\1$zero${zero:0:24}/" "$c/VERSION"
-          refuse "names another engine than ENGINE_SHA256" "$c" "whose VERSION names another engine"
-          c="$(copy)"; printf x >>"$c/$f"
-          refuse "$f is not the file its VERSION names" "$c" "with a $f that isn't the file its VERSION names"
-          # (VERSION names the unsigned file, so only the signature is wrong)
-          c="$(copy)"; codesign --remove-signature "$c/$f"
-          sed -i '' "s|^$f: sha256 .*|$f: sha256 $(shasum -a 256 "$c/$f" | cut -d' ' -f1)|" "$c/VERSION"
-          refuse "has no valid signature" "$c" "with a $f that codesign --verify rejects"
       - name: Stage
         run: |
           GW2_ON_MAC_WORKSPACE="$PWD" STAGED_FROM="$MULLION_FROM; ${WINE_FROM:+$WINE_FROM; }${GW2STEAMCLIENT_FROM:+$GW2STEAMCLIENT_FROM; }${MACDRV_FROM:+$MACDRV_FROM; }${FEX_FROM:+$FEX_FROM; }${KK_FROM:+$KK_FROM; }the addon built on this runner" scripts/stage-components.sh

@@ -718,6 +718,31 @@ static DWORD WINAPI gw2_contender_thread(LPVOID arg)
   return 0;
 }
 
+/* One phase: an ABOVE_NORMAL holder and a contender of priority prio, 8 rounds; 1 when both ran, with
+ * what they saw in *h and *c */
+static int gw2_layout_phase(const char *phase, CRITICAL_SECTION *cs, HANDLE held_ev, HANDLE done_ev, int prio,
+                            gw2_drive_t *h, gw2_drive_t *c)
+{
+  *h = (gw2_drive_t){ cs, held_ev, done_ev, 8, THREAD_PRIORITY_ABOVE_NORMAL, 0, -1 };
+  *c = (gw2_drive_t){ cs, held_ev, done_ev, 8, prio, 0, -1 };
+  ResetEvent(held_ev);
+  ResetEvent(done_ev);
+  ResetEvent(probe_wait_entered_ev);
+  HANDLE pair[2] = { CreateThread(NULL, 0, gw2_holder_thread, h, 0, NULL),
+                     CreateThread(NULL, 0, gw2_contender_thread, c, 0, NULL) };
+  int ran = pair[0] && pair[1];
+  if (!ran) {
+    fail("gw2 layout: CreateThread for %s phase failed (%lu)", phase, (unsigned long)GetLastError());
+    for (int i = 0; i < 2; i++) if (pair[i]) WaitForSingleObject(pair[i], 5000);
+  } else if (WaitForMultipleObjects(2, pair, TRUE, 15000) != WAIT_OBJECT_0) {
+    printf("FAIL gw2 layout: %s phase timed out\n", phase);
+    fflush(stdout);
+    ExitProcess(2);
+  }
+  for (int i = 0; i < 2; i++) if (pair[i]) CloseHandle(pair[i]);
+  return ran;
+}
+
 static void check_barge_gw2_layout(void)
 {
   DWORD startup_tid = GetCurrentThreadId();
@@ -742,95 +767,33 @@ static void check_barge_gw2_layout(void)
   probe_real_wait_addr = imp_wait_addr;
   imp_wait_addr = probe_wait_addr;
 
-  int nrounds = 8;
-
-  /* 1. ABOVE_NORMAL worker contends nrounds times while startup_tid is idle: never promoted. */
-  gw2_drive_t h1 = { &gw2_cs, held_ev, done_ev, nrounds, THREAD_PRIORITY_ABOVE_NORMAL, 0, -1 };
-  gw2_drive_t w1 = { &gw2_cs, held_ev, done_ev, nrounds, THREAD_PRIORITY_ABOVE_NORMAL, 0, -1 };
-  HANDLE th1 = CreateThread(NULL, 0, gw2_holder_thread, &h1, 0, NULL);
-  HANDLE tw1 = CreateThread(NULL, 0, gw2_contender_thread, &w1, 0, NULL);
-  if (!th1 || !tw1) {
-    fail("gw2 layout: CreateThread for worker phase failed (%lu)", (unsigned long)GetLastError());
-    if (th1) { WaitForSingleObject(th1, 5000); CloseHandle(th1); }
-    if (tw1) { WaitForSingleObject(tw1, 5000); CloseHandle(tw1); }
-  } else {
-    HANDLE pair[2] = { th1, tw1 };
-    if (WaitForMultipleObjects(2, pair, TRUE, 15000) != WAIT_OBJECT_0) {
-      printf("FAIL gw2 layout: worker phase timed out\n");
-      fflush(stdout);
-      ExitProcess(2);
-    }
-    CloseHandle(th1);
-    CloseHandle(tw1);
+  /* 1. An ABOVE_NORMAL worker, then a NORMAL helper (0a78-shaped), contends while startup_tid is
+   * idle: never promoted. */
+  static const struct { const char *phase; int prio; } stay[2] =
+    { { "ABOVE_NORMAL worker", THREAD_PRIORITY_ABOVE_NORMAL }, { "NORMAL helper", THREAD_PRIORITY_NORMAL } };
+  gw2_drive_t h, w[2], g;
+  for (int i = 0; i < 2; i++) {
+    if (!gw2_layout_phase(stay[i].phase, &gw2_cs, held_ev, done_ev, stay[i].prio, &h, &w[i])) continue;
     DWORD cur_main = __atomic_load_n(&imp_main_tid, __ATOMIC_ACQUIRE);
     if (cur_main != startup_tid)
-      fail("gw2 layout: ABOVE_NORMAL worker promoted to imp_main_tid (%04lx, want startup %04lx)",
+      fail("gw2 layout: %s promoted to imp_main_tid (%04lx, want startup %04lx)", stay[i].phase,
            (unsigned long)cur_main, (unsigned long)startup_tid);
-    if (w1.final_is_main != 0 || h1.final_is_main != 0)
-      fail("gw2 layout: ABOVE_NORMAL thread classified as main (worker=%d holder=%d)",
-           w1.final_is_main, h1.final_is_main);
+    if (w[i].final_is_main != 0 || h.final_is_main != 0)
+      fail("gw2 layout: %s or ABOVE_NORMAL holder classified as main (%d, holder=%d)", stay[i].phase,
+           w[i].final_is_main, h.final_is_main);
   }
 
-  /* 2. NORMAL helper (0a78-shaped) contends nrounds times while startup_tid is idle: never promoted. */
-  ResetEvent(held_ev);
-  ResetEvent(done_ev);
-  ResetEvent(probe_wait_entered_ev);
-  gw2_drive_t hn = { &gw2_cs, held_ev, done_ev, nrounds, THREAD_PRIORITY_ABOVE_NORMAL, 0, -1 };
-  gw2_drive_t n1 = { &gw2_cs, held_ev, done_ev, nrounds, THREAD_PRIORITY_NORMAL, 0, -1 };
-  HANDLE thn = CreateThread(NULL, 0, gw2_holder_thread, &hn, 0, NULL);
-  HANDLE tn1 = CreateThread(NULL, 0, gw2_contender_thread, &n1, 0, NULL);
-  if (!thn || !tn1) {
-    fail("gw2 layout: CreateThread for helper phase failed (%lu)", (unsigned long)GetLastError());
-    if (thn) { WaitForSingleObject(thn, 5000); CloseHandle(thn); }
-    if (tn1) { WaitForSingleObject(tn1, 5000); CloseHandle(tn1); }
-  } else {
-    HANDLE pair[2] = { thn, tn1 };
-    if (WaitForMultipleObjects(2, pair, TRUE, 15000) != WAIT_OBJECT_0) {
-      printf("FAIL gw2 layout: helper phase timed out\n");
-      fflush(stdout);
-      ExitProcess(2);
-    }
-    CloseHandle(thn);
-    CloseHandle(tn1);
+  /* 2. Spawned THREAD_PRIORITY_HIGHEST game thread contends: identified as main. */
+  if (gw2_layout_phase("game", &gw2_cs, held_ev, done_ev, THREAD_PRIORITY_HIGHEST, &h, &g)) {
     DWORD cur_main = __atomic_load_n(&imp_main_tid, __ATOMIC_ACQUIRE);
-    if (cur_main != startup_tid)
-      fail("gw2 layout: NORMAL helper promoted to imp_main_tid (%04lx, want startup %04lx)",
-           (unsigned long)cur_main, (unsigned long)startup_tid);
-    if (n1.final_is_main != 0 || hn.final_is_main != 0)
-      fail("gw2 layout: NORMAL helper or ABOVE_NORMAL holder classified as main (helper=%d holder=%d)",
-           n1.final_is_main, hn.final_is_main);
-  }
-
-  /* 3. Spawned THREAD_PRIORITY_HIGHEST game thread contends nrounds times: identified as main. */
-  ResetEvent(held_ev);
-  ResetEvent(done_ev);
-  ResetEvent(probe_wait_entered_ev);
-  gw2_drive_t h2 = { &gw2_cs, held_ev, done_ev, nrounds, THREAD_PRIORITY_ABOVE_NORMAL, 0, -1 };
-  gw2_drive_t g2 = { &gw2_cs, held_ev, done_ev, nrounds, THREAD_PRIORITY_HIGHEST, 0, -1 };
-  HANDLE th2 = CreateThread(NULL, 0, gw2_holder_thread, &h2, 0, NULL);
-  HANDLE tg2 = CreateThread(NULL, 0, gw2_contender_thread, &g2, 0, NULL);
-  if (!th2 || !tg2) {
-    fail("gw2 layout: CreateThread for game phase failed (%lu)", (unsigned long)GetLastError());
-    if (th2) { WaitForSingleObject(th2, 5000); CloseHandle(th2); }
-    if (tg2) { WaitForSingleObject(tg2, 5000); CloseHandle(tg2); }
-  } else {
-    HANDLE pair[2] = { th2, tg2 };
-    if (WaitForMultipleObjects(2, pair, TRUE, 15000) != WAIT_OBJECT_0) {
-      printf("FAIL gw2 layout: game phase timed out\n");
-      fflush(stdout);
-      ExitProcess(2);
-    }
-    CloseHandle(th2);
-    CloseHandle(tg2);
-    DWORD cur_main = __atomic_load_n(&imp_main_tid, __ATOMIC_ACQUIRE);
-    if (cur_main != g2.tid || cur_main == startup_tid)
+    if (cur_main != g.tid || cur_main == startup_tid)
       fail("gw2 layout: spawned HIGHEST game thread %04lx not identified (imp_main_tid=%04lx startup=%04lx)",
-           (unsigned long)g2.tid, (unsigned long)cur_main, (unsigned long)startup_tid);
-    if (g2.final_is_main != 1 || h2.final_is_main != 0)
+           (unsigned long)g.tid, (unsigned long)cur_main, (unsigned long)startup_tid);
+    if (g.final_is_main != 1 || h.final_is_main != 0)
       fail("gw2 layout: wrong classification after HIGHEST identification (game=%d holder=%d)",
-           g2.final_is_main, h2.final_is_main);
+           g.final_is_main, h.final_is_main);
     printf("barge cs gw2 layout: startup %04lx idle, identified HIGHEST game thread %04lx (worker %04lx and NORMAL helper %04lx stayed worker)\n",
-           (unsigned long)startup_tid, (unsigned long)g2.tid, (unsigned long)w1.tid, (unsigned long)n1.tid);
+           (unsigned long)startup_tid, (unsigned long)g.tid, (unsigned long)w[0].tid, (unsigned long)w[1].tid);
   }
 
   imp_wait_addr = probe_real_wait_addr;
@@ -842,27 +805,35 @@ static void check_barge_gw2_layout(void)
   DeleteCriticalSection(&gw2_cs);
 }
 
-static int run_barge_stress(LONG64 rounds, DWORD seconds)
+/* The addon's install on this program's own imports, counting, with barge_cs= and fast_qpc= as given:
+ * the eight slots have to point at its entries, and QueryPerformanceCounter's (whose import before the
+ * install it returns) stays as it was without fast_qpc */
+static void *install_counted(const char *who, const char *barge_cs, const char *fast_qpc)
 {
-  setvbuf(stdout, NULL, _IONBF, 0);
-  InitializeCriticalSection(&log_lock);
   void *orig_qpc = __imp_QueryPerformanceCounter;
   SetEnvironmentVariableA("GW2_UI_SCALE_IMPORTS", "count");
-  SetEnvironmentVariableA("GW2_UI_SCALE_BARGE_CS", "1");
-  SetEnvironmentVariableA("GW2_UI_SCALE_FAST_QPC", NULL);
+  SetEnvironmentVariableA("GW2_UI_SCALE_BARGE_CS", barge_cs);
+  SetEnvironmentVariableA("GW2_UI_SCALE_FAST_QPC", fast_qpc);
   read_config();
   imp_install((uintptr_t)GetModuleHandleW(NULL));
-
   void *const slots[IMP_BASE_N] = { __imp_GetCurrentThreadId, __imp_TlsGetValue, __imp_TryEnterCriticalSection,
                                     __imp_EnterCriticalSection, __imp_LeaveCriticalSection, __imp_InterlockedPopEntrySList,
                                     __imp_InterlockedPushEntrySList, __imp_QueryDepthSList };
   for (int i = 0; i < IMP_BASE_N; i++) {
-    uintptr_t want = i >= IMP_CS_FIRST && i <= IMP_LEAVE ? imp_barge_cs_counted[i - IMP_CS_FIRST] : imp_counted[i];
+    uintptr_t want = barge_cs && i >= IMP_CS_FIRST && i <= IMP_LEAVE ? imp_barge_cs_counted[i - IMP_CS_FIRST] : imp_counted[i];
     if ((uintptr_t)slots[i] != want)
-      fail("barge: import slot %s is %p, want %p", imp_names[i], slots[i], (void *)want);
+      fail("%s: import slot %s is %p, want %p", who, imp_names[i], slots[i], (void *)want);
   }
-  if (__imp_QueryPerformanceCounter != orig_qpc || imp_old[IMP_QPC])
-    fail("barge: QueryPerformanceCounter was touched while GW2_UI_SCALE_FAST_QPC was unset");
+  if (!fast_qpc && (__imp_QueryPerformanceCounter != orig_qpc || imp_old[IMP_QPC]))
+    fail("%s: QueryPerformanceCounter was touched while GW2_UI_SCALE_FAST_QPC was unset", who);
+  return orig_qpc;
+}
+
+static int run_barge_stress(LONG64 rounds, DWORD seconds)
+{
+  setvbuf(stdout, NULL, _IONBF, 0);
+  InitializeCriticalSection(&log_lock);
+  install_counted("barge", "1", NULL);
   if (!imp_wait_addr || !imp_wake_single) fail("barge: RtlWaitOnAddress or RtlWakeAddressSingle not resolved");
   if (failed) return 1;
 
@@ -1068,20 +1039,7 @@ static int run_qpc_stress(LONG64 rounds, DWORD seconds)
 {
   setvbuf(stdout, NULL, _IONBF, 0);
   InitializeCriticalSection(&log_lock);
-  void *orig_qpc = __imp_QueryPerformanceCounter;
-
-  SetEnvironmentVariableA("GW2_UI_SCALE_IMPORTS", "count");
-  SetEnvironmentVariableA("GW2_UI_SCALE_BARGE_CS", NULL);
-  SetEnvironmentVariableA("GW2_UI_SCALE_FAST_QPC", "1");
-  read_config();
-  imp_install((uintptr_t)GetModuleHandleW(NULL));
-
-  void *const slots[IMP_BASE_N] = { __imp_GetCurrentThreadId, __imp_TlsGetValue, __imp_TryEnterCriticalSection,
-                                    __imp_EnterCriticalSection, __imp_LeaveCriticalSection, __imp_InterlockedPopEntrySList,
-                                    __imp_InterlockedPushEntrySList, __imp_QueryDepthSList };
-  for (int i = 0; i < IMP_BASE_N; i++)
-    if ((uintptr_t)slots[i] != imp_counted[i])
-      fail("fast qpc: import slot %s is %p, want %p", imp_names[i], slots[i], (void *)imp_counted[i]);
+  void *orig_qpc = install_counted("fast qpc", NULL, "1");
   int qpc_mode = -1;
   if ((uintptr_t)__imp_QueryPerformanceCounter == imp_fast_qpc_counted[QPC_MODE_SERIALIZE]) qpc_mode = QPC_MODE_SERIALIZE;
   else if ((uintptr_t)__imp_QueryPerformanceCounter == imp_fast_qpc_counted[QPC_MODE_RDTSCP]) qpc_mode = QPC_MODE_RDTSCP;
@@ -1359,19 +1317,7 @@ int main(int argc, char **argv)
                  (void *)GetProcAddress(k, "InterlockedPushEntrySList"), (void *)GetProcAddress(k, "QueryDepthSList") };
 
   /* the addon's install, on this program's own imports; its log goes to stdout's folder */
-  void *orig_qpc = __imp_QueryPerformanceCounter;
-  SetEnvironmentVariableA("GW2_UI_SCALE_IMPORTS", "count");
-  SetEnvironmentVariableA("GW2_UI_SCALE_BARGE_CS", NULL);
-  SetEnvironmentVariableA("GW2_UI_SCALE_FAST_QPC", NULL);
-  read_config();
-  imp_install((uintptr_t)GetModuleHandleW(NULL));
-  void *const slots[IMP_BASE_N] = { __imp_GetCurrentThreadId, __imp_TlsGetValue, __imp_TryEnterCriticalSection,
-                                    __imp_EnterCriticalSection, __imp_LeaveCriticalSection, __imp_InterlockedPopEntrySList,
-                                    __imp_InterlockedPushEntrySList, __imp_QueryDepthSList };
-  for (int i = 0; i < IMP_BASE_N; i++)
-    if ((uintptr_t)slots[i] != imp_counted[i]) fail("the import of %s is %p, not the addon's", imp_names[i], slots[i]);
-  if (__imp_QueryPerformanceCounter != orig_qpc || imp_old[IMP_QPC])
-    fail("QueryPerformanceCounter was touched while GW2_UI_SCALE_FAST_QPC was unset");
+  install_counted("imports", NULL, NULL);
   if (failed) return 1;
   /* (each read of a function's name reads its import slot: now the counting entries) */
   bodies = (way_t){ GetCurrentThreadId, TlsGetValue, TryEnterCriticalSection, EnterCriticalSection, LeaveCriticalSection,

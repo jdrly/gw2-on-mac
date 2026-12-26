@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# The shared host cache's lock and verified downloads, for build.sh and scripts/onmac-kit.sh. The
-# script that sources this sets ROOT (this checkout) and CACHE (the shared cache).
+# The shared host cache's lock and verified downloads, for build.sh, scripts/onmac-kit.sh,
+# scripts/stage-components.sh and scripts/release.sh. The script that sources this sets ROOT (this
+# checkout) and CACHE (the shared cache).
 
 # acquire_lock <lockdir>: atomic mkdir lock with serialized stale-owner reclaim
 acquire_lock() {

@@ -79,7 +79,7 @@ set -euo pipefail
 # The app's logs folder (as gw2om.sh's APP_FOLDER)
 APP_FOLDER="GW2 on Mac arm64"
 
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 KEEP="" FROM=0 TO="" RANGE=""
 while [ $# -gt 0 ]; do

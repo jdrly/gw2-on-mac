@@ -244,6 +244,26 @@ static uint64_t table_sig(const table_t *t)
 enum { IMPORTS_OFF, IMPORTS_ON, IMPORTS_COUNT };
 static struct { int enabled, sans_keep, cinema, imports, barge_cs, fast_qpc, queue_probe, queue_lockfree; uint32_t keep; double scale, csspin, launcher; } cfg;  /* keep: bit per font index */
 
+/* An option's value into v: the environment variable's, else the ini's, else "0"; 1 when the
+ * environment had it */
+static int env_or_ini(const char *name, const char *key, char *v, DWORD size, const char *path)
+{
+  char env[16];
+  DWORD n = GetEnvironmentVariableA(name, env, sizeof env);
+  if (n >= sizeof env) snprintf(v, size, "(%lu characters)", (unsigned long)n);  /* too long: no option's value */
+  else if (n) snprintf(v, size, "%s", env);
+  else GetPrivateProfileStringA("ui-scale", key, "0", v, size, path);
+  return n != 0;
+}
+
+static int flag_option(const char *name, const char *key, const char *path, int *from_env)
+{
+  char v[64];
+  *from_env = env_or_ini(name, key, v, sizeof v, path);
+  if (strcmp(v, "0") && strcmp(v, "1")) ui_log("config: %s=%s is not 0 or 1; using 0 (off)", key, v);
+  return !strcmp(v, "1");
+}
+
 static void read_config(void)
 {
   char path[MAX_PATH + 32], v[64], *end;
@@ -286,46 +306,15 @@ static void read_config(void)
     ui_log("config: launcher=%s is not 0 or a scale from 1 to %g; using 0 (off)", v, LAUNCHER_MAX);
     cfg.launcher = 0;
   }
-  /* imports: the ini's, unless GW2_UI_SCALE_IMPORTS is set (a development build's dev-switches.conf) */
-  char env[16];
-  DWORD en = GetEnvironmentVariableA("GW2_UI_SCALE_IMPORTS", env, sizeof env);
-  if (en >= sizeof env) snprintf(v, sizeof v, "(%lu characters)", (unsigned long)en);  /* too long: not 0, 1 or count */
-  else if (en) snprintf(v, sizeof v, "%s", env);
-  else GetPrivateProfileStringA("ui-scale", "imports", "0", v, sizeof v, path);
+  /* each of these is the ini's, unless its environment variable is set (a development build's
+   * dev-switches.conf); barge_cs and fast_qpc are active only with imports= */
+  int en = env_or_ini("GW2_UI_SCALE_IMPORTS", "imports", v, sizeof v, path), ben, qen, pen, len;
   cfg.imports = !strcmp(v, "1") ? IMPORTS_ON : !lstrcmpiA(v, "count") ? IMPORTS_COUNT : IMPORTS_OFF;
   if (cfg.imports == IMPORTS_OFF && strcmp(v, "0")) ui_log("config: imports=%s is not 0, 1 or count; using 0 (off)", v);
-  /* barge_cs: off by default; GW2_UI_SCALE_BARGE_CS wins over the ini, active only with imports= */
-  char benv[16];
-  DWORD ben = GetEnvironmentVariableA("GW2_UI_SCALE_BARGE_CS", benv, sizeof benv);
-  if (ben >= sizeof benv) snprintf(v, sizeof v, "(%lu characters)", (unsigned long)ben);
-  else if (ben) snprintf(v, sizeof v, "%s", benv);
-  else GetPrivateProfileStringA("ui-scale", "barge_cs", "0", v, sizeof v, path);
-  cfg.barge_cs = !strcmp(v, "1");
-  if (!cfg.barge_cs && strcmp(v, "0")) ui_log("config: barge_cs=%s is not 0 or 1; using 0 (off)", v);
-  /* fast_qpc: off by default; GW2_UI_SCALE_FAST_QPC wins over the ini, active only with imports= */
-  char qenv[16];
-  DWORD qen = GetEnvironmentVariableA("GW2_UI_SCALE_FAST_QPC", qenv, sizeof qenv);
-  if (qen >= sizeof qenv) snprintf(v, sizeof v, "(%lu characters)", (unsigned long)qen);
-  else if (qen) snprintf(v, sizeof v, "%s", qenv);
-  else GetPrivateProfileStringA("ui-scale", "fast_qpc", "0", v, sizeof v, path);
-  cfg.fast_qpc = !strcmp(v, "1");
-  if (!cfg.fast_qpc && strcmp(v, "0")) ui_log("config: fast_qpc=%s is not 0 or 1; using 0 (off)", v);
-  /* queue_probe: off by default; GW2_UI_SCALE_QUEUE_PROBE wins over the ini */
-  char penv[16];
-  DWORD pen = GetEnvironmentVariableA("GW2_UI_SCALE_QUEUE_PROBE", penv, sizeof penv);
-  if (pen >= sizeof penv) snprintf(v, sizeof v, "(%lu characters)", (unsigned long)pen);
-  else if (pen) snprintf(v, sizeof v, "%s", penv);
-  else GetPrivateProfileStringA("ui-scale", "queue_probe", "0", v, sizeof v, path);
-  cfg.queue_probe = !strcmp(v, "1");
-  if (!cfg.queue_probe && strcmp(v, "0")) ui_log("config: queue_probe=%s is not 0 or 1; using 0 (off)", v);
-  /* queue_lockfree: off by default; GW2_UI_SCALE_QUEUE_LOCKFREE wins over the ini */
-  char lenv[16];
-  DWORD len = GetEnvironmentVariableA("GW2_UI_SCALE_QUEUE_LOCKFREE", lenv, sizeof lenv);
-  if (len >= sizeof lenv) snprintf(v, sizeof v, "(%lu characters)", (unsigned long)len);
-  else if (len) snprintf(v, sizeof v, "%s", lenv);
-  else GetPrivateProfileStringA("ui-scale", "queue_lockfree", "0", v, sizeof v, path);
-  cfg.queue_lockfree = !strcmp(v, "1");
-  if (!cfg.queue_lockfree && strcmp(v, "0")) ui_log("config: queue_lockfree=%s is not 0 or 1; using 0 (off)", v);
+  cfg.barge_cs = flag_option("GW2_UI_SCALE_BARGE_CS", "barge_cs", path, &ben);
+  cfg.fast_qpc = flag_option("GW2_UI_SCALE_FAST_QPC", "fast_qpc", path, &qen);
+  cfg.queue_probe = flag_option("GW2_UI_SCALE_QUEUE_PROBE", "queue_probe", path, &pen);
+  cfg.queue_lockfree = flag_option("GW2_UI_SCALE_QUEUE_LOCKFREE", "queue_lockfree", path, &len);
   ui_log("config %s: enabled=%d scale=%.3f sans=%s keep=%s cinema=%d csspin=%g imports=%s%s barge_cs=%d%s fast_qpc=%d%s "
          "queue_probe=%d%s queue_lockfree=%d%s launcher=%g", path,
          cfg.enabled, cfg.scale, cfg.sans_keep ? "keep" : "cronos", keep, cfg.cinema, cfg.csspin,
@@ -681,7 +670,6 @@ static int cine_tramp(uint8_t *c, uintptr_t va, uintptr_t back, uintptr_t inv_va
   return ok && n <= CINE_SLOTS ? n : 0;
 }
 
-static uintptr_t cine_site, cine_page;
 static cine_slots_t *cine_slots;
 
 /* The site, checked: the pattern once, its call is the font context's getter, and the height's use
@@ -744,8 +732,6 @@ static void cine_install(void)
   memcpy((void *)site, jmp, CINE_SITE_LEN);
   VirtualProtect((void *)site, CINE_SITE_LEN, old, &tmp);
   FlushInstructionCache(GetCurrentProcess(), (void *)site, CINE_SITE_LEN);
-  cine_site = site;
-  cine_page = (uintptr_t)page;
   cine_slots = (cine_slots_t *)(page + CINE_SLOTS);
   ui_log("cinema text: detour at +%llx -> %p (%d bytes): its height is now its font's pixel height (/ 1/scale)",
          (unsigned long long)(site - image), (void *)page, n);
@@ -1727,12 +1713,9 @@ static int barge_cs_decide(CRITICAL_SECTION *cs, int is_try, DWORD tid)
   }
 }
 
-BOOL WINAPI barge_cs_untagged_try_enter(CRITICAL_SECTION *cs, DWORD tid)
+/* 1 when the section was free or already this thread's, now entered (once more) */
+static inline int barge_cs_take(CRITICAL_SECTION *cs, DWORD tid)
 {
-  int r = barge_cs_decide(cs, 1, tid);
-  if (r > 0) return 1;
-  if (r == -2) return 0;
-  if (r == -1) return imp_old[IMP_CS_FIRST] ? ((BOOL (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_CS_FIRST])(cs) : 0;
   if (barge_cs_try_lock(&cs->LockCount)) {
     cs->OwningThread = (HANDLE)(uintptr_t)tid;
     cs->RecursionCount = 1;
@@ -1745,6 +1728,15 @@ BOOL WINAPI barge_cs_untagged_try_enter(CRITICAL_SECTION *cs, DWORD tid)
   return 0;
 }
 
+BOOL WINAPI barge_cs_untagged_try_enter(CRITICAL_SECTION *cs, DWORD tid)
+{
+  int r = barge_cs_decide(cs, 1, tid);
+  if (r > 0) return 1;
+  if (r == -2) return 0;
+  if (r == -1) return imp_old[IMP_CS_FIRST] ? ((BOOL (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_CS_FIRST])(cs) : 0;
+  return barge_cs_take(cs, tid);
+}
+
 LONG WINAPI barge_cs_untagged_enter(CRITICAL_SECTION *cs, DWORD tid)
 {
   int r = barge_cs_decide(cs, 0, tid);
@@ -1753,16 +1745,7 @@ LONG WINAPI barge_cs_untagged_enter(CRITICAL_SECTION *cs, DWORD tid)
     if (imp_old[IMP_ENTER]) ((void (WINAPI *)(CRITICAL_SECTION *))imp_old[IMP_ENTER])(cs);
     return 0;
   }
-  if (barge_cs_try_lock(&cs->LockCount)) {
-    cs->OwningThread = (HANDLE)(uintptr_t)tid;
-    cs->RecursionCount = 1;
-    return 0;
-  }
-  if (cs->OwningThread == (HANDLE)(uintptr_t)tid) {
-    cs->RecursionCount++;
-    return 0;
-  }
-  return barge_cs_enter_slow(cs, tid);
+  return barge_cs_take(cs, tid) ? 0 : barge_cs_enter_slow(cs, tid);
 }
 
 LONG WINAPI barge_cs_untagged_leave(CRITICAL_SECTION *cs)
@@ -2529,8 +2512,8 @@ static DWORD WINAPI worker(LPVOID arg)
 {
   (void)arg;
   if (!locate()) { ui_log("writing nothing this session"); return 0; }
-  if (cfg.enabled && cfg.cinema) cine_install();
-  else ui_log("cinema text: left as it is (%s)", cfg.enabled ? "cinema=0" : "enabled=0");
+  if (cfg.cinema) cine_install();
+  else ui_log("cinema text: left as it is (cinema=0)");
 
   enum { WAITING, APPLIED, STOPPED } state = WAITING;
   uint64_t stopped_sig = 0;

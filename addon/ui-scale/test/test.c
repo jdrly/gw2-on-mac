@@ -92,7 +92,6 @@ BOOL test_qpc(LARGE_INTEGER *c)
 }
 void test_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx)
 {
-  (void)subleaf;
   *eax = *ebx = *ecx = *edx = 0;
   if (leaf == 0) *eax = mock_max_basic;
   else if (leaf == 1) *edx = mock_rdtsc_bit ? (1u << 4) : 0;
@@ -523,47 +522,47 @@ static void build_exe(void)
 
 /* Builds the exe, sets the ini, the environment and the hooks, runs imp_install; 1 when the exe is
  * unchanged */
-static int imp_run(const char *name, const char *enabled, const char *ini, const char *env)
+static int imp_load(const char *name, const char *enabled, const char *ini, const char *env,
+                    const char *b_ini, const char *b_env, const char *q_ini, const char *q_env)
 {
   static uint8_t before[sizeof xi];
   printf("--- %s\n", name);
   build_exe();
   memcpy(before, xi, sizeof xi);
-  ini_scale = ini_sans = ini_keep = ini_csspin = ini_barge_cs = env_barge_cs = ini_fast_qpc = env_fast_qpc = NULL;
-  ini_enabled = enabled;
-  ini_imports = ini;
-  env_imports = env;
-  memset(imp_old, 0, sizeof imp_old);
-  imp_unwait = 0;
-  protects = vehs = protect_fail_at = 0;
-  read_config();
-  imp_install((uintptr_t)xi);
-  unwait_ok = wait_addr_ok = wake_single_ok = veh_ok = protect_ok = 1;
-  return !memcmp(xi, before, sizeof xi);
-}
-
-static int imp_barge_run(const char *name, const char *enabled, const char *ini, const char *env,
-                         const char *b_ini, const char *b_env)
-{
-  static uint8_t before[sizeof xi];
-  printf("--- %s\n", name);
-  build_exe();
-  memcpy(before, xi, sizeof xi);
-  ini_scale = ini_sans = ini_keep = ini_csspin = NULL;
+  ini_scale = ini_sans = ini_keep = ini_csspin = ini_launcher = NULL;
   ini_enabled = enabled;
   ini_imports = ini;
   env_imports = env;
   ini_barge_cs = b_ini;
   env_barge_cs = b_env;
-  ini_fast_qpc = env_fast_qpc = NULL;
+  ini_fast_qpc = q_ini;
+  env_fast_qpc = q_env;
   memset(imp_old, 0, sizeof imp_old);
   imp_unwait = 0;
+  qpc_base_tsc = 0; qpc_base_qpc = 0; qpc_mul = 0; qpc_shift = 0;
   protects = vehs = 0;
   read_config();
   imp_install((uintptr_t)xi);
   unwait_ok = wait_addr_ok = wake_single_ok = veh_ok = protect_ok = 1;
   protect_fail_at = 0;
   return !memcmp(xi, before, sizeof xi);
+}
+
+static int imp_run(const char *name, const char *enabled, const char *ini, const char *env)
+{
+  return imp_load(name, enabled, ini, env, NULL, NULL, NULL, NULL);
+}
+
+static int imp_barge_run(const char *name, const char *enabled, const char *ini, const char *env,
+                         const char *b_ini, const char *b_env)
+{
+  return imp_load(name, enabled, ini, env, b_ini, b_env, NULL, NULL);
+}
+
+static int imp_qpc_run(const char *name, const char *enabled, const char *ini, const char *env,
+                       const char *q_ini, const char *q_env, const char *b_ini)
+{
+  return imp_load(name, enabled, ini, env, b_ini, NULL, q_ini, q_env);
 }
 
 /* every slot i in `bits` points at to[i] (or barge_to[i-2] when barge_to != NULL and 2<=i<=4)
@@ -628,12 +627,10 @@ static void test_imports(void)
 
   build_exe();
   xput(0x300 + 8 * 3, 0x1111);
-  uint8_t before[sizeof xi];
   ini_imports = "1"; env_imports = NULL; ini_enabled = NULL;
   memset(imp_old, 0, sizeof imp_old);
   printf("--- imports=1, EnterCriticalSection's slot outside kernel32 and ntdll\n");
   read_config();
-  memcpy(before, xi, sizeof xi);
   imp_install((uintptr_t)xi);
   xi_want[3] = 0x1111;
   CHECK(imp_slots(imp_bodies, 0xf7) && !imp_old[3], "a slot outside kernel32 and ntdll changed, or the rest didn't");
@@ -1864,44 +1861,9 @@ static void reset_qpc_mocks(void)
   protect_fail_at = 0;
 }
 
-static int imp_qpc_run(const char *name, const char *enabled, const char *ini, const char *env,
-                       const char *q_ini, const char *q_env, const char *b_ini)
+static int64_t fast_qpc_now(void)
 {
-  static uint8_t before[sizeof xi];
-  printf("--- %s\n", name);
-  build_exe();
-  memcpy(before, xi, sizeof xi);
-  ini_scale = ini_sans = ini_keep = ini_csspin = env_barge_cs = ini_launcher = NULL;
-  ini_enabled = enabled;
-  ini_imports = ini;
-  env_imports = env;
-  ini_barge_cs = b_ini;
-  ini_fast_qpc = q_ini;
-  env_fast_qpc = q_env;
-  memset(imp_old, 0, sizeof imp_old);
-  imp_unwait = 0;
-  qpc_base_tsc = 0; qpc_base_qpc = 0; qpc_mul = 0; qpc_shift = 0;
-  protects = vehs = 0;
-  read_config();
-  imp_install((uintptr_t)xi);
-  return !memcmp(xi, before, sizeof xi);
-}
-
-/* C mirror of imports.S's imp_QueryPerformanceCounter_* (NULL & counter-reset delegation + 128-bit scale) */
-static int mock_qpc_null_calls, mock_qpc_fallback_calls;
-static BOOL WINAPI mock_old_qpc(LARGE_INTEGER *out)
-{
-  if (out == NULL) { mock_qpc_null_calls++; return 0; }
-  mock_qpc_fallback_calls++;
-  return test_qpc(out);
-}
-static BOOL fast_qpc_mirror(LARGE_INTEGER *out)
-{
-  if (!out) return ((BOOL (WINAPI *)(LARGE_INTEGER *))imp_old[IMP_QPC])(NULL);
-  uint64_t tsc = qpc_rdtsc_ordered(QPC_MODE_SERIALIZE);
-  if (tsc < qpc_base_tsc) return ((BOOL (WINAPI *)(LARGE_INTEGER *))imp_old[IMP_QPC])(out);
-  out->QuadPart = qpc_from_tsc(tsc, qpc_base_tsc, qpc_base_qpc, qpc_mul, qpc_shift);
-  return 1;
+  return qpc_from_tsc(qpc_rdtsc_ordered(QPC_MODE_SERIALIZE), qpc_base_tsc, qpc_base_qpc, qpc_mul, qpc_shift);
 }
 
 #define QPC_MT_THREADS 8
@@ -1910,11 +1872,9 @@ static volatile LONG qpc_mt_errors;
 static void *qpc_mt_worker(void *arg)
 {
   (void)arg;
-  LARGE_INTEGER prev, cur;
-  prev.QuadPart = 0;
-  if (!fast_qpc_mirror(&prev)) InterlockedIncrement(&qpc_mt_errors);
+  int64_t prev = fast_qpc_now(), cur;
   for (int i = 0; i < QPC_MT_ITERS; i++) {
-    if (!fast_qpc_mirror(&cur) || cur.QuadPart < prev.QuadPart) InterlockedIncrement(&qpc_mt_errors);
+    if ((cur = fast_qpc_now()) < prev) InterlockedIncrement(&qpc_mt_errors);
     prev = cur;
   }
   return NULL;
@@ -2136,18 +2096,7 @@ static void test_fast_qpc(void)
     }
   }
 
-  /* 6. NULL pointer & counter-reset delegation */
-  reset_qpc_mocks();
-  imp_old[IMP_QPC] = (uintptr_t)mock_old_qpc;
-  mock_qpc_null_calls = mock_qpc_fallback_calls = 0;
-  CHECK(!fast_qpc_mirror(NULL) && mock_qpc_null_calls == 1,
-        "NULL pointer was not delegated to imp_old[IMP_QPC]");
-  qpc_base_tsc = test_rdtsc() + 1000000000ull;
-  LARGE_INTEGER reset_q = { 0 };
-  CHECK(fast_qpc_mirror(&reset_q) && mock_qpc_fallback_calls == 1 && reset_q.QuadPart == 10000000,
-        "counter reset (tsc < base_tsc) did not delegate to imp_old[IMP_QPC]");
-
-  /* 7. Real host monotonic clock: calibration accuracy over usleep(50 ms) + multi-threaded monotonicity */
+  /* 6. Real host monotonic clock: calibration accuracy over usleep(50 ms) + multi-threaded monotonicity */
   for (int mode = 0; mode < 2; mode++) {
     reset_qpc_mocks();
     qpc_realtime = 1;
@@ -2159,12 +2108,13 @@ static void test_fast_qpc(void)
     uint64_t tsc_hz = 0, qpf = 0;
     CHECK(qpc_calibrate(why, sizeof why, &src, &qpc_mode, &tsc_hz, &qpf),
           "realtime calibrate mode %d failed: %s", mode, why);
-    LARGE_INTEGER r0, f0, r1, f1;
-    CHECK(test_qpc(&r0) && fast_qpc_mirror(&f0), "initial realtime read");
+    LARGE_INTEGER r0, r1;
+    CHECK(test_qpc(&r0), "initial realtime read");
+    int64_t f0 = fast_qpc_now();
     usleep(50000);  /* 50 ms */
-    CHECK(test_qpc(&r1) && fast_qpc_mirror(&f1), "final realtime read");
-    int64_t rdelta = r1.QuadPart - r0.QuadPart;
-    int64_t fdelta = f1.QuadPart - f0.QuadPart;
+    CHECK(test_qpc(&r1), "final realtime read");
+    int64_t f1 = fast_qpc_now(), rdelta = r1.QuadPart - r0.QuadPart;
+    int64_t fdelta = f1 - f0;
     int64_t drift = fdelta >= rdelta ? fdelta - rdelta : rdelta - fdelta;
     printf("realtime fast_qpc (%s): real_delta=%lld fast_delta=%lld drift=%lld ticks\n",
            src ? src : "?", (long long)rdelta, (long long)fdelta, (long long)drift);
@@ -2173,14 +2123,13 @@ static void test_fast_qpc(void)
   }
 
   /* Tight loop + 8-thread strict monotonicity */
-  LARGE_INTEGER prev, cur;
-  CHECK(fast_qpc_mirror(&prev), "tight loop start");
-  int64_t start_ts = prev.QuadPart;
+  int64_t start_ts = fast_qpc_now(), prev = start_ts;
   for (int i = 0; i < 200000; i++) {
-    CHECK(fast_qpc_mirror(&cur) && cur.QuadPart >= prev.QuadPart, "tight loop went backwards");
+    int64_t cur = fast_qpc_now();
+    CHECK(cur >= prev, "tight loop went backwards");
     prev = cur;
   }
-  CHECK(prev.QuadPart > start_ts, "tight loop QPC did not advance");
+  CHECK(prev > start_ts, "tight loop QPC did not advance");
 
   qpc_mt_errors = 0;
   pthread_t ths[QPC_MT_THREADS];
@@ -2445,9 +2394,10 @@ static void qf_run_counts(void)
   for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
 }
 
-/* The load (ui_scale_load) over the made-up image, the detours' page in the same mapping; 1 when the
- * image is unchanged */
-static int queue_run(const char *name, const char *enabled, const char *ini, const char *env, int page, int fail_at)
+/* The load (ui_scale_load) over the made-up image, the detours' page in the same mapping and the pool
+ * as given; 1 when the image is unchanged */
+static int queue_load(const char *name, const char *enabled, const char *p_ini, const char *p_env,
+                      const char *l_ini, const char *l_env, int page, uint8_t *pool, int fail_at)
 {
   static uint8_t before[QF_SIZE];
   printf("--- %s\n", name);
@@ -2455,18 +2405,25 @@ static int queue_run(const char *name, const char *enabled, const char *ini, con
   ini_scale = ini_sans = ini_keep = ini_csspin = ini_imports = env_imports = ini_barge_cs = env_barge_cs =
     ini_fast_qpc = env_fast_qpc = ini_launcher = NULL;
   ini_enabled = enabled;
-  ini_queue_probe = ini;
-  env_queue_probe = env;
-  probe_on = protects = allocs = frees = 0;
+  ini_queue_probe = p_ini;
+  env_queue_probe = p_env;
+  ini_queue_lockfree = l_ini;
+  env_queue_lockfree = l_env;
+  lockfree_on = probe_on = protects = allocs = frees = 0;
   protect_ok = 1;
   protect_fail_at = fail_at;
   alloc_page = page ? qf_image + QF_SIZE : NULL;
+  alloc_pool = pool;
   reset_log_cap();
   ui_scale_load((uintptr_t)qf_image);
   protect_fail_at = 0;
-  alloc_page = NULL;
-  ini_queue_probe = env_queue_probe = NULL;
-  return !memcmp(before, qf_image, QF_SIZE) && !probe_on;
+  alloc_page = alloc_pool = NULL;
+  ini_queue_probe = env_queue_probe = ini_queue_lockfree = env_queue_lockfree = NULL;
+  return !memcmp(before, qf_image, QF_SIZE);
+}
+static int queue_run(const char *name, const char *enabled, const char *ini, const char *env, int page, int fail_at)
+{
+  return queue_load(name, enabled, ini, env, NULL, NULL, page, NULL, fail_at) && !probe_on;
 }
 
 static void test_queue_probe(void)
@@ -2609,30 +2566,10 @@ static uintptr_t WINAPI lff_c_drain(uintptr_t a, uintptr_t b, uintptr_t c, uintp
   return lff_drain_body();
 }
 
-/* The load over the image, the detours' page and the pool as given; 1 when the image is unchanged */
 static int lf_probe;  /* queue_probe= in the ini beside it */
 static int lf_run(const char *name, const char *enabled, const char *ini, const char *env, int page, int pool, int fail_at)
 {
-  static uint8_t before[QF_SIZE];
-  printf("--- %s\n", name);
-  memcpy(before, qf_image, QF_SIZE);
-  ini_scale = ini_sans = ini_keep = ini_csspin = ini_imports = env_imports = ini_barge_cs = env_barge_cs =
-    ini_fast_qpc = env_fast_qpc = ini_launcher = env_queue_probe = NULL;
-  ini_enabled = enabled;
-  ini_queue_probe = lf_probe ? "1" : NULL;
-  ini_queue_lockfree = ini;
-  env_queue_lockfree = env;
-  lockfree_on = probe_on = protects = allocs = frees = 0;
-  protect_ok = 1;
-  protect_fail_at = fail_at;
-  alloc_page = page ? qf_image + QF_SIZE : NULL;
-  alloc_pool = pool ? lf_pool : NULL;
-  reset_log_cap();
-  ui_scale_load((uintptr_t)qf_image);
-  protect_fail_at = 0;
-  alloc_page = alloc_pool = NULL;
-  ini_queue_lockfree = env_queue_lockfree = ini_queue_probe = NULL;
-  return !memcmp(before, qf_image, QF_SIZE) && !lockfree_on;
+  return queue_load(name, enabled, lf_probe ? "1" : NULL, NULL, ini, env, page, pool ? lf_pool : NULL, fail_at) && !lockfree_on;
 }
 static int lf_refused(const char *name, const char *why)
 {

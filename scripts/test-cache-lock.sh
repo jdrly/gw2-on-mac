@@ -13,8 +13,8 @@ trap 'rm -rf "$d"' EXIT
 # hold_and_stop <script>: a subshell with the script's traps gets TERM while it holds the lock. The
 # moment the lock is removed, a sibling takes it.
 hold_and_stop() (
-  # shellcheck disable=SC2034 # the scripts' cleanup() reads them (release.sh calls tmp dl_tmp)
-  lock="$d/lock" tmp="$d/tmp" dl_tmp="$d/tmp" have_lock=1
+  # shellcheck disable=SC2034 # the scripts' cleanup() reads them
+  lock="$d/lock" tmp="$d/tmp" have_lock=1
   mkdir "$lock" "$tmp"
   rm() {
     command rm "$@"
@@ -38,4 +38,4 @@ for f in build.sh scripts/*.sh; do
     { echo "$f: TERM removed the lock $(grep -c . "$d/removed") times, the sibling's too" >&2; exit 1; }
   echo "ok: $f"
 done
-[ "$n" = 5 ] || { echo "Found $n scripts with a cache lock's cleanup(), not 5" >&2; exit 1; }
+[ "$n" = 3 ] || { echo "Found $n scripts with a cache lock's cleanup(), not 3" >&2; exit 1; }

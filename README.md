@@ -1597,7 +1597,7 @@ the cursor off would drop the game out of direct presentation. The SWG-specific
 `IgnoreStaleCursorWarps` stays off.
 
 The same driver build carries SWTOR on Mac's game keys by keyboard position,
-`winemac-physical-keys.patch` with its `PhysicalKeyboard` value. It does nothing unless the
+with the `PhysicalKeyboard` value. It does nothing unless the
 registry turns it on, and this app never does.
 
 ## How addons load
@@ -2355,7 +2355,6 @@ src/helpers/steam-probe/   gw2-steam-probe, whether the Steam for Mac that is ru
                            tests: make -C src/helpers/steam-probe test-asan
 src/fonts/, src/art/, src/AppIcon.icon, src/make-icon.swift, src/Info.plist
 addon/ui-scale/            the interface addon's source (version.dll) and its native test
-patches/                   the patches to Wine in the bundled ntdll.so, wineserver and Mac driver
 onmac-kit.lock             the pinned launcher kit (see Building)
 scripts/                   stage-components, onmac-kit, shared-cache, build-addon, test-sandbox,
                            classify-changes, pin-bleed-report, ui-render, session-report, release, app-files,
