@@ -1992,6 +1992,8 @@ run before.
   half through the bodies and half through kernel32, with a ninth thread unmapping entries of one
   list while the others pop. The same program then tests the barging lock, the user-space clock and
   the queue's probe, and the queue's lock-free pool with 17 workers, 10 s in each of three processes.
+  Last, `scripts/test-unixlib.sh` puts my `gw2steamclient` where the app puts it and loads it there,
+  which fails when Wine doesn't find its Unix half.
   The app's build takes `version.dll` from the components archive instead.
 
 The Dev build workflow runs none of these. It stages the Mullion I name and an addon built on the
@@ -2076,6 +2078,7 @@ localhost (`scripts/sandbox/arenanet-fixture.py`). It covers:
   with their `Z:\` paths, a dummy GW2 API key in the game's
   log, which must be nowhere in the zip, the session report's crash line, a release build's Collect Logs,
   uninstall, and a failed install's rollback
+- each DLL of mine with a Unix half: both files in the engine where Wine looks for the pair
 - Steam for Mac: each answer of the probe and what the app makes of it, when Play starts Steam, my
   `gw2steamclient` put in and repaired, the registry value written, kept and put back, also after a
   killed watcher, the direct start with both app ids, `--buy-gems` for one session, `-provider

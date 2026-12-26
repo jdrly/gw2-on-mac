@@ -171,6 +171,9 @@ check "  no Windows Steam: none in the bottle, none downloaded or started" \
   eval '[ ! -e "$STEAM" ] && ! ls "$CACHE/downloads" | grep -qi steam && ! grep -qi "steam.exe\|steamsetup" "$STANDIN_LOG"'
 check "my gw2steamclient in place, and nothing about it in the registry before a Play" \
   eval 'steamclient_is && ! grep -q SteamClientDll64 "$BOTTLE/user.reg" && [ ! -e "$AD/steamclient-was" ]'
+lost="$(unixlibs_lost)"
+check "every DLL of mine with a Unix half is in the engine next to it, where Wine looks for the pair" [ -z "$lost" ]
+[ -z "$lost" ] || printf '%s\n' "$lost" | sed 's/^/         /'
 check "the engine is the stand-in as it ships (no files removed inside wine.app)" [ "$(engine_diff)" = "$SDK_DIFF" ]
 check "  and its KosmicKrisp is $(kkb && echo mine || echo "the engine's own")" kk_is "$(kkb && echo mine || echo engine)"
 check "  wine.app's loader files have the stand-in's hashes and SharedSupport is a real directory" \
