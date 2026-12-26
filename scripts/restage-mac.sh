@@ -75,15 +75,15 @@ sign_item() {
   codesign --force --timestamp --options runtime --sign "$IDENTITY" "$@"
 }
 
-# sign_if_needed <file> [<codesign's options>...]
+# sign_if_needed <file> [<codesign's options>...]: 1 when its signature is already mine
 sign_if_needed() {
   local target=$1
   shift
   if already_signed "$target"; then
     return 1
   fi
-  sign_item "$@" "$target"
-  return 0
+  # (the callers' if and || turn set -e off in here)
+  sign_item "$@" "$target" || { echo "restage-mac: codesign couldn't sign $target" >&2; exit 1; }
 }
 
 OUT_APP="$APP"
@@ -120,7 +120,6 @@ if [ "$IDENTITY" != "-" ]; then
     "$R/components/mullion/aarch64-unix/winemetal.so" \
     "$R/components/ntdll/ntdll.so" \
     "$R/components/macdrv/winemac.so" \
-    "$R/components/macdrv/win32u.so" \
     "$R/components/gw2steamclient/gw2steamclient.so" \
     "$R/components/fex/aarch64-unix/libarm64ecfex.so" \
     "$R/components/kosmickrisp/libvulkan_kosmickrisp.dylib"; do

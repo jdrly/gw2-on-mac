@@ -188,51 +188,30 @@ for k in $keys; do
   grep -q "^$k=" "$P/ui-scale/gw2-ui-scale.ini" ||
     { echo "$P/ui-scale/gw2-ui-scale.ini has no $k=: it is older than addon/ui-scale; restage it" >&2; exit 1; }
 done
-# My Wine builds, each optional: its VERSION names the fork's commit ("commit: <full sha>").
-# wine_build <dir> <file>...: "<commit> <each file's sha256>", or nothing without <dir>
-wine_build() {
+# My builds of Wine's libraries, FEX and KosmicKrisp, each optional: its VERSION names the fork's
+# commit ("commit: <full sha>").
+# component_build <dir> <its files> <file>...: "<commit> <each file's sha256>", or nothing without <dir>
+component_build() {
   local f commit line
   [ -d "$P/$1" ] || return 0
-  for f in "${@:2}" VERSION LICENSE COPYING.LIB SHA256SUMS; do
+  for f in $2 SHA256SUMS; do
     [ -f "$P/$1/$f" ] || { echo "Missing $P/$1/$f; run scripts/stage-components.sh" >&2; exit 1; }
   done
   check_record "$P/$1"
   commit="$(sed -n 's/^commit: \([0-9a-f]\{40\}\)$/\1/p' "$P/$1/VERSION")"
   [ -n "$commit" ] || { echo "$P/$1/VERSION names no commit (a line commit: <full sha>)" >&2; exit 1; }
   line="$commit"
-  for f in "${@:2}"; do line="$line $(sha "$P/$1/$f")"; done
+  for f in "${@:3}"; do line="$line $(sha "$P/$1/$f")"; done
   echo "$line"
 }
-NTDLL_BUILD="$(wine_build ntdll ntdll.so)"
-MACDRV_BUILD="$(wine_build macdrv winemac.so)"
-STEAMCLIENT_BUILD="$(wine_build gw2steamclient gw2steamclient.dll gw2steamclient.so)"
-NTDLL_COMMIT="${NTDLL_BUILD%% *}" MACDRV_COMMIT="${MACDRV_BUILD%% *}" STEAMCLIENT_COMMIT="${STEAMCLIENT_BUILD%% *}"
-# My FEX, optional too (prebuilt/fex: its ARM64EC half, VERSION, LICENSE, NOTICES): FEX_BUILD is
-# "<commit> <libarm64ecfex.dll's sha256>", or nothing
 FEX_FILES="aarch64-windows/libarm64ecfex.dll aarch64-unix/libarm64ecfex.so VERSION LICENSE NOTICES"
-FEX_BUILD=""
-if [ -d "$P/fex" ]; then
-  for f in $FEX_FILES SHA256SUMS; do
-    [ -f "$P/fex/$f" ] || { echo "Missing $P/fex/$f; run scripts/stage-components.sh" >&2; exit 1; }
-  done
-  check_record "$P/fex"
-  FEX_COMMIT="$(sed -n 's/^commit: \([0-9a-f]\{40\}\)$/\1/p' "$P/fex/VERSION")"
-  [ -n "$FEX_COMMIT" ] || { echo "$P/fex/VERSION names no commit (a line commit: <full sha>)" >&2; exit 1; }
-  FEX_BUILD="$FEX_COMMIT $(sha "$P/fex/aarch64-windows/libarm64ecfex.dll")"
-fi
-# My KosmicKrisp, optional too (prebuilt/kosmickrisp: the Vulkan driver, VERSION, LICENSE.rst):
-# KK_BUILD is "<commit> <libvulkan_kosmickrisp.dylib's sha256>", or nothing
 KK_FILES="libvulkan_kosmickrisp.dylib VERSION LICENSE.rst"
-KK_BUILD=""
-if [ -d "$P/kosmickrisp" ]; then
-  for f in $KK_FILES SHA256SUMS; do
-    [ -f "$P/kosmickrisp/$f" ] || { echo "Missing $P/kosmickrisp/$f; run scripts/stage-components.sh" >&2; exit 1; }
-  done
-  check_record "$P/kosmickrisp"
-  KK_COMMIT="$(sed -n 's/^commit: \([0-9a-f]\{40\}\)$/\1/p' "$P/kosmickrisp/VERSION")"
-  [ -n "$KK_COMMIT" ] || { echo "$P/kosmickrisp/VERSION names no commit (a line commit: <full sha>)" >&2; exit 1; }
-  KK_BUILD="$KK_COMMIT $(sha "$P/kosmickrisp/libvulkan_kosmickrisp.dylib")"
-fi
+NTDLL_BUILD="$(component_build ntdll "ntdll.so VERSION LICENSE COPYING.LIB" ntdll.so)"
+MACDRV_BUILD="$(component_build macdrv "winemac.so VERSION LICENSE COPYING.LIB" winemac.so)"
+STEAMCLIENT_BUILD="$(component_build gw2steamclient "gw2steamclient.dll gw2steamclient.so VERSION LICENSE COPYING.LIB" gw2steamclient.dll gw2steamclient.so)"
+FEX_BUILD="$(component_build fex "$FEX_FILES" aarch64-windows/libarm64ecfex.dll)"
+KK_BUILD="$(component_build kosmickrisp "$KK_FILES" libvulkan_kosmickrisp.dylib)"
+NTDLL_COMMIT="${NTDLL_BUILD%% *}" MACDRV_COMMIT="${MACDRV_BUILD%% *}" STEAMCLIENT_COMMIT="${STEAMCLIENT_BUILD%% *}"
 # The engine gw2om.sh downloads, for the licences and VERSIONS
 engine_pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" src/gw2om.sh; }
 ENGINE_NAME="$(engine_pin ENGINE_NAME)" ENGINE_URL="$(engine_pin ENGINE_URL)"
@@ -392,18 +371,13 @@ cp -R "$P/mullion" "$C/"
 rm "$C/mullion/SHA256SUMS"
 chmod 644 "$C"/mullion/*-windows/*.dll "$C"/mullion/VERSION "$C"/mullion/LICENSE "$C"/mullion/NOTICES
 chmod 755 "$C/mullion/aarch64-unix/winemetal.so"
-if [ -n "$NTDLL_COMMIT" ]; then
-  mkdir -p "$C/ntdll"
-  cp "$P/ntdll/ntdll.so" "$P/ntdll/VERSION" "$P/ntdll/LICENSE" "$P/ntdll/COPYING.LIB" "$C/ntdll/"
-  chmod 644 "$C/ntdll/VERSION" "$C/ntdll/LICENSE" "$C/ntdll/COPYING.LIB"
-  chmod 755 "$C/ntdll/ntdll.so"
-fi
-if [ -n "$MACDRV_COMMIT" ]; then
-  mkdir -p "$C/macdrv"
-  cp "$P/macdrv/winemac.so" "$P/macdrv/VERSION" "$P/macdrv/LICENSE" "$P/macdrv/COPYING.LIB" "$C/macdrv/"
-  chmod 644 "$C/macdrv/VERSION" "$C/macdrv/LICENSE" "$C/macdrv/COPYING.LIB"
-  chmod 755 "$C/macdrv/winemac.so"
-fi
+for f in ${NTDLL_COMMIT:+ntdll/ntdll.so} ${MACDRV_COMMIT:+macdrv/winemac.so}; do
+  d="${f%/*}"
+  mkdir -p "$C/$d"
+  cp "$P/$f" "$P/$d/VERSION" "$P/$d/LICENSE" "$P/$d/COPYING.LIB" "$C/$d/"
+  chmod 644 "$C/$d/VERSION" "$C/$d/LICENSE" "$C/$d/COPYING.LIB"
+  chmod 755 "$C/$f"
+done
 if [ -n "$STEAMCLIENT_COMMIT" ]; then
   mkdir -p "$C/gw2steamclient"
   for f in gw2steamclient.dll gw2steamclient.so VERSION LICENSE COPYING.LIB; do cp "$P/gw2steamclient/$f" "$C/gw2steamclient/$f" && chmod 644 "$C/gw2steamclient/$f"; done
@@ -422,7 +396,7 @@ fi
 # Licences: the app's own (zlib), the overview of what is bundled and what is downloaded
 # (THIRD_PARTY_NOTICES.md), and each component's
 L="$R/Licenses"
-rm -rf "$L/dxmt" "$L/mullion" "$L/wine" "$L/macdrv" "$L/gw2steamclient" "$L/fex" "$L/kosmickrisp"
+rm -rf "$L/mullion" "$L/wine" "$L/macdrv" "$L/gw2steamclient" "$L/fex" "$L/kosmickrisp"
 mkdir -p "$L/mullion"
 cp LICENSE "$L/GW2-on-Mac-LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$L/THIRD_PARTY_NOTICES.md"

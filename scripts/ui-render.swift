@@ -66,7 +66,7 @@ func render<V: View>(_ view: V, size: CGSize, dark: Bool, chrome: Bool = true) a
   rep.size = size
   host.cacheDisplay(in: host.bounds, to: rep)
   win.close()
-  return chrome ? windowChrome(rep, size: size, dark: dark) : rep
+  return chrome ? windowChrome(rep, size: size) : rep
 }
 
 // Draws up to `limit` views at once, each in a window of its own with render's whole settle, and
@@ -98,7 +98,7 @@ final class RenderQueue {
 // A window's frame: rounded corners (12), a hairline and the traffic lights (the real window gets the
 // system's own)
 @MainActor
-func windowChrome(_ content: NSBitmapImageRep, size: CGSize, dark: Bool) -> NSBitmapImageRep {
+func windowChrome(_ content: NSBitmapImageRep, size: CGSize) -> NSBitmapImageRep {
   let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: content.pixelsWide, pixelsHigh: content.pixelsHigh,
                              bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                              colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!

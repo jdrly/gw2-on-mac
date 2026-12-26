@@ -5,13 +5,6 @@ That covers the app in `src/native`, `gw2om.sh`, `collect-logs.sh`, `session-rep
 `procpaths`, `sessionlock`, `gw2-steam-probe`, the build, test and release scripts, and the interface addon
 `version.dll` from [`addon/ui-scale`](addon/ui-scale).
 
-The patches to Wine in [`patches/`](patches) belong to 0.1.x. This app doesn't build or ship them.
-They're changes to Wine, so they're under Wine's LGPL-2.1-or-later. Three are mine: `ntdll-heat.patch`, `wineserver-msync-unregister.patch` and
-`winemac-gw2-launcher.patch`. Three come from SWTOR on Mac: `ntdll-msync-alert-fd.patch`,
-`winemac-physical-keys.patch` and `winemac-swtor-mouse.patch`. Two are SWGL on Mac's,
-`winemac-swgl-relative-mouse.patch` and `winemac-swgl-input-thread.patch`, as SWTOR on Mac
-carries them.
-
 The app bundles a few components and downloads the Wine engine at install time. On this line it
 bundles Mullion built for the engine and, in builds that have them, two files of Wine, my
 `ntdll.so` and my Mac driver's `winemac.so`, my Steam adapter `gw2steamclient`,

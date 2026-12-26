@@ -277,90 +277,12 @@ copy_mullion() {
 }
 # mullion_line <dir>: its line in STAGED
 mullion_line() { echo "mullion $(sed -n 's/^commit: //p' "$1/VERSION") d3d11 $(sha "$1/aarch64-windows/d3d11.dll") winemetal.so $(sha "$1/aarch64-unix/winemetal.so")"; }
-# acquire_lock <lockdir>: atomic mkdir lock with serialized stale-owner reclaim
-acquire_lock() {
-  local lock=$1 waited=0 pid dead_pid="" dead_seen=0 empty_seen=0 cur_pid
-  mkdir -p "$(dirname "$lock")" || return 1
-  while ! mkdir "$lock" 2>/dev/null; do
-    pid="$(cat "$lock/pid" 2>/dev/null || true)"
-    case "$pid" in ''|*[!0-9]*) pid="" ;; esac
-    if [ -n "$pid" ]; then
-      empty_seen=0
-      if ! kill -0 "$pid" 2>/dev/null; then
-        if [ "$pid" = "$dead_pid" ]; then dead_seen=$((dead_seen + 1)); else dead_pid="$pid" dead_seen=1; fi
-        if [ "$dead_seen" -ge 4 ] && mkdir "$lock.reclaim" 2>/dev/null; then
-          cur_pid="$(cat "$lock/pid" 2>/dev/null || true)"
-          case "$cur_pid" in ''|*[!0-9]*) cur_pid="" ;; esac
-          if [ "$cur_pid" = "$dead_pid" ] && ! kill -0 "$cur_pid" 2>/dev/null; then
-            if rm -rf "$lock" && mkdir "$lock" && printf '%s\n' "$$" >"$lock/pid"; then
-              rm -rf "$lock.reclaim"
-              return 0
-            fi
-            rm -rf "$lock.reclaim"
-            return 1
-          fi
-          rm -rf "$lock.reclaim"
-          dead_pid="" dead_seen=0
-          continue
-        fi
-      else
-        dead_pid="" dead_seen=0
-      fi
-    else
-      dead_pid="" dead_seen=0
-      empty_seen=$((empty_seen + 1))
-      if [ "$empty_seen" -ge 10 ] && mkdir "$lock.reclaim" 2>/dev/null; then
-        cur_pid="$(cat "$lock/pid" 2>/dev/null || true)"
-        case "$cur_pid" in ''|*[!0-9]*) cur_pid="" ;; esac
-        if [ -z "$cur_pid" ]; then
-          if rm -rf "$lock" && mkdir "$lock" && printf '%s\n' "$$" >"$lock/pid"; then
-            rm -rf "$lock.reclaim"
-            return 0
-          fi
-          rm -rf "$lock.reclaim"
-          return 1
-        fi
-        rm -rf "$lock.reclaim"
-        empty_seen=0
-        continue
-      fi
-    fi
-    waited=$((waited + 1))
-    [ "$waited" -lt 600 ] || die "timed out waiting for cache lock $lock"
-    sleep 0.5
-  done
-  printf '%s\n' "$$" >"$lock/pid"
-}
-# fetch_pinned <url> <sha256>: the download, from $CACHE/downloads/<sha256>/ if it is there,
-# checked against the sha256 before anything uses it; prints its path
+# shellcheck source=scripts/shared-cache.sh
+. "$ROOT/scripts/shared-cache.sh"
+# fetch_pinned <url> <sha256>: prints the path of the verified download in the shared cache
 fetch_pinned() {
-  local url=$1 want=$2 name dir file
-  name="${url##*/}"
-  dir="$CACHE/downloads/$want"
-  file="$dir/$name"
-  if [ ! -f "$file" ]; then
-    (
-      set -e
-      lock="$file.lock"
-      tmp=""
-      have_lock=""
-      cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; tmp=""; [ -z "$have_lock" ] || { have_lock=""; rm -rf "$lock"; }; }
-      trap cleanup EXIT
-      trap 'cleanup; exit 130' INT
-      trap 'cleanup; exit 143' TERM
-      acquire_lock "$lock" || exit 1
-      have_lock=1
-      if [ ! -f "$file" ]; then
-        echo "stage-components: fetching $url" >&2
-        tmp="$(mktemp -d "$dir/.tmp.XXXXXX")" || exit 1
-        curl -fL --retry 3 --progress-bar -o "$tmp/$name" "$url" || exit 1
-        [ "$(sha "$tmp/$name")" = "$want" ] || die "$url does not match the sha256 in prebuilt.lock"
-        mv -f "$tmp/$name" "$file" || exit 1
-      fi
-    ) || return 1
-  fi
-  [ "$(sha "$file")" = "$want" ] || die "$file does not match the sha256 in prebuilt.lock; delete it to fetch it again"
-  echo "$file"
+  fetch "$1" "$2" ||
+    die "$1 does not match the sha256 in prebuilt.lock or can't be downloaded; delete $CACHE/downloads/$2 to fetch it again"
 }
 
 if [ "${1:-}" = --pack ]; then

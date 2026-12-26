@@ -94,14 +94,8 @@
 # and not expire within 30 days. --adhoc carries no loader of mine (an ad hoc signature can't hold
 # the entitlement).
 #
-# Releases from GitHub Actions (SWTOR on Mac's .github/workflows/release.yml; this repository has no
-# workflow yet) would come in two halves, so
-# Sparkle's EdDSA key never leaves my Mac. --ci and --ci-dry-run stop: my loader's profile never
-# goes into a workflow, so a release is signed on my Mac.
-#   scripts/release.sh --ci          (CI) sign, package, notarize, and create the draft release
-#                                    with the DMG only
-#   scripts/release.sh --ci-dry-run  (CI) the same without a release (the workflow keeps the DMG
-#                                    as a short-lived artifact)
+# --ci and --ci-dry-run stop: my loader's profile never goes into a workflow, so a release is signed
+# on my Mac (docs/adr/0033).
 #   scripts/release.sh --feed <ver>  (Mac) download the notarized DMG from the draft release,
 #                                    build and check the feed, and upload appcast.xml and the
 #                                    deltas to the draft (or, with COMPANION, put 0.1.x's item
@@ -229,6 +223,10 @@ NOTES="${RELEASE_NOTES:-release-notes/$VERSION.md}"
 URL_PREFIX="${DOWNLOAD_URL_PREFIX:-https://github.com/$REPO/releases/download/v$VERSION/}"
 FW_REL="Contents/Frameworks/Sparkle.framework"
 CACHE="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
+# shellcheck disable=SC2034 # (shared-cache.sh reads it)
+ROOT="$PWD"
+# shellcheck source=scripts/shared-cache.sh
+. scripts/shared-cache.sh
 SPARKLE_BIN="$CACHE/deps/$(sed -n 's/^SPARKLE_SHA256=//p' build.sh)/bin"
 if [ -n "${NOTARY_KEY:-}" ]; then
   notary_auth=(--key "$NOTARY_KEY" --key-id "${NOTARY_KEY_ID:?}" --issuer "${NOTARY_ISSUER:?}")
@@ -250,14 +248,14 @@ case "$MODE" in
       [ -n "$(plutil -extract SUFeedURL raw "$SRC/Contents/Info.plist" 2>/dev/null || true)" ] ||
       { echo "Updates are off in this build (no SUFeedURL or SUPublicEDKey): build with GW2_ON_MAC_FEED_URL and GW2_ON_MAC_ED_PUBLIC_KEY for a feed, or use --sign-only" >&2; exit 1; } ;;
 esac
-if [ "$MODE" != --sign-only ] && [ "$MODE" != --ci-dry-run ]; then
+if [ "$MODE" != --sign-only ]; then
   if [ ! -f "$NOTES" ]; then
     [ "$MODE" = --no-notarize ] || { echo "Missing release notes: $NOTES" >&2; exit 1; }
     echo "[release] note: no release notes ($NOTES)"
   fi
 fi
 case "$MODE$DEV_NO_RELEASE" in
-  ""|--ci|--dev|--adhoc)
+  ""|--dev|--adhoc)
     gh auth status >/dev/null 2>&1 || { echo "gh is not logged in" >&2; exit 1; }
     ! gh release view "v$VERSION" --repo "$REPO" >/dev/null 2>&1 || { echo "Release v$VERSION already exists" >&2; exit 1; }
     if [ -z "$MODE" ]; then
@@ -301,9 +299,9 @@ macos_lt() {
 }
 # Rollback's DMG (LAST_01) and every macOS fallback DMG active below the app's MACOS_MIN
 # (MACOS_FALLBACKS entries whose floor is below MACOS_MIN) must be published release assets
-# (docs/adr/0021, amended by docs/adr/0040). (--feed publishes the DMG that --ci checked.)
+# (docs/adr/0021, amended by docs/adr/0040).
 case "$MODE$DEV_NO_RELEASE" in
-  ""|--ci|--dev|--adhoc)
+  ""|--dev|--adhoc)
     g="$SRC/Contents/Resources/gw2om.sh"
     app_min="$(sed -n 's/^MACOS_MIN=\([0-9][0-9.]*\)$/\1/p' "$g" 2>/dev/null)"
     last01="$(sed -n 's/^LAST_01=//p' "$g" 2>/dev/null)"
@@ -367,7 +365,7 @@ profile_check() {
   [ -n "$ok" ] || { echo "$LOADER_PROFILE doesn't list the certificate of $IDENTITY: make a new one for $LOADER_ID with it" >&2; exit 1; }
 }
 loader_bundle() {
-  local url sha lsha rsha dir name tarball list member realloc tmp l="$APP/Contents/Resources/components/loader/wine.app" info x f
+  local url sha lsha rsha tarball list member realloc tmp l="$APP/Contents/Resources/components/loader/wine.app" info x f
   url="$(pin ENGINE_URL)" sha="$(pin ENGINE_SHA256)" lsha="$(pin ENGINE_LOADER_SHA256)" rsha="$(pin ENGINE_WINEREALLOC_SHA256)"
   [ -n "$url" ] && [ -n "$sha" ] && [ -n "$lsha" ] && [ -n "$rsha" ] ||
     { echo "No ENGINE_URL, ENGINE_SHA256, ENGINE_LOADER_SHA256 or ENGINE_WINEREALLOC_SHA256 line in src/gw2om.sh" >&2; exit 1; }
@@ -375,83 +373,8 @@ loader_bundle() {
   for f in Assets.car AppIcon.icns; do
     [ -s "$APP/Contents/Resources/$f" ] || { echo "The app has no Contents/Resources/$f for my loader's icon: run ./build.sh again" >&2; exit 1; }
   done
-  name="${url##*/}"
-  dir="$CACHE/downloads/$sha"
-  tarball="$dir/$name"
-  if [ "$(shasum -a 256 "$tarball" 2>/dev/null | cut -d' ' -f1)" != "$sha" ]; then
-    (
-      lock="$tarball.lock"
-      dl_tmp=""
-      have_lock=""
-      cleanup() { [ -z "$dl_tmp" ] || rm -rf "$dl_tmp"; dl_tmp=""; [ -z "$have_lock" ] || { have_lock=""; rm -rf "$lock"; }; }
-      trap cleanup EXIT
-      trap 'cleanup; exit 130' INT
-      trap 'cleanup; exit 143' TERM
-      mkdir -p "$dir" || exit 1
-      waited=0 dead_pid="" dead_seen=0 empty_seen=0
-      while ! mkdir "$lock" 2>/dev/null; do
-        pid="$(cat "$lock/pid" 2>/dev/null || true)"
-        case "$pid" in ''|*[!0-9]*) pid="" ;; esac
-        if [ -n "$pid" ]; then
-          empty_seen=0
-          if ! kill -0 "$pid" 2>/dev/null; then
-            if [ "$pid" = "$dead_pid" ]; then dead_seen=$((dead_seen + 1)); else dead_pid="$pid" dead_seen=1; fi
-            if [ "$dead_seen" -ge 4 ] && mkdir "$lock.reclaim" 2>/dev/null; then
-              cur_pid="$(cat "$lock/pid" 2>/dev/null || true)"
-              case "$cur_pid" in ''|*[!0-9]*) cur_pid="" ;; esac
-              if [ "$cur_pid" = "$dead_pid" ] && ! kill -0 "$cur_pid" 2>/dev/null; then
-                if rm -rf "$lock" && mkdir "$lock" && printf '%s\n' "$$" >"$lock/pid"; then
-                  rm -rf "$lock.reclaim"
-                  have_lock=1
-                  break
-                fi
-                rm -rf "$lock.reclaim"
-                exit 1
-              fi
-              rm -rf "$lock.reclaim"
-              dead_pid="" dead_seen=0
-              continue
-            fi
-          else
-            dead_pid="" dead_seen=0
-          fi
-        else
-          dead_pid="" dead_seen=0
-          empty_seen=$((empty_seen + 1))
-          if [ "$empty_seen" -ge 10 ] && mkdir "$lock.reclaim" 2>/dev/null; then
-            cur_pid="$(cat "$lock/pid" 2>/dev/null || true)"
-            case "$cur_pid" in ''|*[!0-9]*) cur_pid="" ;; esac
-            if [ -z "$cur_pid" ]; then
-              if rm -rf "$lock" && mkdir "$lock" && printf '%s\n' "$$" >"$lock/pid"; then
-                rm -rf "$lock.reclaim"
-                have_lock=1
-                break
-              fi
-              rm -rf "$lock.reclaim"
-              exit 1
-            fi
-            rm -rf "$lock.reclaim"
-            empty_seen=0
-            continue
-          fi
-        fi
-        waited=$((waited + 1))
-        [ "$waited" -lt 600 ] || { echo "Timed out waiting for cache lock $lock" >&2; exit 1; }
-        sleep 0.5
-      done
-      if [ -z "$have_lock" ]; then
-        have_lock=1
-        printf '%s\n' "$$" >"$lock/pid"
-      fi
-      if [ "$(shasum -a 256 "$tarball" 2>/dev/null | cut -d' ' -f1)" != "$sha" ]; then
-        echo "[release] downloading the engine's archive for its loader"
-        dl_tmp="$(mktemp -d "$dir/.tmp.XXXXXX")" || exit 1
-        curl -fL --retry 3 -o "$dl_tmp/$name" "$url" || exit 1
-        [ "$(shasum -a 256 "$dl_tmp/$name" | cut -d' ' -f1)" = "$sha" ] || { echo "The engine's archive from $url isn't the one src/gw2om.sh pins" >&2; exit 1; }
-        mv -f "$dl_tmp/$name" "$tarball" || exit 1
-      fi
-    )
-  fi
+  tarball="$(fetch "$url" "$sha")" ||
+    { echo "The engine's archive from $url isn't the one src/gw2om.sh pins or can't be downloaded; delete $CACHE/downloads/$sha to fetch it again" >&2; exit 1; }
   list="$(tar -tJf "$tarball")"
   member="$(awk '/^[^\/]+\/wine\.app\/Contents\/MacOS\/wine$/ && !f { print; f = 1 }' <<<"$list")"
   realloc="$(awk '/^[^\/]+\/wine\.app\/Contents\/Frameworks\/winerealloc\.dylib$/ && !f { print; f = 1 }' <<<"$list")"
@@ -750,9 +673,6 @@ else
 fi
 
 case "$MODE" in
-  --ci-dry-run)
-    echo "[release] $DMG ($(du -h "$DMG" | cut -f1)); no GitHub release (--ci-dry-run)"
-    exit 0 ;;
   --adhoc)
     # The record with the DMG's sha256, and the notes with how to install a build that isn't
     # notarized, before the Support section that ends them
@@ -797,12 +717,6 @@ case "$MODE" in
     gh release create "v$VERSION" --repo "$REPO" --prerelease --target "$head" \
       --title "$APP_NAME $VERSION ($KIND)" --notes-file "$NOTES" "$DMG"
     echo "[release] $DMG ($(du -h "$DMG" | cut -f1)); pre-release v$VERSION"
-    exit 0 ;;
-  --ci)
-    echo "[release] creating the draft GitHub release v$VERSION (DMG only)"
-    gh release create "v$VERSION" --repo "$REPO" --draft --title "$APP_NAME $VERSION" \
-      --notes-file "$NOTES" "$DMG"
-    echo "[release] draft v$VERSION created; on the Mac, run scripts/release.sh --feed $VERSION"
     exit 0 ;;
 esac
 
