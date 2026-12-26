@@ -1,12 +1,11 @@
 #!/bin/bash
 # Runs imports-stress.exe (stress.c) in each of its modes under an engine's Wine. The addon job
-# on Depot CI calls it (.depot/workflows/addon.yml), so a new mode is a line here and no change to a workflow,
-# which would run every other job too.
+# on Depot CI calls it (.depot/workflows/addon.yml), so a new mode is a line here and no change to a workflow.
 #
 #   run-stress.sh <wine> <imports-stress.exe> [full|smoke]
 #
-# full, the default, is what a change to the addon runs. smoke is for a pull request that only pins
-# another FEX: the same modes, with a shorter probe and queue. The prefix and Wine's settings are the
+# full, the default, is what that job runs. smoke is the same modes with a shorter probe and queue, for
+# a quick look by hand. The prefix and Wine's settings are the
 # caller's. Each mode's output goes to <name>.txt in the current folder and to the job's summary.
 set -euo pipefail
 

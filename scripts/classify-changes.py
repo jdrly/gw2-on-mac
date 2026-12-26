@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""Which jobs a change can reach: the one list that Checks (.github/workflows/checks.yml), the addon's
-workflow on Depot CI (.depot/workflows/addon.yml) and scripts/verify.sh read (docs/adr/0047).
+"""Which checks a change can reach: what scripts/verify.sh runs on my machine, and what Checks
+(.github/workflows/checks.yml) writes into a pull request's summary (docs/adr/0047). No macOS job starts
+from it: I start those by hand, all of them (docs/adr/0060).
 
   scripts/classify-changes.py --merge-of <sha>   a pull request: HEAD is GitHub's merge of <sha>
   scripts/classify-changes.py --base <ref>       my working tree against its merge base with <ref>
   scripts/classify-changes.py --self-test        the unit tests (Checks' lint job and verify's lint)
 
---merge-of prints key=value lines for GITHUB_OUTPUT: app, renders, addon, packaging and sandbox_jobs
-(a JSON array, one object per macOS job). --base prints verify's gates, one a line. Why the sandbox
+--merge-of prints key=value lines: app, renders, addon, packaging and sandbox_jobs (a JSON array, one
+object per macOS job). --base prints verify's gates, one a line. Why the sandbox
 got what it got goes to stderr.
 
 app: the build and the sandbox; 0 when no changed file can reach build.sh or the sandbox suite.
 renders: 0 when every changed file is one the pictures and the Swift model can't depend on. A file
   that isn't on the list runs it. scripts/ui-render.swift reads four lines of gw2om.sh, so a change
   to one of those runs it too.
-addon: 1 for addon/, scripts/build-addon.sh, its workflow, or the engine's or my FEX's pin; smoke, the
-  short stress test, when prebuilt.lock changed alone (or with docs) and a fex_ line in it did.
+addon: 1 for addon/, scripts/build-addon.sh, its workflow, or the engine's or my FEX's pin.
 packaging: build.sh, release.sh, stage-components.sh, the launcher kit's pin and scripts, the Steam
   probe, the packaging job's own tests (PACKAGING_TESTS, which reach nothing else), and the workflows.
 sandbox: the five groups, unless every changed line is in a place this file knows. A changed line of
@@ -27,7 +27,7 @@ sandbox: the five groups, unless every changed line is in a place this file know
   know, three slices or more, a file it doesn't know, and a diff it can't read.
 
 A slice is never a pass of its group: its job is named sandbox-slice (...), and only a job that runs
-a whole group is named sandbox (<group>), which is the name devbuild.yml's plan looks for.
+a whole group is named sandbox (<group>).
 """
 import fnmatch
 import json
@@ -45,6 +45,8 @@ KIT = "onmac-kit.lock scripts/onmac-kit.sh scripts/shared-cache.sh"
 ADDON_WORKFLOW = ".depot/workflows/addon.yml"
 # What only the packaging-checks job runs
 PACKAGING_TESTS = "scripts/test-cache-lock.sh scripts/test-appcast.sh"
+# What only lint runs
+LINT_ONLY = "scripts/pin-bleed-report.py"
 
 # The groups' jobs with their minutes. (Conservative limits, from slow dev-build runners: runs
 # 44464935469 and 44448554814)
@@ -319,7 +321,7 @@ def classify(files, patch, texts):
         if match(f, """build.sh scripts/release.sh scripts/stage-components.sh .github/workflows/*
                 src/helpers/steam-probe/* src/entitlements/steam-probe.plist """ + KIT + " " + PACKAGING_TESTS):
             out["packaging"] = 1
-        if match(f, PACKAGING_TESTS) or f == ADDON_WORKFLOW:
+        if match(f, PACKAGING_TESTS) or f in (ADDON_WORKFLOW, LINT_ONLY):
             continue
         if match(f, "scripts/compatdb-check/* src/gw2om.sh .github/workflows/checks.yml"):
             out["compatdb"] = 1
@@ -362,18 +364,16 @@ def classify(files, patch, texts):
                 full.append(str(e))
         else:
             full.append(f)
-    # The pins alone, or with docs: the build checks them, and the short stress test my FEX. With any
-    # other file, everything they reach
+    # The pins alone, or with docs: the build checks them, and the stress test my FEX. With any other
+    # file, everything they reach
     lock_only = lock and not more_than_lock
     if lock and more_than_lock:
         full.append("prebuilt.lock with other files")
         out["addon"] = 1
     elif lock_only and out["addon"] == 0:
         pins = patch("prebuilt.lock")
-        if not hunks(pins):
+        if not hunks(pins) or re.search(r"^[-+]fex_", pins, re.M):
             out["addon"] = 1
-        elif re.search(r"^[-+]fex_", pins, re.M):
-            out["addon"] = "smoke"
     if BACKEND in files:
         backend = patch(BACKEND)
         unread = not hunks(backend)
@@ -576,27 +576,27 @@ def self_test():
     for f in words(PACKAGING_TESTS):
         jobs(f, run([f]), 0, 0, 0, 1)
         check(f + ": no sandbox", run([f])["sandbox_jobs"] == [])
+    jobs("what only lint runs", run([LINT_ONLY]), 0, 0, 0, 0)
+    check("what only lint runs: no sandbox", run([LINT_ONLY])["sandbox_jobs"] == [])
     for f in words("src/helpers/steam-probe/steam_common.h src/entitlements/steam-probe.plist"):
         check(f + ": packaging", run([f])["packaging"] == 1)
     jobs("a sandbox area", run(["scripts/sandbox/rules.sh"]), 1, 0, 0, 0)
     pins = "@@ -3 +3 @@\n-%s=1\n+%s=2\n"
-    jobs("the pins with a FEX line", run(["prebuilt.lock", "docs/x.md"], patches={"prebuilt.lock": pins % ("fex_url", "fex_url")}), 1, 0, "smoke", 0)
+    jobs("the pins with a FEX line", run(["prebuilt.lock", "docs/x.md"], patches={"prebuilt.lock": pins % ("fex_url", "fex_url")}), 1, 0, 1, 0)
     jobs("the pins without one", run(["prebuilt.lock"], patches={"prebuilt.lock": pins % ("ntdll_url", "ntdll_url")}), 1, 0, 0, 0)
     check("the pins alone: no sandbox", run(["prebuilt.lock"])["sandbox_jobs"] == [])
     jobs("the pins without a patch", run(["prebuilt.lock"]), 1, 0, 1, 0)
     jobs("ENGINE_NAME", run([BACKEND], first, new="ENGINE_NAME=x"), 1, 1, 0, 0)
     check("the session report: four groups", names(run(["scripts/session-report.sh"])) == [n for n in whole if "move" not in n])
 
-    # devbuild.yml's plan takes "sandbox (<group>)" for that group's pass: only a whole group has it
+    # "sandbox (<group>)" reads as that group's pass: only a whole group has the name
     every = [slice_job([a], False) for a in list(SLICES) + [CORE]] + slice_jobs(["rules", "watch"], True) + [group_job(g) for g in GROUPS]
     for j in every:
         group = re.match(r"sandbox \((.*)\)$", j["name"])
         check("the name of " + j["args"], bool(group) == j["args"].startswith("--group ") and
               (not group or j["args"] == "--group " + group.group(1)))
         check("the shape of " + j["args"], re.match(r"--(group|slice) [a-z,-]+$", j["args"]) and re.match(r"[a-z-]+$", j["id"]))
-    plan = show(None, ".github/workflows/devbuild.yml")
-    check("devbuild.yml's plan asks for the exact name", 'grep -qxF "sandbox ($g)=success"' in plan)
-    # Checks' own list, which runs when this file can't answer
+    # Checks' own list, which a run I start by hand runs
     m = re.search(r"^\s*ALL_JOBS='(.*)'$", show(None, ".github/workflows/checks.yml"), re.M)
     check("checks.yml's ALL_JOBS is the whole suite", m and json.loads(m.group(1)) == [group_job(g) for g in GROUPS])
 

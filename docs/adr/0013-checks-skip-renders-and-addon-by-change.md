@@ -69,6 +69,9 @@ a contents-only token reads its pull requests' files. Giving `devbuild.yml`'s `c
   not GitHub's list of files, and picks the sandbox's slices as well. `src/Info.plist` and
   `src/native/Updates.swift` run `core-smoke`, which has the check of the bundle id, in place of
   `settings`.
+- Amended 2026-12-26 (#689, ADR 0060): the lists pick what `scripts/verify.sh` runs. No pull request
+  starts a macOS job. A change to a `fex_` line of `prebuilt.lock` alone asks for the whole `addon` job,
+  not the short one.
 
 Source: `advisor-plans/2026-11-17-ci/005-app-renders-addon-only-when-reached.md` in my
 workspace, for #236.

@@ -1,57 +1,31 @@
-# Checks every pull request and every push to main on GitHub's and NoMac's runners, so none of it runs
-# on my Mac: the scripts and workflows lint clean, the app builds, the sandbox suite passes on the built
-# app and the windows render. The interface addon's job is on Depot CI (.depot/workflows/addon.yml),
-# since it needs macOS 27. No secrets and read-only access. Signing with my Developer ID,
-# notarizing and releasing stay on my Mac (scripts/release.sh); dev builds are devbuild.yml.
+# Checks. A pull request and a push run lint, compatdb and changes on GitHub's free Linux runners and
+# nothing else. The macOS jobs (build, packaging-checks, sandbox and renders, on NoMac's paid nomac) run
+# only when I start them, all of them, for a public release or a release candidate (docs/adr/0060):
 #
-# A pull request runs the jobs its files can reach (the changes job). Everything else runs all of
-# them: a push, a run I start by hand (gh workflow run checks.yml --ref arm64) and the nightly one
-# (docs/adr/0046). GitHub reads a schedule from the default branch alone, and checks out that branch
-# for it, so the cron below starts nothing while this file is only on arm64.
+#   gh workflow run checks.yml --ref arm64
+#
+# Day to day I run what a change reaches with scripts/verify.sh. The interface addon's job is on Depot
+# CI and starts by hand too (.depot/workflows/addon.yml), since it needs macOS 27. No secrets and
+# read-only access. Signing with my Developer ID, notarizing and releasing stay on my Mac
+# (scripts/release.sh). Dev builds are devbuild.yml.
 #
 # A runner has no development workspace, so scripts/stage-components.sh fetches prebuilt/ as the
 # archive pinned in prebuilt.lock and checks its sha256 (README.md, Building).
-#
-# The Dev build workflow (devbuild.yml) calls the same jobs with the components it staged
-# (components: the name of an artifact of its run with prebuilt.tar) and the version to build. A
-# pull request's dry run also passes groups [] and renders false (docs/adr/0022).
 name: Checks
 
 on:
   pull_request:
   push:
-    branches: [main]
-  schedule:
-    - cron: "0 4 * * *"
+    branches: [main, arm64]
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      components:
-        description: An artifact of the calling run with prebuilt.tar; empty fetches prebuilt.lock's archive
-        type: string
-        default: ""
-      version:
-        description: GW2_ON_MAC_VERSION for build.sh; empty is build.sh's own
-        type: string
-        default: ""
-      groups:
-        description: The sandbox groups to run as a JSON array, such as ["settings"], or [] for none; empty is all five
-        type: string
-        default: ""
-      renders:
-        description: Run renders when the change can reach them; false skips them
-        type: boolean
-        default: true
 
 permissions:
   contents: read
 
 # A new push to a pull request cancels the run before it. Nothing else is cancelled: each has a group
 # of its own (run_id), since GitHub drops a waiting run when a third one joins its group.
-# (github.workflow is the caller's name when called, so a dev build's Checks don't cancel the pull
-# request's own)
 concurrency:
-  group: checks-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -77,6 +51,9 @@ jobs:
 
       - name: classify-changes.py's unit tests
         run: scripts/classify-changes.py --self-test
+
+      - name: pin-bleed-report.py's unit tests
+        run: scripts/pin-bleed-report.py --self-test
 
       # The Steam probe against a made-up Steam library and codesign, under ASan and UBSan (Linux only)
       - name: The Steam probe's tests
@@ -105,30 +82,17 @@ jobs:
       - name: compatdb-core reads each rules text and writes it back byte for byte
         run: cargo run --locked --manifest-path scripts/compatdb-check/Cargo.toml -- scripts/compatdb-check/rules/*.rules
 
-  # What this run's change can reach, so macOS jobs don't run for nothing
-  # (docs/adr/0013-checks-skip-renders-and-addon-by-change.md, docs/adr/0047).
-  # scripts/classify-changes.py decides it for a pull request, from the diff of GitHub's merge commit,
-  # and scripts/verify.sh asks the same script on my machine. Its header says what each output is. A
-  # push, the nightly run, a run I start by hand, a diff it can't read and a pull request that changes
-  # that script run everything, the sandbox as its five whole groups (ALL_JOBS, which the script's
-  # self-test compares with its own).
-  # A caller's groups picks from the five (devbuild.yml), and its renders false skips renders whatever
-  # changed (a pull request's dry run, ADR 0022). A pull request's dry run leaves packaging-checks to
-  # Checks. The script's addon line is for .depot/workflows/addon.yml, which asks it too.
+  # What a pull request can reach, in its summary: scripts/classify-changes.py reads it from the diff of
+  # GitHub's merge commit, as scripts/verify.sh does on my machine. It starts nothing. The jobs of a run
+  # I start are the sandbox's five whole groups (ALL_JOBS, which the script's self-test compares with
+  # its own) and the other macOS jobs.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      app: ${{ steps.look.outputs.app }}
-      renders: ${{ steps.look.outputs.renders }}
-      packaging: ${{ steps.look.outputs.packaging }}
       sandbox_jobs: ${{ steps.look.outputs.sandbox_jobs }}
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      DEV_BUILD: ${{ inputs.components != '' }}
-      INPUT_GROUPS: ${{ inputs.groups }}
-      # (empty when Checks isn't called; compared as text, since null == false in an expression)
-      RENDERS: ${{ inputs.renders }}
     steps:
       # (2: a pull request's merge commit and its two parents, the base and the pull request's head)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -136,43 +100,16 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
-      - name: Which jobs this change can reach
+      - name: The sandbox's jobs, and what a pull request can reach
         id: look
         run: |
           ALL_JOBS='[{"name":"sandbox (settings)","id":"settings","args":"--group settings","minutes":19,"signatures":true},{"name":"sandbox (sessions)","id":"sessions","args":"--group sessions","minutes":24,"signatures":false},{"name":"sandbox (addons)","id":"addons","args":"--group addons","minutes":24,"signatures":false},{"name":"sandbox (rest)","id":"rest","args":"--group rest","minutes":28,"signatures":false},{"name":"sandbox (move)","id":"move","args":"--group move","minutes":20,"signatures":false}]'
-          app=1 renders=1 packaging=1 sandbox_jobs="$ALL_JOBS" read="everything"
-          if [[ $DEV_BUILD == true ]]; then
-            read="a dev build"
-            if [[ $GITHUB_EVENT_NAME == pull_request ]]; then packaging=0; fi
-          elif [[ $GITHUB_EVENT_NAME == pull_request && -n $HEAD_SHA ]]; then
-            # (a pull request can't narrow its own run by changing what narrows it)
-            if ! git diff --quiet HEAD^1 HEAD -- scripts/classify-changes.py; then
-              read="everything: scripts/classify-changes.py changed, or its diff can't be read"
-            elif out=$(scripts/classify-changes.py --merge-of "$HEAD_SHA" 2>"$RUNNER_TEMP/why.txt") &&
-              [[ $(cut -d= -f1 <<<"$out" | tr '\n' ' ') == "app renders addon packaging sandbox_jobs " ]]; then
-              while IFS='=' read -r k v; do
-                case "$k" in
-                  app) app=$v ;;
-                  renders) renders=$v ;;
-                  packaging) packaging=$v ;;
-                  sandbox_jobs) sandbox_jobs=$v ;;
-                esac
-              done <<<"$out"
-              read=$(cat "$RUNNER_TEMP/why.txt")
-            else
-              cat "$RUNNER_TEMP/why.txt"
-              echo "::warning::Couldn't read what this pull request changes, so every job runs"
-            fi
+          echo "sandbox_jobs=$ALL_JOBS" >>"$GITHUB_OUTPUT"
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            { echo "This change reaches (scripts/verify.sh runs it, no macOS job here does):"; echo '```'
+              scripts/classify-changes.py --merge-of "$HEAD_SHA" 2>&1 || echo "couldn't read the change, so everything"
+              echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-          # (whole groups only, and each one asked for: a name that isn't one of the five stops here)
-          if [[ -n $INPUT_GROUPS ]]; then
-            sandbox_jobs=$(jq -ce --argjson want "$INPUT_GROUPS" \
-              '[.[] | select(.id as $id | $want | index($id))] | if length == ($want | length) then . else error("unknown group") end' <<<"$ALL_JOBS")
-            read="$read, groups input"
-          fi
-          if [[ $RENDERS == false ]]; then renders=0 read="$read, renders false"; fi
-          { echo "app=$app"; echo "renders=$renders"; echo "packaging=$packaging"; echo "sandbox_jobs=$sandbox_jobs"; } >>"$GITHUB_OUTPUT"
-          echo "app=$app renders=$renders packaging=$packaging sandbox: $(jq -r 'map(.name) | join(", ")' <<<"$sandbox_jobs") ($read)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   build:
     # build.sh needs the macOS 27 SDK. nomac is a clean Mac of NoMac's for each job, with macOS
@@ -181,8 +118,7 @@ jobs:
     # their image stops the build.
     # MACOSX_DEPLOYMENT_TARGET, in every nomac job: a clang without -mmacosx-version-min builds for the
     # SDK's 27.0, and dyld on their macOS 26.6 refuses to start that (exit 134). 26.0 is the app's own.
-    needs: changes
-    if: needs.changes.outputs.app != '0'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: nomac
     timeout-minutes: 30
     env:
@@ -200,29 +136,15 @@ jobs:
           git ls-files -z '*.sh' | xargs -0 grep -l --null -m1 '^#!/bin/zsh' | xargs -0 -n 1 /bin/zsh -n
 
       - name: Fetch the components
-        if: inputs.components == ''
         run: scripts/stage-components.sh --fetch
 
       # Stand-ins in the layout of any component prebuilt.lock does not pin (ntdll/,
       # macdrv/, gw2steamclient/, fex/, kosmickrisp/), for the sandbox; never a release
       # (scripts/release.sh refuses them). When prebuilt.lock pins all five, this is a no-op.
       - name: Stand-ins for the components prebuilt.lock doesn't pin
-        if: inputs.components == ''
         run: scripts/stage-components.sh --standin
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: inputs.components != ''
-        with:
-          name: ${{ inputs.components }}
-          path: ${{ runner.temp }}/components
-
-      - name: The dev build's components
-        if: inputs.components != ''
-        run: tar -xf "$RUNNER_TEMP/components/prebuilt.tar" && cat prebuilt/STAGED
-
       - name: Build
-        env:
-          GW2_ON_MAC_VERSION: ${{ inputs.version }}
         run: ./build.sh
 
       # What to compare with a build of the same commit on my Mac
@@ -231,7 +153,6 @@ jobs:
           apps=(dist/*.app); r="${apps[0]}/Contents/Resources"
           { echo '```'; cat "$r/VERSIONS"; echo; (cd "$r" && find components -type f | LC_ALL=C sort | xargs shasum -a 256); echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # dist/ has the app and its file list (dist/<name>.files), which a dev build's DMG must match
       - name: Pack the app for the next jobs
         run: tar -cf "$RUNNER_TEMP/app.tar" dist
 
@@ -246,8 +167,7 @@ jobs:
   # itself, since the refusals change prebuilt/ and dist/, and --fast is a second build in the same
   # checkout.
   packaging-checks:
-    needs: changes
-    if: needs.changes.outputs.packaging != '0'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: nomac
     timeout-minutes: 30
     env:
@@ -336,26 +256,12 @@ jobs:
           [ ! -e "$d/called" ]
 
       - name: Fetch the components
-        if: inputs.components == ''
         run: scripts/stage-components.sh --fetch
 
       - name: Stand-ins for the components prebuilt.lock doesn't pin
-        if: inputs.components == ''
         run: scripts/stage-components.sh --standin
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: inputs.components != ''
-        with:
-          name: ${{ inputs.components }}
-          path: ${{ runner.temp }}/components
-
-      - name: The dev build's components
-        if: inputs.components != ''
-        run: tar -xf "$RUNNER_TEMP/components/prebuilt.tar" && cat prebuilt/STAGED
-
       - name: Build
-        env:
-          GW2_ON_MAC_VERSION: ${{ inputs.version }}
         run: ./build.sh
 
       # The helper the app carries: started without Steam on the runner, it says so and exits, and it
@@ -383,7 +289,6 @@ jobs:
           done
 
       - name: release.sh checks the pinned components before signing a stable release
-        if: inputs.components == ''
         run: |
           d="$RUNNER_TEMP/release-components"
           mkdir -p "$d/scripts" "$d/src"
@@ -426,8 +331,6 @@ jobs:
           done
 
       - name: build.sh --fast warm restage
-        env:
-          GW2_ON_MAC_VERSION: ${{ inputs.version }}
         run: |
           out="$(./build.sh --fast 2>&1)"
           printf '%s\n' "$out"
@@ -437,8 +340,6 @@ jobs:
       # file in the shared cache and a changed archive, and builds again for another pin (a kit of
       # another commit, which this step makes)
       - name: build.sh refuses a changed launcher kit and builds again for another pin
-        env:
-          GW2_ON_MAC_VERSION: ${{ inputs.version }}
         run: |
           pin() { sed -n "s/^$1=//p" onmac-kit.lock; }
           sum() { shasum -a 256 "$1" | cut -d' ' -f1; }
@@ -479,12 +380,8 @@ jobs:
           grep -qx "onmac-kit $(pin version) $commit" "$r/VERSIONS"
           git checkout -- onmac-kit.lock
 
-      # The refusals change the files this job has finished with. A dev build has no archive, my
-      # ntdll.so only with its wine_commit, my winemac.so only with its macdrv_commit, my FEX only
-      # with its fex_commit and my KosmicKrisp only with its kosmickrisp_commit.
+      # The refusals change the files this job has finished with
       - name: build.sh refuses a changed component or an addon older than its source, stage-components.sh a changed archive
-        env:
-          ARCHIVE: ${{ inputs.components == '' }}
         run: |
           cp prebuilt/mullion/aarch64-windows/d3d11.dll "$RUNNER_TEMP/d3d11.dll"
           printf x >>prebuilt/mullion/aarch64-windows/d3d11.dll
@@ -542,7 +439,6 @@ jobs:
           printf 'not the addon' >prebuilt/ui-scale/version.dll
           if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a changed version.dll"; exit 1; fi
           grep 'version.dll is not the addon' "$RUNNER_TEMP/build.txt"
-          [ "$ARCHIVE" = true ] || exit 0
           # My ntdll.so and my winemac.so as pinned downloads (prebuilt.lock's ntdll_url and
           # ntdll_sha256, macdrv_url and macdrv_sha256), each in the layout of its jdrly/wine asset:
           # a signed dylib for the .so.
@@ -734,14 +630,10 @@ jobs:
           mv -f "$RUNNER_TEMP/archive.orig" "$archive"
           grep 'does not match the sha256 in prebuilt.lock' "$RUNNER_TEMP/stage.txt"
 
-  # The suite (scripts/test-sandbox.sh), as the changes job picked it: its five groups side by side,
-  # each named sandbox (<group>), or for a narrow change core-smoke and one or two areas on at most two
-  # jobs, named sandbox-slice (<areas>). devbuild.yml's plan takes a job named sandbox (<group>) for a
-  # pass of that whole group, so a slice never has that name (docs/adr/0047).
-  # A caller's groups names fewer: a pull request's dry run runs none (ADR 0022).
+  # The suite (scripts/test-sandbox.sh): its five groups side by side
   sandbox:
     needs: [build, changes]
-    if: needs.changes.outputs.app != '0' && needs.changes.outputs.sandbox_jobs != '[]'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: nomac
     name: ${{ matrix.job.name }}
     timeout-minutes: ${{ matrix.job.minutes }}
@@ -780,8 +672,7 @@ jobs:
       # release as gw2om.sh pins it, fresh and as Repair sees it with a file of mine in it, then the
       # same engine in my loader, whose signed bundle comes from my 0.2.4 release. A changed
       # Info.plist fails each. Nothing of either archive starts: tar, shasum and codesign only. It
-      # runs here and not in build, which every sandbox job waits for: with the group settings, and
-      # on one slice job when my loader's code or bundle changed.
+      # runs here and not in build, which every sandbox job waits for: with the group settings.
       - name: The engine check's pins
         id: pins
         if: matrix.job.signatures
@@ -862,8 +753,7 @@ jobs:
 
   # (its own Sparkle, fonts, art and icon from the checkout, not build's app: nothing to wait for)
   renders:
-    needs: changes
-    if: needs.changes.outputs.app != '0' && needs.changes.outputs.renders != '0'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: nomac
     timeout-minutes: 20
     env:
@@ -875,8 +765,6 @@ jobs:
           persist-credentials: false
 
       - name: ui-render.sh
-        env:
-          GW2_ON_MAC_VERSION: ${{ inputs.version }}
         run: scripts/ui-render.sh "$RUNNER_TEMP/renders"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

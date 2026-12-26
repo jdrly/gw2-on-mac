@@ -26,6 +26,8 @@ with the workspace ADR that holds the reasons.
 - **Runner time.** One push per pull request after its review, and no push to see what the runner
   says. In the forks it is also one run at a time, and each push on the dispatcher's go. Workspace
   ADR `0010-one-run-at-a-time-and-each-push-needs-a-go`.
+- **Paid macOS CI is for public releases** (amended 2026-12-26, #689, ADR 0060). NoMac's and Depot's Macs
+  run only when I start them, for a public release or a release candidate.
 - **No reruns.** A job that failed a test or a build is never rerun. A new push starts a new run.
   One rerun is allowed for a job that a GitHub outage killed, that never got a runner, or that
   failed only in a GitHub-provided action's network call. Workspace ADRs `0006` to `0009`.
