@@ -96,7 +96,6 @@
 #                              KEY=VALUE lines: how far the game's start is (stage, elapsed,
 #                              game...), from the session's processes, Mullion's log and
 #                              the watcher's session file; the window polls it
-#   gw2om.sh show-steam        says that Steam for Mac has its own window (until the window's button goes)
 #   gw2om.sh settings          KEY=VALUE lines: the settings (Settings' tabs), and for each
 #                              <key>_state=ok or off:<reason> (setting_state; reshade_state is
 #                              the addon's, as arcdps_state)
@@ -774,7 +773,7 @@ download() {
   # (its size for the progress, if the server says; unknown is fine)
   total=$( { curl -fsIL --connect-timeout 20 "$url" 2>/dev/null || true; } | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }')
   rm -f "$out.part"
-  curl -fsSL --connect-timeout 20 --retry 2 ${max:+--max-filesize "$max"} -o "$out.part" "$url" 2>>"$LOGFILE" &
+  curl -fsSL --connect-timeout 20 --retry 2 ${max:+--max-filesize "$max"} -o "$out.part" "$url" >/dev/null 2>>"$LOGFILE" &
   pid=$!
   FETCH_PID=$pid
   while kill -0 "$pid" 2>/dev/null; do
@@ -5263,7 +5262,7 @@ clone_tree() {
     die "Not enough free disk space to copy $what: they need $(( (total + 999999999) / 1000000000 )) GB (and 1 GB to spare), $(( ${free:-0} / 1000000 )) GB are free."
   say "Copying $what from $src ($(( (total + 500000000) / 1000000000 )) GB, from another disk)"
   { printf '+ cp -Rp %q %q\n' "$src" "$dst"; } >>"$LOGFILE"
-  cp -Rp "$src" "$dst" 2>>"$LOGFILE" &
+  cp -Rp "$src" "$dst" >/dev/null 2>>"$LOGFILE" &
   pid=$!
   FETCH_PID=$pid
   while kill -0 "$pid" 2>/dev/null; do
@@ -5801,12 +5800,10 @@ move_game() {
   fi
 }
 
-# old_place: the folder the move renames, after old_install: the game's own, on both routes
-old_place() { echo "$OLD_GAME"; }
 # move_target (after old_install): MOVE_SRC, the folder the move renames, and MOVE_DST, its place in
 # this app's bottle: the same path in drive_c, so a C: path in an addon's settings still leads there
 move_target() {
-  MOVE_SRC=$(old_place)
+  MOVE_SRC=$OLD_GAME
   MOVE_DST="$BOTTLE/drive_c/${MOVE_SRC#"$OLD_BOTTLE/drive_c/"}"
 }
 
@@ -7239,7 +7236,7 @@ cmd_install() {
     [ "$OLD_BUSY" = none ] || { echo "@error $OLD_WAIT"; exit 1; }
     # (the move renames 0.1.x's game folder, so it must be a folder on this app's disk:
     # else nothing is written at all)
-    src=$(old_place) a="$APPDIR"
+    src=$OLD_GAME a="$APPDIR"
     while [ ! -d "$a" ] && [ "$a" != "$H" ] && [ "$a" != / ]; do a=${a%/*}; done
     if ! no_link "$src" || ! no_link "$a" || ! same_disk "$src" "$a"; then
       echo "@error $OLD_LABEL's game folder is on another disk than $APP_NAME's folder, or reached through a link ($src). $APP_NAME moves the game only by renaming it on one disk, never by copying it, so nothing changed. Start fresh in Settings › Help installs anew."
@@ -7423,7 +7420,7 @@ setup_fetch() {
   say "Downloading ArenaNet's installer from $ARENANET_SETUP_URL"
   curl -q -fsSL --proto =https --proto-redir =https --max-redirs 5 --connect-timeout 20 --max-time 900 \
     --speed-limit 1024 --speed-time 60 --retry 2 --max-filesize "$ARENANET_SETUP_MAX" ${ARENANET_CA:+--cacert "$ARENANET_CA"} \
-    -D "$1.headers" -o "$1" "$ARENANET_SETUP_URL" 2>>"$LOGFILE" &
+    -D "$1.headers" -o "$1" "$ARENANET_SETUP_URL" >/dev/null 2>>"$LOGFILE" &
   pid=$!
   FETCH_PID=$pid
   while kill -0 "$pid" 2>/dev/null; do
@@ -7941,9 +7938,6 @@ cmd_session_status() {
   echo "watching=$([ "$(session_live)" = live ] && echo yes || echo no)"
 }
 
-# Show Steam: the window's button was for the Windows Steam. Nothing to start or bring up here
-cmd_show_steam() { echo "@done Steam runs as its own Mac app: open it from the Applications folder or the Dock."; }
-
 cmd_env() {
   sign_in_into SIGN_IN
   game_env
@@ -8064,13 +8058,12 @@ VMMAP_TIMEOUT=60
 VMMAP_GRACE=5
 if [ -n "$ROOT" ]; then VMMAP="$ROOT/bin/vmmap" VMMAP_TIMEOUT="${GW2_ON_MAC_VMMAP_TIMEOUT:-$VMMAP_TIMEOUT}"; fi
 cmd_vmmap() {
-  local pid secs f t took vp wd st=0
+  local pid et secs="" f t took vp wd st=0
   pid=$(proc_list | awk '$1 == "game" { print $2; exit }')
   [ -n "$pid" ] || { echo "@done Guild Wars 2 isn't running, so there is no vmmap to take."; return 0; }
   [ -x "$VMMAP" ] || die "No $VMMAP to run."
-  # (ps's elapsed time: [[dd-]hh:]mm:ss)
-  secs=$(ps -o etime= -p "$pid" 2>/dev/null | awk '{ n = split($1, a, /[-:]/); s = a[n] + 60 * a[n - 1]
-    if (n > 2) s += 3600 * a[n - 2]; if (n > 3) s += 86400 * a[n - 3]; print s }')
+  et=$(ps -o etime= -p "$pid" 2>/dev/null | tr -d ' ' || true)
+  [ -z "$et" ] || secs=$(etime_seconds "$et")
   mkdir -p "$LOGS"
   f="$LOGS/vmmap-$(date +%Y%m%d-%H%M%S).txt"
   t=$(mktemp -d)
@@ -8152,7 +8145,6 @@ case "${1:-}" in
   steam-status) cmd_steam_status ;;
   watch-session) shift; cmd_watch_session "$@" ;;
   session-status) shift; cmd_session_status "$@" ;;
-  show-steam) cmd_show_steam ;;
   settings) settings ;;
   set) shift; cmd_set "$@" ;;
   check-setup) shift; cmd_check_setup "$@" ;;

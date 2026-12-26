@@ -177,7 +177,6 @@ recover
 move-in
 play
 watch-session
-show-steam
 set fpscap 60
 set arcdps on
 set reshade on

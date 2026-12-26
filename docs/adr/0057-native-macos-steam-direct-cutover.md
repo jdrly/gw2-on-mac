@@ -39,8 +39,7 @@ same file, byte for byte, from Steam and from ArenaNet.
   and the next Play is without it.
 - **Steam for Mac is the player's.** The app never waits for it to quit or quits it. It starts it in
   one case only (amended for #682, below).
-  `steambg`, `quitsteam` and `show-steam` still work as commands and do nothing, until the window
-  loses their rows.
+  `steambg`, `quitsteam` and `show-steam` went once the window had lost their rows (#702).
 - **I debug the rest live, on `0.3.x-dev` builds.** The login in the game, the guild roster, the
   Trading Post and a real gem purchase aren't proven yet. They have to work before 0.3.0 ships.
 

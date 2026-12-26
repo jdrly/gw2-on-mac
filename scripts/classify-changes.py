@@ -81,7 +81,7 @@ for _slices, _functions in (
     ("rules", "fex_prof_id fex_fixed"),
     ("rules loader", "app_icon app_identity"),
     ("rules dev-switches", "heat_entries fex_entries heat_prof_on sampler_fex"),
-    ("arcdps addons", "sync_arcdps proxy_enabled proxy_safe"),
+    ("arcdps addons", "arcdps_lines sync_arcdps proxy_enabled proxy_safe"),
     ("reshade", """pe_is64 reshade_game_ini our_game_ini reshade_refusal reshade_dll_cached
         reshade_fetch reshade_compiler"""),
     ("reshade addons", "reshade_lines reshade_place sync_reshade"),
@@ -112,7 +112,7 @@ for _slices, _functions in (
         cmd_scan cmd_check_game import_game import_settings install_imported"""),
     ("move", """addon_dir addon_real addons_save addons_links move_game_real addons_restore
         move_check move_ok move_journal move_rename move_where move_committed
-        backend_alive move_session move_session_end old_place move_target move_check_old
+        backend_alive move_session move_session_end move_target move_check_old
         move_inside move_links move_paths move_reshade install_moved rollback_game on_move_exit
         cmd_rollback cmd_move_in move_settings move_changes cmd_start_fresh"""),
 ):
@@ -505,7 +505,7 @@ def self_test():
             ("hf_local_out", "dev-switches"), ("sync_arcdps", "arcdps addons"), ("reshade_compiler", "reshade addons"),
             ("preset_effects", "presets"),
             ("dev_gone", "dev-switches"), ("identity_plist", "loader"), ("cmd_vmmap", "steam"), ("watch_poll", "watch"),
-            ("etime_seconds", "stages"), ("steamclient_put", "watch"), ("libs_other", "repair steam"), ("cmd_stop_waiting", "uninstall"),
+            ("etime_seconds", "stages steam"), ("steamclient_put", "watch"), ("libs_other", "repair steam"), ("cmd_stop_waiting", "uninstall"),
             ("uninstall_files", "uninstall move"), ("game_line", "import"), ("addons_restore", "move")):
         is_slices(name + "()", run([BACKEND], name), want)
     for a in SLICES:
@@ -524,7 +524,7 @@ def self_test():
             apply_engine_files engine_matches install_engine swap_rename rename_dir settle_engine setting_into setting_valid
             write_settings read_settings read_file_into state_into game_state fetch download cmd_play cmd_install cmd_set launch
             status settings session_set preflight macos_ok set_reshade set_arcdps
-            check_download cmd_uninstall cmd_repair repair_files cmd_reset_shaders cmd_show_steam write_mullion_conf driver_install
+            check_download cmd_uninstall cmd_repair repair_files cmd_reset_shaders write_mullion_conf driver_install
             sync_uiscale write_uiscale_ini launcher_ini addon_want addon_imports"""):
         is_full(name + "()", run([BACKEND], name))
     first = next(i for i, l in enumerate(lines, 1) if l.startswith("ENGINE_SHA256="))
