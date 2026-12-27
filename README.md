@@ -760,16 +760,16 @@ runtime archive already excludes Mach9's SDK (shipped separately as `-dev.tar.xz
 runtime inside `wine.app/Contents/SharedSupport/wine` with relative `bin/`, `lib/` and `share/`
 links into it. Before anything changes, the script checks the unpacked build: the sha256 of the
 loader `wine.app/Contents/MacOS/wine`, of `wine.app/Contents/Frameworks/winerealloc.dylib`, of
-`ntdll.so`, of `winemac.so`, of `win32u.so`, of `mmdevapi.dll`, of FEX's three files and of
+`ntdll.so`, of `winemac.so`, of `win32u.so`, of `mmdevapi.dll`, of `dwrite.dll`, of FEX's three files and of
 KosmicKrisp, and `codesign --verify --strict` on `wine.app` with Mach9's team `WLKUUJD25W`
 and the identifier `app.mach9.loader`. That reads the signature and starts nothing.
 
 The app writes nothing into the engine afterwards but Mullion, `ntdll.so`, `winemac.so`,
-FEX's three files, KosmicKrisp and, in a release, my loader around `Contents/SharedSupport`.
+FEX's three files, KosmicKrisp, my `dwrite.dll` if the app has one and, in a release, my loader around `Contents/SharedSupport`.
 0.3.0-dev.12 to dev.15 put an `mmdevapi.dll` of mine in too. Install, Repair and Play put the engine's
 own back from `mmdevapi.dll.engine` ([ADR 0059](docs/adr/0059-remove-blish-hud-and-mono-from-03x.md)).
 The loader is signed with an embedded provisioning profile, and a re-signed or edited loader exits.
-The check of the engine's `ntdll.so`, `winemac.so`, `win32u.so`, `mmdevapi.dll`, FEX files, KosmicKrisp and loader takes each
+The check of the engine's `ntdll.so`, `winemac.so`, `win32u.so`, `mmdevapi.dll`, `dwrite.dll`, FEX files, KosmicKrisp and loader takes each
 where it is, in place or next to mine as `<file>.engine`. With my loader in place, the check also
 reads its signature (without `Contents/SharedSupport`): valid, by my team `3JT82CY6ZK`, with the identifier `cz.jandrly.gw2onmac.game`.
 `gw2om.sh check-engine <folder>` runs that check on an unpacked engine, and with `installed` as
@@ -987,6 +987,15 @@ neither the engine's own nor this app's and says to Repair. `status` prints `kos
 `kosmickrisp_commit`, `kosmickrisp_build` and `kosmickrisp_ready`, `session.env` gets
 `LIB_kosmickrisp`, `VERSIONS` its line `kosmickrisp <commit> <sha256>`, and Collect Logs's
 `system-info.txt` the file in the engine against the engine's own and the app's.
+
+**dwrite.dll.** Wine's DirectWrite, `lib/wine/aarch64-windows/dwrite.dll`, without its Unix half: the
+engine's `dwrite.so` stays (#716). It has no setting. A build that carries mine (`components/dwrite`)
+puts it into the engine at install, Play and Repair, the engine's own kept next to it as
+`dwrite.dll.engine`, and a build without it puts the engine's own back. Mine goes in only when the
+engine's own has the sha256 `ENGINE_DWRITE_SHA256` and neither the file nor its folder is a link out of
+the engine. Otherwise the app leaves everything there as it is, Play says to Repair, and Repair unpacks
+the engine again. While mine is in place, `session.env` has `LIB_dwrite`. `VERSIONS` has a `dwrite
+<commit> <sha256>` line only in a build that carries it.
 
 FEX's options are `FEX_*` variables, and a rule's `env=` sets them for the game. Nineteen
 options have no setting: with my FEX in place, the game's rule has each of `FEX_DEFAULTS` whenever
@@ -1825,6 +1834,14 @@ signature. `WINE_COMMIT` checks its commit when it's there, and `GW2STEAMCLIENT_
 The app carries it in `components/gw2steamclient`, and Play uses it for a Steam account
 ([Steam for Mac](#steam-for-mac)).
 
+**Where my dwrite.dll comes from.** `prebuilt.lock` pins none yet. With `dwrite_url=` and
+`dwrite_sha256=` there, staging fetches jdrly/wine's asset `dwrite-arm64-<commit>.tar.xz`: `dwrite.dll`
+(ARM64X PE), `VERSION` (with `commit:`, `base:`, `engine:` and `dwrite.dll: sha256`), `COPYING.LIB` and
+`LICENSE`. From the workspace it takes them from `work/dwrite-arm64/install` (`DWRITE_BUILD`). The checks
+are `ntdll.so`'s, without a signature, which a PE file doesn't have. `WINE_COMMIT` checks its commit when
+it's there, and `DWRITE_COMMIT` requires it. It gets no stand-in, and without it the app is the same as
+before. The Dev build workflow doesn't fetch it.
+
 **Where my FEX comes from.** My FEX fork's `GW2` workflow builds it for this engine (#109) and
 publishes each push to its `gw2-on-mac` as the asset `fex-arm64-<commit>.tar.xz` of jdrly/FEX's
 pre-release `arm64-builds`: `aarch64-windows/` with `libarm64ecfex.dll` and `libwow64fex.dll`,
@@ -1865,9 +1882,10 @@ has to name. My `ntdll.so` is another: with `ntdll_url=` and
 `ntdll_sha256=` in `prebuilt.lock`, the script fetches jdrly/wine's asset, checks its sha256 the
 same way and stages it as from the workspace. My `winemac.so` is the same with `macdrv_url=` and
 `macdrv_sha256=`, my `gw2steamclient`
-with `gw2steamclient_url=` and `gw2steamclient_sha256=`, my FEX with
+with `gw2steamclient_url=` and `gw2steamclient_sha256=`, my `dwrite.dll` with `dwrite_url=` and
+`dwrite_sha256=`, my FEX with
 `fex_url=` and `fex_sha256=`, and my KosmicKrisp with `kosmickrisp_url=` and `kosmickrisp_sha256=`.
-`prebuilt.lock` pins all seven today:
+`prebuilt.lock` pins the other seven today:
 `components-2026-12-23-v081e` (`ui-scale` `version.dll`
 `db34d4783f51` with `imports-only`, `launcher-size`, `barge_cs`, `fast_qpc`, `queue_probe` and
 `queue_lockfree`, #555), Mullion at jdrly/mullion `ddbfa920212`, my `ntdll.so`,
@@ -1882,7 +1900,7 @@ bytes, so I check the signatures afterwards. Dev builds and release candidates k
 component choices.
 
 `--pack <tag>` makes such an archive from `prebuilt/`, with `ui-scale/` alone, and writes
-`prebuilt.lock` for it, keeping its `mullion_`, `ntdll_`, `macdrv_`, `gw2steamclient_`, `fex_` and
+`prebuilt.lock` for it, keeping its `mullion_`, `ntdll_`, `macdrv_`, `gw2steamclient_`, `dwrite_`, `fex_` and
 `kosmickrisp_` lines; README.md on
 `main` says how I publish one.
 

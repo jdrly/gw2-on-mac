@@ -13,6 +13,7 @@
 #                                      lib/wine/dxgi/dxmt, ntdll/ (my
 #                                      ntdll.so, jdrly/wine, built for the engine; only if staged),
 #                                      macdrv/ (my Mac driver's winemac.so; only if staged),
+#                                      dwrite/ (my dwrite.dll, jdrly/wine; only if staged),
 #                                      which it puts into the engine next to the engine's own,
 #                                      gw2steamclient/ (my Steam adapter, jdrly/wine; only if staged),
 #                                      for a Steam account, fex/ (my FEX,
@@ -39,7 +40,7 @@
 #   Contents/Resources/Licenses/       licences of the app and everything bundled
 # The Wine engine is not bundled: gw2om.sh downloads athei's Mach9 release at install time (an arm64
 # Wine with FEX and his DXMT build; pinned URL, size and sha256 in src/gw2om.sh) and uses it as it
-# ships, but for its D3D11 driver, its ntdll.so and its winemac.so (mine, the
+# ships, but for its D3D11 driver, its ntdll.so, its winemac.so and, if staged, its dwrite.dll (mine, the
 # engine's own kept next to each), its FEX unless `fex` is `engine`, and its KosmicKrisp. The game
 # comes from ArenaNet, and the login of a Steam account from the player's own Steam for Mac.
 #
@@ -150,10 +151,10 @@ sdk="$(xcrun --sdk macosx --show-sdk-version)"
 case "$sdk" in 2[7-9]*|[3-9]*) ;; *) echo "Needs the macOS 27 SDK (Xcode 27); found $sdk" >&2; exit 1 ;; esac
 
 # The bundled components (scripts/stage-components.sh): Mullion for the engine and, if staged,
-# my ntdll.so, my Mac driver's winemac.so and my gw2steamclient, each checked against the record
+# my ntdll.so, my Mac driver's winemac.so, my gw2steamclient and my dwrite.dll, each checked against the record
 # staging wrote (SHA256SUMS: every file, and nothing else), and the interface addon. 0.1.x's Wine
-# builds (prebuilt/heat, winemac) aren't used on this line. A build without prebuilt/ntdll
-# or prebuilt/macdrv leaves the engine's own file in place.
+# builds (prebuilt/heat, winemac) aren't used on this line. A build without prebuilt/ntdll,
+# prebuilt/macdrv or prebuilt/dwrite leaves the engine's own file in place.
 P=prebuilt
 # check_record <dir>: its files are the ones its SHA256SUMS names, with those hashes
 check_record() {
@@ -209,6 +210,7 @@ KK_FILES="libvulkan_kosmickrisp.dylib VERSION LICENSE.rst"
 NTDLL_BUILD="$(component_build ntdll "ntdll.so VERSION LICENSE COPYING.LIB" ntdll.so)"
 MACDRV_BUILD="$(component_build macdrv "winemac.so VERSION LICENSE COPYING.LIB" winemac.so)"
 STEAMCLIENT_BUILD="$(component_build gw2steamclient "gw2steamclient.dll gw2steamclient.so VERSION LICENSE COPYING.LIB" gw2steamclient.dll gw2steamclient.so)"
+DWRITE_BUILD="$(component_build dwrite "dwrite.dll VERSION LICENSE COPYING.LIB" dwrite.dll)"
 FEX_BUILD="$(component_build fex "$FEX_FILES" aarch64-windows/libarm64ecfex.dll)"
 KK_BUILD="$(component_build kosmickrisp "$KK_FILES" libvulkan_kosmickrisp.dylib)"
 NTDLL_COMMIT="${NTDLL_BUILD%% *}" MACDRV_COMMIT="${MACDRV_BUILD%% *}" STEAMCLIENT_COMMIT="${STEAMCLIENT_BUILD%% *}"
@@ -383,6 +385,10 @@ if [ -n "$STEAMCLIENT_COMMIT" ]; then
   for f in gw2steamclient.dll gw2steamclient.so VERSION LICENSE COPYING.LIB; do cp "$P/gw2steamclient/$f" "$C/gw2steamclient/$f" && chmod 644 "$C/gw2steamclient/$f"; done
   chmod 755 "$C/gw2steamclient/gw2steamclient.so"
 fi
+if [ -n "$DWRITE_BUILD" ]; then
+  mkdir -p "$C/dwrite"
+  for f in dwrite.dll VERSION LICENSE COPYING.LIB; do cp "$P/dwrite/$f" "$C/dwrite/$f" && chmod 644 "$C/dwrite/$f"; done
+fi
 if [ -n "$FEX_BUILD" ]; then
   for f in $FEX_FILES; do mkdir -p "$C/fex/$(dirname "$f")" && cp "$P/fex/$f" "$C/fex/$f" && chmod 644 "$C/fex/$f"; done
   chmod 755 "$C/fex/aarch64-unix/libarm64ecfex.so"
@@ -396,7 +402,7 @@ fi
 # Licences: the app's own (zlib), the overview of what is bundled and what is downloaded
 # (THIRD_PARTY_NOTICES.md), and each component's
 L="$R/Licenses"
-rm -rf "$L/mullion" "$L/wine" "$L/macdrv" "$L/gw2steamclient" "$L/fex" "$L/kosmickrisp"
+rm -rf "$L/mullion" "$L/wine" "$L/macdrv" "$L/gw2steamclient" "$L/dwrite" "$L/fex" "$L/kosmickrisp"
 mkdir -p "$L/mullion"
 cp LICENSE "$L/GW2-on-Mac-LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$L/THIRD_PARTY_NOTICES.md"
@@ -427,6 +433,21 @@ built from my Wine fork jdrly/wine (a fork of athei/wine) for the engine below,
 https://github.com/jdrly/wine/tree/$STEAMCLIENT_COMMIT: LGPL-2.1-or-later
 (gw2steamclient/COPYING.LIB, gw2steamclient/LICENSE). Its complete source is that commit of the
 fork."
+fi
+DWRITE_NOTE="" DWRITE_THERE="" DWRITE_LINE=""
+if [ -n "$DWRITE_BUILD" ]; then
+  mkdir -p "$L/dwrite"
+  cp "$P/dwrite/LICENSE" "$P/dwrite/COPYING.LIB" "$P/dwrite/VERSION" "$L/dwrite/"
+  DWRITE_NOTE="components/dwrite: dwrite.dll (ARM64X PE), Wine's DirectWrite, built from my Wine fork jdrly/wine
+(a fork of athei/wine) for the engine below, https://github.com/jdrly/wine/tree/${DWRITE_BUILD%% *}:
+LGPL-2.1-or-later (dwrite/COPYING.LIB, dwrite/LICENSE). Its complete source is that commit of the
+fork.
+
+"
+  DWRITE_THERE="
+components/dwrite goes there too, in place of its dwrite.dll, the engine's own next to it."
+  DWRITE_LINE="dwrite $DWRITE_BUILD
+"
 fi
 FEX_NOTE="This build has no FEX of mine: the engine's own stays in place."
 if [ -n "$FEX_BUILD" ]; then
@@ -464,7 +485,7 @@ $MACDRV_NOTE
 
 $STEAMCLIENT_NOTE
 
-$FEX_NOTE
+$DWRITE_NOTE$FEX_NOTE
 
 $KK_NOTE
 
@@ -483,7 +504,7 @@ licence), is downloaded at install time from $ENGINE_URL
 and used as it ships, but for its D3D11 driver, its ntdll.so, its winemac.so, its
 FEX and its KosmicKrisp: components/mullion, components/ntdll, components/macdrv,
 components/fex and components/kosmickrisp go there, the engine's own next to each. Its sources and
-that list: https://github.com/athei/mach9/releases.
+that list: https://github.com/athei/mach9/releases.$DWRITE_THERE
 Steam comes from Valve, Guild Wars 2 from Valve (Steam) or ArenaNet.
 ReShade (by crosire, BSD-3-Clause), two effect packs and, when the game has none, Microsoft's
 d3dcompiler_47.dll are downloaded from their publishers only when the ReShade switch is turned on:
@@ -495,9 +516,10 @@ printf 'version=%s\nbuild=%s\nchannel=%s\nauthor=%s\ngithub=%s\nrepo=%s\nfeed=%s
   "$CHANNEL" "$APP_AUTHOR" "$GITHUB_URL" "$REPO_URL" "$(plutil -extract SUFeedURL raw "$APP/Contents/Info.plist" 2>/dev/null || true)" >"$R/app.properties"
 # (ntdll, macdrv, fex and kosmickrisp: my ntdll.so's, my winemac.so's,
 # my libarm64ecfex.dll's and my libvulkan_kosmickrisp.dylib's commit and sha256 as built, or none;
-# gw2steamclient: its commit, its .dll's sha256 and its .so's)
-printf 'app %s\nmullion %s %s\nntdll %s\nmacdrv %s\ngw2steamclient %s\nfex %s\nkosmickrisp %s\nengine %s wine %s fex %s dxmt %s mesa %s\nui-scale %s\nsparkle %s\nonmac-kit %s %s\nsdk %s\n' \
-  "$APP_VERSION" "$MULLION_COMMIT" "$MULLION_VERSION" "${NTDLL_BUILD:-none}" "${MACDRV_BUILD:-none}" "${STEAMCLIENT_BUILD:-none}" "${FEX_BUILD:-none}" "${KK_BUILD:-none}" \
+# gw2steamclient: its commit, its .dll's sha256 and its .so's; dwrite: my dwrite.dll's commit and
+# sha256, a line only in a build that has it)
+printf 'app %s\nmullion %s %s\nntdll %s\nmacdrv %s\ngw2steamclient %s\n%sfex %s\nkosmickrisp %s\nengine %s wine %s fex %s dxmt %s mesa %s\nui-scale %s\nsparkle %s\nonmac-kit %s %s\nsdk %s\n' \
+  "$APP_VERSION" "$MULLION_COMMIT" "$MULLION_VERSION" "${NTDLL_BUILD:-none}" "${MACDRV_BUILD:-none}" "${STEAMCLIENT_BUILD:-none}" "$DWRITE_LINE" "${FEX_BUILD:-none}" "${KK_BUILD:-none}" \
   "$ENGINE_NAME" "$(engine_pin ENGINE_WINE)" "$(engine_pin ENGINE_FEX)" "$(engine_pin ENGINE_DXMT)" "$(engine_pin ENGINE_MESA)" \
   "$(sha "$P/ui-scale/version.dll" | cut -c1-12)" "$SPARKLE_VERSION" "$ONMAC_KIT_VERSION" "$ONMAC_KIT_COMMIT" "$sdk" >"$R/VERSIONS"
 

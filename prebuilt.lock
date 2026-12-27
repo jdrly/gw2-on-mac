@@ -10,7 +10,9 @@
 # asset https://github.com/jdrly/wine/releases/download/arm64-builds/ntdll-arm64-<commit>.tar.xz
 # and its sha256. My winemac.so the same with macdrv_url= and macdrv_sha256=, the asset
 # macdrv-arm64-<commit>.tar.xz, and my gw2steamclient with gw2steamclient_url= and
-# gw2steamclient_sha256=, the asset gw2steamclient-arm64-<commit>.tar.xz. My FEX the same with fex_url= and fex_sha256=, and my KosmicKrisp
+# gw2steamclient_sha256=, the asset gw2steamclient-arm64-<commit>.tar.xz. My dwrite.dll the same with
+# dwrite_url= and dwrite_sha256=, the asset dwrite-arm64-<commit>.tar.xz; without them the engine's own
+# stays and it gets no stand-in. My FEX the same with fex_url= and fex_sha256=, and my KosmicKrisp
 # with kosmickrisp_url= and kosmickrisp_sha256=: jdrly/mesa's asset
 # https://github.com/jdrly/mesa/releases/download/arm64-builds/kosmickrisp-arm64-<commit>.tar.xz and
 # its sha256, as GitHub reports it. Without them the checks add a stand-in for each

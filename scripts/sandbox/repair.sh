@@ -83,6 +83,61 @@ check "  a kept mmdevapi.dll that isn't the engine's own never goes in" \
   eval 'echo "$out" | grep -q "^@warn The engine.s mmdevapi.dll is not its own" && has "$MMDEVF" "something else"'
 cp "$S/lib/wine/aarch64-windows/mmdevapi.dll" "$MMDEVF"
 check "  one next to the engine's own goes" eval 'g repair >/dev/null 2>&1 && [ "$(engine_diff)" = "$SDK_DIFF" ]'
+# My dwrite.dll (#716), in this app or not: a stand-in of its own, so the checks run either way
+[ ! -d "$COMP/dwrite" ] || mv "$COMP/dwrite" "$SANDBOX/dwrite.keep"
+g repair >/dev/null 2>&1
+check "an app without my dwrite.dll: the engine's own in place, nothing next to it" dwrite_is engine
+mkdir "$COMP/dwrite" && echo "my dwrite.dll" >"$COMP/dwrite/dwrite.dll"
+DW_COMMIT=$(printf '%040d' 7)
+printf 'stand-in\ncommit: %s\nengine: stand-in record, sha256 %s\n' "$DW_COMMIT" "$(sed -n 's/^ENGINE_SHA256=\([0-9a-f]*\).*/\1/p' "$GW2OM")" >"$COMP/dwrite/VERSION"
+echo half >"$DWF.new"
+out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?; started
+check "an app with it: Play puts mine in, the engine's own next to it, and session.env names it" \
+  eval '[ "$rc" = 0 ] && dwrite_is mine && [ "$(engine_diff)" = "$SDK_DIFF" ] && echo "$out" | grep -qxF "dwrite.dll: my dwrite.dll (jdrly/wine ${DW_COMMIT:0:11}) is in the engine, the engine'"'"'s own kept next to it as dwrite.dll.engine" && has "$LOGS/session.env" "^LIB_dwrite=mine $DW_COMMIT $(shasum -a 256 "$COMP/dwrite/dwrite.dll" | cut -d" " -f1)$"'
+watch_done
+echo "a later dwrite.dll of mine" >"$COMP/dwrite/dwrite.dll"
+check "  a later build of mine replaces it, the engine's own still next to it" eval 'g repair >/dev/null 2>&1 && dwrite_is mine'
+rm "$DWF"
+check "  a switch cut short between its renames is finished" eval 'g repair >/dev/null 2>&1 && dwrite_is mine'
+mv "$COMP/dwrite" "$SANDBOX/dwrite.mine"
+out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?; started
+check "  a later app without it: Play puts the engine's own back, nothing next to it" \
+  eval '[ "$rc" = 0 ] && dwrite_is engine && echo "$out" | grep -qxF "dwrite.dll: the engine'"'"'s own dwrite.dll (athei/wine $ENGINE_WINE) is in the engine" && ! grep -q "^LIB_dwrite=" "$LOGS/session.env"'
+watch_done
+mv "$SANDBOX/dwrite.mine" "$COMP/dwrite"
+# What mine never goes over: a file that isn't the engine's own by the pin, and a link. Play starts the
+# game as it is, and Repair unpacks the engine again
+dwrite_kept_out() { # <what is there> [<its sha256 in session.env: a link is never read>]
+  DW_SUM="${2:-}"
+  out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?; started
+  check "$1: Play leaves it, puts nothing in and says Repair" \
+    eval '[ "$rc" = 0 ] && echo "$out" | grep -qxF "@warn The engine'"'"'s dwrite.dll is neither its own nor mine. Click Repair." && ! same "$COMP/dwrite/dwrite.dll" "$DWF" && has "$LOGS/session.env" "^LIB_dwrite=other  $DW_SUM$" && dwrite_as_left'
+  watch_done
+  out=$(g repair 2>&1) && rc=0 || rc=$?
+  check "  Repair unpacks the engine again and puts mine in, nothing outside the engine touched" \
+    eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again" && dwrite_is mine && [ ! -L "$DWF" ] && [ ! -L "${DWF%/*}" ] && same "$S/lib/wine/aarch64-windows/dwrite.dll" "$OUTSIDE/dwrite.dll" && [ "$(ls "$OUTSIDE")" = dwrite.dll ]'
+}
+OUTSIDE="$SANDBOX/outside" && mkdir "$OUTSIDE" && cp "$S/lib/wine/aarch64-windows/dwrite.dll" "$OUTSIDE/dwrite.dll"
+rm -f "$DWF.engine" && echo "something else" >"$DWF"
+dwrite_as_left() { has "$DWF" "something else" && [ ! -e "$DWF.engine" ] && [ ! -e "$DWF.new" ]; }
+dwrite_kept_out "a dwrite.dll that isn't the engine's own by its pin" "$(shasum -a 256 "$DWF" | cut -d' ' -f1)"
+# (the link's target is the engine's own, byte for byte, so only the link tells)
+rm -f "$DWF.engine" "$DWF" && ln -s "$OUTSIDE/dwrite.dll" "$DWF"
+dwrite_as_left() { [ "$(readlink "$DWF")" = "$OUTSIDE/dwrite.dll" ] && [ ! -e "$DWF.engine" ] && [ ! -e "$DWF.new" ]; }
+dwrite_kept_out "a dwrite.dll that is a link out of the engine"
+mv -f "$DWF.engine" "$DWF" && ln -s "$OUTSIDE/new.dll" "$DWF.new"
+dwrite_as_left() { [ -L "$DWF.new" ] && [ ! -e "$OUTSIDE/new.dll" ] && [ ! -e "$DWF.engine" ]; }
+dwrite_kept_out "a dwrite.dll.new that is a link out of the engine"
+mv -f "$DWF.engine" "$DWF" && mkdir "$DWF.new"
+dwrite_as_left() { [ -d "$DWF.new" ] && [ ! -e "$DWF.engine" ]; }
+dwrite_kept_out "a folder in the place of dwrite.dll.new"
+# (the folder itself, with every DLL of the engine: moved out and linked back)
+mv -f "$DWF.engine" "$DWF" && mv "${DWF%/*}" "$SANDBOX/dlls-out" && ln -s "$SANDBOX/dlls-out" "${DWF%/*}"
+dwrite_as_left() { [ -L "${DWF%/*}" ] && [ ! -e "$SANDBOX/dlls-out/dwrite.dll.engine" ] && [ ! -e "$SANDBOX/dlls-out/dwrite.dll.new" ]; }
+dwrite_kept_out "the folder of dwrite.dll linked out of the engine"
+rm -rf "$SANDBOX/dlls-out" "$OUTSIDE" "$COMP/dwrite"
+[ ! -d "$SANDBOX/dwrite.keep" ] || mv "$SANDBOX/dwrite.keep" "$COMP/dwrite"
+g repair >/dev/null 2>&1
 check "the game and the settings stay" [ "$(st game)/$(sett launchopts)" = yes/-maploadinfo ]
 
 MF="$AD/install-manifest.json"

@@ -408,6 +408,18 @@ unixlibs_lost() {
   [ "$pairs" -gt 0 ] || echo "No DLL with a .so in $COMP: unixlibs_lost (scripts/sandbox/lib.sh) no longer finds the pairs."
 }
 MMDEVF="$ENG/lib/wine/aarch64-windows/mmdevapi.dll"
+# dwrite_is mine|engine: dwrite.dll as the app leaves it. mine: the app's components/dwrite/dwrite.dll,
+# the engine's own next to it as dwrite.dll.engine. engine: the engine's own, nothing next to it. Never
+# an unfinished dwrite.dll.new
+DWF="$ENG/lib/wine/aarch64-windows/dwrite.dll"
+dwrite_is() {
+  [ ! -e "$DWF.new" ] || return 1
+  if [ "$1" = engine ]; then
+    same "$S/lib/wine/aarch64-windows/dwrite.dll" "$DWF" && [ ! -e "$DWF.engine" ]
+    return
+  fi
+  same "$COMP/dwrite/dwrite.dll" "$DWF" && same "$S/lib/wine/aarch64-windows/dwrite.dll" "$DWF.engine"
+}
 fex_is() {
   local f
   same "$S/lib/wine/aarch64-windows/xtajit.dll" "$FW/aarch64-windows/xtajit.dll" || return 1
@@ -424,11 +436,12 @@ fex_is() {
 # (the engine as it ships: every file the stand-in's, minus the SDK, plus the app's record of the
 # archive; nothing of the app's in it but its driver trees, ntdll.so, winemac.so, win32u.so,
 # FEX's three files, KosmicKrisp and gw2steamclient's two, which dxgi_is, ntdll_is, winemac_is,
-# win32u_is, fex_is, kk_is and steamclient_is check)
+# win32u_is, fex_is, kk_is and steamclient_is check, and dwrite.dll as this app has one or not)
 engine_diff() {
-  diff -rq --no-dereference -x dxgi -x 'ntdll.so*' -x 'winemac.so*' -x 'win32u.so*' -x 'xtajit64.dll*' -x 'libarm64ecfex.*' -x 'libvulkan_kosmickrisp.dylib*' -x 'gw2steamclient.*' "$S" "$ENG" 2>&1 | sed -e "s|$S|S|g" -e "s|$ENG|E|g" | LC_ALL=C sort | tr '\n' '|'
+  diff -rq --no-dereference -x dxgi -x 'ntdll.so*' -x 'winemac.so*' -x 'win32u.so*' -x 'xtajit64.dll*' -x 'libarm64ecfex.*' -x 'libvulkan_kosmickrisp.dylib*' -x 'gw2steamclient.*' -x 'dwrite.dll*' "$S" "$ENG" 2>&1 | sed -e "s|$S|S|g" -e "s|$ENG|E|g" | LC_ALL=C sort | tr '\n' '|'
   # (FEX's three files as settings.conf asks, since the diff leaves them out)
   fex_as_set || printf 'FEX not as settings.conf asks|'
+  dwrite_is "$([ -f "$COMP/dwrite/dwrite.dll" ] && echo mine || echo engine)" || printf 'dwrite.dll not as this app has it|'
 }
 # fex_as_set: fex_is mine when the app has my FEX and fex is mine, fex_is engine otherwise
 fex_as_set() { if fexb && [ "$(sett fex)" = mine ]; then fex_is mine; else fex_is engine; fi; }
@@ -523,6 +536,7 @@ mkdir -p "$S/lib/external"
 echo "engine's libvulkan_kosmickrisp.dylib" >"$S/lib/external/libvulkan_kosmickrisp.dylib"
 # (mmdevapi.dll, which an earlier development build of the app replaced)
 echo "engine's aarch64 mmdevapi.dll" >"$S/lib/wine/aarch64-windows/mmdevapi.dll"
+echo "engine's aarch64 dwrite.dll" >"$S/lib/wine/aarch64-windows/dwrite.dll"
 echo "engine's winerealloc.dylib" >"$S/$WINEREALLOC"
 echo "<plist/>" >"$S/wine.app/Contents/Info.plist"
 ln -s ../../../MacOS/wine "$SS/bin/wine"
@@ -586,6 +600,8 @@ GW2_ON_MAC_ENGINE_KK_SHA256="$(shasum -a 256 "$S/lib/external/libvulkan_kosmickr
 export GW2_ON_MAC_ENGINE_KK_SHA256
 GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256="$(shasum -a 256 "$S/lib/wine/aarch64-windows/mmdevapi.dll" | cut -d' ' -f1)"
 export GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256
+GW2_ON_MAC_ENGINE_DWRITE_SHA256="$(shasum -a 256 "$S/lib/wine/aarch64-windows/dwrite.dll" | cut -d' ' -f1)"
+export GW2_ON_MAC_ENGINE_DWRITE_SHA256
 export GW2_ON_MAC_MACOS=27.0
 unset GW2_ON_MAC_DRY_RUN GW2_ON_MAC_ALLOW_WINE GW2_ON_MAC_SIGNER GW2_ON_MAC_MACOS_MIN GW2_ON_MAC_ENGINE_LOADER_SHA256 GW2_ON_MAC_ENGINE_WINEREALLOC_SHA256 GW2_ON_MAC_SIGNER_CAS GW2_ON_MAC_ARENANET_URL GW2_ON_MAC_ARENANET_CA
 # the session's watcher (play starts it), with its times shortened: a 2 s grace, 2 s for Wine to
