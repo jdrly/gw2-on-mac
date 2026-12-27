@@ -104,7 +104,7 @@ for _slices, _functions in (
         watch_poll watch_end cmd_watch_session"""),
     ("stages", "etime_seconds cmd_session_status"),
     ("stages watch", "session_request session_live"),
-    ("repair", "mmdevapi_restore"),
+    ("repair", "mmdevapi_restore dwrite_label dwrite_switch"),
     ("repair steam", "libs_other"),
     ("repair watch", "cmd_reinstall_engine"),
     ("uninstall", "cmd_stop_waiting"),

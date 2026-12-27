@@ -141,6 +141,7 @@ jobs:
       # Stand-ins in the layout of any component prebuilt.lock does not pin (ntdll/,
       # macdrv/, gw2steamclient/, fex/, kosmickrisp/), for the sandbox; never a release
       # (scripts/release.sh refuses them). When prebuilt.lock pins all five, this is a no-op.
+      # (dwrite/ never gets one: a build without it leaves the engine's own in place)
       - name: Stand-ins for the components prebuilt.lock doesn't pin
         run: scripts/stage-components.sh --standin
 
@@ -392,7 +393,7 @@ jobs:
           if ./build.sh >"$RUNNER_TEMP/build.txt" 2>&1; then echo "build.sh took a file the Mullion record doesn't name"; exit 1; fi
           grep "prebuilt/mullion has files its record" "$RUNNER_TEMP/build.txt"
           rm prebuilt/mullion/i386-windows/d3d12.dll
-          for f in ntdll/ntdll.so macdrv/winemac.so gw2steamclient/gw2steamclient.so fex/aarch64-unix/libarm64ecfex.so kosmickrisp/libvulkan_kosmickrisp.dylib; do
+          for f in ntdll/ntdll.so macdrv/winemac.so gw2steamclient/gw2steamclient.so dwrite/dwrite.dll fex/aarch64-unix/libarm64ecfex.so kosmickrisp/libvulkan_kosmickrisp.dylib; do
             k="${f%%/*}"
             [ -d "prebuilt/$k" ] || continue
             cp -R "prebuilt/$k" "$RUNNER_TEMP/$k"

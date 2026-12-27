@@ -12,7 +12,8 @@
 # my FEX (components/fex), goes in too when the app carries it, the engine's own kept next to it
 # (`set fex engine` switches back; docs/adr/0025). A fifth, my KosmicKrisp (components/kosmickrisp,
 # the engine's Vulkan driver built from my Mesa fork, #339), goes in whenever the app carries it, with no setting: the
-# engine's own crashes the game on macOS 26. A sixth, my loader (components/loader/wine.app: the
+# engine's own crashes the game on macOS 26. My dwrite.dll (components/dwrite, the same Wine build, #716) goes in
+# the same way when the app carries it. A sixth, my loader (components/loader/wine.app: the
 # engine's loader binary in a bundle of mine, docs/adr/0033), replaces wine.app whenever the app
 # carries it, the engine's own kept next to it, and Metal's shader cache moves with it. The
 # engine lives in wine.app/Contents/SharedSupport/wine; only the replaced components above go into
@@ -167,8 +168,9 @@
 #   GW2_ON_MAC_ENGINE_WIN32U_SHA256, GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256, GW2_ON_MAC_ENGINE_D3D11_SHA256,
 #   GW2_ON_MAC_ENGINE_WINEMETAL_SHA256,
 #   GW2_ON_MAC_ENGINE_FEX_DLL_SHA256, GW2_ON_MAC_ENGINE_FEX_SO_SHA256,
+#   GW2_ON_MAC_ENGINE_DWRITE_SHA256,
 #   GW2_ON_MAC_ENGINE_KK_SHA256   a stand-in engine's own files (engine_matches, graphics,
-#                              unix_lib, mmdevapi_restore, fex_file, kk_file)
+#                              unix_lib, mmdevapi_restore, dwrite_file, fex_file, kk_file)
 #   GW2_ON_MAC_LSREGISTER      a stand-in for macOS's lsregister (ls_register). Without it a
 #                              sandbox registers nothing
 #   GW2_ON_MAC_MACOS           the macOS version preflight sees
@@ -267,6 +269,8 @@ ENGINE_WINEMAC_SHA256=42ffb15838e4657eb2d0a7457f12c9bf3f1c958ef7051d2e21c8dc9ab5
 ENGINE_WIN32U_SHA256=872f8390d0184a6fff8c3f047740831c5506ce9ebd8d9f746e54d7d6ba3c8e5e
 # lib/wine/aarch64-windows/mmdevapi.dll, which 0.3.0-dev.12 to dev.15 replaced (mmdevapi_restore)
 ENGINE_MMDEVAPI_SHA256=0dcdf119b79f6554c50cc4ba3baa890b19f0b41fd054615e9342a8c7f2564530
+# lib/wine/aarch64-windows/dwrite.dll, which tells the engine's own from mine (dwrite_file)
+ENGINE_DWRITE_SHA256=0f60548ac1991b65f6aa26a5b79c88256262899bdaa43940c43e0686c17b5f61
 ENGINE_D3D11_SHA256=abf9fca8802fae841e18481b82727b8f8b0b834dd5e8db0f2b1c825bc5900a24
 ENGINE_WINEMETAL_SHA256=93e1a609e8f29cc26fe241bc8726fd2adbeda8394b6474369942c9abaae47871
 # FEX's ARM64EC half, which tells the engine's own from mine (fex_file): lib/wine/aarch64-windows/
@@ -329,6 +333,7 @@ if [ -n "$ROOT" ]; then
   ENGINE_WINEMAC_SHA256="${GW2_ON_MAC_ENGINE_WINEMAC_SHA256:-$ENGINE_WINEMAC_SHA256}"
   ENGINE_WIN32U_SHA256="${GW2_ON_MAC_ENGINE_WIN32U_SHA256:-$ENGINE_WIN32U_SHA256}"
   ENGINE_MMDEVAPI_SHA256="${GW2_ON_MAC_ENGINE_MMDEVAPI_SHA256:-$ENGINE_MMDEVAPI_SHA256}"
+  ENGINE_DWRITE_SHA256="${GW2_ON_MAC_ENGINE_DWRITE_SHA256:-$ENGINE_DWRITE_SHA256}"
   ENGINE_D3D11_SHA256="${GW2_ON_MAC_ENGINE_D3D11_SHA256:-$ENGINE_D3D11_SHA256}"
   ENGINE_WINEMETAL_SHA256="${GW2_ON_MAC_ENGINE_WINEMETAL_SHA256:-$ENGINE_WINEMETAL_SHA256}"
   ENGINE_FEX_DLL_SHA256="${GW2_ON_MAC_ENGINE_FEX_DLL_SHA256:-$ENGINE_FEX_DLL_SHA256}"
@@ -2356,12 +2361,12 @@ engine_refusal() {
     echo "The engine here is $(engine_label "$(cat "$ENG/.gw2om-source" 2>/dev/null || true)"), and my files are built for $ENGINE_TITLE, so they stay out of it. Click Repair to put $ENGINE_TITLE in place."
     return
   fi
-  for d in mullion ntdll macdrv fex kosmickrisp gw2steamclient; do
+  for d in mullion ntdll macdrv dwrite fex kosmickrisp gw2steamclient; do
     [ -f "$COMP/$d/VERSION" ] || continue
     got=$(record_engine "$COMP/$d/VERSION")
     if [ "$d" = mullion ]; then want=$ENGINE_DEV_SHA256; else want=$ENGINE_PIN_SHA256; fi
     [ "$got" != "$want" ] || continue
-    case $d in mullion) n="My Mullion build" ;; ntdll) n="My ntdll.so" ;; macdrv) n="My Mac driver" ;; fex) n="My FEX" ;; gw2steamclient) n="My gw2steamclient" ;; *) n="My KosmicKrisp" ;; esac
+    case $d in mullion) n="My Mullion build" ;; ntdll) n="My ntdll.so" ;; macdrv) n="My Mac driver" ;; dwrite) n="My dwrite.dll" ;; fex) n="My FEX" ;; gw2steamclient) n="My gw2steamclient" ;; *) n="My KosmicKrisp" ;; esac
     got_label=$(engine_label "$got")
     want_label="$ENGINE_TITLE"
     if [ "$d" = mullion ] && [ "$got" = "$ENGINE_PIN_SHA256" ]; then
@@ -2376,7 +2381,8 @@ engine_refusal() {
 # engine_matches <dir> [installed]: the unpacked engine is the expected build: a real
 # Contents/SharedSupport/wine directory inside wine.app, the loader's and winerealloc.dylib's
 # sha256, the engine's own ntdll.so, winemac.so and win32u.so (in place, or next to mine as
-# <file>.engine: every file of unix_lib's rows), FEX's three files and KosmicKrisp (the same,
+# <file>.engine: every file of unix_lib's rows), mmdevapi.dll and dwrite.dll (the same, dwrite.dll
+# in the engine's own folder and no link, dwrite_contained), FEX's three files and KosmicKrisp (the same,
 # FEX_FILES and KK_FILE), and wine.app's signature (codesign reads it and starts nothing).
 # On a fresh unpack (no second argument), wine.app is untouched and codesign --verify --strict
 # verifies the whole sealed Mach9 bundle. Once installed (second argument "installed", from
@@ -2402,6 +2408,8 @@ engine_matches() {
     done
   done
   [ "$(sha256 "$1/$MMDEVAPI_FILE" 2>/dev/null)" = "$ENGINE_MMDEVAPI_SHA256" ] || [ "$(sha256 "$1/$MMDEVAPI_FILE.engine" 2>/dev/null)" = "$ENGINE_MMDEVAPI_SHA256" ] || return 1
+  dwrite_contained "$1" || return 1
+  [ "$(sha256 "$1/$DWRITE_FILE" 2>/dev/null)" = "$ENGINE_DWRITE_SHA256" ] || [ "$(sha256 "$1/$DWRITE_FILE.engine" 2>/dev/null)" = "$ENGINE_DWRITE_SHA256" ] || return 1
   for k in $FEX_FILES; do
     [ "$(sha256 "$1/lib/wine/$k" 2>/dev/null)" = "$(fex_pin "$k")" ] || [ "$(sha256 "$1/lib/wine/$k.engine" 2>/dev/null)" = "$(fex_pin "$k")" ] || return 1
   done
@@ -2842,6 +2850,89 @@ mmdevapi_restore() {
     say "mmdevapi.dll: the engine's own is back in place"
   else warn "The engine's mmdevapi.dll is not its own. Click Repair."
   fi
+}
+
+# --- dwrite.dll: my build (components/dwrite, jdrly/wine built for this engine) or the engine's own
+#
+# DirectWrite's DLL alone: its Unix half, dwrite.so, stays the engine's (#716). It has no setting:
+# mine goes in whenever this app carries it, and an app without it puts the engine's own back. As
+# for unix_lib's files, the engine's own moves aside once as dwrite.dll.engine, and only when its
+# sha256 is the pin's; mine is copied in from the components, only while no session runs or starts
+# (apply_engine_files).
+DWRITE_FILE=lib/wine/aarch64-windows/dwrite.dll
+DWRITE_COMP="$COMP/dwrite"
+DWRITE_PATH="$ENG/$DWRITE_FILE"
+# dwrite_bundled: this app carries my dwrite.dll
+dwrite_bundled() { [ -f "$DWRITE_COMP/dwrite.dll" ]; }
+# dwrite_contained <engine>: its dwrite.dll's folder is the one inside its own wine.app (the
+# engine's lib/ is a link there), and neither the file nor a copy next to it is a link, so nothing
+# is read from or written to a place outside the engine
+dwrite_contained() {
+  local root dir f
+  root=$(cd "$1" 2>/dev/null && pwd -P) && dir=$(cd "$1/${DWRITE_FILE%/*}" 2>/dev/null && pwd -P) || return 1
+  [ "$dir" = "$root/$ENGINE_LOADER_APP/Contents/SharedSupport/wine/${DWRITE_FILE%/*}" ] || return 1
+  for f in "" .engine .new; do [ ! -L "$dir/${DWRITE_FILE##*/}$f" ] || return 1; done
+}
+# dwrite_file <path>: what <path> is: mine (this app's build), engine (the engine's own, by the
+# pin), other (another build of mine, from an earlier version of the app, or anything else), none
+dwrite_file() {
+  if [ ! -f "$1" ]; then echo none
+  elif dwrite_bundled && cmp -s "$DWRITE_COMP/dwrite.dll" "$1"; then echo mine
+  elif [ "$(sha256 "$1")" = "$ENGINE_DWRITE_SHA256" ]; then echo engine
+  else echo other
+  fi
+}
+# dwrite_want: mine when this app carries it, else the engine's own
+dwrite_want() { if dwrite_bundled; then echo mine; else echo engine; fi; }
+# dwrite_label <mine|engine|other>: what the window and the log call it
+dwrite_label() {
+  case "$1" in
+    mine) echo "my dwrite.dll (jdrly/wine $(version_line "$DWRITE_COMP" "commit: " | cut -c1-11))" ;;
+    engine) echo "the engine's own dwrite.dll (athei/wine $ENGINE_WINE)" ;;
+    *) echo "another dwrite.dll" ;;
+  esac
+}
+# dwrite_state: yes (the dwrite.dll dwrite_want names is in place), switch (it is not, and the
+# engine's own file is there to make it from: apply_engine_files puts it in at the next chance),
+# other (the engine's own is nowhere, or a link leads out of the engine: Repair unpacks the engine
+# again), no (no engine)
+dwrite_state() {
+  local cur
+  [ -x "$ENG/bin/wine" ] || { echo no; return; }
+  dwrite_contained "$ENG" || { echo other; return; }
+  cur=$(dwrite_file "$DWRITE_PATH")
+  if [ "$cur" = "$(dwrite_want)" ]; then echo yes
+  elif [ "$cur" = engine ] || [ "$(dwrite_file "$DWRITE_PATH.engine")" = engine ]; then echo switch
+  else echo other
+  fi
+}
+# dwrite_switch: the dwrite.dll dwrite_want names into place (the caller has made sure that no
+# session runs or starts). To mine: my file copied next to theirs (dwrite.dll.new) first, then the
+# engine's own aside as dwrite.dll.engine when it is the one in place, and mine in. To the engine's
+# own: a rename.
+dwrite_switch() {
+  local want state
+  want=$(dwrite_want)
+  state=$(dwrite_state)
+  if [ "$state" = other ]; then
+    # (Play and Repair say so)
+    log "dwrite.dll: the engine's own is neither in place nor next to it, or a link is there; $(dwrite_label "$want") waits for Repair"
+    return 0
+  fi
+  # (a copy a switch to mine cut short left, whichever way this one goes)
+  [ ! -e "$DWRITE_PATH.new" ] || run rm -f "$DWRITE_PATH.new"
+  [ "$state" = switch ] || return 0
+  if [ "$want" = engine ]; then
+    run mv -f "$DWRITE_PATH.engine" "$DWRITE_PATH"
+    say "dwrite.dll: $(dwrite_label engine) is in the engine"
+    return 0
+  fi
+  run cp -p "$DWRITE_COMP/dwrite.dll" "$DWRITE_PATH.new"
+  # (cp -p copies the quarantine attribute of an app copied out of a browser's download)
+  [ -n "$DRY" ] || xattr -d com.apple.quarantine "$DWRITE_PATH.new" 2>/dev/null || true
+  [ "$(dwrite_file "$DWRITE_PATH")" != engine ] || run mv -f "$DWRITE_PATH" "$DWRITE_PATH.engine"
+  run mv -f "$DWRITE_PATH.new" "$DWRITE_PATH"
+  say "dwrite.dll: $(dwrite_label mine) is in the engine, the engine's own kept next to it as dwrite.dll.engine"
 }
 
 # --- FEX: my build (components/fex, jdrly/FEX built for this engine) or the engine's own
@@ -3435,7 +3526,7 @@ loader_settled() {
 }
 
 # apply_engine_files: loader_switch once no process of the engine runs at all, then driver_install,
-# lib_switch for each of UNIX_LIBS, mmdevapi_restore, fex_switch and kk_switch, while no session runs
+# lib_switch for each of UNIX_LIBS, mmdevapi_restore, dwrite_switch, fex_switch and kk_switch, while no session runs
 # or starts (the session's lock, as apply_registry takes it), else at the next game start that finds
 # none (Play). While this app's loader can't go in, the others wait for it (loader_takes_files).
 # The game's own bundle (identity_stage) goes with them, though it isn't in the engine.
@@ -3447,6 +3538,7 @@ apply_engine_files() {
       ! loader_bundled || echo "[dry-run] my loader ($LOADER_ID) in the engine"
       echo "[dry-run] $(driver_label) in the engine"
       for k in $UNIX_LIBS; do echo "[dry-run] $(lib_label "$k" "$(lib_want "$k")") in the engine"; done
+      ! dwrite_bundled || echo "[dry-run] $(dwrite_label mine) in the engine"
       echo "[dry-run] $(fex_label "$(fex_want)") in the engine"
       echo "[dry-run] $(kk_label "$(kk_want)") in the engine"
       identity_stage
@@ -3480,6 +3572,7 @@ apply_engine_files() {
     driver_install
     for k in $UNIX_LIBS; do lib_switch "$k"; done
     mmdevapi_restore
+    dwrite_switch
     fex_switch
     kk_switch
     steamclient_engine
@@ -3690,7 +3783,7 @@ loader_takes_files() {
 engine_files_in() {
   local k
   for k in $UNIX_LIBS; do [ "$(lib_state "$k")" = yes ] || return 1; done
-  [ "$(graphics_state)/$(fex_state)/$(kk_state)" = yes/yes/yes ]
+  [ "$(graphics_state)/$(dwrite_state)/$(fex_state)/$(kk_state)" = yes/yes/yes/yes ]
 }
 
 # test_pause <point>: the tests' interleavings (a sandbox only): waits at <point> while the file
@@ -6949,6 +7042,10 @@ launch() {
       done
       unix_lib macdrv
       echo "LIB_win32u=win32u.so $(lib_one win32u.so "$UNIX_DIR/win32u.so") $(sha256 "$UNIX_DIR/win32u.so" 2>/dev/null || true)"
+      # (my dwrite.dll, or a file that isn't the engine's own: <mine|other|none> <commit> <sha256 of
+      # the file in the engine>)
+      f=$(dwrite_file "$DWRITE_PATH")
+      [ "$f" = engine ] || echo "LIB_dwrite=$f $([ "$f" != mine ] || version_line "$DWRITE_COMP" "commit: ") $(sha256 "$DWRITE_PATH" 2>/dev/null || true)"
       # (the FEX it loads: mine <commit> <sha256 of xtajit64.dll in the engine>, or engine; Play
       # starts no session on anything else)
       if [ "$(fex_in_place)" = mine ]; then
@@ -7660,11 +7757,12 @@ repair_files() {
   if [ "$(graphics_state)" = yes ]; then draws="The game draws with $(driver_label)"; else draws="Mullion goes in at the next Play"; fi
   echo "@done Repaired: the engine and the bottle's settings are set up again. $draws$(for k in $UNIX_LIBS; do printf ', with %s' "$(lib_label "$k" "$(lib_in_use "$k")")"; done), and runs on $(fex_label "$(fex_in_use)")."
 }
-# libs_other: one of my unix libraries, FEX or KosmicKrisp has lost the engine's own
-# file (lib_state, fex_state or kk_state other)
+# libs_other: one of my unix libraries, dwrite.dll, FEX or KosmicKrisp has lost the engine's own
+# file (lib_state, dwrite_state, fex_state or kk_state other)
 libs_other() {
   local k
   for k in $UNIX_LIBS; do [ "$(lib_state "$k")" != other ] || return 0; done
+  [ "$(dwrite_state)" != other ] || return 0
   [ "$(fex_state)" != other ] || return 0
   [ "$(kk_state)" = other ]
 }
@@ -7857,6 +7955,13 @@ cmd_play() {
         other/*) warn "$(lib_neither "$k")" ;;
       esac
     done
+    # (dwrite.dll: never a session without one)
+    case "$(dwrite_state)/$(dwrite_file "$DWRITE_PATH")" in
+      switch/none) die "The engine's dwrite.dll is missing, a switch cut short. Wait a few seconds for the last session to end, then click Play again to finish it." ;;
+      other/none) die "The engine's dwrite.dll is missing. Click Repair." ;;
+      other/*) warn "The engine's dwrite.dll is neither its own nor mine. Click Repair." ;;
+      switch/*) echo "@notice The last session still runs with $(dwrite_label "$(dwrite_file "$DWRITE_PATH")"); the next Play after it has ended switches to $(dwrite_label "$(dwrite_want)")." ;;
+    esac
     # (FEX runs every instruction of the game: never a session on a mix of two builds' files)
     case "$(fex_state)/$(fex_in_place)" in
       */mix) die "The engine's FEX files are a mix of mine and its own. Click Repair." ;;

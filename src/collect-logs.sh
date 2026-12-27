@@ -659,6 +659,11 @@ pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$RES/gw2om.sh"; }
   if [ -f "$E/$f" ] || [ -f "$E/$f.engine" ]; then
     echo "  KosmicKrisp ${f##*/}: $(sha12 "$E/$f")$([ ! -f "$E/$f.engine" ] || echo ", ${f##*/}.engine next to it $(sha12 "$E/$f.engine")") (the engine's own $(pin ENGINE_KK_SHA256 | cut -c1-12), this app's $([ -f "$RES/components/kosmickrisp/libvulkan_kosmickrisp.dylib" ] && sha12 "$RES/components/kosmickrisp/libvulkan_kosmickrisp.dylib" || echo none))"
   fi
+  # (my dwrite.dll, only when this app or the engine has one: gw2om.sh's DWRITE_FILE)
+  f=lib/wine/aarch64-windows/dwrite.dll s="$RES/components/dwrite"
+  if [ -f "$s/dwrite.dll" ] || [ -f "$E/$f.engine" ]; then
+    echo "  dwrite.dll: $([ -f "$E/$f" ] && sha12 "$E/$f" || echo none)$([ ! -f "$E/$f.engine" ] || echo ", dwrite.dll.engine next to it $(sha12 "$E/$f.engine")") (the engine's own $(pin ENGINE_DWRITE_SHA256 | cut -c1-12), this app's $([ -f "$s/dwrite.dll" ] && echo "$(sha12 "$s/dwrite.dll"), jdrly/wine $(sed -n 's/^commit: //p' "$s/VERSION" | cut -c1-12)" || echo none))"
+  fi
   # (my gw2steamclient, through which the game signs in with Steam for Mac: its unix side and
   # its DLL in the engine, its DLL in the bottle, and this app's)
   s="$RES/components/gw2steamclient"
