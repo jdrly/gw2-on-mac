@@ -86,8 +86,8 @@
 #                              purchases open
 #   gw2om.sh steam-status      can Steam for Mac sign the game in now: steam_status=ok, not_installed,
 #                              not_setup, not_running, not_signed_in, not_subscribed, untrusted or error, and
-#                              steam_reason=<what to do> (gw2-steam-probe, which asks for no ticket).
-#                              status prints steam_status too
+#                              steam_reason=<what to do> (gw2-steam-probe, which asks for no ticket;
+#                              ok without asking while a session runs). status prints steam_status too
 #   gw2om.sh watch-session     follows the session Play started (the file `session`): waits for
 #                              Gw2-64.exe and for the game's exit, and puts the bottle's Steam
 #                              registry value back;
@@ -3640,8 +3640,40 @@ steam_ready() {
   done
   [ "$STEAM_STATUS" = ok ] || die "$STEAM_WHY"
 }
+# The probe signs up with Steam under the game's app id, and when it ends Steam stops following the
+# running game (#713). So status and steam-status never ask while a session runs or starts:
+# STEAM_LOCK is held on fd 5 by whichever of them asks, and by Play from just before it starts the
+# game until the session's watcher shows it as live.
+STEAM_LOCK="$LOGS/.steam-lock"
+# steam_ask <seconds>: steam_check, or ok without asking while a session runs
+steam_ask() {
+  local mine="" end=$((SECONDS + $1))
+  # (without the logs folder, or on a macOS the game can't run on, no Play can start one)
+  if [ -x "$LOCKER" ] && [ -w "$LOGS" ] && macos_ok; then exec 5>>"$STEAM_LOCK"; else mine=yes; fi
+  while :; do
+    # (the lock first: a session that started before I had it shows in the look after it)
+    [ -n "$mine" ] || ! "$LOCKER" take 5 2>/dev/null || mine=yes
+    if session_running || [ "$(session_live)" = live ]; then STEAM_STATUS=ok STEAM_WHY="Guild Wars 2 is running."; break; fi
+    if [ -n "$mine" ]; then steam_check "$1"; break; fi
+    if [ "$SECONDS" -ge "$end" ]; then
+      STEAM_STATUS=error STEAM_WHY="Steam is still being checked. Try again in a moment."
+      break
+    fi
+    sleep 0.1
+  done
+  exec 5>&-
+}
+# steam_hold: Play's turn, once a check that is under way has ended (37 s at most)
+steam_hold() {
+  local end=$((SECONDS + 40))
+  exec 5>>"$STEAM_LOCK"
+  until "$LOCKER" take 5 2>/dev/null; do
+    [ "$SECONDS" -lt "$end" ] || die "Steam didn't answer. Quit Steam and open it again, then try again."
+    sleep 0.1
+  done
+}
 cmd_steam_status() {
-  steam_check 35
+  steam_ask 35
   echo "steam_status=$STEAM_STATUS"
   echo "steam_reason=$STEAM_WHY"
 }
@@ -3663,13 +3695,13 @@ engine_files_in() {
 
 # test_pause <point>: the tests' interleavings (a sandbox only): waits at <point> while the file
 # GW2_ON_MAC_TEST_PAUSE is there, if GW2_ON_MAC_TEST_PAUSE_AT names that point (<file>.at says it
-# got there). Closes the kernel lock fds (6 claim, 8 registry_lock, 9 session) on its children so
+# got there). Closes the kernel lock fds (5 STEAM_LOCK, 6 claim, 8 registry_lock, 9 session) on its children so
 # a test's kill -KILL doesn't leave an orphaned sleep holding a flock.
 test_pause() {
   [ -n "$ROOT" ] && [ -n "${GW2_ON_MAC_TEST_PAUSE:-}" ] && [ "${GW2_ON_MAC_TEST_PAUSE_AT:-}" = "$1" ] || return 0
   local i=0
-  touch "$GW2_ON_MAC_TEST_PAUSE.at" 6>&- 7>&- 8>&- 9>&-
-  while [ -e "$GW2_ON_MAC_TEST_PAUSE" ] && [ $i -lt 600 ]; do sleep 0.1 6>&- 7>&- 8>&- 9>&-; i=$((i + 1)); done
+  touch "$GW2_ON_MAC_TEST_PAUSE.at" 5>&- 6>&- 7>&- 8>&- 9>&-
+  while [ -e "$GW2_ON_MAC_TEST_PAUSE" ] && [ $i -lt 600 ]; do sleep 0.1 5>&- 6>&- 7>&- 8>&- 9>&-; i=$((i + 1)); done
 }
 
 swap_rename() {
@@ -6482,7 +6514,7 @@ status_game() {
 # (a Steam that hangs must not hold the window up: the check takes a third of a second when it works)
 status_steam() {
   [ -n "$STEAM_PROBE" ] && [ -x "$STEAM_PROBE" ] || return 0
-  steam_check 3
+  steam_ask 3
   echo "steam_status=$STEAM_STATUS"
 }
 status_busy() {
@@ -6950,7 +6982,7 @@ launch() {
   echo "=== $(date '+%F %T') $*" >>"$LOGS/wine.log"
   if [ -n "${LAUNCH_WAIT:-}" ]; then
     # (the caller follows it: LAUNCH_PID is the process that becomes Wine; neither lock goes with it)
-    ( cd "$BOTTLE" && exec 7>&- 8>&- 9>&- &&
+    ( cd "$BOTTLE" && exec 5>&- 7>&- 8>&- 9>&- &&
       exec env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" "${E[@]}" \
         nohup "$ENG/bin/wine" "$@" </dev/null >>"$LOGS/wine.log" 2>&1 ) &
     LAUNCH_PID=$!
@@ -7167,6 +7199,8 @@ cmd_watch_session() {
   start=$(date +%s)
   log "---- session $VERSION sign_in=$(session_get sign_in) buy_gems=$(session_get buy_gems) (watcher pid $$)"
   watch_stage waiting_game watcher_pid $$
+  # (Play's STEAM_LOCK: session_live tells from here on)
+  exec 5>&-
 
   while :; do
     # 1. Guild Wars 2 starts (a Play that joins starts the wait again). The bottle's wineserver gone
@@ -7701,7 +7735,7 @@ start_watcher() { # <sign_in> <buy_gems>
   [ "$(state origin)" != move ] || set_state origin moved
   test_pause before-watcher
   nohup /bin/bash "$RES/gw2om.sh" watch-session --handoff </dev/null >/dev/null 2>&1 7>&- &
-  exec 9>&-
+  exec 5>&- 9>&-
   log "session: watcher started (pid $!)"
 }
 
@@ -7840,6 +7874,7 @@ cmd_play() {
         echo "@notice The last session still runs with $(kk_label "$(kk_file "$KK_PATH")"); the next Play after it has ended switches to $(kk_label "$(kk_want)")." ;;
     esac
   fi
+  [ -n "$DRY" ] || steam_hold
   if [ "$SIGN_IN" = steam ]; then
     # shellcheck disable=SC2046
     session_launch "$GAME_EXE" -provider Steam $(setting launchopts)
