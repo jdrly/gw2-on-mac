@@ -2865,13 +2865,16 @@ DWRITE_PATH="$ENG/$DWRITE_FILE"
 # dwrite_bundled: this app carries my dwrite.dll
 dwrite_bundled() { [ -f "$DWRITE_COMP/dwrite.dll" ]; }
 # dwrite_contained <engine>: its dwrite.dll's folder is the one inside its own wine.app (the
-# engine's lib/ is a link there), and neither the file nor a copy next to it is a link, so nothing
-# is read from or written to a place outside the engine
+# engine's lib/ is a link there), and the file and each copy next to it is a plain file or not there, so
+# nothing is read from or written to a place outside the engine
 dwrite_contained() {
   local root dir f
   root=$(cd "$1" 2>/dev/null && pwd -P) && dir=$(cd "$1/${DWRITE_FILE%/*}" 2>/dev/null && pwd -P) || return 1
   [ "$dir" = "$root/$ENGINE_LOADER_APP/Contents/SharedSupport/wine/${DWRITE_FILE%/*}" ] || return 1
-  for f in "" .engine .new; do [ ! -L "$dir/${DWRITE_FILE##*/}$f" ] || return 1; done
+  for f in "" .engine .new; do
+    f="$dir/${DWRITE_FILE##*/}$f"
+    [ ! -L "$f" ] && { [ ! -e "$f" ] || [ -f "$f" ]; } || return 1
+  done
 }
 # dwrite_file <path>: what <path> is: mine (this app's build), engine (the engine's own, by the
 # pin), other (another build of mine, from an earlier version of the app, or anything else), none
@@ -2879,6 +2882,13 @@ dwrite_file() {
   if [ ! -f "$1" ]; then echo none
   elif dwrite_bundled && cmp -s "$DWRITE_COMP/dwrite.dll" "$1"; then echo mine
   elif [ "$(sha256 "$1")" = "$ENGINE_DWRITE_SHA256" ]; then echo engine
+  else echo other
+  fi
+}
+# dwrite_here: dwrite_file for the one in the engine, and other, unread, when it isn't contained
+dwrite_here() {
+  if [ ! -e "$DWRITE_PATH" ]; then echo none
+  elif dwrite_contained "$ENG"; then dwrite_file "$DWRITE_PATH"
   else echo other
   fi
 }
@@ -7043,9 +7053,9 @@ launch() {
       unix_lib macdrv
       echo "LIB_win32u=win32u.so $(lib_one win32u.so "$UNIX_DIR/win32u.so") $(sha256 "$UNIX_DIR/win32u.so" 2>/dev/null || true)"
       # (my dwrite.dll, or a file that isn't the engine's own: <mine|other|none> <commit> <sha256 of
-      # the file in the engine>)
-      f=$(dwrite_file "$DWRITE_PATH")
-      [ "$f" = engine ] || echo "LIB_dwrite=$f $([ "$f" != mine ] || version_line "$DWRITE_COMP" "commit: ") $(sha256 "$DWRITE_PATH" 2>/dev/null || true)"
+      # the file in the engine, none for a link>)
+      f=$(dwrite_here)
+      [ "$f" = engine ] || echo "LIB_dwrite=$f $([ "$f" != mine ] || version_line "$DWRITE_COMP" "commit: ") $(! dwrite_contained "$ENG" || sha256 "$DWRITE_PATH" 2>/dev/null || true)"
       # (the FEX it loads: mine <commit> <sha256 of xtajit64.dll in the engine>, or engine; Play
       # starts no session on anything else)
       if [ "$(fex_in_place)" = mine ]; then
@@ -7956,11 +7966,11 @@ cmd_play() {
       esac
     done
     # (dwrite.dll: never a session without one)
-    case "$(dwrite_state)/$(dwrite_file "$DWRITE_PATH")" in
+    case "$(dwrite_state)/$(dwrite_here)" in
       switch/none) die "The engine's dwrite.dll is missing, a switch cut short. Wait a few seconds for the last session to end, then click Play again to finish it." ;;
       other/none) die "The engine's dwrite.dll is missing. Click Repair." ;;
       other/*) warn "The engine's dwrite.dll is neither its own nor mine. Click Repair." ;;
-      switch/*) echo "@notice The last session still runs with $(dwrite_label "$(dwrite_file "$DWRITE_PATH")"); the next Play after it has ended switches to $(dwrite_label "$(dwrite_want)")." ;;
+      switch/*) echo "@notice The last session still runs with $(dwrite_label "$(dwrite_here)"); the next Play after it has ended switches to $(dwrite_label "$(dwrite_want)")." ;;
     esac
     # (FEX runs every instruction of the game: never a session on a mix of two builds' files)
     case "$(fex_state)/$(fex_in_place)" in

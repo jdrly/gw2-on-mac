@@ -1885,7 +1885,7 @@ same way and stages it as from the workspace. My `winemac.so` is the same with `
 with `gw2steamclient_url=` and `gw2steamclient_sha256=`, my `dwrite.dll` with `dwrite_url=` and
 `dwrite_sha256=`, my FEX with
 `fex_url=` and `fex_sha256=`, and my KosmicKrisp with `kosmickrisp_url=` and `kosmickrisp_sha256=`.
-`prebuilt.lock` pins all seven today:
+`prebuilt.lock` pins the other seven today:
 `components-2026-12-23-v081e` (`ui-scale` `version.dll`
 `db34d4783f51` with `imports-only`, `launcher-size`, `barge_cs`, `fast_qpc`, `queue_probe` and
 `queue_lockfree`, #555), Mullion at jdrly/mullion `ddbfa920212`, my `ntdll.so`,

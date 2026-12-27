@@ -661,7 +661,8 @@ pin() { sed -n "s/^$1=\([^ ]*\).*/\1/p" "$RES/gw2om.sh"; }
   fi
   # (my dwrite.dll, only when this app or the engine has one: gw2om.sh's DWRITE_FILE)
   f=lib/wine/aarch64-windows/dwrite.dll s="$RES/components/dwrite"
-  if [ -f "$s/dwrite.dll" ] || [ -f "$E/$f.engine" ]; then
+  if [ -L "$E/$f" ] || [ -L "$E/$f.engine" ] || [ -L "$E/${f%/*}" ]; then echo "  dwrite.dll: a link in the engine, not read"
+  elif [ -f "$s/dwrite.dll" ] || [ -f "$E/$f.engine" ]; then
     echo "  dwrite.dll: $([ -f "$E/$f" ] && sha12 "$E/$f" || echo none)$([ ! -f "$E/$f.engine" ] || echo ", dwrite.dll.engine next to it $(sha12 "$E/$f.engine")") (the engine's own $(pin ENGINE_DWRITE_SHA256 | cut -c1-12), this app's $([ -f "$s/dwrite.dll" ] && echo "$(sha12 "$s/dwrite.dll"), jdrly/wine $(sed -n 's/^commit: //p' "$s/VERSION" | cut -c1-12)" || echo none))"
   fi
   # (my gw2steamclient, through which the game signs in with Steam for Mac: its unix side and
