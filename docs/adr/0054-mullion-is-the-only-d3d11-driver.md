@@ -1,6 +1,7 @@
 # Mullion is the only D3D11 driver
 
-Decided 2026-12-24. Status: accepted. `arm64` only. Issue #632. Supersedes ADR 0010, ADR 0034 and
+Decided 2026-12-24. Status: accepted. `arm64` only. Issue #632. Amended by ADR 0061,
+which adds `MULLION_USE_DEFAULT_METAL_CACHE=1` to the game's rule. Supersedes ADR 0010, ADR 0034 and
 ADR 0036, and the DXMT parts of ADR 0005, ADR 0028, ADR 0031 and ADR 0039.
 
 Until 0.3 the app carried my DXMT fork, let two hidden settings switch between it, the engine's own

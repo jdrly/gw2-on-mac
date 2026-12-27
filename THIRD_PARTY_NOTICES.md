@@ -2,8 +2,8 @@
 
 My own code for GW2 on Mac is under the [zlib license](LICENSE), copyright (c) 2026 Jan Drlý.
 That covers the app in `src/native`, `gw2om.sh`, `collect-logs.sh`, `session-report.sh`,
-`procpaths`, `sessionlock`, `gw2-steam-probe`, the build, test and release scripts, and the interface addon
-`version.dll` from [`addon/ui-scale`](addon/ui-scale).
+`procpaths`, `sessionlock`, `gw2-shader-extract`, `gw2-steam-probe`, the build, test and release scripts, and the
+interface addon `version.dll` from [`addon/ui-scale`](addon/ui-scale).
 
 The app bundles a few components and downloads the Wine engine at install time. On this line it
 bundles Mullion built for the engine and, in builds that have them, two files of Wine, my

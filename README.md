@@ -1939,7 +1939,7 @@ and of the queue's probe and pool (`addon/ui-scale/test/stress.c`), which Checks
 arm64 engine in the modes `addon/ui-scale/test/run-stress.sh` lists.
 
 **What build.sh does.** It checks `prebuilt/` again, compiles `src/native/*.swift`, the
-`procpaths` and `sessionlock` helpers and the Steam probe for arm64, and bundles Mullion, my Wine builds if
+`procpaths`, `sessionlock` and `gw2-shader-extract` helpers and the Steam probe for arm64, and bundles Mullion, my Wine builds if
 staged, the addon, the window's art and licences. It
 downloads Sparkle at a pinned version and sha256, compiles in the launcher kit's sources from
 [jdrly/onmac-io](https://github.com/jdrly/onmac-io) (`scripts/onmac-kit.sh` fetches the release
@@ -2367,6 +2367,9 @@ src/gw2om.sh               the backend, bash 3.2
 src/collect-logs.sh        Collect Logs…
 src/helpers/procpaths.c    every process's real executable, for gw2om.sh's busy checks
 src/helpers/sessionlock.c  the kernel lock (flock) for the game session and the install lock's claim
+src/helpers/gw2-shader-extract.c  finds shaders by their SHA-1 in the player's own game files and
+                           hands them on through a pipe, for a later prewarm (docs/adr/0061). Nothing
+                           starts it yet. Its tests: make -C src/helpers/test test
 src/helpers/steam-probe/   gw2-steam-probe, whether the Steam for Mac that is running can serve the
                            game: --inspect and --preflight alone. Play and `install steam` ask it. Its Linux
                            tests: make -C src/helpers/steam-probe test-asan

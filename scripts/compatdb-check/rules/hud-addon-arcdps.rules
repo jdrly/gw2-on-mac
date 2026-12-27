@@ -1,4 +1,4 @@
-exe=Gw2-64.exe;metal_hud=true;dll_overrides=d3d11,dxgi=n,b;dll_overrides=version=n,b;env=MULLION_CONFIG_FILE=/Users/me/Library/Application Support/GW2 on Mac arm64/mullion.conf;env=MULLION_SHADER_CACHE_PATH=/Users/me/Library/Caches/GW2 on Mac arm64/mullion/Gw2-64.exe;env=WINE_MAC_APP_NAME=Guild Wars 2
-exe=CefHost.exe;metal_hud=false;env=MULLION_CONFIG_FILE=;env=MULLION_SHADER_CACHE_PATH=/Users/me/Library/Caches/GW2 on Mac arm64/mullion/CefHost.exe;env=WINE_MAC_APP_NAME=
+exe=Gw2-64.exe;metal_hud=true;dll_overrides=d3d11,dxgi=n,b;dll_overrides=version=n,b;env=MULLION_CONFIG_FILE=/Users/me/Library/Application Support/GW2 on Mac arm64/mullion.conf;env=MULLION_SHADER_CACHE_PATH=/Users/me/Library/Caches/GW2 on Mac arm64/mullion/Gw2-64.exe;env=MULLION_USE_DEFAULT_METAL_CACHE=1;env=WINE_MAC_APP_NAME=Guild Wars 2
+exe=CefHost.exe;metal_hud=false;env=MULLION_CONFIG_FILE=;env=MULLION_SHADER_CACHE_PATH=/Users/me/Library/Caches/GW2 on Mac arm64/mullion/CefHost.exe;env=MULLION_USE_DEFAULT_METAL_CACHE=;env=WINE_MAC_APP_NAME=
 exe=*;emulate_modeset=false
 exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b

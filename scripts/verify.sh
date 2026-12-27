@@ -149,6 +149,7 @@ run_lint() {
   scripts/check-safe-rm.sh
   scripts/classify-changes.py --self-test
   scripts/pin-bleed-report.py --self-test
+  make -C src/helpers/test -j4 test
   while IFS= read -r f; do
     [ -f "$f" ] || continue
     IFS= read -r line <"$f" || true

@@ -49,7 +49,7 @@ check "a ReShade in the game folder: d3d11 and dxgi native first, d3dcompiler_47
 rm -f "$GD/d3d11.dll"
 g set rawmouse off >/dev/null
 check "raw mouse-look off: gcmouse=false for the game, nothing for CefHost.exe" \
-  eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | head -1)" = "exe=Gw2-64.exe;gcmouse=false;env=MULLION_CONFIG_FILE=$AD/mullion.conf;env=MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/Gw2-64.exe;env=WINE_MAC_APP_NAME=Guild Wars 2" ] && [ "$(printf "%s\n" "$R" | sed -n 2p)" = "exe=CefHost.exe;env=MULLION_CONFIG_FILE=;env=MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/CefHost.exe;env=WINE_MAC_APP_NAME=" ]'
+  eval 'R=$(g rules); [ "$(printf "%s\n" "$R" | head -1)" = "exe=Gw2-64.exe;gcmouse=false;env=MULLION_CONFIG_FILE=$AD/mullion.conf;env=MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/Gw2-64.exe;env=MULLION_USE_DEFAULT_METAL_CACHE=1;env=WINE_MAC_APP_NAME=Guild Wars 2" ] && [ "$(printf "%s\n" "$R" | sed -n 2p)" = "exe=CefHost.exe;env=MULLION_CONFIG_FILE=;env=MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/CefHost.exe;env=MULLION_USE_DEFAULT_METAL_CACHE=;env=WINE_MAC_APP_NAME=" ]'
 g set hud on >/dev/null
 check "  and the HUD on: after exe, before metal_hud (Key::ALL's order)" rules_are rawmouse-off-hud
 g set hud off >/dev/null; g set rawmouse on >/dev/null
