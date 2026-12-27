@@ -703,6 +703,15 @@ read -r code reason <"$SANDBOX/probe.says"
 printf 'mode=preflight\nticket_requested=no\nreason=%s\nexit=%s\n' "\$reason" "\$code"
 exit "\$code"
 EOF
+# steam_unasked: status and steam-status say Steam is ready, and neither starts the helper (#713)
+steam_unasked() {
+  local o
+  rm -f "$SANDBOX/probe.args"
+  o=$(g steam-status)
+  [ "$(st steam_status)/$(kv "$o" steam_status)" = ok/ok ] && [ ! -e "$SANDBOX/probe.args" ]
+}
+# steam_asked: each of them asks it once
+steam_asked() { rm -f "$SANDBOX/probe.args"; g status >/dev/null; g steam-status >/dev/null; [ "$(wc -l <"$SANDBOX/probe.args")" -eq 2 ]; }
 export GW2_ON_MAC_STEAM_OPEN="$SANDBOX/bin/steam-open"
 cat >"$GW2_ON_MAC_STEAM_OPEN" <<EOF
 #!/bin/bash

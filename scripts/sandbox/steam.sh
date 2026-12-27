@@ -15,6 +15,9 @@ mv "$ENG/bin/wineserver" "$ENG/bin/wineserver.heat" && cp "$SANDBOX/sleeper" "$E
 "$ENG/bin/wineserver" 60 & sp=$!
 sleep 0.3
 check "busy=session with the engine's wineserver" [ "$(st busy)" = session ]
+probe 16 not_logged_on
+check "status and steam-status don't ask Steam while it runs" steam_unasked
+probe 0
 check "uninstall refused while it runs" sh -c "! '$G' uninstall >/dev/null 2>&1"
 check "repair refused while it runs" sh -c "! '$G' repair >/dev/null 2>&1"
 # (a bottle from an earlier 0.2 build: EmulateModeset=Y, and a value of mine for Gw2-64.exe only)
@@ -33,6 +36,7 @@ check "set nativefs on while it runs: refused, the setting and the registry kept
 check "set arcdps on while it runs: refused, nothing placed" eval '! "$G" set arcdps on >"$SANDBOX/arc.txt" 2>&1 && has "$SANDBOX/arc.txt" "Quit Guild Wars 2 first" && [ ! -e "$STEAM/steamapps/common/Guild Wars 2/d3d11.dll" ]'
 kill $sp 2>/dev/null || true; wait $sp 2>/dev/null || true
 mv -f "$ENG/bin/wineserver.heat" "$ENG/bin/wineserver"
+check "  once it has ended, both ask again" steam_asked
 ! drv || check "  once it has ended, the switch goes through" eval 'g set macdrv engine >/dev/null && winemac_is engine && g set macdrv mine >/dev/null && winemac_is mine'
 : >"$STANDIN_LOG"; GW2_ON_MAC_WATCH_GRACE=0 g play >/dev/null 2>&1; started
 check "  the next Play writes EmulateModeset=N" reg "$ALL_X11" EmulateModeset N
@@ -177,6 +181,7 @@ cp "$SANDBOX/sleeper" "$ENG/bin/Gw2-64.exe"
 "$ENG/bin/Gw2-64.exe" 60 & gp=$!
 sleep 0.3
 check "busy=game with a Gw2-64.exe of the engine running, game_pid its pid" eval '[ "$(st busy game_pid)" = "game/$gp" ]'
+check "status and steam-status don't ask Steam while the game runs" steam_unasked
 check "play brings it up instead of starting another" sh -c "'$G' play | grep -q 'already running'"
 check "reset-shaders refused while the game runs" sh -c "! '$G' reset-shaders >/dev/null 2>&1"
 check "set nativefs on refused while the game runs, the setting kept" eval '! "$G" set nativefs on >/dev/null 2>&1 && [ "$(sett nativefs)" = off ]'

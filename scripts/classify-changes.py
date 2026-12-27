@@ -97,6 +97,7 @@ for _slices, _functions in (
         loader_switch loader_mend loader_settled loader_takes_files engine_files_in"""),
     ("steam", "cmd_end_leftovers cmd_vmmap"),
     ("install play", "steam_open steam_ready cmd_steam_status"),
+    ("play", "steam_hold"),
     ("play watch", """steamclient_put steamclient_engine steamclient_dll steamclient_set
         steamclient_restore steamclient_settle"""),
     ("watch", """join_session session_ending start_watcher watch_stage apply_requests watch_exit
@@ -125,7 +126,7 @@ for _slices, _functions in (
 # widen the function it calls, whose own slices check what it does. A change in one of them is the
 # whole suite, unless OWN names it too.
 HUBS = frozenset(words("""
-    rules_text status_build status_graphics status_game status_switches status_addons settings
+    rules_text status_build status_graphics status_game status_switches status_addons steam_ask settings
     setting_state_into launch cmd_play cmd_set cmd_install finish_touches install_bottle
     apply_engine_files apply_registry on_install_exit move_recover recover_pending lock wine_do
     wine_cpu_env loader_settle identity_orphan macos_gate move_undo install_moved import_game

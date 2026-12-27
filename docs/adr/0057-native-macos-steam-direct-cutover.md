@@ -74,3 +74,14 @@ to 45 seconds. `install steam` asks the same way.
   connect, and the probe says `not_signed_in` until then. With a Steam that already ran, that answer
   ends Play at once, as every other one does in both cases.
 - **The window keeps Play on `not_running`.** Every other problem still takes its place.
+
+## Amendment: only Play asks during a session (2026-12-27, #713)
+
+`status` ran the probe each time the window came to the front. The probe signs up with Steam under
+1284210 too, and as it ended Steam logged "Game 1284210 going away" and stopped following the running
+game. A Buy Gems attempt 30 seconds later failed with error 100104. I haven't confirmed that one
+causes the other.
+
+`status` and `steam-status` now say `ok` without asking while a session runs. A lock of its own
+(`.steam-lock`) keeps their check and a game's start apart. I don't use `.launch-lock` for it: Play and
+the watcher take that one without waiting, so a status at the wrong moment would make Play fail.

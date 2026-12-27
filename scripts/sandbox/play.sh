@@ -53,6 +53,45 @@ check "  and which KosmicKrisp: $(kkb && echo mine || echo "the engine's own"), 
 check "  the watcher puts the registry value back once the session has ended, here to none" \
   eval 'watch_done && noreg "$REG_STEAM" SteamClientDll64 && [ ! -e "$AD/steamclient-was" ]'
 
+section "Play and the window's question to Steam"
+# (the session of a Play whose game hasn't shown yet: its watcher alone is what runs, and here it
+# waits until it's ended)
+WG=$GW2_ON_MAC_WATCH_GRACE; export GW2_ON_MAC_WATCH_GRACE=60
+# (a watcher ended by a signal leaves the registry value to the next install lock)
+session_over() { watcher_up; kill "$(sess watcher_pid)"; watch_done && g finish >/dev/null 2>&1; }
+rm -f "$SANDBOX/probe.args"; : >"$STANDIN_LOG"
+g play >/dev/null 2>&1; started; watcher_up
+check "Play asks Steam before it starts the game" [ "$(wc -l <"$SANDBOX/probe.args")" -eq 1 ]
+check "  and status and steam-status don't while its session is live" \
+  eval 'watcher_runs && [ "$(st busy session)" = none/live ] && steam_unasked'
+check "  once it is over they ask again" eval 'session_over && steam_asked'
+# (between the game's start and the watcher neither shows a session: Play's lock does)
+touch "$PAUSE"; rm -f "$PAUSE.at"
+GW2_ON_MAC_TEST_PAUSE="$PAUSE" GW2_ON_MAC_TEST_PAUSE_AT=before-watcher "$G" play >/dev/null 2>&1 & pp=$!
+wait_at; rm -f "$SANDBOX/probe.args"
+g steam-status >"$SANDBOX/steam-status.txt" & qp=$!
+sleep 1
+check "Play has started the game and has no watcher yet: steam-status waits, and doesn't ask" \
+  eval '[ "$(st busy session)" = none/none ] && [ ! -e "$SANDBOX/probe.args" ] && kill -0 $qp'
+rm -f "$PAUSE" "$PAUSE.at"; wait $pp; wait $qp
+check "  the watcher is there: ok, and still not asked" \
+  eval 'has "$SANDBOX/steam-status.txt" "^steam_status=ok$" && [ ! -e "$SANDBOX/probe.args" ]'
+session_over
+# (the other way round: the window asks first, and its helper takes a while)
+printf '#!/bin/bash\ntouch "%s"\nwhile [ -e "%s" ]; do sleep 0.1; done\necho reason=ok\n' "$PAUSE.at" "$PAUSE" >"$SANDBOX/bin/slow-probe"
+chmod 755 "$SANDBOX/bin/slow-probe"
+touch "$PAUSE"; rm -f "$SANDBOX/probe.args"; : >"$STANDIN_LOG"
+GW2_ON_MAC_STEAM_PROBE="$SANDBOX/bin/slow-probe" "$G" steam-status >/dev/null 2>&1 & qp=$!
+wait_at
+"$G" play >/dev/null 2>&1 & pp=$!
+wait_file "$SANDBOX/probe.args"; sleep 5
+check "Play while steam-status still asks: the game waits" eval 'kill -0 $pp && ! has "$STANDIN_LOG" "^wine "'
+rm -f "$PAUSE" "$PAUSE.at"; wait $qp; wait $pp; rc=$?
+started
+check "  and starts once it has its answer" eval '[ "$rc" = 0 ] && has "$STANDIN_LOG" "^wine "'
+session_over
+export GW2_ON_MAC_WATCH_GRACE=$WG
+
 section "Play: how it signs in"
 # quick <option...>: a Play whose watcher gives up at its first look
 quick() { : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 "$G" play "$@" 2>&1) && rc=0 || rc=$?; [ "$rc" != 0 ] || started; }

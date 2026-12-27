@@ -660,7 +660,7 @@ nothing in `/Applications` besides itself.
 | `~/Library/Caches/GW2 on Mac arm64/dxmt/`, `~/Library/Caches/GW2 on Mac arm64/fork/` | the shader caches 0.2.x's two DXMTs left. Nothing reads them any more | removed, and by *Clear shader cache* too |
 | `~/Library/Caches/GW2 on Mac arm64/reshade/` | ReShade's compiled effects | removed. *Clear shader cache* empties it too |
 | `$(getconf DARWIN_USER_CACHE_DIR)cz.jandrly.gw2onmac.game/` | Metal's shader cache for every Wine process with my loader (`com.apple.metal`, `com.apple.metalfe`), renamed there from the engine's loader's `app.mach9.loader/` when my loader goes in. A folder of that name from 0.1.x's Game Mode is renamed aside to `cz.jandrly.gw2onmac.game.0.1` first. `app.mach9.loader/` stays, with Metal's old `com.apple.gpuarchiver` in it | kept, as Metal's caches always were |
-| `~/Library/Logs/GW2 on Mac arm64/` | `install.log`, `wine.log`, Mullion's `Gw2-64_d3d11.log`, its GPU flight dumps (`<exe>.flight`) and profiles (`mullion-<pid>.diag`), `session.env`, the heat logs, and `.lock-claim` and `.launch-lock` for the install and launch locks | kept |
+| `~/Library/Logs/GW2 on Mac arm64/` | `install.log`, `wine.log`, Mullion's `Gw2-64_d3d11.log`, its GPU flight dumps (`<exe>.flight`) and profiles (`mullion-<pid>.diag`), `session.env`, the heat logs, and `.lock-claim`, `.launch-lock` and `.steam-lock` for the install, launch and Steam check locks | kept |
 | `~/Library/Application Support/GW2 on Mac/`, `~/Library/Caches/GW2 on Mac/`, `~/Library/Logs/GW2 on Mac/` | GW2 on Mac 0.1.x's folders, not this app's. The move renames their Steam or game folder into this app's bottle and writes nothing else of them, and *Go back* renames it back. They are the way back ([Going back to 0.1.x](#going-back-to-01x)) | kept |
 
 In the game folder, `version.dll` and `gw2-ui-scale.ini` exist while *Larger interface* is on, or
@@ -1495,6 +1495,11 @@ the overlay (`BUY_GEMS`), the settings, the environment and the rules.
 `steam_status` and `steam_reason`. The helper checks that `/Applications/Steam.app` is as Valve signed
 it, asks the Steam that runs whether someone is signed in and has the game, and never asks for a
 ticket. `status` prints `steam_status` too, and gives the helper 3 seconds.
+
+While a session runs, both say `ok` and start no helper: it signs up with Steam under the game's app
+id, and when it ends Steam stops following the game. `.steam-lock` in the logs folder keeps a check
+and a game's start apart. Play waits for a check that is under way, then holds the lock until its
+watcher follows the session.
 
 | `steam_status` | Means |
 |---|---|
