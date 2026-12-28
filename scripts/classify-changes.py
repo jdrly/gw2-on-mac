@@ -107,7 +107,7 @@ for _slices, _functions in (
     ("repair", "mmdevapi_restore dwrite_label dwrite_switch"),
     ("repair steam", "libs_other"),
     ("repair watch", "cmd_reinstall_engine"),
-    ("prewarm", """prewarm_recipes prewarm_recipes_line prewarm_seed prewarm_key_into prewarm_end
+    ("prewarm", """prewarm_recipes prewarm_recipes_line prewarm_seed prewarm_key_into prewarm_server_end prewarm_end
         prewarm_recover prepare_shaders prewarm_run cmd_skip_prewarm"""),
     ("uninstall", "cmd_stop_waiting"),
     ("arenanet uninstall", "der_at der_child der_hex sig_read issued_by_ca cmd_check_setup setup_checked setup_place"),

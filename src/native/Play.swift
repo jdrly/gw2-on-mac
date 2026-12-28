@@ -85,6 +85,7 @@ extension Installer {
       preparing = nil
       // (the start's own time, and the wait for its Wine, count from here)
       session?.started = Date()
+      session?.values["elapsed"] = nil
     } else if preparing != nil, let progress = Installer.parseProgress(line), progress.label == "shaders" {
       preparing?.progress = progress
     }

@@ -816,9 +816,10 @@ final class Installer {
     return parseStatus(text)
   }
 
-  // "412 GB" (decimal, as Finder counts)
+  // "1,204"
   nonisolated static func count(_ n: Int64) -> String { n.formatted(.number.locale(Locale(identifier: "en_US"))) }
 
+  // "412 GB" (decimal, as Finder counts)
   nonisolated static func gigabytes(_ bytes: Int64) -> String {
     "\(Int((Double(bytes) / 1e9).rounded())) GB"
   }

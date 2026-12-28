@@ -7877,16 +7877,18 @@ game=$(stat -f '%z %m' "$GAME_DIR/Gw2-64.exe" "$GAME_DIR/Gw2.dat" 2>/dev/null | 
 }
 prewarm_recipes_line() { if prewarm_recipes; then echo recipes=yes; else echo recipes=no; fi; }
 
+# prewarm_server_end: ends the Wine of the helper's prefix, and no other
+prewarm_server_end() {
+  [ -d "$PREWARM_DIR/bottle" ] && ! real_wine_in_sandbox || return 0
+  WINEPREFIX="$PREWARM_DIR/bottle" "$ENG/bin/wineserver" -k >>"$LOGFILE" 2>&1 4<&- 5>&- 7>&- 8>&- 9>&- || true
+}
 # prewarm_end [keep]: ends the helper's processes and waits for them, so nothing of it runs into the
-# session. wineserver -k reaches its prefix alone, and the kind prewarm is never a session's. The
-# prefix stays for the next time only with keep: one cut short may be half made
+# session. The prefix stays for the next time only with keep: one cut short may be half made
 prewarm_end() {
   local i=0 left
   # shellcheck disable=SC2086
   [ -z "$PREWARM_PIDS" ] || kill $PREWARM_PIDS 2>/dev/null || true
-  if [ -d "$PREWARM_DIR/bottle" ] && ! real_wine_in_sandbox; then
-    WINEPREFIX="$PREWARM_DIR/bottle" "$ENG/bin/wineserver" -k >>"$LOGFILE" 2>&1 4<&- 7>&- 8>&- 9>&- || true
-  fi
+  prewarm_server_end
   if prewarm_on; then
     while [ $i -lt 50 ]; do
       left=$(proc_list | awk '$1 == "prewarm" { print $2 }')
@@ -7902,10 +7904,18 @@ prewarm_end() {
   [ "${1:-}" = keep ] || safe_rm --quiet "$PREWARM_DIR/bottle" || true
   rm -f "$PREWARM_DIR/play" "$PREWARM_DIR/skip" "$PREWARM_DIR/pipe" "$PREWARM_DIR/out"
 }
-# prewarm_recover (with the session's lock): what a killed Play left
+# prewarm_recover (with the session's lock): what a killed Play left. Its Wine counts as a session now,
+# as the bottle's own does, so it is waited for and never killed by its kind
 prewarm_recover() {
+  local i=0
   [ -f "$PREWARM_DIR/play" ] || return 0
   log "a Play that was stopped left $PREWARM_DIR/play"
+  prewarm_server_end
+  while [ "$(busy_of "$(proc_list)")" = session ]; do
+    [ $i -lt 50 ] || { log "a Wine session still runs, so $PREWARM_DIR stays until the next Play"; return 0; }
+    sleep 0.2; i=$((i + 1))
+  done
+  end_leftovers
   prewarm_end
 }
 
@@ -7925,12 +7935,18 @@ prepare_shaders() {
   fi
   if real_wine_in_sandbox; then log "shaders: not prepared, the real engine doesn't run in a sandbox"; return 0; fi
   if [ -L "$PREWARM_DIR" ] || ! mkdir -p "$PREWARM_DIR/bottle"; then log "shaders: not prepared, $PREWARM_DIR can't be used"; return 0; fi
-  PREWARM_RAN=yes
   rm -f "$PREWARM_STAMP" "$PREWARM_DIR/skip" "$PREWARM_DIR/pipe" "$PREWARM_DIR/out"
   trap prewarm_end EXIT
   # (PIPE: the window that showed the progress has quit)
   trap 'exit 143' TERM INT HUP PIPE
-  echo $$ >"$PREWARM_DIR/play"
+  # (without its marker the helper would count as a session)
+  if ! { echo $$ >"$PREWARM_DIR/play"; } 2>/dev/null || ! prewarm_on; then
+    trap - EXIT TERM INT HUP PIPE
+    rm -f "$PREWARM_DIR/play"
+    log "shaders: not prepared, $PREWARM_DIR/play can't be written"
+    return 0
+  fi
+  PREWARM_RAN=yes
   step "Preparing shaders"
   prewarm_run || why=${why:-failed}
   if [ -z "$why" ]; then prewarm_end keep; else prewarm_end; fi
@@ -7951,9 +7967,10 @@ prewarm_run() {
       x+=(--seed "$SHADER_SEED") w=(--seed "Z:${SHADER_SEED//\//\\}" --seed-sha256 "$SHADER_SEED_SHA256")
     else
       log "shaders: $SHADER_SEED isn't this app's, so it stays out"
-      prewarm_recipes || { why="no list of shaders"; return 1; }
+      key=${key/"seed=$SHADER_SEED_SHA256"/seed=none}
     fi
   fi
+  [ "${#x[@]}" -gt 0 ] || { why="no list of shaders"; return 1; }
   E=("USER=$WIN_USER" "WINEPREFIX=$PREWARM_DIR/bottle" WINEDEBUG=-all WINEMSYNC=1
     "WINEDLLOVERRIDES=winecoreaudio.drv=d;winemenubuilder.exe=d"
     MULLION_USE_DEFAULT_METAL_CACHE=1 "MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/Gw2-64.exe" "MULLION_CONFIG_FILE=$MULLION_CONF"
@@ -7990,10 +8007,11 @@ prewarm_run() {
   exec 4<&-
   [ -z "$why" ] || return 1
   wait "$wi" || rc=$?
-  if [ "$rc" = 0 ]; then wait "$ex" || rc=$?; [ "$rc" = 0 ] || why="gw2-shader-extract failed with status $rc"
-  else why="mullion-prewarm.exe failed with status $rc"
-  fi
-  [ "$rc" = 0 ] && PREWARM_PIDS=""
+  PREWARM_PIDS=$ex
+  [ "$rc" = 0 ] || { why="mullion-prewarm.exe failed with status $rc"; return 1; }
+  wait "$ex" || rc=$?
+  PREWARM_PIDS=""
+  [ "$rc" = 0 ] || { why="gw2-shader-extract failed with status $rc"; return 1; }
 }
 
 cmd_skip_prewarm() {

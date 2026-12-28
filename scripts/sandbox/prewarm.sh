@@ -67,7 +67,16 @@ echo tampered >>"$COMP/shaders/seed.mulld11s"; rm -f "$PSTAMP"
 pplay
 check "  one that isn't the pinned file never reaches the helper, and the game starts" \
   eval 'game_started && ! grep -q "prewarm.exe" "$STANDIN_LOG" && [ ! -e "$PSTAMP" ]'
-unset GW2_ON_MAC_SHADER_SEED_SHA256; rm -rf "$COMP/shaders"; mv "$SANDBOX/recipes.keep" "$RDB"
+mv "$SANDBOX/recipes.keep" "$RDB"
+pplay
+check "  with recipes too: they are prepared without it, and the stamp says there was no seed" \
+  eval 'game_started && ran && ! grep -qe --seed "$XTLOG" && has "$PSTAMP" "^seed=none$"'
+unset GW2_ON_MAC_SHADER_SEED_SHA256; rm -rf "$COMP/shaders"
+
+rm -f "$PSTAMP"; mkdir "$PDIR/play"
+pplay
+check "a marker that can't be written: no helper starts, and the game does" eval 'game_started && ! ran && [ ! -e "$PSTAMP" ]'
+rmdir "$PDIR/play"
 
 for what in "the helper" "the extractor" "the time"; do
   prewarms "$PW_WHOLE"; rm -f "$PSTAMP"
@@ -101,8 +110,13 @@ check "a Play ended while it prepares: its helper goes with it, and no game star
 pplay_bg; kill -KILL "$pp"; wait "$pp" 2>/dev/null
 check "one that is killed leaves a marker that counts for nothing" eval '[ -e "$PDIR/play" ] && [ "$(st busy)" != prewarm ]'
 prewarms "$PW_WHOLE"
+# (its wineserver, which takes a while to end)
+mv "$ENG/bin/wineserver" "$SANDBOX/wineserver.keep"; cp "$SANDBOX/sleeper" "$ENG/bin/wineserver"
+( "$ENG/bin/wineserver" 4 & )
 pplay
-check "  the next Play clears it away, prepares the shaders and starts the game" eval 'game_started && ran && helper_gone && [ -e "$PSTAMP" ]'
+check "  the next Play waits for its Wine to end, clears it away, prepares the shaders and starts the game" \
+  eval 'game_started && ran && helper_gone && [ -e "$PSTAMP" ] && ! pgrep -f "^$ENG/bin/wineserver " >/dev/null'
+mv -f "$SANDBOX/wineserver.keep" "$ENG/bin/wineserver"
 g reset-shaders >/dev/null 2>&1
 check "Reset shader caches takes the stamp too" [ ! -e "$PSTAMP" ]
 
