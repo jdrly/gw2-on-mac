@@ -303,6 +303,11 @@ func installer(_ state: String) -> Installer {
     st["busy"] = "game"
     // (ArenaNet's status while its game runs: the panel must still follow it)
     if s == "session-arenanet" { st["route"] = "arenanet"; st["account"] = "arenanet"; st["game"] = "no" }
+    if s == "session-preparing" {
+      st["busy"] = "prewarm"
+      i.launching = true
+      i.preparing = .init(progress: .init(label: "shaders", done: 1_204, total: 6_432))
+    }
     i.session = session(String(s.dropFirst(8)))
   case let s where steamReasons[s] != nil:
     // what Steam for Mac needs before Play or Install
@@ -363,7 +368,7 @@ let engineStates: [String: String] = [
 @MainActor
 func checkInstaller() {
   // the panel each session state must show (a model check: a wrong one fails the run)
-  let panels: [String: Installer.Panel] = ["session-starting": .starting, "session-arenanet": .starting, "session-playing": .playing,
+  let panels: [String: Installer.Panel] = ["session-starting": .starting, "session-preparing": .starting, "session-arenanet": .starting, "session-playing": .playing,
     "not_running": .ready, "steam-downloading": .installing, "steam-paused": .choose,
     "move-waiting": .installing, "moving": .installing, "move-failed": .installing, "moved": .ready,
     "rolled-back": .rolledBack, "moving-in": .rolledBack,
@@ -1133,6 +1138,32 @@ func checkStage() async {
     b.remove()
   }
 
+  // Play that prepares shaders first: a count of shaders on the stage while it runs, Skip asks once and
+  // the same Play goes on into the game
+  do {
+    let b = FakeBackend(ready, [
+      "play": #"echo "@step Preparing shaders"; echo "@progress shaders 1204 6432"; hold; echo "@step Starting Guild Wars 2"; echo "@done Starting Guild Wars 2.""#,
+      "skip-prewarm": #"touch "$d/go"; echo "@done Skipped.""#,
+    ])
+    b.stage.button("Play")()
+    await b.until("the count") { b.installer.preparing?.progress != nil }
+    let shown = b.stage.screen.stage
+    guard shown.status.label == "Preparing shaders", shown.progress?.detail == "1,204 of 6,432 shaders", shown.progress?.fraction == 1204.0 / 6432,
+          b.stage.buttons.map(\.title) == ["Preparing shaders…", "Skip"] else {
+      stageFail("shaders being prepared: \(shown.status.label), \(shown.progress?.detail ?? "no detail"), \(b.stage.buttons.map(\.title))")
+    }
+    b.installer.session?.started = Date(timeIntervalSinceNow: -300)
+    b.stage.button("Skip")()
+    b.installer.skipPreparing()
+    await b.until("the game's start") { !b.installer.launching }
+    guard b.calls("skip-prewarm").count == 1, b.calls("play").count == 1, b.installer.preparing == nil, b.stage.flow.blocked == nil,
+          let started = b.installer.session?.started, started.timeIntervalSinceNow > -60, b.installer.applySession(["stage": "none"]),
+          b.stage.buttons.map(\.title) == ["Starting Guild Wars 2…"] else {
+      stageFail("after Skip: \(b.calls("skip-prewarm")), \(b.calls("play")), \(b.stage.buttons.map(\.title))")
+    }
+    b.remove()
+  }
+
   // Two presses of Play start the game once. A Play that fails says why and leaves no session
   do {
     let b = FakeBackend(ready, ["play": #"echo "@error The engine is busy."; exit 1"#])
@@ -1215,6 +1246,7 @@ func checkStage() async {
     ("not_signed_in", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]), ("not_subscribed", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
     ("untrusted", "Can't play yet", ["Get Steam", "Uninstall…", "Retry"]), ("error", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
     ("session-starting", "Starting Guild Wars 2", ["Starting Guild Wars 2…"]), ("session-arenanet", "Starting Guild Wars 2", ["Starting Guild Wars 2…"]),
+    ("session-preparing", "Preparing shaders", ["Preparing shaders…", "Skip"]),
     ("session-playing", "Playing", ["Bring to front"] + quiet),
   ]
   for (state, label, buttons) in states {
@@ -1503,6 +1535,8 @@ func renderStage(_ dir: URL) async {
     ("playing-gems-small", "session-playing-gems", small, { _ in }),
     ("starting", "session-starting", large, { _ in }),
     ("starting-small", "session-starting", small, { _ in }),
+    ("preparing", "session-preparing", large, { _ in }),
+    ("preparing-small", "session-preparing", small, { _ in }),
     ("starting-arenanet", "session-arenanet", large, { _ in }),
     ("playing", "session-playing", large, { _ in }),
     ("playing-small", "session-playing", small, { _ in }),

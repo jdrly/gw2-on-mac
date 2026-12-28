@@ -556,6 +556,8 @@ case "${1:-}" in
     printf 'WINE REGISTRY Version 2\n;; All keys relative to \\\\Machine\n' >"$WINEPREFIX/system.reg"
     printf 'WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1-5-21\n\n[Software\\\\Wine] 1700000000\n#time=1\n' >"$WINEPREFIX/user.reg"
     cp "$WINEPREFIX/system.reg" "$WINEPREFIX/userdef.reg" ;;
+  # Mullion's prewarm: what the check wrote for it (scripts/sandbox/prewarm.sh)
+  */mullion-prewarm.exe) . "$(dirname "$STANDIN_LOG")/prewarm.sh" ;;
   # ArenaNet's client downloading the game: what image wrote for it ($gd: the game's
   # folder, $client: where a sleeper of the client's name goes, $d: the sandbox)
   *'\Gw2-64.exe')

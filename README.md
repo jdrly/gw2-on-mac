@@ -655,8 +655,9 @@ nothing in `/Applications` besides itself.
 | `…/GW2 on Mac arm64/0.1-addons/` | the addon files GW2 on Mac 0.1 had in the game folder on the day of the move, which *Go back* puts back | removed |
 | `…/GW2 on Mac arm64/move-undo` | only while the move, *Go back* or *Move it back* runs: what it made and renamed, so a run that is killed is undone at the next start | not there |
 | `…/GW2 on Mac arm64/metal-cache-moved` | `mine` once `cz.jandrly.gw2onmac.game/` is this app's, never 0.1.x's to rename aside, and `moved` once Metal's cache has moved into it | kept |
+| `…/GW2 on Mac arm64/prewarm/` | the Wine prefix that prepares the game's shaders before a session, apart from the bottle, and the index of the archive's shaders (hashes and entry numbers) | removed |
 | `~/Library/Caches/GW2 on Mac arm64/downloads/` | the engine archive, a copy of `Gw2Setup-64.exe`, and in `reshade/` the checked `ReShade64.dll` and fxc2's compiler | removed |
-| `~/Library/Caches/GW2 on Mac arm64/mullion/` | Mullion's shader caches, a folder for each program it draws for: `Gw2-64.exe/`, `CefHost.exe/` and `steam/` | removed. *Clear shader cache* in Settings empties it too |
+| `~/Library/Caches/GW2 on Mac arm64/mullion/` | Mullion's shader caches, a folder for each program it draws for: `Gw2-64.exe/`, `CefHost.exe/` and `steam/`. `Gw2-64.exe/.prewarm-stamp` is what the last whole preparation of shaders was made for | removed. *Clear shader cache* in Settings empties it too |
 | `~/Library/Caches/GW2 on Mac arm64/dxmt/`, `~/Library/Caches/GW2 on Mac arm64/fork/` | the shader caches 0.2.x's two DXMTs left. Nothing reads them any more | removed, and by *Clear shader cache* too |
 | `~/Library/Caches/GW2 on Mac arm64/reshade/` | ReShade's compiled effects | removed. *Clear shader cache* empties it too |
 | `$(getconf DARWIN_USER_CACHE_DIR)cz.jandrly.gw2onmac.game/` | Metal's shader cache for every Wine process with my loader (`com.apple.metal`, `com.apple.metalfe`), renamed there from the engine's loader's `app.mach9.loader/` when my loader goes in. A folder of that name from 0.1.x's Game Mode is renamed aside to `cz.jandrly.gw2onmac.game.0.1` first. `app.mach9.loader/` stays, with Metal's old `com.apple.gpuarchiver` in it | kept, as Metal's caches always were |
@@ -1146,7 +1147,7 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
   per-user one another setup may use. The game, `CefHost.exe` and the bottle's other
   processes (`steam/`) each have a folder of their own under `mullion/`.
 - `MULLION_USE_DEFAULT_METAL_CACHE=1` leaves Metal's own cache for the game in the folder of its
-  loader's bundle, where a later prewarm will find it too (`docs/adr/0061`). `CefHost.exe` gets it
+  loader's bundle, where the preparation of shaders before a session fills it (`docs/adr/0061`). `CefHost.exe` gets it
   removed.
 - `env=WINE_MAC_STEAM_OVERLAY=1` is in the game's rule for a `play --buy-gems` session and gone at
   the next Play. My `winemac.so` then loads Steam's overlay into the game. `CefHost.exe` never gets it.
@@ -1570,6 +1571,14 @@ The `session` file's `stage` is one of `waiting_game`, `playing`, `grace`, `endi
 
 ### The start's stages
 
+Before a session `play` prepares the game's shaders, when Mullion's build has `mullion-prewarm.exe`
+and there is a list of them: the recipes Mullion recorded in earlier sessions, or a seed the app pins
+(`SHADER_SEED_SHA256`, none yet). The window shows *Preparing shaders* with a count, and *Skip*
+(`gw2om.sh skip-prewarm`) goes on to the game at once. It runs again only when something in
+`.prewarm-stamp` has changed: macOS, the Mac, Mullion, the loader, the seed or the game's files. A
+failure is a line in `install.log`, with the helper's messages in `prewarm.log`, and the game starts
+(`docs/adr/0061`).
+
 The window polls `gw2om.sh session-status` once a second while a session runs. It prints `stage`,
 `elapsed`, `game_elapsed`, `route`, `game`, `game_pid` and `watching`. The stages
 come from these signals:
@@ -1801,7 +1810,7 @@ writes it, and the lines `commit:` and `engine:` name the commit and the engine.
 `stage-components.sh` copies that build, unpacked, from `work/mullion-arm64/install` in the
 workspace (`MULLION_BUILD` overrides it) and writes the record `prebuilt/mullion/SHA256SUMS`, every
 file's sha256. It refuses a build for another engine than `ENGINE_DEV_SHA256`, with a file missing
-or one too many, with a link in it, or whose `winemetal.so` has no valid signature, and with
+or one too many (`aarch64-windows/mullion-prewarm.exe` may be there or not), with a link in it, or whose `winemetal.so` has no valid signature, and with
 `MULLION_COMMIT` set, a build of another commit. `build.sh` refuses a `prebuilt/mullion` with a file
 that doesn't match the record, or one the record doesn't name. No build goes without Mullion, and
 there is no stand-in for it.
@@ -2099,6 +2108,9 @@ localhost (`scripts/sandbox/arenanet-fixture.py`). It covers:
   done twice, and followed by *Move it back*, on both routes. Uninstall refuses while the moved
   game is in the bottle, and Start fresh without the move's record.
 - play, the busy checks, repair, reset-shaders, reinstall-engine and the lock
+- shaders prepared before a session, with a stand-in for Mullion's helper: the stamp and each thing
+  that outdates it, the count, Skip, each failure (the game always starts), and a Play ended or killed
+  meanwhile
 - Collect Logs' redaction, arcdps's logs and the crash dumps (recent ones in, older ones, one
   too large, one with the user's folder in UTF-16 and `.dmp` files elsewhere out), ReShade's files
   with their `Z:\` paths, a dummy GW2 API key in the game's
@@ -2371,8 +2383,8 @@ src/collect-logs.sh        Collect Logs…
 src/helpers/procpaths.c    every process's real executable, for gw2om.sh's busy checks
 src/helpers/sessionlock.c  the kernel lock (flock) for the game session and the install lock's claim
 src/helpers/gw2-shader-extract.c  finds shaders by their SHA-1 in the player's own game files and
-                           hands them on through a pipe, for a later prewarm (docs/adr/0061). Nothing
-                           starts it yet. Its tests: make -C src/helpers/test test
+                           hands them on through a pipe, to be compiled before a session
+                           (docs/adr/0061). Its tests: make -C src/helpers/test test
 src/helpers/steam-probe/   gw2-steam-probe, whether the Steam for Mac that is running can serve the
                            game: --inspect and --preflight alone. Play and `install steam` ask it. Its Linux
                            tests: make -C src/helpers/steam-probe test-asan

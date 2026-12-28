@@ -153,7 +153,7 @@ struct GW2Stage {
     }
     let footnote: String? = installer.updatingEngine && installer.playAfterEngineUpdate ? "Guild Wars 2 starts once the update finishes." : nil
 
-    let fraction = installer.progress.flatMap { $0.total > 0 ? min(1, Double($0.done) / Double($0.total)) : nil }
+    let fraction = installer.progress?.fraction
     let steps = installer.steps, current = installer.stepIndex
     // (nothing runs while it waits or after a failure: no bar then)
     let progress = waiting || failed ? nil : LauncherProgressBlock(
@@ -299,7 +299,21 @@ struct GW2Stage {
     return canBuyGems && result?.failed != true ? [.init(title: "Buy gems…", symbolName: "cart", action: askBuyGems)] : []
   }
 
+  private func preparing(_ preparing: Installer.Preparing) -> Screen {
+    let title = "Preparing shaders", fraction = preparing.progress?.fraction
+    return (LauncherStageState(
+              status: .init(indicator: .spinner, label: title, badge: signInName),
+              header: .heading(title, trailingMetric: fraction.map { "\(Int($0 * 100))%" }),
+              bodyText: "The game stutters less with its shaders ready. This runs again only after an update of the game, macOS or this app. "
+                + "Skip it to play now.",
+              progress: .init(fraction: fraction, detail: preparing.progress?.text)),
+            LauncherActionBar(primary: .busy(title + "…"),
+                              secondary: .init(title: preparing.skipping ? "Skipping…" : "Skip", enabled: !preparing.skipping,
+                                               action: installer.skipPreparing)))
+  }
+
   private func starting(_ session: Installer.LaunchSession) -> Screen {
+    if let preparing = installer.preparing { return self.preparing(preparing) }
     let title = "Starting Guild Wars 2"
     return (LauncherStageState(
               status: .init(indicator: .spinner, label: title, badge: signInName),

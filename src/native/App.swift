@@ -72,7 +72,20 @@ final class Installer {
     let title: String
     let detail: String
   }
-  struct Progress: Equatable { var label: String; var done: Int64; var total: Int64 }
+  struct Progress: Equatable {
+    var label: String
+    var done: Int64
+    var total: Int64
+
+    var fraction: Double? { total > 0 ? min(1, Double(done) / Double(total)) : nil }
+    // "Gw2Setup-64.exe · 2.1 of 3.4 MB"; the label shaders counts them, every other one bytes
+    var text: String? {
+      if label == "shaders" { return total > 0 ? "\(Installer.count(done)) of \(Installer.count(total)) shaders" : nil }
+      if total <= 0 { return done > 0 ? "\(label) · \(Installer.gigabytes(done)) so far" : nil }
+      if total > 2_000_000_000 { return "\(label) · \(Installer.gigabytes(done)) of \(Installer.gigabytes(total))" }
+      return "\(label) · \(Installer.megabytes(done)) of \(Installer.megabytes(total)) MB"
+    }
+  }
 
   // imported: the game's files come from the Mac (a clone or a copy) instead of a download;
   // downloaded: from ArenaNet with its client alone, without its installer (install steam, install
@@ -157,6 +170,9 @@ final class Installer {
   let credits: [String: String]
   // the Play button is starting the game (Play.swift)
   var launching = false
+  // that start is preparing the game's shaders first (gw2om.sh play, docs/adr/0061)
+  struct Preparing: Equatable { var progress: Progress?, skipping = false }
+  var preparing: Preparing?
   var updatingEngine = false
   var playAfterEngineUpdate = false
   private var engineUpdateAttempted = false
@@ -256,7 +272,7 @@ final class Installer {
   }
   var diskLow: Bool { loaded && !gameInstalled && diskFree > 0 && diskFree < diskNeeded }
   // What runs (gw2om.sh status "busy"): game, steam, installer (ArenaNet's), session (the
-  // bottle's Wine), leftovers, none
+  // bottle's Wine), prewarm (a Play prepares shaders), leftovers, none
   var busy: String { status["busy"] ?? "none" }
   var gameRunning: Bool { busy == "game" }
 
@@ -285,14 +301,10 @@ final class Installer {
     }
   }
 
-  // A step's detail; the current one's shows what it downloads ("Gw2Setup-64.exe · 2.1 of 3.4 MB")
+  // A step's detail; the current one's shows how far it is
   func detail(of step: Step, at index: Int) -> String {
-    guard index == stepIndex, let p = progress else { return step.detail }
-    if p.total <= 0 { return p.done > 0 ? "\(p.label) · \(Installer.gigabytes(p.done)) so far" : step.detail }
-    if p.total > 2_000_000_000 {
-      return "\(p.label) · \(Installer.gigabytes(p.done)) of \(Installer.gigabytes(p.total))"
-    }
-    return "\(p.label) · \(Installer.megabytes(p.done)) of \(Installer.megabytes(p.total)) MB"
+    guard index == stepIndex, let text = progress?.text else { return step.detail }
+    return text
   }
 
   // after an update of the app: an engine with this version's Mullion is this version's (Play
@@ -456,7 +468,7 @@ final class Installer {
   enum EngineUpdateNext: Equatable { case start, wait, none }
   static func engineBusy(_ values: [String: String]) -> Bool {
     switch values["busy"] ?? "none" {
-    case "game", "steam", "installer", "session": return true
+    case "game", "steam", "installer", "session", "prewarm": return true
     default: return values["session"] == "live"
     }
   }
@@ -490,6 +502,8 @@ final class Installer {
         + "Your Steam for Mac can stay open."
     case "installer":
       return "ArenaNet's installer is running. Let it finish or quit it, and the engine update starts."
+    case "prewarm":
+      return "Guild Wars 2 is starting. Quit it, and the engine update starts."
     default:
       return "The game engine is still shutting down\(detail). The engine update starts once it finishes."
     }
@@ -688,10 +702,7 @@ final class Installer {
     } else if line.hasPrefix("@phase ") {
       if let n = Int(line.dropFirst(7)), let i = steps.firstIndex(where: { $0.id == n }) { stepIndex = i; progress = nil }
     } else if line.hasPrefix("@progress ") {
-      let parts = line.split(separator: " ")
-      if parts.count >= 4, let done = Int64(parts[parts.count - 2]), let total = Int64(parts[parts.count - 1]) {
-        progress = Progress(label: parts[1..<(parts.count - 2)].joined(separator: " "), done: done, total: total)
-      }
+      if let parsed = Installer.parseProgress(line) { progress = parsed }
     } else if line.hasPrefix("@warn ") {
       let text = String(line.dropFirst(6))
       warnings.append(text)
@@ -781,6 +792,14 @@ final class Installer {
     }
   }
 
+  // "@progress <label> <done> <total>"; a label may have spaces
+  nonisolated static func parseProgress(_ line: String) -> Progress? {
+    let parts = line.split(separator: " ")
+    guard parts.count >= 4, parts[0] == "@progress",
+          let done = Int64(parts[parts.count - 2]), let total = Int64(parts[parts.count - 1]) else { return nil }
+    return Progress(label: parts[1..<(parts.count - 2)].joined(separator: " "), done: done, total: total)
+  }
+
   // KEY=VALUE lines
   nonisolated static func parseStatus(_ output: String) -> [String: String] {
     var values: [String: String] = [:]
@@ -798,6 +817,8 @@ final class Installer {
   }
 
   // "412 GB" (decimal, as Finder counts)
+  nonisolated static func count(_ n: Int64) -> String { n.formatted(.number.locale(Locale(identifier: "en_US"))) }
+
   nonisolated static func gigabytes(_ bytes: Int64) -> String {
     "\(Int((Double(bytes) / 1e9).rounded())) GB"
   }

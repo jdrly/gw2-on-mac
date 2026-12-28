@@ -58,7 +58,7 @@ GROUPS = {"settings": 19, "sessions": 24, "addons": 24, "rest": 28, "move": 20}
 SLICES = {
     "limit": 25, "install": 45, "settings": 145, "uiscale": 65, "arcdps": 35, "rules": 120, "play": 25,
     "logs": 55, "steam": 105, "watch": 230, "stages": 60, "repair": 110, "loader": 80, "reshade": 115,
-    "addons": 145, "presets": 50, "mullion": 60, "uninstall": 50, "arenanet": 90, "import": 70, "move": 180,
+    "addons": 145, "presets": 50, "mullion": 60, "prewarm": 90, "uninstall": 50, "arenanet": 90, "import": 70, "move": 180,
     "dev-switches": 250,
 }
 CORE = "core-smoke"
@@ -107,6 +107,8 @@ for _slices, _functions in (
     ("repair", "mmdevapi_restore dwrite_label dwrite_switch"),
     ("repair steam", "libs_other"),
     ("repair watch", "cmd_reinstall_engine"),
+    ("prewarm", """prewarm_recipes prewarm_recipes_line prewarm_seed prewarm_key_into prewarm_end
+        prewarm_recover prepare_shaders prewarm_run cmd_skip_prewarm"""),
     ("uninstall", "cmd_stop_waiting"),
     ("arenanet uninstall", "der_at der_child der_hex sig_read issued_by_ca cmd_check_setup setup_checked setup_place"),
     ("arenanet", "setup_fetch image_client image_bytes image_pass install_image"),
