@@ -15,9 +15,9 @@ test-asan test-tsan: test-%: $(B)/tests-% $(B)/extract-%
 $(B)/tests-asan $(B)/extract-asan: SAN := $(ASAN)
 $(B)/tests-tsan $(B)/extract-tsan: SAN := $(TSAN)
 $(B)/tests-%: test-shader-extract.c ../gw2-shader-extract.c | $(B)
-	$(CC) $(FLAGS) $(SAN) $< -o $@
+	$(CC) $(FLAGS) $(SAN) $< -o $@ -lsqlite3
 $(B)/extract-%: ../gw2-shader-extract.c | $(B)
-	$(CC) $(FLAGS) $(SAN) $< -o $@
+	$(CC) $(FLAGS) $(SAN) $< -o $@ -lsqlite3
 $(B):
 	mkdir -p $@
 clean:

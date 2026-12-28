@@ -2,12 +2,18 @@
 // game files, which it only reads (docs/adr/0061). It writes no shader to disk: the ones asked for
 // go to stdout, for the program on the other end of the pipe.
 //
-//   gw2-shader-extract [--index <file>] <exe> [<archive>]  < <SHA-1s, one in hex a line>
+//   gw2-shader-extract [--recipes <db>] [--seed <file>] [--index <file>] <exe> [<archive>]
+//                      < <SHA-1s, one in hex a line>
+//
+// What it looks for is what stdin asks for, with the shaders of --recipes, Mullion's recipes_d3d11.db
+// (jdrly/mullion, src/winemetal/unix/mullion_recipes.h), and of --seed, a MULLD11S file
+// (src/d3d11/d3d11_pipeline_replay.cpp): both name a shader by a record of 60 bytes. With either of
+// them stdin may be empty.
 //
 // stdout is one record per shader found, in no order: its SHA-1 (20 bytes), its length (4 bytes,
 // little-endian) and that many bytes. A record of 24 zero bytes ends it; without one the stream was
 // cut short. Exit 0 with that end, whether or not every shader was found (stderr says how many), 1
-// when a file can't be read or isn't what it should be, 2 on bad arguments or a bad list.
+// when a file can't be read or isn't what it should be, 2 on bad arguments or a bad list on stdin.
 //
 // --index keeps the archive's shaders as SHA-1s and entry numbers, no shader itself, so the next run
 // decodes only the entries it needs. It holds for one state of the archive's file table, and a
@@ -22,6 +28,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <sqlite3.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -36,6 +43,7 @@
 #define MAX_TABLE (1u << 28)
 #define MAX_ENTRY (1u << 26)  // an entry of the archive, packed or not
 #define MAX_WANTED (1u << 20)
+#define MAX_SEED (1u << 26)   // Mullion's own limit
 #define MAX_PLACES 10000000   // in an index, so it stays under MAX_TABLE
 #define MAX_CHUNKS 64
 #define MAX_THREADS 8
@@ -262,31 +270,80 @@ static int by_place(const void *a, const void *b)
     return c ? c : (x->entry > y->entry) - (x->entry < y->entry);
 }
 
-static int read_wanted(FILE *f)
+static size_t wanted_room;
+static int want(const uint8_t sha[SHA1_LEN])
+{
+    if (g.nwanted == MAX_WANTED) return -1;
+    if (g.nwanted == wanted_room) {
+        size_t room = wanted_room ? 2 * wanted_room : 1024;
+        void *p = realloc(g.wanted, room * SHA1_LEN);
+        if (!p) return -1;
+        g.wanted = p;
+        wanted_room = room;
+    }
+    memcpy(g.wanted[g.nwanted++], sha, SHA1_LEN);
+    return 0;
+}
+
+static int read_list(FILE *f)
 {
     char line[64];
-    size_t room = 0;
     while (fgets(line, sizeof line, f)) {
         size_t n = strcspn(line, "\r\n");
-        if ((line[n] && strcmp(line + n, "\n") && strcmp(line + n, "\r\n")) || n != 2 * SHA1_LEN || strspn(line, "0123456789abcdefABCDEF") != n || g.nwanted == MAX_WANTED) return -1;
-        if (g.nwanted == room) {
-            void *p = realloc(g.wanted, (room = room ? 2 * room : 1024) * SHA1_LEN);
-            if (!p) return -1;
-            g.wanted = p;
-        }
+        uint8_t sha[SHA1_LEN];
+        if ((line[n] && strcmp(line + n, "\n") && strcmp(line + n, "\r\n")) || n != 2 * SHA1_LEN || strspn(line, "0123456789abcdefABCDEF") != n) return -1;
         for (int i = 0; i < SHA1_LEN; i++) {
             char hex[3] = {line[2 * i], line[2 * i + 1], 0};
-            g.wanted[g.nwanted][i] = (uint8_t)strtoul(hex, NULL, 16);
+            sha[i] = (uint8_t)strtoul(hex, NULL, 16);
         }
-        g.nwanted++;
+        if (want(sha)) return -1;
     }
-    if (ferror(f) || !g.nwanted) return -1;
-    qsort(g.wanted, g.nwanted, SHA1_LEN, by_sha);
-    size_t n = 1;
-    for (size_t i = 1; i < g.nwanted; i++)
-        if (memcmp(g.wanted[i], g.wanted[n - 1], SHA1_LEN)) memmove(g.wanted[n++], g.wanted[i], SHA1_LEN);
+    return ferror(f) ? -1 : 0;
+}
+
+// Mullion's record of a shader: its stage (0 pixel, 1 vertex, 5 compute), its length, its SHA-1 and its
+// SHA-256
+#define RECORD 60
+static int want_record(const uint8_t *p)
+{
+    uint32_t stage = le32(p);
+    if ((stage > 1 && stage != 5) || !le32(p + 4)) return 1;
+    return want(p + 8);
+}
+
+// read_recipes: the store may be the one of a game that didn't end cleanly, so it isn't opened as
+// immutable: SQLite then reads its -wal too. A damaged row is passed over, as Mullion does
+static int read_recipes(const char *path)
+{
+    sqlite3 *db = NULL;
+    sqlite3_stmt *st = NULL;
+    int rc = -1, step = SQLITE_ERROR;
+    if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, NULL) != SQLITE_OK) goto out;
+    sqlite3_busy_timeout(db, 2000);
+    if (sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &st, NULL) != SQLITE_OK || sqlite3_step(st) != SQLITE_ROW ||
+        sqlite3_column_int(st, 0) != 1) goto out;
+    sqlite3_finalize(st);
+    st = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT record FROM shaders", -1, &st, NULL) != SQLITE_OK) goto out;
+    while ((step = sqlite3_step(st)) == SQLITE_ROW) {
+        const void *p = sqlite3_column_blob(st, 0);
+        if (p && sqlite3_column_bytes(st, 0) == RECORD && want_record(p) < 0) goto out;
+    }
+    if (step == SQLITE_DONE) rc = 0;
+out:
+    sqlite3_finalize(st);
+    sqlite3_close(db);
+    return rc;
+}
+
+static int want_all(void)
+{
+    if (g.nwanted) qsort(g.wanted, g.nwanted, SHA1_LEN, by_sha);
+    size_t n = 0;
+    for (size_t i = 0; i < g.nwanted; i++)
+        if (!n || memcmp(g.wanted[i], g.wanted[n - 1], SHA1_LEN)) memmove(g.wanted[n++], g.wanted[i], SHA1_LEN);
     g.nwanted = n;
-    return (g.sent = calloc(n, 1)) ? 0 : -1;
+    return (g.sent = calloc(n + 1, 1)) ? 0 : -1;
 }
 
 static void found(const uint8_t *p, uint32_t n, uint32_t entry)
@@ -295,7 +352,7 @@ static void found(const uint8_t *p, uint32_t n, uint32_t entry)
     sha1(p, n, head);
     put32(head + SHA1_LEN, n);
     pthread_mutex_lock(&g.lock);
-    uint8_t (*w)[SHA1_LEN] = bsearch(head, g.wanted, g.nwanted, SHA1_LEN, by_sha);
+    uint8_t (*w)[SHA1_LEN] = !g.nwanted ? NULL : bsearch(head, g.wanted, g.nwanted, SHA1_LEN, by_sha);
     if (w && !g.sent[w - g.wanted]) {
         g.sent[w - g.wanted] = 1;
         g.nsent++;
@@ -373,6 +430,28 @@ static int open_file(const char *path, uint64_t *size)
     }
     *size = (uint64_t)st.st_size;
     return fd;
+}
+
+// read_seed: "MULLD11S", the schema (1), the features (none), four tables, the shaders' first, each its
+// count, its offset in the payload and its size, the payload's size and SHA-256, then the payload. Whether
+// the file is the one the app pinned is for Mullion, which gets the SHA-256 with it
+#define SEED_HEAD 100
+static int read_seed(const char *path)
+{
+    uint64_t size;
+    int fd = open_file(path, &size), rc = -1;
+    if (fd < 0) return -1;
+    uint8_t *p = size >= SEED_HEAD && size <= MAX_SEED ? malloc(size) : NULL;
+    if (!p || read_at(fd, p, size, 0) || memcmp(p, "MULLD11S", 8) || le32(p + 8) != 1 || le32(p + 12)) goto out;
+    uint32_t payload = (uint32_t)size - SEED_HEAD, count = le32(p + 16), bytes = le32(p + 24);
+    if (le32(p + 64) != payload || le32(p + 20) || bytes > payload || bytes % RECORD || bytes / RECORD != count) goto out;
+    for (uint32_t i = 0; i < count; i++)
+        if (want_record(p + SEED_HEAD + (size_t)i * RECORD)) goto out;
+    rc = 0;
+out:
+    free(p);
+    close(fd);
+    return rc;
 }
 
 static int scan_exe(const char *path)
@@ -562,17 +641,34 @@ static int scan_archive(const char *path, const char *index)
 
 int main(int argc, char **argv)
 {
-    const char *index = NULL;
+    const char *index = NULL, *recipes = NULL, *seed = NULL;
     static const uint8_t end[SHA1_LEN + 4];
     int i = 1;
-    if (argc > 2 && !strcmp(argv[1], "--index")) index = argv[2], i = 3;
+    for (; i + 1 < argc; i += 2) {
+        const char **option = !strcmp(argv[i], "--index") ? &index : !strcmp(argv[i], "--recipes") ? &recipes
+            : !strcmp(argv[i], "--seed") ? &seed : NULL;
+        if (!option) break;
+        *option = argv[i + 1];
+    }
     if (argc - i < 1 || argc - i > 2 || argv[i][0] == '-' || (index && argc - i != 2)) {
-        fprintf(stderr, "usage: gw2-shader-extract [--index <file>] <exe> [<archive>]  (SHA-1s on stdin)\n");
+        fprintf(stderr, "usage: gw2-shader-extract [--recipes <db>] [--seed <file>] [--index <file>] <exe> [<archive>]  (SHA-1s on stdin)\n");
         return 2;
     }
-    if (read_wanted(stdin)) {
+    if (read_list(stdin) || (!g.nwanted && !recipes && !seed)) {
         fprintf(stderr, "gw2-shader-extract: stdin has to be SHA-1s, 40 hex digits a line\n");
         return 2;
+    }
+    if (recipes && read_recipes(recipes)) {
+        fprintf(stderr, "gw2-shader-extract: %s can't be read as Mullion's recipes\n", recipes);
+        return 1;
+    }
+    if (seed && read_seed(seed)) {
+        fprintf(stderr, "gw2-shader-extract: %s can't be read as a seed\n", seed);
+        return 1;
+    }
+    if (want_all()) {
+        fprintf(stderr, "gw2-shader-extract: not enough memory\n");
+        return 1;
     }
     runs_make();
     if (scan_exe(argv[i])) {

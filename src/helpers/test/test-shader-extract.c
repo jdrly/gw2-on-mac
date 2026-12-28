@@ -338,6 +338,96 @@ static void test_arguments(void)
     check("an index without an archive: refused", extract(0, 1) == 2);
 }
 
+// record: Mullion's record of a shader, as WriteSeed and the recipes' store have it (its SHA-256 made up)
+static buf record(uint32_t stage, buf b)
+{
+    buf r = {0};
+    uint8_t h[SHA1_LEN], sha256[32] = {7};
+    sha1(b.p, b.n, h);
+    add32(&r, stage), add32(&r, (uint32_t)b.n), add(&r, h, sizeof h), add(&r, sha256, sizeof sha256);
+    return r;
+}
+static void sql(sqlite3 *db, const char *text, const buf *blob)
+{
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(db, text, -1, &st, NULL) != SQLITE_OK) abort();
+    if (blob) sqlite3_bind_blob(st, 1, blob->p, (int)blob->n, SQLITE_STATIC);
+    int rc = sqlite3_step(st);
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) abort();
+    sqlite3_finalize(st);
+}
+static buf seed_of(buf shaders, uint32_t count)
+{
+    buf b = {0};
+    uint8_t zeros[32] = {0};
+    add(&b, "MULLD11S", 8), add32(&b, 1), add32(&b, 0);
+    add32(&b, count), add32(&b, 0), add32(&b, (uint32_t)shaders.n);
+    for (int i = 0; i < 3; i++) add32(&b, i == 2), add32(&b, (uint32_t)shaders.n), add32(&b, i == 2 ? 5 : 0);
+    add32(&b, (uint32_t)shaders.n + 5), add(&b, zeros, sizeof zeros);
+    add(&b, shaders.p, shaders.n), add(&b, "tail", 5);
+    return b;
+}
+
+static void test_wanted_files(void)
+{
+    char db_path[96], seed_path[96];
+    char *recipes[] = {"x", "--recipes", db_path, exe, NULL}, *seed[] = {"x", "--seed", seed_path, exe, NULL},
+        *both[] = {"x", "--seed", seed_path, "--recipes", db_path, exe, NULL};
+    buf a = shader("SHEX", 300, 5), b = shader("SHDR", 90, 7), c = shader("SHEX", 80, 9), d = shader("SHEX", 70, 11), p = program();
+    snprintf(db_path, sizeof db_path, "%s/recipes_d3d11.db", dir), snprintf(seed_path, sizeof seed_path, "%s/seed", dir);
+    add(&p, a.p, a.n), add(&p, b.p, b.n), add(&p, c.p, c.n), add(&p, d.p, d.n), save(exe, p);
+    nothing_asked();
+    check("--recipes without the file: refused, and none is made", run(recipes) == 1 && records() == -1 && access(db_path, F_OK));
+
+    // (the tables as recipe_store_open makes them)
+    sqlite3 *db;
+    if (sqlite3_open(db_path, &db)) abort();
+    sql(db, "PRAGMA journal_mode=WAL", NULL);
+    sql(db, "CREATE TABLE shaders(key BLOB PRIMARY KEY, record BLOB NOT NULL) WITHOUT ROWID", NULL);
+    sql(db, "PRAGMA user_version=1", NULL);
+    check("--recipes with no shader yet: an empty stream with its end", run(recipes) == 0 && records() == 0);
+    buf ra = record(1, a), rb = record(0, b), rc = record(3, c), cut = record(1, d);
+    cut.n--;
+    sql(db, "INSERT INTO shaders VALUES(x'01', ?1)", &ra);
+    sql(db, "INSERT INTO shaders VALUES(x'02', ?1)", &rb);
+    sql(db, "INSERT INTO shaders VALUES(x'03', ?1)", &rc);
+    sql(db, "INSERT INTO shaders VALUES(x'04', ?1)", &cut);
+    check("--recipes while Mullion has it open: a vertex and a pixel shader, no record of another stage or length",
+          run(recipes) == 0 && records() == 2 && has(a) && has(b));
+    sqlite3_close(db);
+    check("  and once it is closed", run(recipes) == 0 && records() == 2);
+    ask(a), ask(c);
+    check("  with stdin's: each once", run(recipes) == 0 && records() == 3 && has(c));
+
+    buf list = {0}, r5 = record(5, c);
+    add(&list, r5.p, r5.n), add(&list, ra.p, ra.n), save(seed_path, seed_of(list, 2));
+    nothing_asked();
+    check("--seed: the shaders of its first table", run(seed) == 0 && records() == 2 && has(a) && has(c));
+    check("  with --recipes: those of both, each once", run(both) == 0 && records() == 3 && has(a) && has(b) && has(c));
+    save(seed_path, seed_of((buf){0}, 0));
+    check("  one without shaders: an empty stream", run(seed) == 0 && records() == 0);
+    struct { const char *what; size_t at; uint32_t v; } bad[] = {
+        {"another magic", 0, 0}, {"another schema", 8, 2}, {"a feature", 12, 1}, {"more shaders than bytes", 16, 0x04444446},
+        {"a table that doesn't come first", 20, 60}, {"a table past the payload", 24, 0xfffffff0}, {"another payload size", 64, 9},
+        {"a stage no recipe has", 100, 2}, {"a shader without a length", 104, 0},
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        buf s = seed_of(list, 2);
+        put32(s.p + bad[i].at, bad[i].v), save(seed_path, s);
+        check(bad[i].what, run(seed) == 1 && records() == -1);
+    }
+    buf s = seed_of(list, 2);
+    s.n = 99, save(seed_path, s);
+    check("a seed shorter than its header: refused", run(seed) == 1);
+
+    if (sqlite3_open(db_path, &db)) abort();
+    sql(db, "PRAGMA user_version=2", NULL);
+    sqlite3_close(db);
+    check("--recipes of a newer schema: refused", run(recipes) == 1 && records() == -1);
+    save(db_path, p);
+    check("--recipes that is no database: refused", run(recipes) == 1);
+}
+
 static void test_archive(void)
 {
     buf a = shader("SHEX", 700, 5), b = shader("SHEX", 900, 11), c = shader("SHEX", 200, 13), d = shader("SHEX", 100, 17),
@@ -509,6 +599,7 @@ int main(int argc, char **argv)
     test_sha1();
     test_program();
     test_arguments();
+    test_wanted_files();
     test_archive();
     test_index();
     nothing_asked(), g.wanted = calloc(1, SHA1_LEN), g.sent = calloc(1, 1), g.nwanted = 1;
