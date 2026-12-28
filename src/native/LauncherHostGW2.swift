@@ -12,9 +12,6 @@ struct LauncherHostGW2: View {
   let legal: LauncherLegalModel
   // (what the snapshot says depends on the open drawer and its tab)
   @ObservedObject private var navigation: LauncherNavigationState
-  // lower than the kit's column is made for, down to the window's smallest size
-  @State private var low = false
-
   init(stage: GW2Stage, offer: Updates.Offer, legal: LauncherLegalModel) {
     self.stage = stage
     self.offer = offer
@@ -25,12 +22,12 @@ struct LauncherHostGW2: View {
   var body: some View {
     let version = stage.flow.installer.appVersion
     let snapshot = stage.snapshot(legal: legal, releases: .gw2(installed: version, offered: offer.version))
-    LauncherShellView(profile: .gw2,
-                      snapshot: low && (!snapshot.stage.sourceCards.isEmpty || snapshot.stage.inlinePill != nil)
-                        ? snapshot.compact(stage) : snapshot,
-                      navigation: navigation)
+    let installer = stage.flow.installer
+    // Keep Cancel, Pause and Skip reachable throughout a task, even if an automatic
+    // update offer arrives. Sparkle retains the offer until the stage is idle.
+    KiteShell(snapshot: snapshot, navigation: navigation,
+              update: installer.isBusy || installer.launching ? nil : offer.presentation)
       .environment(\.stageLinks, stage.links)
-      .onGeometryChange(for: Bool.self) { $0.size.height < LauncherShellMetrics.referenceHeight } action: { low = $0 }
       .follows(stage.flow, settings: stage.settings)
       .onAppear {
         if navigation.selectedSettingsTabID == nil { navigation.selectedSettingsTabID = SettingsTab.last().rawValue }
@@ -43,7 +40,11 @@ struct LauncherHostGW2: View {
         stage.settings.error = nil
         stage.settings.reload()
       }
-      .onChange(of: stage.flow.installer.isBusy) { _, _ in stage.settings.reload() }
+      .onChange(of: installer.isBusy) { _, busy in
+        if busy { navigation.closeDrawer() }
+        stage.settings.reload()
+      }
+      .onChange(of: installer.launching) { _, launching in if launching { navigation.closeDrawer() } }
       .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
         stage.settings.reload()
       }
@@ -56,81 +57,13 @@ struct LauncherHostGW2: View {
   }
 }
 
-extension LauncherSnapshot {
-  // The install choice, and a state with a pill, in a low window. The kit's cards take all of its column
-  // there and its pill goes behind the buttons, so StageCompact shows the same state in the room that
-  // is left under the heading (108 points at 760×540; 62 under the logo, too low for a message)
-  @MainActor func compact(_ gw2: GW2Stage) -> LauncherSnapshot {
-    let header = stage.header == .logo && (stage.bodyText != nil || stage.footnoteText != nil) ? .heading("Guild Wars 2") : stage.header
-    return LauncherSnapshot(stage: LauncherStageState(status: stage.status, header: header,
-                                                      customContent: AnyView(StageCompact(stage: stage, gw2: gw2))),
-                            actions: actions, settings: settings, legal: legal, releases: releases, modal: modal, notice: notice,
-                            onOpenURL: onOpenURL)
-  }
-}
-
 extension EnvironmentValues {
-  @Entry fileprivate var stageCompact = false
-  @Entry fileprivate var stageLinks: [StageAction] = []
-}
-
-private struct StageCompact: View {
-  let stage: LauncherStageState
-  let gw2: GW2Stage
-  @Environment(\.launcherPalette) private var palette
-  @Environment(\.stageLinks) private var links
-
-  var body: some View {
-    let installer = gw2.flow.installer
-    // (why a dropped installer was refused takes the hint's place)
-    let refused: String? = if installer.route == .arenanet, !installer.downloadSetup, case .bad(let why) = installer.setupCheck { why } else { nil }
-    VStack(alignment: .leading, spacing: 6) {
-      if !stage.sourceCards.isEmpty {
-        HStack(spacing: 6) {
-          ForEach(stage.sourceCards) { StageTile($0.title, $0.symbolName, selected: $0.selected, action: $0.select) }
-        }
-      }
-      if let refused { message(refused, .danger) }
-      if let text = stage.bodyText, refused == nil || stage.bodyTone == .danger { message(text, stage.bodyTone) }
-      // (empty for the links alone, which would still take its spacing)
-      if !stage.sourceCards.isEmpty || stage.bodyTone == .danger { stage.customContent }
-      // (a failure's message and its log take the version's room)
-      if !stage.summaryChips.isEmpty, !stage.sourceCards.isEmpty || stage.bodyTone != .danger {
-        HStack(spacing: 16) {
-          ForEach(stage.summaryChips) { chip in
-            HStack(spacing: 6) {
-              Image(systemName: chip.symbolName).foregroundStyle(palette.accent).accessibilityHidden(true)
-              Text(chip.text).foregroundStyle(palette.textMuted).monospacedDigit().lineLimit(1)
-            }
-            .font(.system(size: 12.5))
-            .accessibilityElement(children: .combine)
-          }
-        }
-      }
-      if stage.inlinePill != nil || !links.isEmpty {
-        HStack(spacing: 18) {
-          if let pill = stage.inlinePill {
-            StageLink(pill.title, pill.symbolName ?? "circle") {
-              if pill.kind == .patchNotes { gw2.navigation.openDrawer(.patchNotes, from: .stagePatchNotes) }
-              pill.action?()
-            }
-            .disabled(!pill.enabled)
-          }
-          StageLinks(links: links)
-        }
-      }
-      if let note = stage.footnoteText { message(note, .muted) }
-    }
-    .environment(\.stageCompact, true)
-  }
-
-  private func message(_ text: String, _ tone: LauncherTone) -> some View {
-    Text(text).font(.system(size: 13)).foregroundStyle(tone.color(in: palette)).fixedSize(horizontal: false, vertical: true)
-  }
+  @Entry var stageCompact = false
+  @Entry var stageLinks: [StageAction] = []
 }
 
 // One of a row of choices in a low window
-private struct StageTile: View {
+struct StageTile: View {
   let title: String
   let symbolName: String
   let symbolColor: Color?
@@ -152,7 +85,7 @@ private struct StageTile: View {
         Image(systemName: symbolName).foregroundStyle(symbolColor ?? (selected ? palette.accent : palette.textMuted)).accessibilityHidden(true)
         Text(title).foregroundStyle(selected ? palette.textPrimary : palette.textMuted).lineLimit(1).minimumScaleFactor(0.85)
       }
-      .font(.system(size: 13, weight: .semibold))
+      .font(.inter(13, weight: .semibold))
       .padding(.horizontal, 8)
       .frame(maxWidth: .infinity, minHeight: 28)
       .modifier(StageBox(targeted: selected))
@@ -170,12 +103,9 @@ struct StageExtras: View {
   // after a failure
   let showLog: (() -> Void)?
   @Environment(\.stageCompact) private var compact
-  @Environment(\.stageLinks) private var links
 
   var body: some View {
     VStack(alignment: .leading, spacing: compact ? 6 : 12) {
-      // (StageCompact has them next to the pill)
-      if !compact, !links.isEmpty { HStack(spacing: 18) { StageLinks(links: links) } }
       // (above the log: after a failed download, what to do instead fits the default window)
       if route == .arenanet { StageArenaNet(installer: installer) }
       if compact, route == .existing { StageGameFolders(installer: installer) }
@@ -191,7 +121,7 @@ struct StageExtras: View {
   }
 }
 
-private struct StageLinks: View {
+struct StageLinks: View {
   let links: [StageAction]
 
   var body: some View {
@@ -215,7 +145,7 @@ private struct StageLink: View {
   var body: some View {
     Button(action: action) {
       Label(title, systemImage: symbolName)
-        .font(.system(size: 13, weight: .semibold))
+        .font(.inter(13, weight: .semibold))
         .foregroundStyle(palette.textPrimary)
         .opacity(isEnabled ? 1 : 0.45)
         .contentShape(.rect)
@@ -251,7 +181,12 @@ private struct StageArenaNet: View {
 
   var body: some View {
     Group {
-      if compact { tiles } else { rows.modifier(StageBox(targeted: targeted)) }
+      if compact {
+        tiles
+        if !installer.downloadSetup, case .bad(let reason) = installer.setupCheck {
+          Text(reason).foregroundStyle(palette.danger)
+        }
+      } else { rows.modifier(StageBox(targeted: targeted)) }
     }
     .dropDestination(for: URL.self) { urls, _ in
       guard let url = urls.first(where: \.isFileURL) else { return false }
@@ -260,7 +195,7 @@ private struct StageArenaNet: View {
     } isTargeted: { targeted = $0 }
   }
 
-  // (StageCompact says why a file was refused)
+  // A refused file has its reason below the choices.
   private var tiles: some View {
     let download = installer.downloadSetup
     let (symbol, color): (String, Color?) = switch installer.setupCheck {
@@ -305,7 +240,7 @@ private struct StageArenaNet: View {
 
   private func officialLink(_ side: CGFloat) -> some View {
     Link(destination: StageArenaNet.officialDownload) {
-      Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.textPrimary)
+      Image(systemName: "arrow.up.right").font(.inter(13, weight: .semibold)).foregroundStyle(palette.textPrimary)
         .frame(width: side, height: side)
         .contentShape(.rect)
     }
@@ -332,12 +267,12 @@ private struct StageArenaNet: View {
   }
 
   @ViewBuilder private func line(_ symbol: String, _ color: Color, _ what: String) -> some View {
-    Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(color).accessibilityHidden(true)
+    Image(systemName: symbol).font(.inter(14, weight: .medium)).foregroundStyle(color).accessibilityHidden(true)
     text(what)
   }
 
   private func text(_ what: String) -> some View {
-    Text(what).font(.system(size: 13.5)).foregroundStyle(palette.textPrimary)
+    Text(what).font(.inter(13.5)).foregroundStyle(palette.textPrimary)
       .multilineTextAlignment(.leading)
       .fixedSize(horizontal: false, vertical: true)
   }
@@ -364,14 +299,14 @@ private struct StageGameFolders: View {
         .accessibilityValue(installer.bringSettings && hasSettings ? "On" : "Off")
       }
       if let problem = installer.folderProblem {
-        Text(problem).font(.system(size: 12.5)).foregroundStyle(palette.danger).fixedSize(horizontal: false, vertical: true)
+        Text(problem).font(.inter(12.5)).foregroundStyle(palette.danger).fixedSize(horizontal: false, vertical: true)
       }
       VStack(spacing: 0) {
         if installer.gameFolders.isEmpty {
           HStack(spacing: 10) {
             if installer.scanning { LauncherSpinnerView(size: 14, color: palette.accent) }
             Text(installer.scanning ? "Looking for Guild Wars 2 on this Mac…" : "No installs found. Choose or drop a folder.")
-              .font(.system(size: 13.5)).foregroundStyle(palette.textMuted)
+              .font(.inter(13.5)).foregroundStyle(palette.textMuted)
           }
           .padding(.horizontal, 14)
           .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
@@ -384,7 +319,7 @@ private struct StageGameFolders: View {
       .modifier(StageBox(targeted: targeted))
       if let game = installer.chosenGame {
         Text("\(game.sameDisk ? "Same disk, fast clone." : "Different disk, full copy.") Up to \(Installer.gigabytes(game.bytes)).")
-          .font(.system(size: 12.5)).foregroundStyle(palette.textMuted)
+          .font(.inter(12.5)).foregroundStyle(palette.textMuted)
       }
     }
     .dropDestination(for: URL.self) { urls, _ in
@@ -400,15 +335,15 @@ private struct StageGameFolders: View {
     return Button { installer.chosenGame = game; installer.folderProblem = nil } label: {
       HStack(spacing: 10) {
         Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-          .font(.system(size: 13, weight: .medium))
+          .font(.inter(13, weight: .medium))
           .foregroundStyle(selected ? palette.accent : palette.textMuted)
         VStack(alignment: .leading, spacing: 2) {
-          Text(game.source).font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.textPrimary)
-          Text(Self.shownPath(game.path)).font(.system(size: 11.5)).foregroundStyle(palette.textMuted).truncationMode(.middle)
+          Text(game.source).font(.inter(13, weight: .semibold)).foregroundStyle(palette.textPrimary)
+          Text(Self.shownPath(game.path)).font(.inter(11.5)).foregroundStyle(palette.textMuted).truncationMode(.middle)
         }
         .lineLimit(1)
         Spacer(minLength: 4)
-        Text(Installer.gigabytes(game.bytes)).font(.system(size: 12.5)).foregroundStyle(palette.textMuted).monospacedDigit()
+        Text(Installer.gigabytes(game.bytes)).font(.inter(12.5)).foregroundStyle(palette.textMuted).monospacedDigit()
       }
       .padding(.horizontal, 14)
       .frame(minHeight: 44)

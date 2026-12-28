@@ -1104,9 +1104,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   // An operation of the installer's or of Settings' runs: the script finishes or rolls back first
-  private var isBusy: Bool { installer.isBusy || settings.working }
+  private var isBusy: Bool { installer.isBusy || installer.launching || settings.working }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    (DockArtwork(rawValue: UserDefaults.standard.string(forKey: "dockArtwork") ?? "") ?? .dragon).apply()
     settings.updates = updates
     updates.isBusy = { [unowned self] in self.isBusy }
     installer.onIdle = { [updates] in updates.installerIdle() }

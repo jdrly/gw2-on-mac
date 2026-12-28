@@ -220,19 +220,27 @@ struct GW2Stage {
       return steamNeeded(problem, moved: moved)
     }
     let primary: LauncherPrimaryAction = starting ? .busy("Starting…")
-      : installer.gameRunning ? .button("Bring to front", icon: .init("macwindow")) { flow.play() }
+      : installer.gameRunning ? .button("Show Game") { flow.play() }
       : .button("Play", icon: .init("play.fill")) { flow.play() }
     return (LauncherStageState(
               status: starting ? .init(indicator: .spinner, label: "Starting", badge: signInName)
                 : installer.gameRunning ? .init(label: "Running", tone: .good, badge: signInName)
-                : .init(label: "Ready to play", tone: .good, badge: signInName),
+                : .init(label: "Ready", tone: .good, badge: signInName),
               // (under the logo the move's summary leaves no room for its warning)
-              header: moved ? .heading("Guild Wars 2") : .logo,
+              header: moved ? .heading("Guild Wars 2") : repairHeader,
               bodyText: result?.text, bodyTone: failed ? .danger : .muted, footnoteText: installer.moveWarning,
               summaryChips: [.init(id: "version", symbolName: note.warn ? "exclamationmark.triangle" : "checkmark", text: note.text)],
               inlinePill: moved ? nil : .init(title: "Release notes", symbolName: "doc.text", kind: .patchNotes),
               customContent: extras()),
             withSetup(primary))
+  }
+
+  private var repairHeader: LauncherStageHeader {
+    switch installer.phase {
+    case .succeeded(.repair, _): .heading("Repair complete")
+    case .failed(.repair, _): .heading("Repair failed")
+    default: .logo
+    }
   }
 
   // With a Steam account: what Steam for Mac needs before Play
@@ -293,7 +301,7 @@ struct GW2Stage {
                           yes: "Start game") { flow.play(buyGems: true) }
   }
 
-  // What the ready stage links to (StageExtras), where a failure or the move's summary leaves room
+  // The Game drawer also offers the app menu’s Buy Gems action.
   var links: [StageAction] {
     if case .succeeded(.move, _) = installer.phase { return [] }
     return canBuyGems && result?.failed != true ? [.init(title: "Buy gems…", symbolName: "cart", action: askBuyGems)] : []
@@ -316,7 +324,7 @@ struct GW2Stage {
     if let preparing = installer.preparing { return self.preparing(preparing) }
     let title = "Starting Guild Wars 2"
     return (LauncherStageState(
-              status: .init(indicator: .spinner, label: title, badge: signInName),
+              status: .init(indicator: .spinner, label: "Starting", badge: signInName),
               header: .heading("Starting", trailingMetric: Installer.clock(session.elapsed)),
               bodyText: session.buyGems ? "Steam's overlay is on for this session only. Buy your gems in the Gem Store."
                 : signsInWithSteam ? "The game signs in through Steam. Keep Steam open while you play."
@@ -327,11 +335,11 @@ struct GW2Stage {
 
   private func playing(_ session: Installer.LaunchSession) -> Screen {
     (LauncherStageState(
-       status: .init(label: "Playing", tone: .good, badge: signInName),
+       status: .init(label: "Running", tone: .good, badge: signInName),
        header: .heading("Guild Wars 2"),
        bodyText: session.buyGems ? "Steam's overlay is on for this session only." : nil,
        session: .init(elapsedText: Installer.clock(session.gameElapsed))),
-     withSetup(.button("Bring to front", icon: .init("macwindow"), action: installer.bringGameToFront)))
+     withSetup(.button("Show Game", action: installer.bringGameToFront)))
   }
 
   // MARK: Parts
@@ -372,7 +380,7 @@ struct GW2Stage {
 
   private func extras(route: Installer.Route? = nil) -> AnyView? {
     let failed = result?.failed == true
-    guard failed || !links.isEmpty || route == .arenanet || route == .existing else { return nil }
+    guard failed || route == .arenanet || route == .existing else { return nil }
     return AnyView(StageExtras(installer: installer, logs: logs, route: route, showLog: failed ? { flow.showLog = true } : nil))
   }
 
@@ -446,4 +454,10 @@ struct GW2Stage {
     }
     return nil
   }
+}
+
+extension LauncherActionBar {
+  // In the GW2 model only withSetup pairs Repair and Uninstall. A Steam
+  // prerequisite can also have Uninstall, but keeps Retry beside Open Steam.
+  var hasRepair: Bool { auxiliaryIcon != nil && secondary?.title == "Repair" }
 }

@@ -1,5 +1,5 @@
 // App updates with Sparkle 2 (Contents/Frameworks/Sparkle.framework), wired as in SWTOR on Mac:
-// the same update window (the app's own, in SwiftUI) and the same signing setup (SUFeedURL and
+// the launcher stage in SwiftUI and the same signing setup (SUFeedURL and
 // SUPublicEDKey in Info.plist; the feed is built by scripts/release.sh).
 //
 // Release builds carry the feed, the latest GitHub release's appcast.xml, and the EdDSA public key,
@@ -36,7 +36,10 @@ final class Updates: NSObject, SPUUpdaterDelegate {
 
   // The version Sparkle's last check found, for the launcher's release notes (LauncherReleasesModel.gw2)
   @MainActor @Observable
-  final class Offer { fileprivate(set) var version: String? }
+  final class Offer {
+    fileprivate(set) var version: String?
+    fileprivate(set) var presentation: UpdateModel?
+  }
   let offer = Offer()
 
   private(set) var updater: SPUUpdater?
@@ -60,7 +63,7 @@ final class Updates: NSObject, SPUUpdaterDelegate {
       NSLog("\(appName): this build has no update feed. Updates are off.")
       return
     }
-    let driver = UserDriver(host: app)
+    let driver = UserDriver(host: app, offer: offer)
     let updater = SPUUpdater(hostBundle: app, applicationBundle: app, userDriver: driver, delegate: self)
     do {
       try updater.start()
@@ -132,10 +135,10 @@ final class UserDriver: NSObject, SPUUserDriver {
   let window: UpdateWindow
   private let host: Bundle
 
-  init(host: Bundle) {
+  init(host: Bundle, offer: Updates.Offer) {
     self.host = host
     let version = host.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-    window = UpdateWindow(currentVersion: version, icon: NSApp.applicationIconImage)
+    window = UpdateWindow(currentVersion: version, offer: offer)
     super.init()
   }
 
@@ -232,7 +235,7 @@ final class UserDriver: NSObject, SPUUserDriver {
   }
 
   func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
-    window.close()
+    window.showComplete()
     acknowledgement()
   }
 
@@ -250,6 +253,7 @@ final class UserDriver: NSObject, SPUUserDriver {
 @MainActor @Observable
 final class UpdateModel {
   enum Phase: Equatable {
+    case complete
     case checking
     case found
     case downloading(received: UInt64, expected: UInt64)
@@ -269,7 +273,6 @@ final class UpdateModel {
   }
 
   let currentVersion: String
-  let icon: NSImage
   var phase: Phase = .checking
   var update: Update?
 
@@ -280,10 +283,7 @@ final class UpdateModel {
   var onCancel: (() -> Void)?
   var onAcknowledge: (() -> Void)?
 
-  init(currentVersion: String, icon: NSImage) {
-    self.currentVersion = currentVersion
-    self.icon = icon
-  }
+  init(currentVersion: String) { self.currentVersion = currentVersion }
 
   func clearActions() {
     onInstall = nil; onLater = nil; onSkip = nil; onCancel = nil; onAcknowledge = nil
@@ -291,20 +291,20 @@ final class UpdateModel {
 }
 
 @MainActor
-final class UpdateWindow: NSObject, NSWindowDelegate {
+final class UpdateWindow {
   private let model: UpdateModel
-  private var window: NSWindow?
+  private let offer: Updates.Offer
 
-  init(currentVersion: String, icon: NSImage) {
-    model = UpdateModel(currentVersion: currentVersion, icon: icon)
-    super.init()
+  init(currentVersion: String, offer: Updates.Offer) {
+    self.offer = offer
+    model = UpdateModel(currentVersion: currentVersion)
   }
 
   // Sparkle's choices as plain values: install 0, later 1, skip 2.
   func showChecking(cancel: @escaping () -> Void) {
     model.clearActions()
     model.update = nil
-    model.onCancel = cancel
+    model.onCancel = { [weak self] in self?.close(); cancel() }
     show(.checking)
   }
 
@@ -319,8 +319,8 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
       reply(choice)
     }
     model.onInstall = { once(0) }
-    model.onLater = { once(1) }
-    model.onSkip = { once(2) }
+    model.onLater = { [weak self] in self?.close(); once(1) }
+    model.onSkip = { [weak self] in self?.close(); once(2) }
     show(.found)
   }
 
@@ -331,7 +331,7 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
 
   func showDownloading(cancel: @escaping () -> Void) {
     model.clearActions()
-    model.onCancel = cancel
+    model.onCancel = { [weak self] in self?.close(); cancel() }
     show(.downloading(received: 0, expected: 0))
   }
 
@@ -354,7 +354,7 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
     model.clearActions()
     var replied = false
     model.onInstall = { if !replied { replied = true; reply(0) } }
-    model.onLater = { if !replied { replied = true; reply(1) } }
+    model.onLater = { [weak self] in if !replied { replied = true; self?.close(); reply(1) } }
     show(.ready)
   }
 
@@ -382,120 +382,26 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
     show(.failed(message))
   }
 
+  func showComplete() {
+    model.clearActions()
+    model.onAcknowledge = { [weak self] in self?.close() }
+    show(.complete)
+  }
+
   func bringToFront() {
-    guard let window else { return }
+    guard offer.presentation != nil else { return }
     NSApp.activate()
-    window.makeKeyAndOrderFront(nil)
+    NSApp.windows.first { $0.title == appName }?.makeKeyAndOrderFront(nil)
   }
 
   func close() {
     model.clearActions()
-    window?.delegate = nil
-    window?.close()
-    window = nil
+    offer.presentation = nil
   }
 
   private func show(_ phase: UpdateModel.Phase) {
-    withAnimation(.smooth) { model.phase = phase }
-    if window == nil {
-      let hosting = NSHostingController(rootView: UpdateView(model: model))
-      hosting.sizingOptions = [.preferredContentSize]
-      let window = NSWindow(contentViewController: hosting)
-      window.styleMask = [.titled, .closable, .fullSizeContentView]
-      window.titlebarAppearsTransparent = true
-      window.titleVisibility = .hidden
-      window.title = "Software Update"
-      window.isReleasedWhenClosed = false
-      window.delegate = self
-      // Center at the content's real size; centred while still empty, the window would grow
-      // from there and end up low on the screen.
-      hosting.view.layoutSubtreeIfNeeded()
-      window.setContentSize(hosting.view.fittingSize)
-      window.center()
-      self.window = window
-    }
-    bringToFront()
-  }
-
-  // The close button: whatever stands for "not now" in the current state.
-  func windowShouldClose(_ sender: NSWindow) -> Bool {
-    let action = model.onCancel ?? model.onLater ?? model.onAcknowledge
-    model.clearActions()
-    window = nil
-    action?()
-    return true
-  }
-}
-
-struct UpdateView: View {
-  let model: UpdateModel
-
-  var body: some View {
-    VStack(spacing: 18) {
-      UpdateHeader(model: model)
-      if let update = model.update, model.phase != .checking {
-        NotesCard(update: update)
-      }
-      UpdateStatusCard(phase: model.phase)
-      UpdateButtons(model: model)
-    }
-    .padding(.horizontal, 32)
-    .padding(.top, 30)
-    .padding(.bottom, 24)
-    .frame(width: 540)
-    .animation(.smooth, value: model.phase)
-  }
-}
-
-private struct UpdateHeader: View {
-  let model: UpdateModel
-
-  var body: some View {
-    HStack(spacing: 16) {
-      Image(nsImage: model.icon)
-        .resizable()
-        .frame(width: 64, height: 64)
-      VStack(alignment: .leading, spacing: 4) {
-        Text(title)
-          .font(.title2.weight(.semibold))
-        if let subtitle {
-          Text(subtitle)
-            .foregroundStyle(.secondary)
-        }
-      }
-      Spacer(minLength: 0)
-    }
-  }
-
-  private var title: String {
-    switch model.phase {
-    case .checking: "Checking for updates…"
-    case .upToDate: "You're up to date"
-    case .failed: "Couldn't update \(appName)"
-    default: "A new version of \(appName) is available"
-    }
-  }
-
-  private var subtitle: String? {
-    switch model.phase {
-    case .checking: nil
-    case .upToDate(let message), .failed(let message): message
-    default: model.update.map { "Version \($0.version). You have \(model.currentVersion)." }
-    }
-  }
-}
-
-private struct NotesCard: View {
-  let update: UpdateModel.Update
-
-  var body: some View {
-    ScrollView {
-      ReleaseNotes(text: update.notes, format: update.notesFormat)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(18)
-    }
-    .frame(height: 220)
-    .glassEffect(.regular, in: .rect(cornerRadius: 18))
+    model.phase = phase
+    offer.presentation = model
   }
 }
 
@@ -579,97 +485,55 @@ private struct ReleaseNotes: View {
   }
 }
 
-private struct UpdateStatusCard: View {
-  let phase: UpdateModel.Phase
+extension UpdateModel {
+  // The driver owns the choices. Each phase replaces only the stage, keeping
+  // the drawer and its patch notes in the same window as the pending reply.
+  var screen: GW2Stage.Screen {
+    let version = update?.version ?? ""
+    let title = version.isEmpty ? appName : "\(appName) \(version)"
+    let cancel = onCancel.map { LauncherSecondaryAction(title: "Cancel", action: $0) }
+    let later = onLater.map { LauncherSecondaryAction(title: "Later", action: $0) }
+    let done = LauncherActionBar(primary: .button("Done") { self.onAcknowledge?() })
+    let start = LauncherActionBar(primary: .button("Restart Now") { self.onInstall?() }, secondary: later)
 
-  var body: some View {
-    Group {
-      switch phase {
-      case .checking:
-        card { ProgressView().progressViewStyle(.linear) }
-      case .downloading(let received, let expected):
-        card {
-          if expected > 0 {
-            ProgressView(value: Double(received), total: Double(max(expected, received)))
-            Text("Downloading update… \(bytes(received)) of \(bytes(expected))")
-          } else {
-            ProgressView().progressViewStyle(.linear)
-            Text("Downloading update…")
-          }
-        }
-      case .extracting(let progress):
-        card {
-          ProgressView(value: progress)
-          Text("Preparing update…")
-        }
-      case .ready:
-        card { Label("Ready to install.", systemImage: "checkmark.circle.fill") }
-      case .installing:
-        card {
-          ProgressView().progressViewStyle(.linear)
-          Text("Installing update. \(appName) will reopen shortly.")
-        }
-      case .held:
-        card {
-          Label("The update will install once the current task finishes, then \(appName) will reopen.", systemImage: "hourglass")
-            .multilineTextAlignment(.leading)
-        }
-      case .found, .upToDate, .failed:
-        EmptyView()
-      }
+    func screen(_ status: String, _ heading: String, _ actions: LauncherActionBar, text: String? = nil,
+                tone: LauncherTone = .accent, progress: LauncherProgressBlock? = nil, notes: AnyView? = nil) -> GW2Stage.Screen {
+      let busy: Bool = if case .busy = actions.primary.kind { true } else { false }
+      return (LauncherStageState(status: .init(indicator: busy ? .spinner : .dot, label: status, tone: tone),
+                                 header: .heading(heading), bodyText: text, progress: progress, customContent: notes), actions)
     }
-    .transition(.blurReplace)
-  }
-
-  private func card(@ViewBuilder _ content: () -> some View) -> some View {
-    VStack(spacing: 10) { content() }
-      .font(.callout)
-      .foregroundStyle(.secondary)
-      .padding(16)
-      .frame(maxWidth: .infinity)
-      .glassEffect(.regular, in: .rect(cornerRadius: 18))
-  }
-
-  private func bytes(_ count: UInt64) -> String {
-    ByteCountFormatter.string(fromByteCount: Int64(count), countStyle: .file)
-  }
-}
-
-private struct UpdateButtons: View {
-  let model: UpdateModel
-
-  var body: some View {
-    GlassEffectContainer(spacing: 12) {
-      HStack(spacing: 12) {
-        if let skip = model.onSkip {
-          Button("Skip This Version", action: skip)
-            .buttonStyle(.glass)
-        }
-        Spacer(minLength: 0)
-        if let cancel = model.onCancel {
-          Button("Cancel", action: cancel)
-            .buttonStyle(.glass)
-            .keyboardShortcut(.cancelAction)
-        }
-        if let later = model.onLater {
-          Button("Remind Me Later", action: later)
-            .buttonStyle(.glass)
-            .keyboardShortcut(.cancelAction)
-        }
-        if let install = model.onInstall {
-          Button(model.phase == .ready || model.update?.readyToInstall == true
-                 ? "Install and Relaunch" : "Install Update", action: install)
-            .buttonStyle(.glassProminent)
-            .keyboardShortcut(.defaultAction)
-        }
-        if let acknowledge = model.onAcknowledge {
-          Button("OK", action: acknowledge)
-            .buttonStyle(.glassProminent)
-            .keyboardShortcut(.defaultAction)
-        }
-      }
-      .controlSize(.large)
-      .pointerStyle(.link)
+    switch phase {
+    case .checking:
+      return screen("Checking for updates", appName, .init(primary: .busy("Checking for updates…"), secondary: cancel))
+    case .found:
+      let notes = AnyView(VStack(alignment: .leading, spacing: 12) {
+        if let skip = onSkip { Button("Skip This Version", action: skip).foregroundStyle(LauncherPalette.gw2.textMuted) }
+        if let update { ReleaseNotes(text: update.notes, format: update.notesFormat) }
+      })
+      let prepared = update?.readyToInstall == true
+      let install = LauncherActionBar(primary: .button("Update \(version)") { self.onInstall?() }, secondary: later)
+      return screen(prepared ? "Update ready" : "Update available", title, prepared ? start : install, notes: notes)
+    case .downloading(let received, let expected):
+      let fraction = expected > 0 ? min(1, Double(received) / Double(expected)) : nil
+      let size = ByteCountFormatter.string(fromByteCount: Int64(clamping: received), countStyle: .file)
+      return screen("Updating", title, .init(primary: .busy("Downloading…"), secondary: cancel),
+                    progress: progress(0, fraction, size + " downloaded"))
+    case .extracting(let value):
+      return screen("Updating", title, .init(primary: .busy("Preparing…")),
+                    progress: progress(1, min(1, max(0, value)), "Preparing update"))
+    case .ready: return screen("Update ready", title, start, text: "Restart to finish installing the update.")
+    case .installing: return screen("Updating", title, .init(primary: .busy("Installing…")), progress: progress(2, nil, "Installing update"))
+    case .held: return screen("Restart pending", title, done, text: "The launcher will restart when the current task finishes.")
+    case .complete: return screen("Update complete", "\(appName) \(currentVersion)", done, tone: .good)
+    case .upToDate(let text): return screen("Up to date", appName, done, text: text, tone: .good)
+    case .failed(let reason): return screen("Update failed", appName, done, text: reason, tone: .danger)
     }
+  }
+
+  private func progress(_ index: Int, _ fraction: Double?, _ detail: String) -> LauncherProgressBlock {
+    let steps = ["Download update", "Verify and extract", "Install and restart"]
+    return .init(fraction: fraction, detail: detail, steps: steps.enumerated().map { i, label in
+      .init(id: String(i), title: label, state: i < index ? .done : i == index ? .current : .pending)
+    })
   }
 }

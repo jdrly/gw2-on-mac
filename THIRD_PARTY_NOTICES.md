@@ -28,6 +28,8 @@ or from ArenaNet's own installer, which you download from ArenaNet's site.
 | **FEX**, my build from my fork [jdrly/FEX](https://github.com/jdrly/FEX) of [athei/FEX](https://github.com/athei/FEX), the FEX Mach9 0.8.1's engine is built from, for that engine: its x86_64 half, `libarm64ecfex.dll` and `libarm64ecfex.so`; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/wine` after `set fex mine` from Terminal, the engine's own kept next to it. It includes or links statically the code listed below this table | `Contents/Resources/components/fex` | MIT, with the licences below | `Resources/Licenses/fex/LICENSE`, `NOTICES`, `VERSION` |
 | **KosmicKrisp**, Mesa's Vulkan driver on Metal, my build from my fork [jdrly/mesa](https://github.com/jdrly/mesa) of [athei/mesa](https://github.com/athei/mesa), the Mesa Mach9 0.8.1's engine is built from, for that engine: `libvulkan_kosmickrisp.dylib`; only in builds that have it. `VERSION` names the commit, whose source is the complete corresponding source. `gw2om.sh` puts it into the engine's `lib/external`, the engine's own kept next to it | `Contents/Resources/components/kosmickrisp` | MIT, and the other licences Mesa's `LICENSE.rst` lists | `Resources/Licenses/kosmickrisp/LICENSE.rst`, `VERSION` |
 | **Sparkle** 2.10.0, <https://sparkle-project.org> (app updates, off in builds without a feed; with bsdiff, sais, and other notices) | `Contents/Frameworks/Sparkle.framework` | MIT | `Resources/Licenses/sparkle/LICENSE` |
+| **Inter** variable, [Google Fonts](https://github.com/google/fonts/tree/main/ofl/inter), unmodified | `Contents/Resources/Fonts/Inter.ttf` | SIL Open Font License 1.1 | `Resources/Licenses/fonts/Inter-OFL.txt` |
+| **Lucide**, **Tabler** and **Phosphor** template icons from my Kite design | `Contents/Resources/Art` | ISC and MIT | `Resources/Licenses/icons/` |
 | **Barlow Condensed** (Bold), copyright 2017 The Barlow Project Authors, <https://github.com/jpt/barlow>, from the launcher kit below (sha256 `e476562e…0eeb5b65`), unmodified | `Contents/Resources/Fonts/BarlowCondensed-Bold.ttf` | SIL Open Font License 1.1 | `Resources/Licenses/fonts/BarlowCondensed-OFL.txt` |
 | **The launcher kit** 1.0.0, my own SwiftUI sources from [jdrly/onmac-io `kit-v1.0.0`](https://github.com/jdrly/onmac-io/releases/tag/kit-v1.0.0), copyright 2026 Jan Drlý | in the app's binary | MIT | `Resources/Licenses/onmac-kit/LICENSE` |
 
@@ -37,10 +39,10 @@ FEX's files include or link statically, each under its own licence, whose text i
 libc++'s, Stepanov and McJones' and the SGI STL's licences), rpmalloc (a permission notice with no
 conditions), tiny-json (MIT), unordered_dense (MIT) and xxHash (BSD-2-Clause).
 
-The artwork is my design's own, made for GW2 on Mac. That's the launcher's background and logo
-([`src/art/ART.md`](src/art/ART.md)) and the app icon's ensō. The lettering of the logo and the icon
-is set in [Cinzel](https://github.com/NDISCOVER/Cinzel) (SIL Open Font License 1.1,
-[`src/fonts`](src/fonts)), a font the app doesn't include. The app has no ArenaNet or NCSOFT logo, font or art in it.
+I use the background, Guild Wars 2 logo and four Dock images from my
+[Kite design](src/art/ART.md). Guild Wars 2 is a trademark of NCSOFT Corporation.
+The bundle icon uses [Cinzel](https://github.com/NDISCOVER/Cinzel) (SIL Open Font
+License 1.1, [`src/fonts`](src/fonts)), a font the app doesn't include.
 
 Mullion's, `ntdll.so`'s, `winemac.so`'s, `gw2steamclient`'s, `dwrite.dll`'s, FEX's, KosmicKrisp's and the addon's binaries aren't in this repository.
 `scripts/stage-components.sh` copies them from my development workspace's `work/` folder into the

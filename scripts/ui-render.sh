@@ -53,7 +53,7 @@ onmac_kit_prepare
 R="$PWD/.cache/render-resources"
 rm -rf "$R"
 mkdir -p "$R/Art" "$R/icon" "$R/Licenses/sparkle"
-cp src/art/*.png src/art/*.webp "$R/Art/"
+stage_launcher_art "$R"
 cp LICENSE "$R/Licenses/GW2-on-Mac-LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$R/Licenses/"
 cp "$SPARKLE/LICENSE" "$R/Licenses/sparkle/"

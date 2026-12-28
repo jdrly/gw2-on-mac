@@ -1,37 +1,24 @@
-# Artwork
+# My GW2 launcher artwork
 
-My design's own art. `build.sh` and `scripts/ui-render.sh` put the images into `Resources/Art`, not
-this file. The window draws both (`LauncherProfile.gw2`). A new export changes its row below.
+I exported the individual layers from [onmac-io-v2](https://kite.new/p/gwd55p4gxfef2nv5).
+The native view supplies both scrims, the status, controls, copy, dialogs and drawers.
+I use the app icons page for the Dock. Finder keeps the signed bundle's Icon Composer icon.
 
-| File | Pixels | SHA-256 |
+| File | Pixels | Kite layer |
 |---|---|---|
-| `gw2-background.webp` | 2200x1400 | `ece5755a4c9d4ed6833be5954945d65c56ea88fd86cc0cdba519b965ea8168b1` |
-| `gw2-logo.png` | 432x184, with alpha | `e7a0bffbed93b6c3676b73aef26e1ead31988b91f3f68aaf8f92771df72d600b` |
+| gw2-background.jpg | 2240 × 1400 | c086cb5a-2772-4c5a-a06a-a3a4065ac619 |
+| gw2-logo.png | 1456 × 700 | f3330f14-ff54-4a19-9dcc-15b54d1e83bc |
+| dragon.png | 1024 × 1024 | fa6fd41e-83e3-41dd-8aad-aa1743c196b4 |
+| charr.png | 1024 × 1024 | fc4ab51f-aa80-497f-b3f3-c3605e99616e |
+| aurene.png | 1024 × 1024 | e1ccf5c1-b1a2-4a35-86b8-6f78d4b78037 |
+| tree.png | 1024 × 1024 | e564f4d7-969b-45cb-bb5f-b67554859bbc |
 
-## gw2-background.webp
+I draw the background at −20,0 in a 1120 × 700 box and the transparent Guild Wars 2
+logo at 60,82 in a 364 × 175 box. I kept the original PNG embedded in Kite’s SVG logo export.
 
-The kit's 1100x700 pt window at 2x, on `#14110E`. Its sources are two exports of the design that
-`src/art` had until 0.3.0 (last in commit `5244309`): `painting.webp` (1792x592, SHA-256 `2bbcd38d…`)
-and `header-dark.png` (2736x384, `80e3fd88…`). Both are at their own size, one source
-pixel to one canvas pixel. Positions are canvas pixels from the top left, and each feather is a
-smoothstep.
+I extracted the SVG paths from Kite's layer source and set their fill or stroke to black
+for use as template images. The Discord mark is from Tabler, Play from Phosphor and the
+others from Lucide. I include their licenses here and in the Legal info drawer.
 
-- `header-dark.png` at (-396, -70), so 140 px run off the right edge and 70 px off the top. It is
-  lightened onto the ground, so its black drops out, at 85%. It fades in from x 620 to 1250 and out
-  from y 220 to 300.
-- `painting.webp` at (508, 420) by its alpha. Its last 100 px columns run off the right edge, past its
-  last visible splash. Its left 420 px and its top and bottom 24 px are feathered.
-- The columns left of x 508 stay quiet for the kit's stage. The kit's scrims aren't in the image.
-- WebP, lossy at quality 90, sRGB.
-
-## gw2-logo.png
-
-The GW2 / ON MAC lockup of the design's dark header (text nodes `aknCo` and `u4Yk2` and the rule next
-to `u4Yk2`), 1.7 times its size and at 2x: 216x92 pt. It is set in `src/fonts/Cinzel-Variable.ttf` at
-weight 700.
-
-- GW2: 40 pt, tracking 2, `#FFF8EE`.
-- The rule: 28x2 pt, `#F2D27A`, 2 pt under GW2's line in a 20 pt row, 10 pt before ON MAC.
-- ON MAC: 15 pt, tracking 5, `#FFF8EE`.
-- Cut to its visible pixels, with one transparent row added at the bottom for an even height. It
-  leaves out the design's text shadow, which was for the red ink behind the header.
+I run `GW2_KITE_PREVIEWS=1 scripts/ui-render.sh` to capture both scales of the review set.
+For the full set of fixtures, including smaller windows, I omit the variable.

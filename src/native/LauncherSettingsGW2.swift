@@ -1,4 +1,4 @@
-// The kit's Settings drawer for GW2 on Mac: four tabs over GameSettings (Settings.swift). A row is a
+// The kit's Settings drawer for GW2 on Mac: five tabs over GameSettings (Settings.swift). A row is a
 // title and one control. Under it stands only why it can't change now, or why its last change failed.
 // LauncherHostGW2.swift shows it.
 
@@ -6,7 +6,7 @@ import AppKit
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable {
-  case game, display, addons, help
+  case game, display, addons, help, launcher
 
   static let lastKey = "settingsTab"
   // the pane open last in the Settings window that 0.2 has
@@ -28,6 +28,7 @@ enum SettingsTab: String, CaseIterable {
     case .display: "Display"
     case .addons: "Addons"
     case .help: "Help"
+    case .launcher: "Launcher"
     }
   }
 
@@ -37,6 +38,7 @@ enum SettingsTab: String, CaseIterable {
     case .display: "display"
     case .addons: "puzzlepiece.extension"
     case .help: "lifepreserver"
+    case .launcher: "macwindow"
     }
   }
 }
@@ -48,7 +50,8 @@ extension GW2Stage {
 
   var settingsModel: LauncherSettingsModel {
     let tab = navigation.selectedSettingsTabID.flatMap(SettingsTab.init(rawValue:)) ?? .game
-    let caption = !settings.loaded ? "Reading settings…"
+    let caption = tab == .launcher ? "Changes apply immediately"
+      : !settings.loaded ? "Reading settings…"
       : !settings.installed ? "Install Guild Wars 2 to change settings"
       : settings.running && tab != .game ? "Quit the game to change dimmed rows"
       : "Changes apply the next time the game starts"
@@ -58,6 +61,7 @@ extension GW2Stage {
       case .display: displaySections
       case .addons: addonSections
       case .help: helpSections
+      case .launcher: [LauncherSettingsSection]() // Local Dock and animation preferences
       }
       return LauncherSettingsTab(id: tab.rawValue, title: tab.title, symbolName: tab.symbolName,
                                  sections: sections.filter { !$0.rows.isEmpty })
@@ -320,7 +324,7 @@ private struct DrawerProgress: View {
 
   var body: some View {
     VStack(alignment: .trailing, spacing: 6) {
-      Text(text).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(palette.textMuted)
+      Text(text).font(.inter(12.5)).monospacedDigit().foregroundStyle(palette.textMuted)
       if !removing {
         Capsule().fill(Color.white.opacity(0.14))
           .overlay(alignment: .leading) { Capsule().fill(palette.accent).frame(width: 150 * fraction) }
@@ -348,12 +352,12 @@ private struct DrawerLaunchOptions: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-    TextField("Launch options", text: $text, prompt: Text("None").foregroundStyle(palette.textMuted))
+    TextField("Launch options", text: $text, prompt: Text("Optional arguments").foregroundStyle(palette.textMuted))
       .textFieldStyle(.plain)
-      .font(.system(size: 14, weight: .medium))
+      .font(.inter(13))
       .foregroundStyle(palette.textPrimary)
       .padding(.horizontal, 12)
-      .frame(width: 190, height: 32)
+      .frame(width: 224, height: 32)
       .background(shape.fill(Color.black.opacity(0.32)))
       .overlay(shape.strokeBorder(focused ? palette.accent : Color.white.opacity(contrast == .increased ? 0.4 : 0.14), lineWidth: focused ? 2 : 1))
       .opacity(isEnabled ? 1 : 0.45)
