@@ -84,22 +84,25 @@ struct KiteSettings: View {
       if tab.id == SettingsTab.game.rawValue, !links.isEmpty {
         StageLinks(links: links)
       }
-      if tab.id == SettingsTab.help.rawValue, let uninstall = actions.auxiliaryIcon {
+      let upkeep = Self.upkeep(actions)
+      if tab.id == SettingsTab.help.rawValue, !upkeep.isEmpty {
         KiteSection("Installation") {
-          let repairs = actions.hasRepair
-          if repairs, let repair = actions.secondary {
-            setting(maintenance("Repair Guild Wars 2", "Repair", repair.enabled, repair.action), first: true)
-          }
-          setting(maintenance("Uninstall Guild Wars 2", uninstall.accessibilityLabel, uninstall.enabled, uninstall.action), first: !repairs)
+          ForEach(upkeep) { setting($0, first: $0.id == upkeep.first?.id) }
         }
       }
     }
   }
 
-  private func maintenance(_ title: String, _ label: String, _ enabled: Bool,
-                           _ action: @escaping @MainActor () -> Void) -> LauncherSettingsRow {
-    .init(id: title, title: title, dimmed: !enabled,
-          kind: .action(labels: .init(idle: label), phase: enabled ? .idle : .disabled, onTap: action))
+  // Repair and Uninstall, which come with the stage's buttons
+  static func upkeep(_ actions: LauncherActionBar) -> [LauncherSettingsRow] {
+    guard let uninstall = actions.auxiliaryIcon else { return [] }
+    func row(_ title: String, _ label: String, _ enabled: Bool, _ action: @escaping @MainActor () -> Void) -> LauncherSettingsRow {
+      .init(id: title, title: title, dimmed: !enabled,
+            kind: .action(labels: .init(idle: label), phase: enabled ? .idle : .disabled, onTap: action))
+    }
+    let repair = actions.hasRepair ? actions.secondary : nil
+    return (repair.map { [row("Repair Guild Wars 2", "Repair", $0.enabled, $0.action)] } ?? [])
+      + [row("Uninstall Guild Wars 2", uninstall.accessibilityLabel, uninstall.enabled, uninstall.action)]
   }
 
   @ViewBuilder private var preferences: some View {
@@ -240,6 +243,7 @@ private struct KiteMenu: View {
   let enabled: Bool
   let select: @MainActor (String) -> Void
   @EnvironmentObject private var navigation: LauncherNavigationState
+  @Environment(\.isEnabled) private var active  // (not under a dialog)
   @FocusState private var focused: Bool
 
   var body: some View {
@@ -260,7 +264,7 @@ private struct KiteMenu: View {
     .anchorPreference(key: LauncherMenuAnchor.self, value: .bounds) { bounds in
       open && enabled ? .init(id: id, bounds: bounds, options: options, selectionID: selection, onSelect: select) : nil
     }
-    .onChange(of: open) { _, open in if !open && enabled { focused = true } }
+    .onChange(of: open) { _, open in if !open && enabled && active { focused = true } }
     .onChange(of: enabled) { _, enabled in if open && !enabled { navigation.settingsMenuID = nil } }
     .onDisappear { if navigation.settingsMenuID == id { navigation.settingsMenuID = nil } }
   }

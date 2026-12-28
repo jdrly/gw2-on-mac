@@ -12,6 +12,7 @@ struct KiteShell: View {
   @Environment(\.accessibilityReduceTransparency) private var opaque
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.windowVisible) private var visible
+  @Environment(\.openURL) private var openURL
   @FocusState private var focus: LauncherFocusTarget?
   private let p = LauncherPalette.gw2
   private let profile = LauncherProfile.gw2
@@ -27,7 +28,8 @@ struct KiteShell: View {
   private func dismiss() {
     // (its onChange gives the focus back)
     if let modal = snapshot.modal { return modal.onDismiss() }
-    focus = navigation.dismissForemostLayer(hasModal: false) {}
+    // (nil after a menu, whose own button takes the focus)
+    if let next = navigation.dismissForemostLayer(hasModal: false, dismissModal: {}) { focus = next }
   }
 
   var body: some View {
@@ -157,8 +159,8 @@ struct KiteShell: View {
   private var footer: some View {
     HStack(spacing: 12) {
       ForEach([profile.footerDomain, "onmac.io"], id: \.self) { domain in
-        Link(domain, destination: URL(string: "https://" + domain)!)
-          .font(.inter(13, .bold)).buttonStyle(KiteLinkStyle())
+        KiteButton { openURL(URL(string: "https://" + domain)!) } label: { Text(domain).font(.inter(13, .bold)) }
+          .buttonStyle(KiteLinkStyle()).accessibilityRemoveTraits(.isButton).accessibilityAddTraits(.isLink)
         Rectangle().fill(p.textMuted.opacity(0.35)).frame(width: 1, height: 13)
       }
       KiteButton { navigation.openDrawer(.legal, from: .footerLegal) } label: {

@@ -35,7 +35,10 @@ extension View {
     modifier(KiteSurface(radius: radius, fill: fill, border: border))
   }
 
-  func kiteFocusMark(radius: CGFloat) -> some View { modifier(KiteFocusMark(radius: radius)) }
+  // x and y: how far the mark stands outside. Where a card or a list would clip it, it goes inside.
+  func kiteFocusMark(radius: CGFloat, x: CGFloat = 3, y: CGFloat = 3) -> some View {
+    modifier(KiteFocusMark(radius: radius, x: x, y: y))
+  }
 }
 
 struct KiteIcon: View {
@@ -77,22 +80,38 @@ private struct KiteSurface: ViewModifier {
   }
 }
 
-// The accent around what the keyboard moved the focus to. A click also focuses a button, or the
+// Whether the last key or click was a key
+@MainActor @Observable
+private final class KiteInput {
+  static let shared = KiteInput()
+  private(set) var keyboard = false
+
+  private init() {
+    _ = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
+      let key = event.type == .keyDown
+      MainActor.assumeIsolated { if Self.shared.keyboard != key { Self.shared.keyboard = key } }
+      return event
+    }
+  }
+}
+
+// The accent around the focus while the keyboard is in use. A click also focuses a button, or the
 // drawer's Close when it opens one: that isn't marked.
 private struct KiteFocusMark: ViewModifier {
   let radius: CGFloat
+  let x: CGFloat
+  let y: CGFloat
   @Environment(\.isFocused) private var focused
-  @State private var marked = false
 
   func body(content: Content) -> some View {
     content
       .overlay {
-        if marked {
-          RoundedRectangle(cornerRadius: radius + 3, style: .circular).strokeBorder(LauncherPalette.gw2.accent, lineWidth: 2)
-            .padding(-3).allowsHitTesting(false)
+        if KiteInput.shared.keyboard && focused {
+          RoundedRectangle(cornerRadius: radius + max(0, min(x, y)), style: .circular)
+            .strokeBorder(LauncherPalette.gw2.accent, lineWidth: 2)
+            .padding(.horizontal, -x).padding(.vertical, -y).allowsHitTesting(false)
         }
       }
-      .onChange(of: focused, initial: true) { _, now in marked = now && NSApp.currentEvent?.type == .keyDown }
   }
 }
 
@@ -132,7 +151,7 @@ struct KitePress: ButtonStyle {
   }
 }
 
-// Text that opens something: it takes the accent under the pointer and with the focus, no box
+// Text that opens something: it takes the accent under the pointer and with the keyboard's focus, no box
 struct KiteLinkStyle: ButtonStyle {
   var color = LauncherPalette.gw2.textPrimary
 
@@ -149,7 +168,7 @@ struct KiteLinkStyle: ButtonStyle {
 
     func body(content: Content) -> some View {
       content
-        .foregroundStyle(enabled && (hovering || focused) ? LauncherPalette.gw2.accent : color)
+        .foregroundStyle(enabled && (hovering || KiteInput.shared.keyboard && focused) ? LauncherPalette.gw2.accent : color)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .pointerStyle(enabled ? .link : nil)
@@ -182,6 +201,7 @@ struct KiteCheckbox: ToggleStyle {
       }
       .buttonStyle(.plain).opacity(enabled ? 1 : 0.45)
       .onHover { hovering = $0 }
+      .pointerStyle(enabled ? .link : nil)
       .accessibilityRepresentation {
         Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.checkbox)
       }

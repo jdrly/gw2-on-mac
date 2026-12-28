@@ -75,9 +75,11 @@ struct KiteStage: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         .environment(\.stageCompact, compact)
+        .padding(.horizontal, 4)
       }
       .scrollBounceBehavior(.basedOnSize)
-      .modifier(KiteScrollIndicator(trailing: -10))
+      .modifier(KiteScrollIndicator(trailing: -6))
+      .padding(.horizontal, -4)  // (room for the focus mark, which the scroll view would clip)
       .frame(height: max(40, controlsTop - bodyTop - 14))
       .offset(y: bodyTop)
       .id(stage.status.label).transition(.opacity)
@@ -138,10 +140,11 @@ struct KiteStage: View {
   }
 
   private func steps(_ progress: LauncherProgressBlock) -> some View {
+    let left = Array(progress.steps.drop { $0.state == .done })
     // (a fifth step still fits above Cancel)
-    VStack(alignment: .leading, spacing: compactSteps || progress.steps.count > 4 ? 7 : 14) {
+    return VStack(alignment: .leading, spacing: compactSteps || progress.steps.count > 4 ? 7 : 14) {
       // (the smallest window has room for three: those done make way for the current one)
-      ForEach(height < 600 ? Array(progress.steps.drop { $0.state == .done }) : progress.steps) { step in
+      ForEach(height < 600 && !left.isEmpty ? left : progress.steps) { step in
         let done = step.state == .done, current = step.state == .current
         HStack(spacing: 11) {
           KiteIcon(done ? "circle-check" : current ? "circle-dot" : "circle", 16)

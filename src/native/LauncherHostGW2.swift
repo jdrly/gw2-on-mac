@@ -83,7 +83,7 @@ struct StageTile: View {
   }
 
   var body: some View {
-    Button(action: action) {
+    KiteButton(action: action) {
       HStack(spacing: 6) {
         Image(systemName: symbolName).foregroundStyle(symbolColor ?? (selected ? palette.accent : palette.textMuted)).accessibilityHidden(true)
         Text(title).foregroundStyle(selected ? palette.textPrimary : palette.textMuted).lineLimit(1).minimumScaleFactor(0.85)
@@ -93,8 +93,9 @@ struct StageTile: View {
       .frame(maxWidth: .infinity, minHeight: 28)
       .modifier(StageBox(targeted: selected))
       .contentShape(.rect)
+      .kiteFocusMark(radius: 12)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(KitePress(scales: false))
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 }
@@ -175,6 +176,7 @@ private struct StageArenaNet: View {
 
   let installer: Installer
   @State private var targeted = false
+  @Environment(\.openURL) private var openURL
   @Environment(\.launcherPalette) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.stageCompact) private var compact
@@ -239,14 +241,15 @@ private struct StageArenaNet: View {
   }
 
   private func officialLink(_ side: CGFloat) -> some View {
-    Link(destination: StageArenaNet.officialDownload) {
-      Image(systemName: "arrow.up.right").font(.inter(13, .semibold)).foregroundStyle(palette.textPrimary)
+    KiteButton { openURL(StageArenaNet.officialDownload) } label: {
+      Image(systemName: "arrow.up.right").font(.inter(13, .semibold))
         .frame(width: side, height: side)
         .contentShape(.rect)
     }
-    .pointerStyle(.link)
+    .buttonStyle(KiteLinkStyle())
     .help("Official download")
     .accessibilityLabel("Official download")
+    .accessibilityRemoveTraits(.isButton).accessibilityAddTraits(.isLink)
   }
 
   // A file checked before is chosen again, else the panel asks for one
@@ -254,15 +257,16 @@ private struct StageArenaNet: View {
     if installer.downloadSetup, case .ok = installer.setupCheck { installer.downloadSetup = false } else { installer.chooseSetupFile() }
   }
 
-  private func row(selected: Bool, action: @escaping () -> Void, @ViewBuilder _ label: () -> some View) -> some View {
-    Button(action: action) {
+  private func row(selected: Bool, action: @escaping () -> Void, @ViewBuilder _ label: @escaping () -> some View) -> some View {
+    KiteButton(action: action) {
       HStack(spacing: 10, content: label)
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         .contentShape(.rect)
+        .kiteFocusMark(radius: 9, x: -3, y: -3)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(KitePress(scales: false))
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 
@@ -329,7 +333,7 @@ private struct StageGameFolders: View {
 
   private func row(_ game: Installer.GameFolder) -> some View {
     let selected = installer.chosenGame?.path == game.path
-    return Button { installer.chosenGame = game; installer.folderProblem = nil } label: {
+    return KiteButton { installer.chosenGame = game; installer.folderProblem = nil } label: {
       HStack(spacing: 10) {
         Image(systemName: selected ? "largecircle.fill.circle" : "circle")
           .font(.inter(13, .medium))
@@ -346,8 +350,9 @@ private struct StageGameFolders: View {
       .frame(minHeight: 44)
       .background(selected ? palette.accent.opacity(0.14) : .clear)
       .contentShape(.rect)
+      .kiteFocusMark(radius: 9, x: -3, y: -3)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(KitePress(scales: false))
     .help(game.path)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(game.source), \(game.route == .steam ? "Steam" : "ArenaNet"), \(Installer.gigabytes(game.bytes))")

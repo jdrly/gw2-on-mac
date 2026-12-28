@@ -124,9 +124,12 @@ struct KiteDrawer: View {
     .shadow(color: .black.opacity(0.55), radius: 18, x: -12)
     .onChange(of: snapshot.modal?.id) { _, id in
       guard id == nil else { return }
-      if let askedFrom { focusedRow = askedFrom } else { focus.wrappedValue = .drawerClose }
+      if let askedFrom, takesFocus(askedFrom) { focusedRow = askedFrom } else { focus.wrappedValue = .drawerClose }
       askedFrom = nil
     }
+    // Most changes ask nothing
+    .onChange(of: askedFrom) { if snapshot.modal == nil { askedFrom = nil } }
+    .onChange(of: focusedRow.map(takesFocus) == false) { _, lost in if lost { focus.wrappedValue = .drawerClose } }
     .task(id: kind == .patchNotes ? "\(attempt)-\(model.offeredVersion ?? "")" : "") {
       guard kind == .patchNotes, model.state == .idle else { return }
       response = .loading(cached: response.entries)
@@ -134,6 +137,18 @@ struct KiteDrawer: View {
                                                                installed: model.installedVersion), !Task.isCancelled {
         response = result
       }
+    }
+  }
+
+  // Whether a row of the open tab has a control the focus can go to
+  private func takesFocus(_ row: String) -> Bool {
+    let rows = snapshot.settings.tabs.first { $0.id == tabID }?.sections.flatMap(\.rows) ?? []
+    return switch rows.first(where: { $0.id == row })?.kind {
+    case .toggle(_, let enabled, _): enabled
+    case .action(_, let phase, _): phase == .idle
+    // (Repair and Uninstall aren't in the model)
+    case nil: tabID == SettingsTab.help.rawValue && KiteSettings.upkeep(snapshot.actions).contains { $0.id == row && !$0.dimmed }
+    default: false
     }
   }
 
@@ -173,7 +188,7 @@ struct KiteDrawer: View {
             }
           }
           .contentShape(Rectangle())
-          .kiteFocusMark(radius: 6)
+          .kiteFocusMark(radius: 6, x: -3, y: -3)
         }
         .buttonStyle(KitePress(scales: false))
         .focused($focusedTab, equals: tab.id)
@@ -273,7 +288,7 @@ struct KiteDrawer: View {
               }
               Spacer()
               KiteIcon("chevron-right", 16).foregroundStyle(p.accent)
-            }.frame(height: 62).contentShape(Rectangle()).kiteFocusMark(radius: 8)
+            }.frame(height: 62).contentShape(Rectangle()).kiteFocusMark(radius: 8, x: 8, y: -3)
           }.buttonStyle(KitePress(scales: false)).id(notice.id).focused(focus, equals: .licenseRow(notice.id))
         }
       }
