@@ -59,6 +59,10 @@ jobs:
       - name: The Steam probe's tests
         run: make -C src/helpers/steam-probe -j4 test-asan
 
+      # The shader extractor on a program and an archive its test makes up, under ASan, UBSan and TSan
+      - name: The shader extractor's tests
+        run: make -C src/helpers/test -j4 test
+
       - name: actionlint
         run: |
           v=1.7.12

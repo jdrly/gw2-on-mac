@@ -710,8 +710,8 @@ check "  a DXMT_WARM_JOBS=3 line of mine: out of the rule, saying that nothing r
   eval 'dev_skipped "Mullion draws the game, and nothing reads DXMT'"'"'s switches" DXMT_WARM_JOBS=3 && rule_has MULLION_SHADER_LOG=1 && ! grep -q DXMT_ "$SANDBOX/dev-rules.txt"'
 sed -i '' -e '/^DXMT_WARM_JOBS=3$/d' -e '/^MULLION_SHADER_LOG=1$/d' "$DEVF"
 dev_files
-check "  no switch of Mullion's in the rule or Steam's environment without a line of mine, but its options, log and cache paths" \
-  eval '[ "$({ cat "$SANDBOX/dev-rules.txt"; dg env; } | tr ";" "\n" | sed -n "s/^\(env=\)\{0,1\}\(MULLION_[A-Z_]*\)=.*/\2/p" | LC_ALL=C sort -u | tr "\n" " ")" = "MULLION_CONFIG_FILE MULLION_DIAG_PATH MULLION_LOG_LEVEL MULLION_LOG_PATH MULLION_SHADER_CACHE_PATH " ]'
+check "  no switch of Mullion's in the rule or Steam's environment without a line of mine, but its options, log and cache paths and Metal's default cache" \
+  eval '[ "$({ cat "$SANDBOX/dev-rules.txt"; dg env; } | tr ";" "\n" | sed -n "s/^\(env=\)\{0,1\}\(MULLION_[A-Z_]*\)=.*/\2/p" | LC_ALL=C sort -u | tr "\n" " ")" = "MULLION_CONFIG_FILE MULLION_DIAG_PATH MULLION_LOG_LEVEL MULLION_LOG_PATH MULLION_SHADER_CACHE_PATH MULLION_USE_DEFAULT_METAL_CACHE " ]'
 if mine; then
   check "  when my ntdll.so names WINE_HEAT_SPIN alone, I skip WINE_HEAT_SPIN_ISB" \
     dev_skipped "my ntdll.so doesn't have it" WINE_HEAT_SPIN_ISB=1

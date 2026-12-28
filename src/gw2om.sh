@@ -1312,8 +1312,9 @@ retire_dxmt_conf() {
 # What Mullion reads here: MULLION_LOG_PATH and MULLION_DIAG_PATH, the logs folder (its logs and
 # reports, <exe>_d3d11.log, <exe>.flight and mullion-<pid>.diag); MULLION_LOG_LEVEL, info, or debug
 # with Debug logging; and MULLION_SHADER_CACHE_PATH for any other process (the game's and
-# CefHost.exe's are in their rules). Its options, MULLION_CONFIG_FILE, are the game's alone, in its
-# rule. No other MULLION_ variable goes in anywhere (docs/adr/0054). With Debug logging and my
+# CefHost.exe's are in their rules). Its options, MULLION_CONFIG_FILE, and
+# MULLION_USE_DEFAULT_METAL_CACHE (docs/adr/0061) are the game's alone, in its rule. No other
+# MULLION_ variable goes in anywhere (docs/adr/0054). With Debug logging and my
 # winemac.so in the engine, WINEDEBUG also takes my Mac driver's channel macsurface for Gw2-64.exe
 # (the launcher and the game; Wine's <process>:<channel> form): each window surface's flushes and
 # skipped frames every 600 flushes, in wine.log, which the session report reads. With Native
@@ -1380,11 +1381,13 @@ cdb_value_into() { # <variable> <value>
 #                      interface is on, or the interface addon is there for its import bodies
 #                      or the launcher's size alone (addon_want). With no such file Wine loads
 #                      its own (n,b).
-#   env                Mullion's options (MULLION_CONFIG_FILE, write_mullion_conf) and the game's own
-#                      shader cache, then the switches of my ntdll.so
+#   env                Mullion's options (MULLION_CONFIG_FILE, write_mullion_conf), the game's own
+#                      shader cache and MULLION_USE_DEFAULT_METAL_CACHE=1, with which Metal's own
+#                      cache stays in the folder of the loader's bundle (docs/adr/0061), then the
+#                      switches of my ntdll.so
 #                      and my Mac driver (heat_entries), then FEX's (fex_entries), then the addon's import
 #                      bodies and their switches (addon_imports), then, in a development build, the lines of
-#                      dev-switches.conf (dev_entries). Right after the cache,
+#                      dev-switches.conf (dev_entries). Right after the caches,
 #                      the icon my Mac driver gives the game in the Dock and Cmd+Tab (app_icon),
 #                      then its name and bundle (app_identity), then in a play --buy-gems alone
 #                      WINE_MAC_STEAM_OVERLAY=1, with which my Mac driver loads the overlay of the
@@ -1392,7 +1395,8 @@ cdb_value_into() { # <variable> <value>
 # CefHost.exe, which the game starts for its launcher and the Trading Post, inherits the game's
 # variables: the rule takes Mullion's options and the switches away from it again (an empty value
 # unsets a variable), gives it a cache of its own (without a path Mullion's cache would be in the
-# per-user cache folder), and takes away the HUD while it is on. Every process gets
+# per-user cache folder), leaves Metal's cache to Mullion's choice again, and takes away the HUD
+# while it is on. Every process gets
 # emulate_modeset=false: Mach9
 # 0.8.1's built-in rules turn it on for all of them, and a rule wins over the registry's
 # EmulateModeset=N (apply_registry, docs/adr/0008). It is exe=* because the session's display modes
@@ -1432,8 +1436,8 @@ rules_text() {
   cdb_value_into v "$MULLION_CONF"
   game="$game;env=MULLION_CONFIG_FILE=$v"
   cdb_value_into v "$MULLION_CACHE"
-  echo "$game;env=MULLION_SHADER_CACHE_PATH=$v/Gw2-64.exe$entries"
-  echo "$cef;env=MULLION_CONFIG_FILE=;env=MULLION_SHADER_CACHE_PATH=$v/CefHost.exe$removed"
+  echo "$game;env=MULLION_SHADER_CACHE_PATH=$v/Gw2-64.exe;env=MULLION_USE_DEFAULT_METAL_CACHE=1$entries"
+  echo "$cef;env=MULLION_CONFIG_FILE=;env=MULLION_SHADER_CACHE_PATH=$v/CefHost.exe;env=MULLION_USE_DEFAULT_METAL_CACHE=$removed"
   echo "exe=*;emulate_modeset=false"
   [ -z "$rundll" ] || echo "$rundll"
 }

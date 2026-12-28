@@ -508,8 +508,8 @@ package() {
     [ "$(codesign -dv "$APP" 2>&1 | sed -n 's/^Signature=//p')" = adhoc ] || { echo "$SRC is not signed ad hoc" >&2; exit 1; }
     echo "[release] ad hoc signature verified"
   else
-    # Inside out: the process lister, the session's lock and the call-site scan
-    # (helpers/procpaths, sessionlock, callsites), the Steam probe (steam-probe.plist: it loads
+    # Inside out: the process lister, the session's lock, the call-site scan and the shader extractor
+    # (helpers/procpaths, sessionlock, callsites, gw2-shader-extract), the Steam probe (steam-probe.plist: it loads
     # Steam's library),
     # Mullion's winemetal.so (gw2om.sh puts it into the engine's lib/wine/dxgi/dxmt, where Wine loads
     # it; every Mach-O of a notarized app is signed; the PE DLLs are not Mach-O), my ntdll.so,
@@ -526,6 +526,7 @@ package() {
     sign "$APP/Contents/Resources/helpers/procpaths"
     sign "$APP/Contents/Resources/helpers/sessionlock"
     sign "$APP/Contents/Resources/helpers/callsites"
+    sign "$APP/Contents/Resources/helpers/gw2-shader-extract"
     sign --entitlements "$ENT/steam-probe.plist" "$APP/Contents/Resources/helpers/gw2-steam-probe"
     sign "$APP/Contents/Resources/components/mullion/aarch64-unix/winemetal.so"
     [ ! -f "$APP/Contents/Resources/components/ntdll/ntdll.so" ] || sign "$APP/Contents/Resources/components/ntdll/ntdll.so"

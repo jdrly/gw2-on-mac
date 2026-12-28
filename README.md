@@ -1120,8 +1120,8 @@ anything, to a temporary file that it then renames. The rules are in the text Ma
 reads. With everything on and raw mouse-look off they are:
 
 ```text
-exe=Gw2-64.exe;gcmouse=false;metal_hud=true;dll_overrides=d3d11,dxgi=n,b;dll_overrides=version=n,b;env=MULLION_CONFIG_FILE=<app folder>/mullion.conf;env=MULLION_SHADER_CACHE_PATH=<caches>/mullion/Gw2-64.exe
-exe=CefHost.exe;metal_hud=false;env=MULLION_CONFIG_FILE=;env=MULLION_SHADER_CACHE_PATH=<caches>/mullion/CefHost.exe
+exe=Gw2-64.exe;gcmouse=false;metal_hud=true;dll_overrides=d3d11,dxgi=n,b;dll_overrides=version=n,b;env=MULLION_CONFIG_FILE=<app folder>/mullion.conf;env=MULLION_SHADER_CACHE_PATH=<caches>/mullion/Gw2-64.exe;env=MULLION_USE_DEFAULT_METAL_CACHE=1
+exe=CefHost.exe;metal_hud=false;env=MULLION_CONFIG_FILE=;env=MULLION_SHADER_CACHE_PATH=<caches>/mullion/CefHost.exe;env=MULLION_USE_DEFAULT_METAL_CACHE=
 exe=*;emulate_modeset=false
 exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
 ```
@@ -1145,10 +1145,13 @@ exe=rundll32.exe;dll_overrides=d3d11,dxgi=n,b
 - `MULLION_SHADER_CACHE_PATH` keeps Mullion's shader cache in the app's cache folder, never in the
   per-user one another setup may use. The game, `CefHost.exe` and the bottle's other
   processes (`steam/`) each have a folder of their own under `mullion/`.
+- `MULLION_USE_DEFAULT_METAL_CACHE=1` leaves Metal's own cache for the game in the folder of its
+  loader's bundle, where a later prewarm will find it too (`docs/adr/0061`). `CefHost.exe` gets it
+  removed.
 - `env=WINE_MAC_STEAM_OVERLAY=1` is in the game's rule for a `play --buy-gems` session and gone at
   the next Play. My `winemac.so` then loads Steam's overlay into the game. `CefHost.exe` never gets it.
 - The `WINE_HEAT_*` entries are my `ntdll.so`'s switches, which it acts on in `Gw2-64.exe` only.
-  They follow the cache path, one `env=` field each, and only while my file is in place. The table
+  They follow the caches, one `env=` field each, and only while my file is in place. The table
   `HEAT_SWITCHES` in `gw2om.sh` has one row per setting, `<key> <entry>`: *Job wakes* writes
   `WINE_HEAT_WAKE=one,skip`, *Event pool* `WINE_HEAT_EVPOOL=1` and *Faster locks*
   `WINE_HEAT_SPIN=lock=20:game,event=30:game`. My file unregisters a wait that found its object
@@ -1939,7 +1942,7 @@ and of the queue's probe and pool (`addon/ui-scale/test/stress.c`), which Checks
 arm64 engine in the modes `addon/ui-scale/test/run-stress.sh` lists.
 
 **What build.sh does.** It checks `prebuilt/` again, compiles `src/native/*.swift`, the
-`procpaths` and `sessionlock` helpers and the Steam probe for arm64, and bundles Mullion, my Wine builds if
+`procpaths`, `sessionlock` and `gw2-shader-extract` helpers and the Steam probe for arm64, and bundles Mullion, my Wine builds if
 staged, the addon, the window's art and licences. It
 downloads Sparkle at a pinned version and sha256, compiles in the launcher kit's sources from
 [jdrly/onmac-io](https://github.com/jdrly/onmac-io) (`scripts/onmac-kit.sh` fetches the release
@@ -2367,6 +2370,9 @@ src/gw2om.sh               the backend, bash 3.2
 src/collect-logs.sh        Collect Logs…
 src/helpers/procpaths.c    every process's real executable, for gw2om.sh's busy checks
 src/helpers/sessionlock.c  the kernel lock (flock) for the game session and the install lock's claim
+src/helpers/gw2-shader-extract.c  finds shaders by their SHA-1 in the player's own game files and
+                           hands them on through a pipe, for a later prewarm (docs/adr/0061). Nothing
+                           starts it yet. Its tests: make -C src/helpers/test test
 src/helpers/steam-probe/   gw2-steam-probe, whether the Steam for Mac that is running can serve the
                            game: --inspect and --preflight alone. Play and `install steam` ask it. Its Linux
                            tests: make -C src/helpers/steam-probe test-asan

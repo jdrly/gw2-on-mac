@@ -159,5 +159,7 @@ check "no settings.conf: the defaults, no cap and MetalFX as this build starts" 
 cp "$SANDBOX/mullion-settings" "$AD/settings.conf"
 g set fpscap off >/dev/null
 
+check "helpers/gw2-shader-extract is bundled and signed" \
+  eval 'x="$APP/Contents/Resources/helpers/gw2-shader-extract"; [ -x "$x" ] && codesign --verify "$x" 2>/dev/null'
 check "each process's shader cache is a folder of its own under $APP_FOLDER/mullion" \
   eval '[ "$({ g env; g rules; } | tr ";" "\n" | sed -n "s/^\(env=\)\{0,1\}MULLION_SHADER_CACHE_PATH=//p" | LC_ALL=C sort | tr "\n" "|")" = "$MULLION_CACHE/CefHost.exe|$MULLION_CACHE/Gw2-64.exe|$MULLION_CACHE/steam|" ]'

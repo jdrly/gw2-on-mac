@@ -30,6 +30,9 @@
 #                                      src/helpers/sessionlock.c)
 #   Contents/Resources/helpers/callsites  finds a list's call sites in another game build by their
 #                                      patterns (gw2om.sh's callsite_list; src/helpers/callsites.c)
+#   Contents/Resources/helpers/gw2-shader-extract  finds shaders by their SHA-1 in the player's own
+#                                      game files, for a later prewarm; nothing starts it yet
+#                                      (src/helpers/gw2-shader-extract.c, docs/adr/0061)
 #   Contents/Resources/helpers/gw2-steam-probe  whether the Steam for Mac that is running can serve
 #                                      the game (src/helpers/steam-probe)
 #   Contents/Resources/callsites/      the hot call sites of a game build for my FEX's
@@ -252,7 +255,8 @@ FAST_HIT=0
 if [ "$FAST" = 1 ] && [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE" 2>/dev/null || true)" = "$FAST_STAMP" ] &&
   [ -x "$APP/Contents/MacOS/GW2onMac" ] && [ -f "$APP/Contents/Info.plist" ] &&
   [ -d "$APP/Contents/Frameworks/Sparkle.framework" ] &&
-  [ -x "$R/helpers/procpaths" ] && [ -x "$R/helpers/sessionlock" ] && [ -x "$R/helpers/callsites" ] && [ -x "$R/helpers/gw2-steam-probe" ] &&
+  [ -x "$R/helpers/procpaths" ] && [ -x "$R/helpers/sessionlock" ] && [ -x "$R/helpers/callsites" ] &&
+  [ -x "$R/helpers/gw2-shader-extract" ] && [ -x "$R/helpers/gw2-steam-probe" ] &&
   [ -f "$R/Assets.car" ] && [ -f "$R/AppIcon.icns" ] &&
   [ -f "$R/Licenses/sparkle/LICENSE" ] &&
   [ -f "$R/Fonts/BarlowCondensed-Bold.ttf" ] && [ -f "$R/Licenses/fonts/BarlowCondensed-OFL.txt" ] && [ -f "$R/Licenses/onmac-kit/LICENSE" ] &&
@@ -327,11 +331,12 @@ if [ "$FAST_HIT" = 0 ]; then
   done
 
   # The process lister gw2om.sh tells its own Wine processes by (proc_pidpath), the session lock,
-  # and the call-site scan
+  # the call-site scan and the shader extractor
   mkdir -p "$R/helpers"
   compile_helper procpaths src/helpers/procpaths.c
   compile_helper sessionlock src/helpers/sessionlock.c
   compile_helper callsites src/helpers/callsites.c
+  compile_helper gw2-shader-extract src/helpers/gw2-shader-extract.c
   # (PREFLIGHT_ONLY: --inspect and --preflight alone, with the code that asks Steam for a ticket left out)
   clang++ -std=c++17 -O2 -Wall -Wextra -arch arm64 -mmacosx-version-min="$APP_MACOS_MIN" -DGW2_PROBE_PREFLIGHT_ONLY=1 \
     -framework CoreFoundation -framework Security -o "$R/helpers/gw2-steam-probe" src/helpers/steam-probe/gw2-steam-probe.cpp
@@ -532,6 +537,7 @@ if [ "$FAST_HIT" = 0 ]; then
   codesign --force --sign - "$R/helpers/procpaths"
   codesign --force --sign - "$R/helpers/sessionlock"
   codesign --force --sign - "$R/helpers/callsites"
+  codesign --force --sign - "$R/helpers/gw2-shader-extract"
   codesign --force --options runtime --entitlements src/entitlements/steam-probe.plist --sign - "$R/helpers/gw2-steam-probe"
 fi
 codesign --force --sign - "$APP"
