@@ -261,7 +261,7 @@ and its caches.
 
 ## Playing
 
-Once the game is installed, the window shows *Play*, *Repair* and *Uninstall…* (the bin).
+Once the game is installed, the window shows *Play*. *Repair* and *Uninstall…* are in Settings › Help.
 
 With a Steam account, sign in to Steam for Mac once before you press Play. If Steam isn't running,
 Play starts it hidden in the background and waits up to 45 seconds for it. Play asks Steam whether
@@ -273,13 +273,13 @@ in *Launch options*, Play leaves Steam alone and the game's launcher asks for yo
 While the game starts, the window shows the stages as they happen, with the time so far:
 
 1. Starting Guild Wars 2
-2. Playing
+2. Running
 
-Once the game is up, the window shows how long you've played and a *Bring to front* button. If you
+Once the game is up, the window shows how long you've played and a *Show Game* button. If you
 open the app while the game starts or runs, it picks the session up. The app never quits Steam
 for Mac.
 
-To buy gems with your Steam account, the game needs Steam's overlay. *Buy gems…* in the window or in
+To buy gems with your Steam account, the game needs Steam's overlay. *Buy gems…* in Settings › Game or in
 the *Game* menu starts the game with it for that one session, as `gw2om.sh play --buy-gems` does.
 It is there while Play is ready and the game isn't running.
 
@@ -369,7 +369,7 @@ is chosen. `gw2om.sh status` names the files in place.
 | | Performance overlay | `hud` | off | kept | Apple's overlay with frame rate and frame times, over the game only and not over its launcher's web pages |
 | | Debug logging | `debug` | off | kept | Mullion's log at `debug` and Wine's errors, for a bug report, at some cost in performance. With my `winemac.so`, also its `macsurface` lines for `Gw2-64.exe`. FEX's messages too, and with my `ntdll.so` and a FEX of mine that names the slot fix, FEX's counters. On in development builds |
 
-Help also has *Collect Logs*, *Clear shader cache*, *Reinstall engine*, *Check for updates*, and after a
+Help also has *Collect logs*, *Clear shader cache*, *Reinstall engine*, *Check for updates*, and after a
 move from 0.1 *Go back to 0.1.4* and *Start fresh*. Addons has *ReShade folder* and *Presets and
 shaders*.
 

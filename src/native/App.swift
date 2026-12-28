@@ -745,7 +745,7 @@ final class Installer {
       if !self.isBusy, self.ready, self.status["engine_installed"] == "yes" {
         self.play(buyGems: resumePlay.buyGems, then: resumePlay.then)
       } else if !self.isBusy {
-        resumePlay.then("The game engine could not be updated. Click Repair to try again.", false)
+        resumePlay.then("The game engine could not be updated. Choose Repair in Settings › Help to try again.", false)
       }
     }
     onIdle?()
@@ -1012,13 +1012,14 @@ struct AppCommands: Commands {
   let updates: Updates
   let logs: LogCollector
   let stage: GW2Stage
+  let checkUpdates: () -> Void
   let openSettings: () -> Void
   let buyGems: () -> Void
 
   var body: some Commands {
     CommandGroup(replacing: .appInfo) {
       Button("About \(appName)") { AppActions.showAbout(credits: installer.credits) }
-      Button("Check for Updates…") { updates.checkForUpdates() }
+      Button("Check for Updates…", action: checkUpdates)
         .disabled(!updates.available)
     }
     CommandGroup(replacing: .appSettings) {
@@ -1086,14 +1087,19 @@ func makeAppWindow<V: View>(rootView: V) -> (NSHostingView<V>, NSWindow) {
   return (hosting, window)
 }
 
+// Whether any of the window can be seen: its animations stop while it's hidden, covered or in the Dock
+@MainActor @Observable
+final class WindowActivity { var visible = true }
+
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let installer: Installer
   let updates = Updates()
   let settings = GameSettings()
   let logs = LogCollector()
   let stage: GW2Stage
   private var window: NSWindow?
+  private let activity = WindowActivity()
 
   override init() {
     Kit.registerFonts()
@@ -1104,9 +1110,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   // An operation of the installer's or of Settings' runs: the script finishes or rolls back first
-  private var isBusy: Bool { installer.isBusy || settings.working }
+  private var isBusy: Bool { installer.isBusy || installer.launching || settings.working }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    (DockArtwork(rawValue: UserDefaults.standard.string(forKey: "dockArtwork") ?? "") ?? .dragon).apply()
     settings.updates = updates
     updates.isBusy = { [unowned self] in self.isBusy }
     installer.onIdle = { [updates] in updates.installerIdle() }
@@ -1118,11 +1125,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if runs { updates.start() }
       settings.reload()
     }
-    let (_, window) = makeAppWindow(rootView: LauncherHostGW2(stage: stage, offer: updates.offer, legal: .gw2()))
+    let (_, window) = makeAppWindow(rootView: LauncherHostGW2(stage: stage, offer: updates.offer, legal: .gw2(), window: activity))
     window.center()
+    window.delegate = self
     self.window = window
     refresh()
     showWindow()
+  }
+
+  func windowDidChangeOcclusionState(_ notification: Notification) {
+    activity.visible = window?.occlusionState.contains(.visible) == true
   }
 
   func applicationDidBecomeActive(_ notification: Notification) { refresh() }
@@ -1139,7 +1151,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     NSApp.activate()
   }
 
-  // (the update window may be open without this one)
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     if window?.isVisible != true { showWindow() }
     return true
@@ -1149,6 +1160,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func showSettings() {
     showWindow()
     if stage.modal == nil { stage.navigation.openSettings(from: .topSettings) }
+  }
+
+  func checkUpdates() {
+    showWindow()
+    stage.navigation.closeDrawer()
+    updates.checkForUpdates()
   }
 
   func buyGems() {
@@ -1191,7 +1208,8 @@ struct GW2onMacApp: App {
     Settings { EmptyView() }
       .commands {
         AppCommands(installer: delegate.installer, updates: delegate.updates,
-                    logs: delegate.logs, stage: delegate.stage, openSettings: { delegate.showSettings() },
+                    logs: delegate.logs, stage: delegate.stage, checkUpdates: { delegate.checkUpdates() },
+                    openSettings: { delegate.showSettings() },
                     buyGems: { delegate.buyGems() })
       }
   }

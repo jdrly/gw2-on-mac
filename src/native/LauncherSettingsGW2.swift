@@ -1,12 +1,13 @@
-// The kit's Settings drawer for GW2 on Mac: four tabs over GameSettings (Settings.swift). A row is a
-// title and one control. Under it stands only why it can't change now, or why its last change failed.
+// The kit's Settings drawer for GW2 on Mac: five tabs over GameSettings (Settings.swift). A row is a
+// title and one control, and an addon's says what it is for. Under it stands only why it can't change
+// now, or why its last change failed.
 // LauncherHostGW2.swift shows it.
 
 import AppKit
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable {
-  case game, display, addons, help
+  case game, display, addons, help, launcher
 
   static let lastKey = "settingsTab"
   // the pane open last in the Settings window that 0.2 has
@@ -28,6 +29,7 @@ enum SettingsTab: String, CaseIterable {
     case .display: "Display"
     case .addons: "Addons"
     case .help: "Help"
+    case .launcher: "Launcher"
     }
   }
 
@@ -37,6 +39,7 @@ enum SettingsTab: String, CaseIterable {
     case .display: "display"
     case .addons: "puzzlepiece.extension"
     case .help: "lifepreserver"
+    case .launcher: "macwindow"
     }
   }
 }
@@ -48,7 +51,8 @@ extension GW2Stage {
 
   var settingsModel: LauncherSettingsModel {
     let tab = navigation.selectedSettingsTabID.flatMap(SettingsTab.init(rawValue:)) ?? .game
-    let caption = !settings.loaded ? "Reading settings…"
+    let caption = tab == .launcher ? "Changes apply immediately"
+      : !settings.loaded ? "Reading settings…"
       : !settings.installed ? "Install Guild Wars 2 to change settings"
       : settings.running && tab != .game ? "Quit the game to change dimmed rows"
       : "Changes apply the next time the game starts"
@@ -58,6 +62,7 @@ extension GW2Stage {
       case .display: displaySections
       case .addons: addonSections
       case .help: helpSections
+      case .launcher: [LauncherSettingsSection]() // Local Dock and animation preferences
       }
       return LauncherSettingsTab(id: tab.rawValue, title: tab.title, symbolName: tab.symbolName,
                                  sections: sections.filter { !$0.rows.isEmpty })
@@ -121,10 +126,10 @@ extension GW2Stage {
                         enabled: !locked, settings.chooseReshadeFiles))
     return [
       .init(id: "addons", title: "Addons", rows: [
-        addon("arcdps", "arcdps", settings.arcdps, enabled: settings.arcdpsCanSwitch, blocked: arcdpsBlocked) { on in
+        addon("arcdps", "arcdps", "Show combat statistics and squad damage.", settings.arcdps, enabled: settings.arcdpsCanSwitch, blocked: arcdpsBlocked) { on in
           if on { askArcdps() } else { settings.setArcdps(false) }
         },
-        addon("reshade", "ReShade", settings.reshade, enabled: settings.reshadeCanSwitch, blocked: reshadeBlocked) { on in
+        addon("reshade", "ReShade", "Apply shaders and color presets in game.", settings.reshade, enabled: settings.reshadeCanSwitch, blocked: reshadeBlocked) { on in
           if on { askReshade() } else { settings.setReshade(false) }
         },
       ]),
@@ -138,7 +143,10 @@ extension GW2Stage {
     var updates: [Row] = []
     if shown.automatic { updates.append(toggle("updates", "Check automatically")) }
     if shown.check {
-      updates.append(action("check-updates", "Check for updates", idle: "Check now") { settings.updates?.checkForUpdates() })
+      updates.append(action("check-updates", "Check for updates", idle: "Check now") {
+        navigation.closeDrawer()
+        settings.updates?.checkForUpdates()
+      })
     }
     // (they work on the install, which Start fresh doesn't need yet)
     let idle = !working && !flow.installer.gated && !settings.running
@@ -167,7 +175,7 @@ extension GW2Stage {
       .init(id: "diagnostics", title: "Diagnostics", rows: [
         toggle("hud", "Performance overlay"),
         toggle("debug", "Debug logging"),
-        action("collect-logs", "Collect Logs", idle: "Collect…", busy: "Collecting…", isBusy: logs.busy,
+        action("collect-logs", "Collect logs", idle: "Collect…", busy: "Collecting…", isBusy: logs.busy,
                enabled: flow.installer.macosChecked, logs.collect),
       ]),
       .init(id: "repair", title: "Repair", rows: [
@@ -193,10 +201,10 @@ extension GW2Stage {
   private var working: Bool { !settings.loaded || flow.installer.isBusy || settings.working || place != .fine }
   private var locked: Bool { working || !settings.installed || flow.installer.gated }
 
-  private func toggle(_ id: String, _ title: String, enabled: Bool = true, blocked: String? = nil,
+  private func toggle(_ id: String, _ title: String, subtitle: String? = nil, enabled: Bool = true, blocked: String? = nil,
                       change: (@MainActor (Bool) -> Void)? = nil) -> LauncherSettingsRow {
     let off = off(id), can = enabled && !locked && off == nil
-    return Row(id: id, title: title, error: failure(id) ?? off ?? blocked, dimmed: !can,
+    return Row(id: id, title: title, subtitle: subtitle, error: failure(id) ?? off ?? blocked, dimmed: !can,
                kind: .toggle(isOn: settings.values[id] == "on", enabled: can,
                              onChange: change ?? { settings.set(id, $0 ? "on" : "off") }))
   }
@@ -214,12 +222,12 @@ extension GW2Stage {
         kind: .action(labels: .init(idle: idle, busy: busy), phase: isBusy ? .busy : enabled ? .idle : .disabled, onTap: press))
   }
 
-  private func addon(_ id: String, _ title: String, _ job: GameSettings.AddonJob, enabled: Bool, blocked: String?,
+  private func addon(_ id: String, _ title: String, _ subtitle: String, _ job: GameSettings.AddonJob, enabled: Bool, blocked: String?,
                      change: @escaping @MainActor (Bool) -> Void) -> LauncherSettingsRow {
     guard let fraction = job.fraction else {
-      return toggle(id, title, enabled: enabled, blocked: settings.installed ? blocked : nil, change: change)
+      return toggle(id, title, subtitle: subtitle, enabled: enabled, blocked: settings.installed ? blocked : nil, change: change)
     }
-    return Row(id: id, title: title, kind: .custom(AnyView(
+    return Row(id: id, title: title, subtitle: subtitle, kind: .custom(AnyView(
       DrawerProgress(fraction: fraction, progress: job.progress, removing: settings.values[id] != "on"))))
   }
 
@@ -320,10 +328,10 @@ private struct DrawerProgress: View {
 
   var body: some View {
     VStack(alignment: .trailing, spacing: 6) {
-      Text(text).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(palette.textMuted)
+      Text(text).font(.inter(12.5)).monospacedDigit().foregroundStyle(palette.textMuted)
       if !removing {
-        Capsule().fill(Color.white.opacity(0.14))
-          .overlay(alignment: .leading) { Capsule().fill(palette.accent).frame(width: 150 * fraction) }
+        Capsule(style: .circular).fill(Color.white.opacity(0.14))
+          .overlay(alignment: .leading) { Capsule(style: .circular).fill(palette.accent).frame(width: 150 * fraction) }
           .frame(width: 150, height: 4)
           .accessibilityHidden(true)
       }
@@ -347,15 +355,15 @@ private struct DrawerLaunchOptions: View {
   @Environment(\.isEnabled) private var isEnabled
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-    TextField("Launch options", text: $text, prompt: Text("None").foregroundStyle(palette.textMuted))
+    let shape = RoundedRectangle(cornerRadius: 9, style: .circular)
+    TextField("Launch options", text: $text, prompt: Text("Optional arguments").foregroundStyle(palette.textMuted))
       .textFieldStyle(.plain)
-      .font(.system(size: 14, weight: .medium))
+      .font(.inter(13))
       .foregroundStyle(palette.textPrimary)
       .padding(.horizontal, 12)
-      .frame(width: 190, height: 32)
-      .background(shape.fill(Color.black.opacity(0.32)))
-      .overlay(shape.strokeBorder(focused ? palette.accent : Color.white.opacity(contrast == .increased ? 0.4 : 0.14), lineWidth: focused ? 2 : 1))
+      .frame(width: 224, height: 32)
+      .background(shape.fill(Color.black.opacity(0.27)))
+      .overlay(shape.strokeBorder(focused ? palette.accent : Color.white.opacity(contrast == .increased ? 0.4 : 0.145), lineWidth: focused ? 2 : 1))
       .opacity(isEnabled ? 1 : 0.45)
       .focused($focused)
       .onAppear { text = stored }

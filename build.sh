@@ -242,7 +242,7 @@ compute_fast_stamp() {
       printf '%s\n' src/helpers/steam-probe/gw2-steam-probe.cpp src/helpers/steam-probe/steam_common.h src/entitlements/steam-probe.plist
       # (onmac-kit.lock pins the hash of the kit's MANIFEST.sha256, which names its every file)
       printf '%s\n' build.sh scripts/shared-cache.sh scripts/onmac-kit.sh onmac-kit.lock src/Info.plist
-      find src/art src/AppIcon.icon -type f
+      find src/art src/fonts src/AppIcon.icon -type f
     } | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256
   } | shasum -a 256 | cut -d' ' -f1
 }
@@ -260,7 +260,8 @@ if [ "$FAST" = 1 ] && [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE" 2>/dev/null
   [ -f "$R/Assets.car" ] && [ -f "$R/AppIcon.icns" ] &&
   [ -f "$R/Licenses/sparkle/LICENSE" ] &&
   [ -f "$R/Fonts/BarlowCondensed-Bold.ttf" ] && [ -f "$R/Licenses/fonts/BarlowCondensed-OFL.txt" ] && [ -f "$R/Licenses/onmac-kit/LICENSE" ] &&
-  [ -f "$R/Art/gw2-background.webp" ] && [ -f "$R/Art/gw2-logo.png" ]; then
+  [ -f "$R/Fonts/Inter.ttf" ] && [ -f "$R/Art/dragon.png" ] && [ -f "$R/Art/sliders-horizontal.svg" ] &&
+  [ -f "$R/Art/gw2-background.jpg" ] && [ -f "$R/Art/gw2-logo.png" ]; then
   FAST_HIT=1
 fi
 
@@ -323,9 +324,9 @@ if [ "$FAST_HIT" = 0 ]; then
     "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices"
 
   mkdir -p "$R/Art"
-  install -m 644 src/art/*.png src/art/*.webp "$R/Art/"
+  stage_launcher_art "$R"
   # (at the sizes LauncherProfile.gw2 lays them out for)
-  for f in "gw2-background.webp 2200 1400" "gw2-logo.png 432 184"; do
+  for f in "gw2-background.jpg 2240 1400" "gw2-logo.png 1456 700" "dragon.png 1024 1024" "charr.png 1024 1024" "aurene.png 1024 1024" "tree.png 1024 1024"; do
     size="$(sips -g pixelWidth -g pixelHeight "$R/Art/${f%% *}" | sed -n 's/^ *pixel[A-Za-z]*: //p' | tr '\n' ' ')"
     [ "${f#* } " = "$size" ] || { echo "src/art/${f%% *} doesn't decode at ${f#* } (sips: $size)" >&2; exit 1; }
   done
@@ -505,8 +506,8 @@ $KK_NOTE
 Sparkle $SPARKLE_VERSION (app updates), https://sparkle-project.org: MIT-style licence, see
 sparkle/LICENSE.
 
-Fonts/: Barlow Condensed (The Barlow Project Authors), from the launcher kit below, unmodified:
-SIL Open Font License 1.1, see fonts/.
+I use Barlow Condensed from the launcher kit and Inter from Google Fonts, both unmodified.
+See fonts/ for the SIL Open Font License 1.1 and icons/ for the Lucide, Tabler and Phosphor licenses.
 
 The launcher kit $ONMAC_KIT_VERSION, compiled into the app, from jdrly/onmac-io,
 https://github.com/jdrly/onmac-io/tree/$ONMAC_KIT_COMMIT: MIT licence, see onmac-kit/LICENSE.

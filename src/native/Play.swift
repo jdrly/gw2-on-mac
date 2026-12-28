@@ -53,6 +53,7 @@ extension Installer {
     let ended = { [self] in
       launching = false
       preparing = nil
+      onIdle?()
       if !output.contains("@done ") { stopSession() }
       // an error, or a notice worth showing (the last session still runs with one of the engine's files)
       let notice = output.split(separator: "\n").first { $0.hasPrefix("@notice ") }.map { String($0.dropFirst(8)) }

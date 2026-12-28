@@ -5,24 +5,36 @@ import Foundation
 import SwiftUI
 
 extension LauncherPalette {
-  // The design's dark tokens: the kit's shell is dark only. The buttons are crimson with a gold rim.
+  // Kite onmac-io-v2, in sRGB.
   static let gw2 = LauncherPalette(
-    baseRGB: LauncherRGB(hex: 0x14110E),
-    drawerTopRGB: LauncherRGB(hex: 0x1C1814),
-    drawerBottomRGB: LauncherRGB(hex: 0x14110E),
-    textPrimary: Color(rgba: 0xF1E9DAFF),
-    textMuted: Color(rgba: 0xC2B6A0FF),
-    accent: Color(rgba: 0xD2402FFF),
-    buttonTop: Color(rgba: 0xB8291FFF),
-    buttonMid: Color(rgba: 0x9E1F18FF),
-    buttonBottom: Color(rgba: 0x7A1510FF),
-    buttonText: Color(rgba: 0xFFF8EEFF),
-    buttonStroke: Color(rgba: 0xE0B24E90),
-    buttonShadow: Color(rgba: 0x6E140F55),
-    toggleOn: Color(rgba: 0xD2402FFF),
-    good: Color(rgba: 0x6CC468FF),
-    warning: Color(rgba: 0xF0A040FF),
-    danger: Color(rgba: 0xFF6B5EFF)
+    baseRGB: LauncherRGB(hex: 0x09080B),
+    drawerTopRGB: LauncherRGB(hex: 0x161217),
+    drawerBottomRGB: LauncherRGB(hex: 0x0B090D),
+    textPrimary: Color(rgba: 0xF4F1EEFF),
+    textMuted: Color(rgba: 0xBDB6B2FF),
+    accent: Color(rgba: 0xFF3D2EFF),
+    buttonTop: Color(rgba: 0xE34030FF),
+    buttonMid: Color(rgba: 0xC42A1EFF),
+    buttonBottom: Color(rgba: 0x9F1F16FF),
+    buttonText: Color(rgba: 0xFFFFFFFF),
+    buttonStroke: Color(rgba: 0xFF907D90),
+    buttonShadow: Color(rgba: 0x991E143D),
+    toggleOn: Color(rgba: 0xC42A1EFF),
+    good: Color(rgba: 0x76D698FF),
+    warning: Color(rgba: 0xFFBE69FF),
+    danger: Color(rgba: 0xFF6556FF),
+    horizontalOverlay: [
+      .init(color: Color(rgba: 0x09080BF2), location: 0),
+      .init(color: Color(rgba: 0x09080BD9), location: 0.25),
+      .init(color: Color(rgba: 0x09080BB3), location: 0.39),
+      .init(color: Color(rgba: 0x09080B00), location: 0.60),
+    ],
+    verticalOverlay: [
+      .init(color: Color(rgba: 0x09080B50), location: 0),
+      .init(color: Color(rgba: 0x09080B00), location: 0.20),
+      .init(color: Color(rgba: 0x09080B00), location: 0.86),
+      .init(color: Color(rgba: 0x09080BA0), location: 1),
+    ]
   )
 }
 
@@ -33,15 +45,15 @@ extension LauncherProfile {
     displayName: appName,
     releasePrefix: "v",
     repository: "jdrly/gw2-on-mac",
-    footerDomain: "github.com/jdrly/gw2-on-mac",
+    footerDomain: "gw2onmac.com",
     footerAttribution: "Unofficial fan project",
     legalDisclaimerTitle: "Unofficial fan project",
     legalDisclaimerBody: disclaimer,
     artwork: LauncherArtwork(
-      backgroundResource: "gw2-background.webp",
+      backgroundResource: "gw2-background.jpg",
       logoResource: "gw2-logo.png",
-      backgroundRect: CGRect(x: 0, y: 0, width: 1100, height: 700),
-      logoBox: CGSize(width: 216, height: 92),
+      backgroundRect: CGRect(x: -20, y: 0, width: 1120, height: 700),
+      logoBox: CGSize(width: 364, height: 175),
       logoCropRect: nil
     ),
     palette: .gw2,
@@ -67,6 +79,10 @@ extension LauncherLegalModel {
                           filenames: ["THIRD_PARTY_NOTICES.md"]),
       LauncherLicenseSpec(id: "onmac-kit", title: "Launcher kit", subtitle: "MIT License", filenames: ["onmac-kit/LICENSE"]),
       LauncherLicenseSpec(id: "sparkle", title: "Sparkle", subtitle: "MIT License", filenames: ["sparkle/LICENSE"]),
+      LauncherLicenseSpec(id: "inter", title: "Inter", subtitle: "SIL Open Font License 1.1", filenames: ["fonts/Inter-OFL.txt"]),
+      LauncherLicenseSpec(id: "lucide", title: "Lucide", subtitle: "ISC and MIT licenses", filenames: ["icons/Lucide-LICENSE.txt"]),
+      LauncherLicenseSpec(id: "tabler", title: "Tabler Icons", subtitle: "MIT License", filenames: ["icons/Tabler-LICENSE.txt"]),
+      LauncherLicenseSpec(id: "phosphor", title: "Phosphor Icons", subtitle: "MIT License", filenames: ["icons/Phosphor-LICENSE.txt"]),
       LauncherLicenseSpec(id: "barlow-condensed", title: "Barlow Condensed", subtitle: "SIL Open Font License 1.1",
                           filenames: ["fonts/BarlowCondensed-OFL.txt"]),
     ]

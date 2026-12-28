@@ -69,3 +69,12 @@ onmac_kit_stage() {
   install -m 644 "$ONMAC_KIT/Resources/Fonts/BarlowCondensed-OFL.txt" "$1/Licenses/fonts/" || return 1
   install -m 644 "$ONMAC_KIT/LICENSE" "$1/Licenses/onmac-kit/LICENSE"
 }
+
+# The app and offscreen renderer use the same fonts, icons and notices.
+stage_launcher_art() {
+  mkdir -p "$1/Art" "$1/Fonts" "$1/Licenses/fonts" "$1/Licenses/icons"
+  install -m 644 src/art/*.png src/art/*.jpg src/art/*.svg "$1/Art/"
+  install -m 644 src/fonts/Inter.ttf "$1/Fonts/"
+  install -m 644 src/fonts/Inter-OFL.txt "$1/Licenses/fonts/"
+  install -m 644 src/art/*-LICENSE.txt "$1/Licenses/icons/"
+}

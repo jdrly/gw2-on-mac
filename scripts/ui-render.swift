@@ -30,10 +30,12 @@ struct UIRender {
         let dir = URL(fileURLWithPath: out)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         checkInstaller()
+        checkUpdatePresentation()
         await checkWindow()
         await checkStage()
         await checkSettings()
         await renderLauncher(dir)
+        if ProcessInfo.processInfo.environment["GW2_KITE_PREVIEWS"] == "1" { exit(0) }
         await renderStage(dir)
         await renderSettings(dir)
         await renderAbout(dir)
@@ -46,7 +48,7 @@ struct UIRender {
 // MARK: - Drawing
 
 @MainActor
-func render<V: View>(_ view: V, size: CGSize, dark: Bool, chrome: Bool = true) async -> NSBitmapImageRep {
+func render<V: View>(_ view: V, size: CGSize, dark: Bool, chrome: Bool = true, scale: CGFloat = 2) async -> NSBitmapImageRep {
   let host = NSHostingView(rootView: view.environment(\.controlActiveState, .key))
   let win = NSWindow(contentRect: CGRect(origin: CGPoint(x: -20000, y: -20000), size: size), styleMask: [.borderless],
                      backing: .buffered, defer: true)
@@ -59,7 +61,6 @@ func render<V: View>(_ view: V, size: CGSize, dark: Bool, chrome: Bool = true) a
     host.layoutSubtreeIfNeeded()
     try? await Task.sleep(for: .milliseconds(100))
   }
-  let scale: CGFloat = 2
   let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
                              bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                              colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -78,13 +79,13 @@ final class RenderQueue {
   private var tasks: [Task<Void, Never>] = []
 
   // Returns once the view has its place, which may be before its picture is written
-  func draw<V: View>(_ view: V, size: CGSize, dark: Bool, chrome: Bool = true, to url: URL) async {
+  func draw<V: View>(_ view: V, size: CGSize, dark: Bool, chrome: Bool = true, scale: CGFloat = 2, to url: URL) async {
     if tasks.count >= limit {
       let oldest = tasks.removeFirst()
       await oldest.value
     }
     tasks.append(Task { @MainActor in
-      write(await render(view, size: size, dark: dark, chrome: chrome), url)
+      write(await render(view, size: size, dark: dark, chrome: chrome, scale: scale), url)
     })
   }
 
@@ -95,7 +96,7 @@ final class RenderQueue {
   }
 }
 
-// A window's frame: rounded corners (12), a hairline and the traffic lights (the real window gets the
+// A window's frame: rounded corners (16), a hairline and the traffic lights (the real window gets the
 // system's own)
 @MainActor
 func windowChrome(_ content: NSBitmapImageRep, size: CGSize) -> NSBitmapImageRep {
@@ -105,7 +106,7 @@ func windowChrome(_ content: NSBitmapImageRep, size: CGSize) -> NSBitmapImageRep
   rep.size = size
   NSGraphicsContext.saveGraphicsState()
   NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-  let shape = NSBezierPath(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
+  let shape = NSBezierPath(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5), xRadius: 16, yRadius: 16)
   NSGraphicsContext.saveGraphicsState()
   shape.addClip()
   content.draw(in: CGRect(origin: .zero, size: size))
@@ -115,7 +116,7 @@ func windowChrome(_ content: NSBitmapImageRep, size: CGSize) -> NSBitmapImageRep
   shape.stroke()
   let lights: [(CGFloat, CGFloat, CGFloat)] = [(0xFF, 0x5F, 0x57), (0xFE, 0xBC, 0x2E), (0x28, 0xC8, 0x40)]
   for (i, light) in lights.enumerated() {
-    let dot = NSBezierPath(ovalIn: CGRect(x: 16 + CGFloat(i) * 20, y: size.height - 16 - 12, width: 12, height: 12))
+    let dot = NSBezierPath(ovalIn: CGRect(x: 19 + CGFloat(i) * 23, y: size.height - 19 - 14, width: 14, height: 14))
     NSColor(srgbRed: light.0 / 255, green: light.1 / 255, blue: light.2 / 255, alpha: 1).setFill()
     dot.fill()
     NSColor(white: 0, alpha: 0x1F / 255).setStroke()
@@ -535,6 +536,121 @@ func checkInstaller() {
   }
 }
 
+@MainActor
+func checkUpdatePresentation() {
+  let offer = Updates.Offer()
+  let presenter = UpdateWindow(currentVersion: "0.3.1", offer: offer)
+  let suite = "gw2-render-" + UUID().uuidString
+  let defaults = UserDefaults(suiteName: suite)!
+  defer { defaults.removePersistentDomain(forName: suite) }
+  for build in ["0.3.0", "0.3.1"] {
+    defaults.set("0.3.1", forKey: Updates.pendingBuildKey)
+    presenter.checkInstalledBuild(build, defaults: defaults)
+    guard (offer.presentation?.phase == .complete) == (build == "0.3.1") else { stageFail("wrong update completion") }
+    offer.presentation?.onAcknowledge?()
+    presenter.checkInstalledBuild(build, defaults: defaults)
+    guard offer.presentation == nil else { stageFail("update completion shown twice") }
+  }
+
+  var choices: [Int] = []
+  presenter.showFound(version: "0.3.2", notes: "", notesFormat: "plain", readyToInstall: false) { choices.append($0) }
+  func checkGameControls() {
+    for (state, title) in [("ready", "Play"), ("session-playing", "Show Game")] {
+      let snapshot = gw2Stage(installer(state)).snapshot(legal: .init(sectionTitle: "", notices: []),
+                                                       releases: .gw2(installed: "0.3.1", offered: "0.3.2"))
+      guard let model = offer.presentation, model.isOffer else { stageFail("missing offer") }
+      let screen = model.screen(over: snapshot)
+      guard case .button(let action, _, _, true, _) = screen.actions.primary.kind, action == title,
+            screen.stage.session?.elapsedText == snapshot.stage.session?.elapsedText else {
+        stageFail("the update offer displaced \(title)")
+      }
+    }
+  }
+  checkGameControls()
+  let later = offer.presentation?.onLater
+  offer.presentation?.onInstall?()
+  presenter.showDownloading(cancel: {})
+  later?()
+  guard choices == [0], offer.presentation?.onCancel != nil else { stageFail("a stale choice dismissed the download") }
+  presenter.showReadyToInstall { _ in }
+  checkGameControls()
+}
+
+// For side-by-side reviews I render the production window at both backing
+// scales. Only the backend data, Sparkle replies and GitHub response are fixtures.
+@MainActor
+func renderKite(_ dir: URL, notes: LauncherReleasesState, legal: LauncherLegalModel) async {
+  let queue = RenderQueue()
+  let states = [
+    ("Ready", "ready"), ("Starting", "session-starting"), ("Running", "session-playing"),
+    ("Preparing shaders", "session-preparing"), ("Install", "fresh"), ("Installing", "installing"),
+    ("ArenaNet", "arenanet-download"), ("Import", "existing"), ("Moving", "moving"),
+    ("Repairing", "ready"), ("Repair complete", "ready"), ("Repair failed", "ready"),
+    ("Unsupported macOS", "fresh-old-macos-26-5"), ("Confirm uninstall", "ready"),
+    ("Social", "ready"), ("Patch Notes", "ready"), ("Legal", "ready"), ("Collecting logs", "ready"),
+    ("Running Settings", "session-playing"), ("Launch failed", "ready"),
+    ("Checking for updates", "ready"), ("Update available", "ready"), ("Update available 760x540", "ready"),
+    ("Running Update", "session-playing"), ("Update", "ready"), ("Extracting update", "ready"),
+    ("Update ready", "ready"), ("Installing update", "ready"), ("Update complete", "ready"),
+    ("Restart pending", "ready"), ("Update failed", "ready"), ("Up to date", "ready"),
+  ] + SettingsTab.allCases.map { ($0.title, "ready") }
+  for (name, state) in states {
+    let size = name.hasSuffix("760x540") ? CGSize(width: 760, height: 540) : CGSize(width: 1100, height: 700)
+    let i = installer(state)
+    let values = ["nativefs": "on", "mousespeed_state": "ok", "reshade_folder": dir.path,
+                  "reshade": "on", "reshade_state": "on", "updates": "on"]
+    var shown = gw2Stage(i, settings: settings(values))
+    shown.updateRows = (true, true)
+    let nav = shown.navigation
+    let installed = name == "Update complete" ? "0.3.1" : "0.3.0"
+    let offer = Updates.Offer()
+    let presenter = UpdateWindow(currentVersion: installed, offer: offer)
+    func foundUpdate() {
+      presenter.showFound(version: "0.3.1", notes: "## Changes\n- The launcher keeps its place after an update.",
+                          notesFormat: "markdown", readyToInstall: false) { _ in }
+    }
+    if let tab = SettingsTab.allCases.first(where: { $0.title == name }) { nav.openSettings(tabID: tab.rawValue) }
+    switch name {
+    case "Checking for updates": presenter.showChecking(cancel: {})
+    case "Update available", "Update available 760x540", "Running Update": foundUpdate()
+    case "Update":
+      foundUpdate()
+      presenter.showDownloading(cancel: {})
+      presenter.setExpectedLength(60_000_000)
+      presenter.addReceived(33_000_000)
+    case "Extracting update": foundUpdate(); presenter.showExtracting(0.65)
+    case "Update ready": foundUpdate(); presenter.showReadyToInstall { _ in }
+    case "Installing update": foundUpdate(); presenter.showInstalling()
+    case "Restart pending": foundUpdate(); presenter.showHeld()
+    case "Up to date": presenter.showUpToDate("You have the latest version.", acknowledge: {})
+    case "Update failed": presenter.showError("The server is offline.", acknowledge: {})
+    case "Update complete":
+      let defaults = UserDefaults(suiteName: "gw2-render-" + UUID().uuidString)!
+      defaults.set(installed, forKey: Updates.pendingBuildKey)
+      presenter.checkInstalledBuild(installed, defaults: defaults)
+    case "Social": nav.openDrawer(.social)
+    case "Patch Notes": nav.openDrawer(.patchNotes)
+    case "Legal": nav.openDrawer(.legal)
+    case "Collecting logs": shown.logs.busy = true; nav.openSettings(tabID: "help")
+    case "Running Settings": nav.openSettings(tabID: "launcher")
+    case "Launch failed": shown.flow.blocked = .init(title: "Can't start Guild Wars 2", message: "Steam isn’t running.")
+    case "Confirm uninstall": nav.openSettings(tabID: "help"); shown.flow.confirmUninstall = true
+    case "Repairing": i.operation = .repair; i.phase = .working(.repair); i.stepIndex = 1
+    case "Repair complete": i.phase = .succeeded(.repair, "Repair finished.")
+    case "Repair failed": i.phase = .failed(.repair, "The download stopped. Check your connection and try again.")
+    default: break
+    }
+    let update = offer.presentation
+    let snapshot = shown.snapshot(legal: legal, releases: .gw2(installed: installed, offered: update?.update?.version, state: notes))
+    let view = KiteShell(snapshot: snapshot, navigation: nav, update: update).environment(\.stageLinks, shown.links)
+    for scale in [1, 2] {
+      await queue.draw(view, size: size, dark: true, scale: CGFloat(scale),
+                       to: dir.appendingPathComponent("\(name)@\(scale)x.png"))
+    }
+  }
+  await queue.finish()
+}
+
 // MARK: - The app's window
 
 // The window as makeAppWindow gives it, in every state and through live changes and resizes: AppKit
@@ -590,21 +706,52 @@ func renderLauncher(_ dir: URL) async {
   let profile = LauncherProfile.gw2
   let palette = profile.palette
 
-  // The artwork decodes, the logo unstretched at 2x in the kit's 364x112 with nothing around it
+  // The artwork decodes, the logo unstretched at 4x in the 364x175 box with nothing around it
   func art(_ name: String) -> NSBitmapImageRep {
     guard let data = Kit.art(name)?.tiffRepresentation, let rep = NSBitmapImageRep(data: data) else { fail("\(name) doesn't decode") }
     return rep
   }
   let background = art(profile.artwork.backgroundResource), logo = art(profile.artwork.logoResource)
   let logoBox = profile.artwork.logoBox
-  guard background.pixelsWide == 2200, background.pixelsHigh == 1400 else {
+  guard background.pixelsWide == 2240, background.pixelsHigh == 1400 else {
     fail("the background is \(background.pixelsWide)x\(background.pixelsHigh)")
   }
-  guard CGSize(width: logo.pixelsWide, height: logo.pixelsHigh) == CGSize(width: logoBox.width * 2, height: logoBox.height * 2),
-        logoBox.width <= LauncherShellMetrics.stageWidth, logoBox.height <= 112 else {
+  guard CGSize(width: logo.pixelsWide, height: logo.pixelsHigh) == CGSize(width: logoBox.width * 4, height: logoBox.height * 4),
+        logoBox.width <= LauncherShellMetrics.stageWidth, logoBox.height <= 175 else {
     fail("the logo is \(logo.pixelsWide)x\(logo.pixelsHigh) for a box of \(logoBox)")
   }
   guard logo.hasAlpha, logo.colorAt(x: 0, y: 0)?.alphaComponent == 0 else { fail("the logo has a ground of its own") }
+
+  guard NSFont(name: "Inter", size: 13) != nil else { fail("missing Inter") }
+  for icon in DockArtwork.allCases {
+    let rep = art(icon.rawValue + ".png")
+    guard rep.pixelsWide == 1024, rep.pixelsHigh == 1024, rep.hasAlpha else { fail(icon.title) }
+    guard let image = icon.dockImage()?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+          image.width == 1024, image.height == 1024 else { fail("Dock canvas for \(icon.title)") }
+    let dock = NSBitmapImageRep(cgImage: image)
+    func alpha(_ x: Int, _ y: Int) -> CGFloat { dock.colorAt(x: x, y: y)!.alphaComponent }
+    // Measure the opaque face separately from the soft shadow on each edge.
+    for edge in [0, 1023] {
+      let step = edge == 0 ? 1 : -1
+      func at(_ inset: Int) -> Int { edge + step * inset }
+      guard alpha(at(64), 512) == 0, alpha(512, at(64)) == 0,
+            alpha(at(99), 512) < 0.25, alpha(512, at(99)) < 0.25,
+            alpha(at(100), 512) > 0.99, alpha(512, at(100)) > 0.99,
+            alpha(at(120), at(120)) < 0.25, alpha(at(200), at(200)) > 0.99 else {
+        fail("Dock padding or corners for \(icon.title)")
+      }
+    }
+    write(dock, dir.appendingPathComponent(icon == .dragon ? "DockIconPadded@1x.png" : "DockIconPadded \(icon.title)@1x.png"))
+  }
+  for url in try! FileManager.default.contentsOfDirectory(at: Kit.resources.appendingPathComponent("Art"),
+                                                          includingPropertiesForKeys: nil) where url.pathExtension == "svg" {
+    _ = art(url.lastPathComponent)
+  }
+
+  // The scroll thumb follows the offset and stays in its track through a bounce
+  let middle = KiteScrollThumb(viewport: 100, content: 200, offset: 50), end = KiteScrollThumb(viewport: 100, content: 1000, offset: 910)
+  guard KiteScrollThumb(viewport: 100, content: 100, offset: 0) == nil, middle?.height == 50, middle?.top == 25,
+        end?.height == 24, end?.top == 76 else { fail("the scroll thumb") }
 
   // WCAG contrast on the drawer and its cards: 4.5 for text, 3 for the accent, which the kit gives
   // headings and icons
@@ -629,7 +776,8 @@ func renderLauncher(_ dir: URL) async {
     ("text on a card", palette.textPrimary, over(palette.cardFill(increasedContrast: true), drawer), 4.5),
     ("muted text on a card", palette.textMuted, over(palette.cardFill(increasedContrast: true), drawer), 4.5),
     ("the accent on the drawer", palette.accent, drawer, 3),
-    ("the button's text", palette.buttonText, parts(palette.buttonTop), 4.5),
+    ("the 20 pt bold action at the lightest stop", palette.buttonText, parts(palette.buttonTop), 3),
+    ("the button's text at its center", palette.buttonText, parts(palette.buttonMid), 4.5),
   ]
   for (what, color, ground, least) in pairs {
     let got = ratio(parts(color), ground)
@@ -714,9 +862,14 @@ func renderLauncher(_ dir: URL) async {
     guard escape(navigation) == opener, navigation.activeDrawer == nil else { fail("Escape doesn't close the drawer to \(opener)") }
   }
 
+  if ProcessInfo.processInfo.environment["GW2_KITE_PREVIEWS"] == "1" {
+    await renderKite(dir, notes: .loaded(entries: cached), legal: legal)
+    return
+  }
+
   let snapshot = LauncherSnapshot(
     stage: LauncherStageState(
-      status: LauncherStageStatus(label: "Ready to play", tone: .good, badge: "Steam"),
+      status: LauncherStageStatus(label: "Ready", tone: .good, badge: "Steam"),
       header: .logo,
       inlinePill: LauncherInlinePill(title: "Release notes", symbolName: "doc.text", kind: .patchNotes)
     ),
@@ -744,7 +897,7 @@ func renderLauncher(_ dir: URL) async {
       }
       func draw(_ variant: String, contrast: ColorSchemeContrast = .standard, opaque: Bool = false) async {
         // (the public keys of the two are read-only)
-        await queue.draw(LauncherShellView(profile: profile, snapshot: snapshot, navigation: navigation)
+        await queue.draw(KiteShell(snapshot: snapshot, navigation: navigation)
                            .environment(\._colorSchemeContrast, contrast)
                            .environment(\._accessibilityReduceTransparency, opaque),
                          size: size, dark: true, to: file(variant))
@@ -881,7 +1034,7 @@ func checkStage() async {
     b.stage.button("Install")()
     await b.until("the progress") { b.installer.progress?.total == 3_400_000 }
     let shown = b.stage.screen.stage
-    guard shown.progress?.fraction == 0.5, shown.header == .heading("Installing", trailingMetric: "50%"),
+    guard shown.progress?.fraction == 0.5, shown.header == .heading("Installing Guild Wars 2", trailingMetric: "50%"),
           shown.progress?.steps.map(\.state) == [.done, .done, .current, .pending, .pending],
           b.stage.buttons.map(\.title) == ["Installing…", "Cancel"] else { stageFail("the install shows \(shown.header), \(String(describing: shown.progress))") }
     b.go()
@@ -897,7 +1050,12 @@ func checkStage() async {
       hold
       echo "@done Repaired."
       """#])
-    b.stage.button("Repair")()
+    if origin == "import" {
+      b.installer.phase = .failed(.repair, "The download stopped.")
+      b.stage.button("Try Again")()
+    } else {
+      b.stage.button("Repair")()
+    }
     await b.until("Repair's last step") { b.installer.step == "Finishing touches" }
     guard let steps = b.stage.screen.stage.progress?.steps, let last = steps.last, last.title == "Finishing up", last.state == .current,
           steps.dropLast().allSatisfy({ $0.state == .done }) else {
@@ -1145,6 +1303,10 @@ func checkStage() async {
       "play": #"echo "@step Preparing shaders"; echo "@progress shaders 1204 6432"; hold; echo "@step Starting Guild Wars 2"; echo "@done Starting Guild Wars 2.""#,
       "skip-prewarm": #"touch "$d/go"; echo "@done Skipped.""#,
     ])
+    var idleAfterPlay = false
+    b.installer.onIdle = { [weak installer = b.installer] in
+      idleAfterPlay = installer?.launching == false && installer?.preparing == nil
+    }
     b.stage.button("Play")()
     await b.until("the count") { b.installer.preparing?.progress != nil }
     let shown = b.stage.screen.stage
@@ -1156,6 +1318,7 @@ func checkStage() async {
     b.stage.button("Skip")()
     b.installer.skipPreparing()
     await b.until("the game's start") { !b.installer.launching }
+    guard idleAfterPlay else { stageFail("Play did not release a held update after Skip") }
     guard b.calls("skip-prewarm").count == 1, b.calls("play").count == 1, b.installer.preparing == nil, b.stage.flow.blocked == nil,
           let started = b.installer.session?.started, started.timeIntervalSinceNow > -60, b.installer.applySession(["stage": "none"]),
           b.stage.buttons.map(\.title) == ["Starting Guild Wars 2…"] else {
@@ -1213,7 +1376,7 @@ func checkStage() async {
     await b.until("the session") { b.installer.session != nil }
     let steps: [([String: String], [String])] = [
       (["stage": "starting_game", "game": "yes", "watching": "yes"], ["Starting Guild Wars 2…"]),
-      (["stage": "playing", "game": "yes", "game_elapsed": "65", "watching": "yes"], ["Bring to front", "Uninstall…", "Repair"]),
+      (["stage": "playing", "game": "yes", "game_elapsed": "65", "watching": "yes"], ["Show Game", "Uninstall…", "Repair"]),
     ]
     for (values, want) in steps {
       b.installer.applySession(values)
@@ -1232,22 +1395,22 @@ func checkStage() async {
     ("arenanet-download", "Not installed", ["Install"]), ("arenanet-failed", "Stopped", ["Install"]),
     ("arenanet-downloading", "Downloading", ["Downloading…", "Pause"]), ("arenanet-paused", "Paused", ["Resume"] + quiet), ("existing", "Not installed", ["Install"]),
     ("failed", "Stopped", ["Install"]), ("fresh-old-macos-26-5", "Can't run here", ["Download 0.2.4", "Quit"]),
-    ("installing", "Working", ["Installing…", "Cancel"]), ("importing", "Working", ["Installing…", "Cancel"]),
+    ("installing", "Installing", ["Installing…", "Cancel"]), ("importing", "Installing", ["Installing…", "Cancel"]),
     ("waiting", "Downloading", ["Downloading…", "Stop waiting"]),
     ("steam-downloading", "Downloading", ["Downloading…", "Pause"]), ("steam-paused", "Paused", ["Resume"] + quiet),
-    ("uninstalling", "Working", ["Uninstalling…"]),
-    ("move-waiting", "Waiting", ["Waiting…", "Start fresh…"]), ("moving", "Working", ["Moving from 0.1…", "Cancel"]),
+    ("uninstalling", "Uninstalling", ["Uninstalling…"]),
+    ("move-waiting", "Waiting", ["Waiting…", "Start fresh…"]), ("moving", "Moving", ["Moving from 0.1…", "Cancel"]),
     ("move-failed", "Stopped", ["Try again", "Start fresh…"]),
     ("rolled-back", "Rolled back", ["Move it back"] + quiet), ("moving-in", "Moving in", ["Moving in…"] + quiet),
-    ("engine-waiting", "Waiting", ["Waiting…"]), ("engine-updating", "Working", ["Updating engine…", "Cancel"]),
-    ("engine-failed", "Ready to play", ["Play"] + quiet), ("ready", "Ready to play", ["Play"] + quiet),
+    ("engine-waiting", "Waiting", ["Waiting…"]), ("engine-updating", "Updating engine", ["Updating engine…", "Cancel"]),
+    ("engine-failed", "Repair failed", ["Try Again", "Uninstall…", "Play"]), ("ready", "Ready", ["Play"] + quiet),
     ("not_installed", "Can't play yet", ["Get Steam", "Uninstall…", "Retry"]), ("not_setup", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
-    ("not_running", "Ready to play", ["Play"] + quiet),
+    ("not_running", "Ready", ["Play"] + quiet),
     ("not_signed_in", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]), ("not_subscribed", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
     ("untrusted", "Can't play yet", ["Get Steam", "Uninstall…", "Retry"]), ("error", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
-    ("session-starting", "Starting Guild Wars 2", ["Starting Guild Wars 2…"]), ("session-arenanet", "Starting Guild Wars 2", ["Starting Guild Wars 2…"]),
+    ("session-starting", "Starting", ["Starting Guild Wars 2…"]), ("session-arenanet", "Starting", ["Starting Guild Wars 2…"]),
+    ("session-playing", "Running", ["Show Game"] + quiet),
     ("session-preparing", "Preparing shaders", ["Preparing shaders…", "Skip"]),
-    ("session-playing", "Playing", ["Bring to front"] + quiet),
   ]
   for (state, label, buttons) in states {
     let s = gw2Stage(installer(state)), shown = s.screen.stage
@@ -1324,8 +1487,9 @@ func checkSettings() async {
     guard got == want else { fail("\(tab) with \(extra) has \(got), not \(want)") }
   }
   var shown = drawer()
-  guard shown.settingsModel.tabs.map(\.title) == ["Game", "Display", "Addons", "Help"] else { fail("its tabs") }
-  if let row = shown.settingsModel.tabs.flatMap(\.sections).flatMap(\.rows).first(where: { $0.subtitle != nil }) { fail("\(row.id) has a subtitle") }
+  guard shown.settingsModel.tabs.map(\.title) == ["Game", "Display", "Addons", "Help", "Launcher"] else { fail("its tabs") }
+  let explained = shown.settingsModel.tabs.flatMap(\.sections).flatMap(\.rows).filter { $0.subtitle != nil }.map(\.id)
+  guard explained == ["arcdps", "reshade"] else { fail("the rows with a subtitle: \(explained)") }
   for (check, automatic) in [(true, true), (true, false), (false, false)] {
     shown.updateRows = (check, automatic)
     guard (shown.row("check-updates") != nil, shown.row("updates") != nil) == (check, automatic) else { fail("the update rows") }
@@ -1560,15 +1724,15 @@ func renderStage(_ dir: URL) async {
     adjust(shown)
     // (.picture: the kit's spinners and bars stand still)
     await queue.draw(LauncherHostGW2(stage: shown, offer: Updates.Offer(), legal: legal).environment(\.kitChrome, .picture),
-                     size: size, dark: true, chrome: false, to: dir.appendingPathComponent("stage-\(name).png"))
+                     size: size, dark: true, to: dir.appendingPathComponent("stage-\(name).png"))
   }
   let blocked = gw2Stage(installer("ready"), place: .diskImage)
   await queue.draw(LauncherHostGW2(stage: blocked, offer: Updates.Offer(), legal: legal).environment(\.kitChrome, .picture),
-                   size: large, dark: true, chrome: false, to: dir.appendingPathComponent("stage-disk-image.png"))
+                   size: large, dark: true, to: dir.appendingPathComponent("stage-disk-image.png"))
   await queue.finish()
 }
 
-// Settings' four tabs through the same host, with what blocks a row, the addons at work and the
+// Settings' five tabs through the same host, with what blocks a row, the addons at work and the
 // questions, and each tab with more contrast and without transparency
 @MainActor
 func renderSettings(_ dir: URL) async {
@@ -1579,6 +1743,7 @@ func renderSettings(_ dir: URL) async {
     + "This preset uses 14 effects. 2 are missing: qUINT_mxao.fx and qUINT_lightroom.fx."
   let plain: @MainActor (GW2Stage) -> Void = { _ in }
   let states: [(String, SettingsTab, [String: String], @MainActor (GW2Stage) -> Void)] = [
+    ("launcher", .launcher, [:], plain),
     ("game", .game, ["launchopts": "-maploadinfo", "mousespeed_state": "ok"], plain),
     ("game-arenanet", .game, ["route": "arenanet", "account": "arenanet", "rawmouse": "off"], plain),
     ("game-refused", .game, [:], { $0.settings.fail("launchopts", "Use up to 200 letters, digits, spaces and - _ . : = , / + only.") }),
@@ -1626,7 +1791,7 @@ func renderSettings(_ dir: URL) async {
                          .environment(\.kitChrome, .picture)
                          .environment(\._colorSchemeContrast, contrast)
                          .environment(\._accessibilityReduceTransparency, opaque),
-                       size: size, dark: true, chrome: false, to: dir.appendingPathComponent("drawer-\(name)\(variant).png"))
+                       size: size, dark: true, to: dir.appendingPathComponent("drawer-\(name)\(variant).png"))
     }
   }
   await queue.finish()
