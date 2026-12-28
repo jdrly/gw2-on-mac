@@ -14,7 +14,26 @@ enum DockArtwork: String, CaseIterable {
   }
 
   @MainActor func apply() {
-    if let image = Kit.art(rawValue + ".png") { NSApp.applicationIconImage = image }
+    if let image = dockImage() { NSApp.applicationIconImage = image }
+  }
+
+  // Only the Dock gets the icon grid. The picker uses the full artwork.
+  @MainActor func dockImage() -> NSImage? {
+    guard let art = Kit.art(rawValue + ".png")?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+          let context = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    let face = CGRect(x: 100, y: 100, width: 824, height: 824)
+    let mask = RoundedRectangle(cornerRadius: 185, style: .continuous).path(in: face)
+    context.setShadow(offset: CGSize(width: 0, height: -8), blur: 16, color: CGColor(gray: 0, alpha: 0.22))
+    context.beginTransparencyLayer(auxiliaryInfo: nil)
+    context.addPath(mask.cgPath)
+    context.clip()
+    context.interpolationQuality = .high
+    context.draw(art, in: face)
+    context.endTransparencyLayer()
+    guard let image = context.makeImage() else { return nil }
+    return NSImage(cgImage: image, size: NSSize(width: 1024, height: 1024))
   }
 }
 

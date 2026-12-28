@@ -726,6 +726,22 @@ func renderLauncher(_ dir: URL) async {
   for icon in DockArtwork.allCases {
     let rep = art(icon.rawValue + ".png")
     guard rep.pixelsWide == 1024, rep.pixelsHigh == 1024, rep.hasAlpha else { fail(icon.title) }
+    guard let image = icon.dockImage()?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+          image.width == 1024, image.height == 1024 else { fail("Dock canvas for \(icon.title)") }
+    let dock = NSBitmapImageRep(cgImage: image)
+    func alpha(_ x: Int, _ y: Int) -> CGFloat { dock.colorAt(x: x, y: y)!.alphaComponent }
+    // Measure the opaque face separately from the soft shadow on each edge.
+    for edge in [0, 1023] {
+      let step = edge == 0 ? 1 : -1
+      func at(_ inset: Int) -> Int { edge + step * inset }
+      guard alpha(at(64), 512) == 0, alpha(512, at(64)) == 0,
+            alpha(at(99), 512) < 0.25, alpha(512, at(99)) < 0.25,
+            alpha(at(100), 512) > 0.99, alpha(512, at(100)) > 0.99,
+            alpha(at(120), at(120)) < 0.25, alpha(at(200), at(200)) > 0.99 else {
+        fail("Dock padding or corners for \(icon.title)")
+      }
+    }
+    if icon == .dragon { write(dock, dir.appendingPathComponent("DockIconPadded@1x.png")) }
   }
   for url in try! FileManager.default.contentsOfDirectory(at: Kit.resources.appendingPathComponent("Art"),
                                                           includingPropertiesForKeys: nil) where url.pathExtension == "svg" {
