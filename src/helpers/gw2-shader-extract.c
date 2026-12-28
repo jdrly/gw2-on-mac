@@ -36,6 +36,7 @@
 #define MAX_TABLE (1u << 28)
 #define MAX_ENTRY (1u << 26)  // an entry of the archive, packed or not
 #define MAX_WANTED (1u << 20)
+#define MAX_PLACES 10000000   // in an index, so it stays under MAX_TABLE
 #define MAX_CHUNKS 64
 #define MAX_THREADS 8
 
@@ -267,7 +268,7 @@ static int read_wanted(FILE *f)
     size_t room = 0;
     while (fgets(line, sizeof line, f)) {
         size_t n = strcspn(line, "\r\n");
-        if (n != 2 * SHA1_LEN || strspn(line, "0123456789abcdefABCDEF") != n || g.nwanted == MAX_WANTED) return -1;
+        if ((line[n] && strcmp(line + n, "\n") && strcmp(line + n, "\r\n")) || n != 2 * SHA1_LEN || strspn(line, "0123456789abcdefABCDEF") != n || g.nwanted == MAX_WANTED) return -1;
         if (g.nwanted == room) {
             void *p = realloc(g.wanted, (room = room ? 2 * room : 1024) * SHA1_LEN);
             if (!p) return -1;
@@ -301,11 +302,17 @@ static void found(const uint8_t *p, uint32_t n, uint32_t entry)
         if (fwrite(head, sizeof head, 1, stdout) != 1 || fwrite(p, n, 1, stdout) != 1) g.out_failed = 1;
     }
     if (g.keep && entry) {
-        if (g.nplaces == g.room) {
+        if (g.nplaces == g.room || g.nplaces == MAX_PLACES) {
             size_t room = g.room ? 2 * g.room : 65536;
-            place *q = realloc(g.places, room * sizeof *q);
-            if (q) g.places = q, g.room = room;
-            else g.keep = 0;
+            place *q = g.nplaces < MAX_PLACES ? realloc(g.places, room * sizeof *q) : NULL;
+            if (q) {
+                g.places = q;
+                g.room = room;
+            } else {
+                free(g.places);
+                g.places = NULL;
+                g.keep = 0;
+            }
         }
         if (g.keep) {
             memcpy(g.places[g.nplaces].sha, head, SHA1_LEN);
@@ -504,7 +511,7 @@ out:
 static int index_write(const char *path, const uint8_t table[SHA1_LEN])
 {
     size_t n = 0, size;
-    qsort(g.places, g.nplaces, sizeof(place), by_place);
+    if (g.nplaces) qsort(g.places, g.nplaces, sizeof(place), by_place);
     for (size_t i = 0; i < g.nplaces; i++)
         if (!n || memcmp(g.places[i].sha, g.places[n - 1].sha, SHA1_LEN)) g.places[n++] = g.places[i];
     size = INDEX_HEAD + n * sizeof(place) + SHA1_LEN;
@@ -522,7 +529,8 @@ static int index_write(const char *path, const uint8_t table[SHA1_LEN])
     sprintf(tmp, "%s.XXXXXX", path);
     if ((fd = mkstemp(tmp)) < 0) goto out;
     size_t done = 0;
-    for (ssize_t r; done < size && (r = write(fd, p + done, size - done)) > 0;) done += (size_t)r;
+    for (ssize_t r; done < size && ((r = write(fd, p + done, size - done)) > 0 || (r < 0 && errno == EINTR));)
+        done += r > 0 ? (size_t)r : 0;
     if (!close(fd) && done == size && !rename(tmp, path)) rc = 0;
     else unlink(tmp);
 out:

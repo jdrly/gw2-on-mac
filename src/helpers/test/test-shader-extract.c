@@ -330,6 +330,10 @@ static void test_arguments(void)
     check("a SHA-1 that isn't hex: refused", extract(0, 0) == 2);
     nothing_asked(), add(&asked, "a9993e364706816aba3e25717850c26c9cd0d89d00\n", 43);
     check("a SHA-1 too long: refused", extract(0, 0) == 2);
+    nothing_asked(), add(&asked, "a9993e364706816aba3e25717850c26c9cd0d89d\rx\n", 43);
+    check("a SHA-1 with more after a carriage return: refused", extract(0, 0) == 2);
+    nothing_asked(), add(&asked, "a9993e364706816aba3e25717850c26c9cd0d89d\r\n", 42);
+    check("a list with Windows line ends: read", extract(0, 0) == 0 && records() == 0);
     check("no files: refused", run((char *[]){"x", NULL}) == 2);
     check("an index without an archive: refused", extract(0, 1) == 2);
 }
@@ -366,6 +370,16 @@ static void test_archive(void)
     check("  and no more than asked for", unpack(k.p, k.n, out, 12) == 12 && !memcmp(out, m.p, 12));
     size_t half = unpack(k.p, k.n / 2, out, m.n);
     check("  and from half of the data only bytes that were in it", half > 100 && half < m.n && !memcmp(out, m.p, half));
+    // (a code without gaps, in which the zeros after the end would decode too)
+    uint8_t all[256];
+    uint32_t codes[256];
+    packer full = {0};
+    memset(all, 8, sizeof all), codes_of(all, 256, codes);
+    put(&full, 0, 32), put(&full, 1000, 32), put(&full, 0, 8), put_code(&full, all, 256), put(&full, 0, 20);
+    for (int i = 0; i < 100; i++) put(&full, codes[m.p[i]], 8);
+    size_t there = 100 - (full.have + 7) / 8;  // (put() keeps the last bits back)
+    check("  and nothing after the last whole byte of the data",
+          unpack(full.out.p, full.out.n, out, m.n) == there && !memcmp(out, m.p, there));
     free(out);
 
     // Entries that stop decoding halfway
@@ -434,7 +448,10 @@ static void test_index(void)
     check("  and one cut short", extract(1, 1) == 0 && records() == 1 && (i2 = load(idx)).n == i1.n && !memcmp(i1.p, i2.p, i1.n));
     whole.p[t.data.n + ROW + 16] ^= 1, save(dat, whole);
     check("  and one of another table", extract(1, 1) == 0 && records() == 1 && (i2 = load(idx)).n == i1.n && memcmp(i1.p, i2.p, i1.n));
-    strcat(idx, "/no/such/folder");
+    t = (maker){0}, entry(&t, shader("SHEX", 20, 3), 0), save(dat, archive_of(&t)), remove(idx);
+    check("an archive without materials: an empty index, twice the same answer",
+          extract(1, 1) == 0 && records() == 0 && load(idx).n == INDEX_HEAD + SHA1_LEN && extract(1, 1) == 0 && records() == 0);
+    save(dat, whole), strcat(idx, "/no/such/folder");
     check("one that can't be written: the shader all the same", extract(1, 1) == 0 && records() == 1 && has(a));
 }
 
