@@ -425,34 +425,26 @@ private struct ReleaseNotes: View {
 
   var body: some View {
     if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      Text("No release notes for this version.").foregroundStyle(.secondary)
+      KiteNote(.paragraph, Text("No release notes for this version."))
     } else if format == "html" {
       Text(html)
     } else if format == "markdown" {
-      VStack(alignment: .leading, spacing: 8) {
+      VStack(alignment: .leading, spacing: 10) {
         ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
           switch block {
-          case .heading(let level, let text):
-            Text(inline(text))
-              .font(level <= 2 ? .headline : .subheadline.weight(.semibold))
-              .padding(.top, 4)
-          case .bullet(let text):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-              Text("•").foregroundStyle(.secondary)
-              Text(inline(text))
-            }
-          case .paragraph(let text):
-            Text(inline(text))
+          case .heading(let text): KiteNote(.heading, Text(inline(text)))
+          case .bullet(let text): KiteNote(.bullet, Text(inline(text)))
+          case .paragraph(let text): KiteNote(.paragraph, Text(inline(text)))
           }
         }
       }
       .textSelection(.enabled)
     } else {
-      Text(text).textSelection(.enabled)
+      KiteNote(.paragraph, Text(text)).textSelection(.enabled)
     }
   }
 
-  private enum Block { case heading(Int, String), bullet(String), paragraph(String) }
+  private enum Block { case heading(String), bullet(String), paragraph(String) }
 
   private var blocks: [Block] {
     var blocks: [Block] = []
@@ -468,7 +460,7 @@ private struct ReleaseNotes: View {
       } else if line.hasPrefix("#") {
         flush()
         let level = line.prefix { $0 == "#" }.count
-        blocks.append(.heading(level, line.dropFirst(level).trimmingCharacters(in: .whitespaces)))
+        blocks.append(.heading(line.dropFirst(level).trimmingCharacters(in: .whitespaces)))
       } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
         flush()
         blocks.append(.bullet(String(line.dropFirst(2))))
@@ -517,7 +509,8 @@ extension UpdateModel {
     }
     switch phase {
     case .checking:
-      return screen("Checking for updates", appName, .init(primary: .busy("Checking for updates…"), secondary: cancel))
+      return screen("Checking for updates", "Launcher updates", .init(primary: .busy("Checking for updates…"), secondary: cancel),
+                    text: "Checking for a newer version of \(appName).")
     case .found, .ready:
       let stage = snapshot.stage
       guard case .logo = stage.header, stage.session == nil, stage.bodyText == nil,
@@ -527,7 +520,8 @@ extension UpdateModel {
         return (stage, snapshot.actions)
       }
       let notes = update.map { AnyView(ReleaseNotes(text: $0.notes, format: $0.notesFormat)) }
-      return screen(restart ? "Update ready" : "Update available", title, snapshot.actions, notes: notes)
+      return screen(restart ? "Update ready" : "Update available", title, snapshot.actions,
+                    tone: restart ? .good : .warning, notes: notes)
     case .downloading(let received, let expected):
       let fraction = expected > 0 ? min(1, Double(received) / Double(expected)) : nil
       let size = ByteCountFormatter.string(fromByteCount: Int64(clamping: received), countStyle: .file)

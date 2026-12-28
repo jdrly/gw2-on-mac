@@ -1087,14 +1087,19 @@ func makeAppWindow<V: View>(rootView: V) -> (NSHostingView<V>, NSWindow) {
   return (hosting, window)
 }
 
+// Whether any of the window can be seen: its animations stop while it's hidden, covered or in the Dock
+@MainActor @Observable
+final class WindowActivity { var visible = true }
+
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let installer: Installer
   let updates = Updates()
   let settings = GameSettings()
   let logs = LogCollector()
   let stage: GW2Stage
   private var window: NSWindow?
+  private let activity = WindowActivity()
 
   override init() {
     Kit.registerFonts()
@@ -1120,11 +1125,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if runs { updates.start() }
       settings.reload()
     }
-    let (_, window) = makeAppWindow(rootView: LauncherHostGW2(stage: stage, offer: updates.offer, legal: .gw2()))
+    let (_, window) = makeAppWindow(rootView: LauncherHostGW2(stage: stage, offer: updates.offer, legal: .gw2(), window: activity))
     window.center()
+    window.delegate = self
     self.window = window
     refresh()
     showWindow()
+  }
+
+  func windowDidChangeOcclusionState(_ notification: Notification) {
+    activity.visible = window?.occlusionState.contains(.visible) == true
   }
 
   func applicationDidBecomeActive(_ notification: Notification) { refresh() }

@@ -18,7 +18,7 @@ logo at 60,82 in a 364 × 175 box. I kept the original PNG embedded in Kite’s 
 
 I extracted the SVG paths from Kite's layer source and set their fill or stroke to black
 for use as template images. The Discord mark is from Tabler, Play from Phosphor and the
-others from Lucide. I include their licenses here and in the Legal info drawer.
+others from Lucide. The check has Kite's 3 pt stroke. I include their licenses here and in the Legal info drawer.
 
 I run `GW2_KITE_PREVIEWS=1 scripts/ui-render.sh` to capture both scales of the review set.
 For the full set of fixtures, including smaller windows, I omit the variable.

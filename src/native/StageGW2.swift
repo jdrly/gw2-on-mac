@@ -125,14 +125,15 @@ struct GW2Stage {
     let phase = installer.phase, failed = result?.failed == true
     let waiting = phase == .waitingForOld || phase == .waitingForEngine
 
-    let title: String
+    let title: String, heading: String
     if installer.moving {
-      title = "Moving from 0.1"
+      (title, heading) = ("Moving from 0.1", "Moving from 0.1")
     } else {
       switch installer.operation {
-      case .uninstall: title = "Uninstalling"
-      case .repair: title = installer.updatingEngine ? "Updating engine" : "Repairing"
-      default: title = "Installing"
+      case .uninstall: (title, heading) = ("Uninstalling", "Uninstalling \(appName)")
+      case .repair where installer.updatingEngine: (title, heading) = ("Updating engine", "Updating the engine")
+      case .repair: (title, heading) = ("Repairing", "Repairing Guild Wars 2")
+      default: (title, heading) = ("Installing", "Installing Guild Wars 2")
       }
     }
 
@@ -140,7 +141,8 @@ struct GW2Stage {
     if failed {
       status = .init(label: "Stopped", tone: .danger)
     } else {
-      status = .init(indicator: .spinner, label: waiting ? "Waiting" : phase == .waitingForGame || installer.downloading ? "Downloading" : "Working",
+      status = .init(indicator: .spinner, label: waiting ? "Waiting" : phase == .waitingForGame || installer.downloading ? "Downloading"
+                       : installer.moving ? "Moving" : title,
                      badge: routeName)
     }
 
@@ -185,7 +187,7 @@ struct GW2Stage {
                       secondary: installer.operation == .uninstall ? nil : .init(title: "Cancel", action: installer.cancel))
     }
     return (LauncherStageState(status: status,
-                               header: .heading(title, trailingMetric: fraction.map { "\(Int($0 * 100))%" }),
+                               header: .heading(heading, trailingMetric: fraction.map { "\(Int($0 * 100))%" }),
                                bodyText: text, bodyTone: failed ? .danger : .muted, footnoteText: footnote,
                                progress: progress, customContent: extras()),
             actions)

@@ -30,12 +30,10 @@ struct KiteSection<Content: View>: View {
 }
 
 struct KiteDivider: View {
+  var opacity = 0.086
   @Environment(\.colorSchemeContrast) private var contrast
 
-  var body: some View {
-    Rectangle().fill(LauncherPalette.gw2.hairline(increasedContrast: contrast == .increased))
-      .frame(height: 1).padding(.bottom, -1)
-  }
+  var body: some View { Color.white.opacity(contrast == .increased ? 0.22 : opacity).frame(height: 1) }
 }
 
 extension SettingsTab {
@@ -56,7 +54,13 @@ struct KiteDrawer: View {
   @ObservedObject var navigation: LauncherNavigationState
   let focus: FocusState<LauncherFocusTarget?>.Binding
   @Environment(\.accessibilityReduceTransparency) private var opaque
+  @Environment(\.colorSchemeContrast) private var contrast
+  @Environment(\.launcherMotion) private var motion
   @FocusState private var focusedTab: String?
+  @FocusState private var focusedRow: String?
+  // the row whose question is open
+  @State private var askedFrom: String?
+  @Namespace private var tabMark
   @State private var response: LauncherReleasesState = .loading()
   @State private var attempt = 0
 
@@ -76,46 +80,53 @@ struct KiteDrawer: View {
   }
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 28)
+    let shape = RoundedRectangle(cornerRadius: 28, style: .circular)
     let alpha = opaque ? 1.0 : 245.0 / 255
+    let settings = kind == .settings
     VStack(spacing: 0) {
       header
-      if kind == .settings { tabs }
-      KiteDivider()
+      if settings { tabs }
       ScrollViewReader { reader in
         ScrollView {
-          VStack(alignment: .leading, spacing: 16) {
+          VStack(alignment: .leading, spacing: settings && tabID != SettingsTab.launcher.rawValue ? 16 : 20) {
             switch kind {
             case .settings:
               if let tab = snapshot.settings.tabs.first(where: { $0.id == tabID }) {
-                KiteSettings(tab: tab, actions: snapshot.actions)
+                KiteSettings(tab: tab, actions: snapshot.actions, focus: $focusedRow, askedFrom: $askedFrom)
               }
             case .legal: legal
             case .social: social
             case .patchNotes: notes
             }
           }
-          .frame(width: 468, alignment: .leading)
-          .padding(.leading, 22).padding(.vertical, 19)
+          .padding(.horizontal, 22).padding(.top, settings ? 19 : 23).padding(.bottom, 16)
           .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .id(kind == .settings ? tabID : navigation.selectedLicenseID ?? kind.rawValue)
-        .scrollIndicators(.automatic)
         .scrollBounceBehavior(.basedOnSize)
+        .modifier(KiteScrollIndicator())
+        .id(settings ? tabID : navigation.selectedLicenseID ?? kind.rawValue)
         .onChange(of: navigation.selectedLicenseID) { _, selected in
           if selected != nil { focus.wrappedValue = .licenseBack }
           else if let id = navigation.legalReturnScrollID { reader.scrollTo(id) }
         }
       }
-      KiteDivider()
+      .overlay(alignment: .top) { KiteDivider() }
+      .overlay(alignment: .bottom) { KiteDivider() }
       footer
     }
-    .background(LinearGradient(colors: [p.drawerTopRGB.color(alpha: alpha), p.drawerBottomRGB.color(alpha: alpha)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing))
-    .background { if !opaque { Rectangle().fill(.ultraThinMaterial) } }
+    .background {
+      if !opaque { Rectangle().fill(.regularMaterial) }
+      LinearGradient(colors: [p.drawerTopRGB.color(alpha: alpha), p.drawerBottomRGB.color(alpha: alpha)],
+                     startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
     .clipShape(shape)
-    .overlay(shape.strokeBorder(.white.opacity(0.13)))
-    .shadow(color: .black.opacity(0.55), radius: 36, x: -12)
+    .overlay(shape.strokeBorder(.white.opacity(contrast == .increased ? 0.4 : 0.13)))
+    .shadow(color: .black.opacity(0.55), radius: 18, x: -12)
+    .onChange(of: snapshot.modal?.id) { _, id in
+      guard id == nil else { return }
+      if let askedFrom { focusedRow = askedFrom } else { focus.wrappedValue = .drawerClose }
+      askedFrom = nil
+    }
     .task(id: kind == .patchNotes ? "\(attempt)-\(model.offeredVersion ?? "")" : "") {
       guard kind == .patchNotes, model.state == .idle else { return }
       response = .loading(cached: response.entries)
@@ -132,10 +143,10 @@ struct KiteDrawer: View {
       Spacer()
       if kind == .legal || kind == .patchNotes {
         Text(kind == .legal ? profile.footerDomain : "GUILD WARS 2")
-          .font(.inter(13, weight: .medium)).foregroundStyle(p.textMuted)
+          .font(.inter(13, .medium)).foregroundStyle(p.textMuted)
       }
-      Button { focus.wrappedValue = navigation.closeDrawer() } label: {
-        KiteIcon("x", 16).frame(width: 30, height: 30).kiteSurface(radius: 15)
+      KiteButton { focus.wrappedValue = navigation.closeDrawer() } label: {
+        KiteIcon("x", 15).frame(width: 30, height: 30).kiteSurface(radius: 15, fill: 0.071, border: 0.161)
       }.accessibilityLabel("Close drawer").focused(focus, equals: .drawerClose)
     }.padding(.horizontal, 22).padding(.top, 3).frame(height: 65)
   }
@@ -144,31 +155,39 @@ struct KiteDrawer: View {
     HStack(spacing: 0) {
       ForEach(snapshot.settings.tabs) { tab in
         let selected = tab.id == tabID
-        Button { navigation.selectedSettingsTabID = tab.id } label: {
+        KiteButton {
+          navigation.selectedSettingsTabID = tab.id
+          focusedTab = tab.id
+        } label: {
           VStack(spacing: 6) {
             KiteIcon(SettingsTab(rawValue: tab.id)?.glyph ?? "app-window", 19)
-            Text(tab.title).font(.inter(12.5, weight: selected ? .semibold : .medium)).tracking(-0.15)
+            Text(tab.title).font(.inter(12.5, selected ? .semibold : .medium)).tracking(-0.15)
           }
           .foregroundStyle(selected ? p.textPrimary : p.textMuted)
           .frame(maxWidth: .infinity, minHeight: 64)
           .background {
             if selected {
               LinearGradient(colors: [p.accent.opacity(0.05), p.accent.opacity(0.18)], startPoint: .top, endPoint: .bottom)
+                .overlay(alignment: .bottom) { p.accent.frame(height: 2) }
+                .matchedGeometryEffect(id: "tab", in: tabMark).transition(.identity)
             }
           }
-          .overlay(alignment: .bottom) { if selected { p.accent.frame(height: 2) } }
           .contentShape(Rectangle())
+          .kiteFocusMark(radius: 6)
         }
+        .buttonStyle(KitePress(scales: false))
         .focused($focusedTab, equals: tab.id)
         .accessibilityAddTraits(selected ? .isSelected : [])
       }
     }
-    .onMoveCommand { direction in
+    .animation(motion ? .easeInOut(duration: 0.18) : nil, value: tabID)
+    .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
       let tabs = snapshot.settings.tabs
-      guard let i = tabs.firstIndex(where: { $0.id == focusedTab }), direction == .left || direction == .right else { return }
-      let next = tabs[(i + (direction == .right ? 1 : -1) + tabs.count) % tabs.count].id
+      guard let i = tabs.firstIndex(where: { $0.id == focusedTab ?? tabID }) else { return .ignored }
+      let next = tabs[(i + (press.key == .rightArrow ? 1 : -1) + tabs.count) % tabs.count].id
       focusedTab = next
       navigation.selectedSettingsTabID = next
+      return .handled
     }
     .padding(.horizontal, 10)
   }
@@ -181,16 +200,20 @@ struct KiteDrawer: View {
       case .legal:
         Text("Jan Drlý")
         Spacer()
-        Button("Settings") { navigation.openSettings(from: .topSettings) }.foregroundStyle(p.textPrimary)
+        link("Settings", "sliders-horizontal") { navigation.openSettings(from: .topSettings) }
       case .patchNotes:
         Text("Installed version " + (model.installedVersion ?? ""))
         Spacer()
-        Button { open(model.link(for: releases)) } label: {
-          HStack(spacing: 5) { Text("View on GitHub"); KiteIcon("arrow-up-right", 14) }.foregroundStyle(p.textPrimary)
-        }
+        link("View on GitHub", "arrow-up-right") { open(model.link(for: releases)) }
       }
     }.font(.inter(12.5)).tracking(-0.1).foregroundStyle(p.textMuted)
-      .padding(.horizontal, 22).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+      .padding(.horizontal, 22).frame(maxWidth: .infinity, alignment: .leading).frame(height: 45)
+  }
+
+  private func link(_ title: String, _ icon: String, _ action: @escaping @MainActor () -> Void) -> some View {
+    KiteButton(action: action) {
+      HStack(spacing: 6) { KiteIcon(icon, 14); Text(title).font(.inter(13, .semibold)).tracking(-0.2) }
+    }.buttonStyle(KiteLinkStyle())
   }
 
   private func open(_ url: URL) {
@@ -214,43 +237,44 @@ struct KiteDrawer: View {
 
   private func site(_ title: String, _ icon: String, _ url: URL, _ action: String) -> some View {
     HStack(spacing: 12) {
-      KiteIcon(icon, 19).foregroundStyle(p.textMuted)
-      Text(title).font(.inter(15, weight: .semibold)).tracking(-0.3)
+      KiteIcon(icon, 20).foregroundStyle(p.accent)
+      Text(title).font(.inter(15, .semibold)).tracking(-0.3)
       Spacer()
-      Button { open(url) } label: {
-        HStack(spacing: 5) { Text(action); KiteIcon("arrow-up-right", 14) }
-          .font(.inter(13, weight: .semibold)).frame(width: 92, height: 30).kiteSurface(radius: 15)
+      KiteButton { open(url) } label: {
+        HStack(spacing: 5) { Text(action); KiteIcon("arrow-up-right", 13) }
+          .font(.inter(13, .semibold)).tracking(-0.2).frame(width: 92, height: 30)
+          .kiteSurface(radius: 15, fill: 0.067, border: 0.141)
       }.accessibilityLabel(action + " " + title)
     }.frame(height: 54)
   }
 
   @ViewBuilder private var legal: some View {
     if let notice = snapshot.legal.notices.first(where: { $0.id == navigation.selectedLicenseID }) {
-      Button { focus.wrappedValue = navigation.closeLicense() } label: {
-        Label("All notices", systemImage: "chevron.left")
-      }.focused(focus, equals: .licenseBack)
+      KiteButton { focus.wrappedValue = navigation.closeLicense() } label: {
+        Label("All notices", systemImage: "chevron.left").font(.inter(13, .semibold)).tracking(-0.2)
+      }.buttonStyle(KiteLinkStyle()).focused(focus, equals: .licenseBack)
       Text(notice.title).font(.barlow(24))
-      Text(notice.body).font(.inter(13)).lineSpacing(4).textSelection(.enabled).foregroundStyle(p.textMuted)
+      Text(notice.body).font(.inter(13)).kiteLine(20, of: 13).textSelection(.enabled).foregroundStyle(p.textMuted)
     } else {
       KiteSection("Disclaimer") {
         VStack(alignment: .leading, spacing: 6) {
-          Text(profile.legalDisclaimerTitle).font(.inter(15, weight: .semibold))
-          Text(profile.legalDisclaimerBody).font(.inter(13)).lineSpacing(3).foregroundStyle(p.textMuted)
+          Text(profile.legalDisclaimerTitle).font(.inter(15, .semibold)).tracking(-0.25)
+          Text(profile.legalDisclaimerBody).font(.inter(13)).tracking(-0.15).kiteLine(19, of: 13).foregroundStyle(p.textMuted)
         }.padding(.vertical, 14)
       }
       KiteSection("Open source licenses") {
         ForEach(snapshot.legal.notices) { notice in
           if notice.id != snapshot.legal.notices.first?.id { KiteDivider() }
-          Button { navigation.openLicense(notice.id) } label: {
+          KiteButton { navigation.openLicense(notice.id) } label: {
             HStack {
               VStack(alignment: .leading, spacing: 3) {
-                Text(notice.title).font(.inter(15, weight: .semibold)).tracking(-0.3)
-                Text(notice.subtitle).font(.inter(12.5)).foregroundStyle(p.textMuted)
+                Text(notice.title).font(.inter(15, .semibold)).tracking(-0.3).frame(height: 18)
+                Text(notice.subtitle).font(.inter(12.5)).tracking(-0.16).foregroundStyle(p.textMuted).frame(height: 16)
               }
               Spacer()
-              KiteIcon("chevron-right", 16).foregroundStyle(p.textMuted)
-            }.frame(height: 56).contentShape(Rectangle())
-          }.id(notice.id).focused(focus, equals: .licenseRow(notice.id))
+              KiteIcon("chevron-right", 16).foregroundStyle(p.accent)
+            }.frame(height: 62).contentShape(Rectangle()).kiteFocusMark(radius: 8)
+          }.buttonStyle(KitePress(scales: false)).id(notice.id).focused(focus, equals: .licenseRow(notice.id))
         }
       }
     }
@@ -258,7 +282,7 @@ struct KiteDrawer: View {
 
   @ViewBuilder private var notes: some View {
     switch releases {
-    case .idle, .loading: Text("Loading release notes…")
+    case .idle, .loading: KiteNote(.paragraph, Text("Loading release notes…"))
     case .failed(let reason, _): retry(reason)
     case .empty: retry("No release notes available.")
     case .loaded(let entries, let stale):
@@ -271,28 +295,31 @@ struct KiteDrawer: View {
     ForEach(releases.entries) { entry in
       VStack(alignment: .leading, spacing: 10) {
         HStack {
-          Button { open(entry.url) } label: { Text(entry.title).font(.barlow(24)) }
+          KiteButton { open(entry.url) } label: { Text(entry.title).font(.barlow(24)).frame(minHeight: 30) }
+            .buttonStyle(KiteLinkStyle())
           if let badge = entry.badge {
-            Text(badge.title).font(.barlow(14)).tracking(1)
+            Text(badge.title).font(.barlow(14)).tracking(1.3)
               .foregroundStyle(badge.isAccent ? p.accent : p.good)
           }
         }
         ForEach(entry.blocks) { block in
           switch block.kind {
-          case .heading(let title): Text(title).font(.inter(14, weight: .semibold))
-          case .bullet(let text): HStack(alignment: .firstTextBaseline) { Text("•"); Text(text) }.foregroundStyle(p.textMuted)
-          case .paragraph(let text): Text(text).foregroundStyle(p.textMuted)
+          case .heading(let title): KiteNote(.heading, Text(title))
+          case .bullet(let text): KiteNote(.bullet, Text(text))
+          case .paragraph(let text): KiteNote(.paragraph, Text(text))
           }
         }
-      }.lineSpacing(4).textSelection(.enabled)
+      }.textSelection(.enabled)
     }
   }
 
   private func retry(_ message: String) -> some View {
-    HStack {
-      Text(message).foregroundStyle(p.textMuted)
+    HStack(alignment: .top) {
+      KiteNote(.paragraph, Text(message))
       Spacer()
-      Button("Try again") { if let retry = model.onRetry { retry() } else { attempt += 1 } }
+      KiteButton { if let retry = model.onRetry { retry() } else { attempt += 1 } } label: {
+        Text("Try again").font(.inter(13, .semibold)).tracking(-0.2)
+      }.buttonStyle(KiteLinkStyle())
     }
   }
 }

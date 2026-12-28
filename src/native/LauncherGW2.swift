@@ -21,8 +21,8 @@ extension LauncherPalette {
     buttonShadow: Color(rgba: 0x991E143D),
     toggleOn: Color(rgba: 0xC42A1EFF),
     good: Color(rgba: 0x76D698FF),
-    warning: Color(rgba: 0xF0A040FF),
-    danger: Color(rgba: 0xFF6B5EFF),
+    warning: Color(rgba: 0xFFBE69FF),
+    danger: Color(rgba: 0xFF6556FF),
     horizontalOverlay: [
       .init(color: Color(rgba: 0x09080BF2), location: 0),
       .init(color: Color(rgba: 0x09080BD9), location: 0.25),

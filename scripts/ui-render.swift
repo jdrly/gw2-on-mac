@@ -741,12 +741,17 @@ func renderLauncher(_ dir: URL) async {
         fail("Dock padding or corners for \(icon.title)")
       }
     }
-    if icon == .dragon { write(dock, dir.appendingPathComponent("DockIconPadded@1x.png")) }
+    write(dock, dir.appendingPathComponent(icon == .dragon ? "DockIconPadded@1x.png" : "DockIconPadded \(icon.title)@1x.png"))
   }
   for url in try! FileManager.default.contentsOfDirectory(at: Kit.resources.appendingPathComponent("Art"),
                                                           includingPropertiesForKeys: nil) where url.pathExtension == "svg" {
     _ = art(url.lastPathComponent)
   }
+
+  // The scroll thumb follows the offset and stays in its track through a bounce
+  let middle = KiteScrollThumb(viewport: 100, content: 200, offset: 50), end = KiteScrollThumb(viewport: 100, content: 1000, offset: 910)
+  guard KiteScrollThumb(viewport: 100, content: 100, offset: 0) == nil, middle?.height == 50, middle?.top == 25,
+        end?.height == 24, end?.top == 76 else { fail("the scroll thumb") }
 
   // WCAG contrast on the drawer and its cards: 4.5 for text, 3 for the accent, which the kit gives
   // headings and icons
@@ -1029,7 +1034,7 @@ func checkStage() async {
     b.stage.button("Install")()
     await b.until("the progress") { b.installer.progress?.total == 3_400_000 }
     let shown = b.stage.screen.stage
-    guard shown.progress?.fraction == 0.5, shown.header == .heading("Installing", trailingMetric: "50%"),
+    guard shown.progress?.fraction == 0.5, shown.header == .heading("Installing Guild Wars 2", trailingMetric: "50%"),
           shown.progress?.steps.map(\.state) == [.done, .done, .current, .pending, .pending],
           b.stage.buttons.map(\.title) == ["Installing…", "Cancel"] else { stageFail("the install shows \(shown.header), \(String(describing: shown.progress))") }
     b.go()
@@ -1390,14 +1395,14 @@ func checkStage() async {
     ("arenanet-download", "Not installed", ["Install"]), ("arenanet-failed", "Stopped", ["Install"]),
     ("arenanet-downloading", "Downloading", ["Downloading…", "Pause"]), ("arenanet-paused", "Paused", ["Resume"] + quiet), ("existing", "Not installed", ["Install"]),
     ("failed", "Stopped", ["Install"]), ("fresh-old-macos-26-5", "Can't run here", ["Download 0.2.4", "Quit"]),
-    ("installing", "Working", ["Installing…", "Cancel"]), ("importing", "Working", ["Installing…", "Cancel"]),
+    ("installing", "Installing", ["Installing…", "Cancel"]), ("importing", "Installing", ["Installing…", "Cancel"]),
     ("waiting", "Downloading", ["Downloading…", "Stop waiting"]),
     ("steam-downloading", "Downloading", ["Downloading…", "Pause"]), ("steam-paused", "Paused", ["Resume"] + quiet),
-    ("uninstalling", "Working", ["Uninstalling…"]),
-    ("move-waiting", "Waiting", ["Waiting…", "Start fresh…"]), ("moving", "Working", ["Moving from 0.1…", "Cancel"]),
+    ("uninstalling", "Uninstalling", ["Uninstalling…"]),
+    ("move-waiting", "Waiting", ["Waiting…", "Start fresh…"]), ("moving", "Moving", ["Moving from 0.1…", "Cancel"]),
     ("move-failed", "Stopped", ["Try again", "Start fresh…"]),
     ("rolled-back", "Rolled back", ["Move it back"] + quiet), ("moving-in", "Moving in", ["Moving in…"] + quiet),
-    ("engine-waiting", "Waiting", ["Waiting…"]), ("engine-updating", "Working", ["Updating engine…", "Cancel"]),
+    ("engine-waiting", "Waiting", ["Waiting…"]), ("engine-updating", "Updating engine", ["Updating engine…", "Cancel"]),
     ("engine-failed", "Repair failed", ["Try Again", "Uninstall…", "Play"]), ("ready", "Ready", ["Play"] + quiet),
     ("not_installed", "Can't play yet", ["Get Steam", "Uninstall…", "Retry"]), ("not_setup", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
     ("not_running", "Ready", ["Play"] + quiet),
@@ -1483,7 +1488,8 @@ func checkSettings() async {
   }
   var shown = drawer()
   guard shown.settingsModel.tabs.map(\.title) == ["Game", "Display", "Addons", "Help", "Launcher"] else { fail("its tabs") }
-  if let row = shown.settingsModel.tabs.flatMap(\.sections).flatMap(\.rows).first(where: { $0.subtitle != nil }) { fail("\(row.id) has a subtitle") }
+  let explained = shown.settingsModel.tabs.flatMap(\.sections).flatMap(\.rows).filter { $0.subtitle != nil }.map(\.id)
+  guard explained == ["arcdps", "reshade"] else { fail("the rows with a subtitle: \(explained)") }
   for (check, automatic) in [(true, true), (true, false), (false, false)] {
     shown.updateRows = (check, automatic)
     guard (shown.row("check-updates") != nil, shown.row("updates") != nil) == (check, automatic) else { fail("the update rows") }

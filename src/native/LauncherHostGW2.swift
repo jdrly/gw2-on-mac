@@ -10,9 +10,11 @@ struct LauncherHostGW2: View {
   let stage: GW2Stage
   let offer: Updates.Offer
   let legal: LauncherLegalModel
+  let window: WindowActivity?
   // (what the snapshot says depends on the open drawer and its tab)
   @ObservedObject private var navigation: LauncherNavigationState
-  init(stage: GW2Stage, offer: Updates.Offer, legal: LauncherLegalModel) {
+  init(stage: GW2Stage, offer: Updates.Offer, legal: LauncherLegalModel, window: WindowActivity? = nil) {
+    self.window = window
     self.stage = stage
     self.offer = offer
     self.legal = legal
@@ -28,6 +30,7 @@ struct LauncherHostGW2: View {
     KiteShell(snapshot: snapshot, navigation: navigation,
               update: installer.isBusy || installer.launching ? nil : offer.presentation)
       .environment(\.stageLinks, stage.links)
+      .environment(\.windowVisible, window?.visible ?? true)
       .follows(stage.flow, settings: stage.settings)
       .onAppear {
         if navigation.selectedSettingsTabID == nil { navigation.selectedSettingsTabID = SettingsTab.last().rawValue }
@@ -85,7 +88,7 @@ struct StageTile: View {
         Image(systemName: symbolName).foregroundStyle(symbolColor ?? (selected ? palette.accent : palette.textMuted)).accessibilityHidden(true)
         Text(title).foregroundStyle(selected ? palette.textPrimary : palette.textMuted).lineLimit(1).minimumScaleFactor(0.85)
       }
-      .font(.inter(13, weight: .semibold))
+      .font(.inter(13, .semibold))
       .padding(.horizontal, 8)
       .frame(maxWidth: .infinity, minHeight: 28)
       .modifier(StageBox(targeted: selected))
@@ -133,7 +136,6 @@ private struct StageLink: View {
   let title: String
   let symbolName: String
   let action: @MainActor () -> Void
-  @Environment(\.launcherPalette) private var palette
   @Environment(\.isEnabled) private var isEnabled
 
   init(_ title: String, _ symbolName: String, action: @escaping @MainActor () -> Void) {
@@ -143,14 +145,12 @@ private struct StageLink: View {
   }
 
   var body: some View {
-    Button(action: action) {
+    KiteButton(action: action) {
       Label(title, systemImage: symbolName)
-        .font(.inter(13, weight: .semibold))
-        .foregroundStyle(palette.textPrimary)
+        .font(.inter(13, .semibold))
         .opacity(isEnabled ? 1 : 0.45)
-        .contentShape(.rect)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(KiteLinkStyle())
   }
 }
 
@@ -161,7 +161,7 @@ private struct StageBox: ViewModifier {
   @Environment(\.colorSchemeContrast) private var contrast
 
   func body(content: Content) -> some View {
-    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: 12, style: .circular)
     content
       .background(shape.fill(targeted ? palette.accent.opacity(0.14) : palette.controlFill(increasedContrast: contrast == .increased)))
       .overlay(shape.strokeBorder(targeted ? palette.accent : palette.controlBorder(increasedContrast: contrast == .increased)))
@@ -240,7 +240,7 @@ private struct StageArenaNet: View {
 
   private func officialLink(_ side: CGFloat) -> some View {
     Link(destination: StageArenaNet.officialDownload) {
-      Image(systemName: "arrow.up.right").font(.inter(13, weight: .semibold)).foregroundStyle(palette.textPrimary)
+      Image(systemName: "arrow.up.right").font(.inter(13, .semibold)).foregroundStyle(palette.textPrimary)
         .frame(width: side, height: side)
         .contentShape(.rect)
     }
@@ -267,7 +267,7 @@ private struct StageArenaNet: View {
   }
 
   @ViewBuilder private func line(_ symbol: String, _ color: Color, _ what: String) -> some View {
-    Image(systemName: symbol).font(.inter(14, weight: .medium)).foregroundStyle(color).accessibilityHidden(true)
+    Image(systemName: symbol).font(.inter(14, .medium)).foregroundStyle(color).accessibilityHidden(true)
     text(what)
   }
 
@@ -291,12 +291,9 @@ private struct StageGameFolders: View {
       // (above the list, which can be longer than the stage)
       HStack(spacing: 18) {
         StageLink("Choose folder…", "folder", action: installer.chooseGameFolder)
-        StageLink("Bring game settings", installer.bringSettings && hasSettings ? "checkmark.square.fill" : "square") {
-          installer.bringSettings.toggle()
-        }
-        .disabled(!hasSettings)
-        .accessibilityAddTraits(.isToggle)
-        .accessibilityValue(installer.bringSettings && hasSettings ? "On" : "Off")
+        Toggle("Bring game settings", isOn: Binding(get: { installer.bringSettings && hasSettings },
+                                                    set: { installer.bringSettings = $0 }))
+          .toggleStyle(KiteCheckbox()).disabled(!hasSettings)
       }
       if let problem = installer.folderProblem {
         Text(problem).font(.inter(12.5)).foregroundStyle(palette.danger).fixedSize(horizontal: false, vertical: true)
@@ -335,10 +332,10 @@ private struct StageGameFolders: View {
     return Button { installer.chosenGame = game; installer.folderProblem = nil } label: {
       HStack(spacing: 10) {
         Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-          .font(.inter(13, weight: .medium))
+          .font(.inter(13, .medium))
           .foregroundStyle(selected ? palette.accent : palette.textMuted)
         VStack(alignment: .leading, spacing: 2) {
-          Text(game.source).font(.inter(13, weight: .semibold)).foregroundStyle(palette.textPrimary)
+          Text(game.source).font(.inter(13, .semibold)).foregroundStyle(palette.textPrimary)
           Text(Self.shownPath(game.path)).font(.inter(11.5)).foregroundStyle(palette.textMuted).truncationMode(.middle)
         }
         .lineLimit(1)
