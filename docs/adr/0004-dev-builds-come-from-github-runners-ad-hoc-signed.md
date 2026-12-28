@@ -1,6 +1,18 @@
 # Dev builds of 0.2 come from GitHub's runners, ad hoc signed, and can never become latest
 
-Decided 2026-11-11. Status: accepted.
+Decided 2026-11-11. Amended 2026-12-28 (Status: amended for 0.3.x arm64).
+
+## 2026-12-28 amendment
+
+For the `0.3.x` `arm64` line (together with ADR 0060's local-Mac dev workflow), dev builds no longer
+stop at ad-hoc signing. Every dev build delivered to my Mac is built locally, signed with my
+Developer ID (`--timestamp --options runtime`), Apple-notarized and stapled (`xcrun notarytool` +
+`xcrun stapler`), verified with `codesign --verify --deep --strict` and `spctl --assess`, and
+installed atomically into `/Applications/GW2 on Mac.app` ready to launch (and dev DMGs for testers
+are Developer ID-signed and notarized via `scripts/release.sh --dev`). `devbuild.yml` remains a
+manual fallback only and still can never become `releases/latest`.
+
+## Original decision (2026-11-11)
 
 By day the agents work on my Linux server, which can't build the app, and the Mac is mine to use. So
 a workflow builds each 0.2 dev build on GitHub's runners. It is ad hoc signed, without my Developer

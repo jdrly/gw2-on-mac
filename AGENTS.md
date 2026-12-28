@@ -17,6 +17,12 @@ over workarounds, one push per PR after review) live in
 - Use `scripts/restage-mac.sh [--install] [--identity <id>] [--force]` to fast-restage, Developer ID
   sign changed binaries/bundle, verify with `codesign --verify --deep --strict`, and atomically swap
   into `/Applications/GW2 on Mac.app` (skipped while GW2 runs unless `--force`).
+- **Every dev build delivered for testing on my Mac ends up Developer ID-signed, Apple-notarized,
+  stapled, and installed into `/Applications/GW2 on Mac.app` ready to launch** (amended ADR 0004):
+  run `scripts/restage-mac.sh` to produce `dist/signed/GW2 on Mac.app`, submit a zip via
+  `xcrun notarytool submit --keychain-profile swgl-notary --wait`, run `xcrun stapler staple` +
+  `xcrun stapler validate` + `spctl --assess --type execute`, then atomically swap it into
+  `/Applications/GW2 on Mac.app` (or use `scripts/release.sh --dev` for notarized tester DMGs).
 
 ## Lean verification discipline
 
@@ -33,8 +39,9 @@ over workarounds, one push per PR after review) live in
   - `gh workflow run checks.yml --ref arm64`: every macOS check, on NoMac.
   - `depot ci dispatch --repo jdrly/gw2-on-mac --workflow addon.yml --ref arm64`: the addon's stress
     test, on Depot.
-  - `gh workflow run devbuild.yml --ref arm64 [-f publish=false]`: one `nomac` job that stages, builds
-    and packages a dev build or RC. It runs no sandbox, renders or packaging checks.
+  - `gh workflow run devbuild.yml --ref arm64 [-f publish=false]`: fallback ad-hoc NoMac CI packaging
+    only (prefer local Mac Developer ID-signed + notarized dev builds above). It runs no sandbox,
+    renders or packaging checks.
 - `scripts/classify-changes.py` decides what a change runs in `scripts/verify.sh` (`docs/adr/0047`), and
   a PR's `changes` job prints the same list. Its header says what each part needs. Pure Swift/UI changes
   skip the sandbox, `prebuilt.lock`-only ones (docs allowed) skip it too and run `addon` only when a
