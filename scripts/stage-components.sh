@@ -115,6 +115,10 @@ CACHE="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
 MULLION_FILES="aarch64-windows/d3d11.dll aarch64-windows/dxgi.dll aarch64-windows/d3d10core.dll aarch64-windows/winemetal.dll
 i386-windows/d3d11.dll i386-windows/dxgi.dll i386-windows/d3d10core.dll i386-windows/winemetal.dll
 aarch64-unix/winemetal.so VERSION LICENSE NOTICES"
+# (what a build of Mullion may have too: the program that compiles shaders before Play, docs/adr/0061)
+MULLION_OPTIONAL=aarch64-windows/mullion-prewarm.exe
+# mullion_files <dir>: MULLION_FILES, with the optional one if <dir> has it
+mullion_files() { echo "$MULLION_FILES"; [ ! -f "$1/$MULLION_OPTIONAL" ] || echo "$MULLION_OPTIONAL"; }
 # My Wine builds, each an archive of jdrly/wine with its files at the root: ntdll (ntdll.so),
 # macdrv (my Mac driver, winemac.so), gw2steamclient (my Steam adapter, an ARM64X PE and its .so)
 # and dwrite (dwrite.dll, an ARM64X PE alone)
@@ -268,11 +272,12 @@ kk_line() { echo "kosmickrisp $(sed -n 's/^commit: //p' "$1/VERSION") libvulkan_
 # of MULLION_COMMIT if that is set, and its winemetal.so has a valid signature (the linker's: nothing
 # signs it again before the engine loads it)
 check_mullion() {
-  local f
+  local f files
   [ ! -L "$1" ] || die "$1 is a link"
   for f in $MULLION_FILES; do need "$1/$f"; done
   f="$(cd "$1" && find . ! -type d ! -name .DS_Store | sed 's|^\./||' | LC_ALL=C sort)"
-  [ "$f" = "$(printf '%s\n' $MULLION_FILES | LC_ALL=C sort)" ] || die "$1 has other files than a Mullion build's: $(echo $f)"
+  files="$(mullion_files "$1")"
+  [ "$f" = "$(printf '%s\n' $files | LC_ALL=C sort)" ] || die "$1 has other files than a Mullion build's: $(echo $f)"
   [ -z "$(find "$1" -type l)" ] || die "$1 has a link in it"
   check_engine "$1/VERSION" dev
   grep -Eq '^commit: [0-9a-f]{40}$' "$1/VERSION" || die "$1/VERSION names no commit"
@@ -282,7 +287,7 @@ check_mullion() {
 # copy_mullion <from> <to>: its files and their record
 copy_mullion() {
   local f
-  for f in $MULLION_FILES; do mkdir -p "$2/$(dirname "$f")" && cp "$1/$f" "$2/$f"; done
+  for f in $(mullion_files "$1"); do mkdir -p "$2/$(dirname "$f")" && cp "$1/$f" "$2/$f"; done
   record "$2"
 }
 # mullion_line <dir>: its line in STAGED

@@ -85,6 +85,10 @@
 #                              (steam_ready), and starts the game with -provider Steam. --buy-gems
 #                              gives that one session Steam's overlay, where the Gem Store's
 #                              purchases open
+#                              Before a session it prepares the game's shaders, if anything they
+#                              depend on has changed since the last time (docs/adr/0061)
+#   gw2om.sh skip-prewarm      the Play that is preparing shaders stops that and starts the game;
+#                              nothing to do without one
 #   gw2om.sh steam-status      can Steam for Mac sign the game in now: steam_status=ok, not_installed,
 #                              not_setup, not_running, not_signed_in, not_subscribed, untrusted or error, and
 #                              steam_reason=<what to do> (gw2-steam-probe, which asks for no ticket;
@@ -214,7 +218,8 @@
 # 3 ArenaNet's installer, 4 the game's download, 5 finishing touches; install import
 # 1 engine, 2 bottle, then Steam's route 4 the files, 5 finishing touches, or ArenaNet's
 # 3 the files, 4 finishing touches; install move the same as install import; uninstall 1 stop,
-# 2 bottle, 3 the rest), "@step <text>", "@progress <label> <bytes> <total>", "@warn <text>",
+# 2 bottle, 3 the rest), "@step <text>", "@progress <label> <bytes> <total>" (with the label shaders
+# a count of them, not bytes), "@warn <text>",
 # "@notice <text>", "@error <text>", "@done <text>", "@preset <name>" (reshade import). Everything
 # else is plain log text.
 # Runs under macOS's /bin/bash 3.2.
@@ -395,6 +400,10 @@ SESSION_REQ="$APPDIR/session.req"
 # program (rules_text, game_env), so none reads another's. OLD_CACHES: DXMT's, which
 # an earlier version of the app left in that folder; only Reset shaders and Uninstall remove them.
 MULLION_CACHE="$CACHE/mullion"
+# Preparing shaders (prepare_shaders): its Wine prefix and files, and what the last whole run was made for,
+# next to the cache it filled, so Reset shader caches takes both
+PREWARM_DIR="$APPDIR/prewarm"
+PREWARM_STAMP="$MULLION_CACHE/Gw2-64.exe/.prewarm-stamp"
 OLD_CACHES=("$CACHE/dxmt" "$CACHE/fork")
 # (the Windows Steam of 0.2.x and 0.1.x: nothing starts it any more, but the game may be in its library)
 STEAM_DIR="$BOTTLE/drive_c/Program Files (x86)/Steam"
@@ -437,7 +446,7 @@ MACOS_FALLBACKS="26.5:0.2.4 26.0:$LAST_01"
 # of this line before the Mach9 engine made). Not .session.lock: a lock file stays, held or not.
 # IDENTITY_APP goes too, apart from these, since it is unregistered first (identity_remove).
 # (dxmt.conf and bisect.conf: an earlier version of the app wrote them)
-APP_FILES="engine bottle gamemode settings.conf state install-manifest.json mullion.conf dxmt.conf compatdb.rules compatdb.local dev-switches.conf engine.new bottle.new session session.req steamclient-was reshade-compiler 0.1-addons callsites bisect.conf"
+APP_FILES="engine bottle gamemode settings.conf state install-manifest.json mullion.conf dxmt.conf compatdb.rules compatdb.local dev-switches.conf engine.new bottle.new session session.req steamclient-was reshade-compiler 0.1-addons callsites prewarm bisect.conf"
 LOGFILE=/dev/null
 
 # --- Output and logging
@@ -577,32 +586,46 @@ set_state() {
 # loader, gamemode/GW2.app, which the game runs as with Game Mode on), or a winetemp link to the
 # engine's loader (tagged by the loader's inode and size); its wineserver, or the stock one kept
 # next to mine (wineserver.stock), is the session.
+#
+# While a Play prepares shaders (prewarm_on), the engine's Wine is that helper's: kind prewarm, never
+# session or engine. No session runs then, and none starts before the helper is gone.
 proc_list() {
-  local helper="$RES/helpers/procpaths" e="$ENG/" s="$ENG/bin/wineserver" s2="$ENG/$ENGINE_LOADER_APP/Contents/SharedSupport/wine/bin/wineserver" t="" old="" l
+  local helper="$RES/helpers/procpaths" e="$ENG/" s="$ENG/bin/wineserver" s2="$ENG/$ENGINE_LOADER_APP/Contents/SharedSupport/wine/bin/wineserver" t="" old="" l pw=""
   if [ "${1:-}" = old ]; then
     e="$OLD_APPDIR/" s="$OLD_ENG/bin/wineserver" s2="" old=yes l="$OLD_ENG/lib/wine/x86_64-unix/wine"
     [ ! -f "$l" ] || t="/winetemp-$(stat -f '%i-%z' "$l")-"
+  elif prewarm_on; then pw=yes
   fi
   { if [ -x "$helper" ]; then "$helper" 2>/dev/null | sed 's/^/P /'; fi
     ps -axww -o pid=,comm= 2>/dev/null | sed 's/^ */C /'; } |
-  awk -v e="$e" -v s="$s" -v s2="$s2" -v t="$t" -v old="$old" '
+  awk -v e="$e" -v s="$s" -v s2="$s2" -v t="$t" -v old="$old" -v pw="$pw" '
     $1 == "P" { x = $0; sub(/^P [0-9]+ /, "", x); real[$2] = x; next }
     { pid = $2; prog = $0; sub(/^C [0-9]+ /, "", prog)
       exe = (pid in real) ? real[pid] : prog
       if (old != "") sub(/\/lib\/wine\/\.\.\/\.\.\/bin\//, "/bin/", exe)
       if (index(exe, e) != 1 && (t == "" || !index(exe, t))) next
       p = tolower(prog) }
-    exe == s || (s2 != "" && exe == s2) || (old != "" && exe ~ /\/bin\/wineserver(\.stock)?$/) { print "session", pid, prog; next }
+    exe == s || (s2 != "" && exe == s2) || (old != "" && exe ~ /\/bin\/wineserver(\.stock)?$/) { print (pw != "" ? "prewarm" : "session"), pid, prog; next }
     p ~ /[\/\\]gw2-64\.exe$/ || (old != "" && exe ~ /\/Gw2-64\.exe$/) { print "game", pid, prog; next }
     p ~ /[\/\\]gw2setup-64\.exe$/ { print "installer", pid, prog; next }
     p ~ /[\/\\](steam|steamwebhelper|steamservice|steamerrorreporter)\.exe$/ { print "steam", pid, prog; next }
-    { print "engine", pid, prog }' || true
+    { print (pw != "" ? "prewarm" : "engine"), pid, prog }' || true
 }
-# busy_of <proc_list output>: game, steam, installer, session (only the bottle's Wine), leftovers
+# prewarm_on: a Play is preparing shaders (prepare_shaders), told by its pid in PREWARM_DIR/play. One that
+# was killed leaves the file and doesn't count
+prewarm_on() {
+  local p
+  [ -f "$PREWARM_DIR/play" ] || return 1
+  first_line_into p "$PREWARM_DIR/play"
+  [ "$p" != "$$" ] || return 0
+  case "$p" in ""|*[!0-9]*) return 1 ;; esac
+  ps -p "$p" -o command= 2>/dev/null | grep -q 'gw2om\.sh play'
+}
+# busy_of <proc_list output>: game, steam, installer, session (only the bottle's Wine), prewarm, leftovers
 # (engine processes without a wineserver), none
 busy_of() {
   local k
-  for k in game steam installer session; do
+  for k in game steam installer session prewarm; do
     if has_kind "$k" "$1"; then echo "$k"; return; fi
   done
   if has_kind engine "$1"; then echo leftovers; else echo none; fi
@@ -618,9 +641,10 @@ busy_message() {
     steam) echo "The Windows Steam of an earlier version is still running. Quit it first (Steam > Exit). Your Steam for Mac can stay open." ;;
     installer) echo "ArenaNet's installer is running. Let it finish or quit it first." ;;
     session) echo "The game's Wine is still running ($(proc_names "$2" session engine)). It ends by itself a few seconds after the game has quit; try again then." ;;
+    prewarm) echo "Guild Wars 2 is starting: its shaders are being prepared. Wait for the game, or skip that step." ;;
   esac
 }
-session_running() { case "$(busy_of "$(proc_list)")" in game|steam|installer|session) return 0 ;; esac; return 1; }
+session_running() { case "$(busy_of "$(proc_list)")" in game|steam|installer|session|prewarm) return 0 ;; esac; return 1; }
 # old_busy: OLD_BUSY (none, or what of 0.1.x runs: game, steam, installer, session) and OLD_WAIT, the
 # sentence for it. The move waits while any of them runs, since they may write the files it
 # clones. Leftovers (Wine processes without their wineserver) can't, and may never end: they don't
@@ -657,7 +681,7 @@ check_not_running() {
   end_leftovers
   l=$(proc_list)
   b=$(busy_of "$l")
-  case "$b" in game|steam|installer|session) die "$(busy_message "$b" "$l")" ;; esac
+  case "$b" in game|steam|installer|session|prewarm) die "$(busy_message "$b" "$l")" ;; esac
 }
 
 # --- Downloads
@@ -2480,6 +2504,9 @@ DRIVER_MARK=.gw2om-dxmt
 MULLION_FILES="VERSION LICENSE NOTICES aarch64-unix/winemetal.so
 aarch64-windows/d3d10core.dll aarch64-windows/d3d11.dll aarch64-windows/dxgi.dll aarch64-windows/winemetal.dll
 i386-windows/d3d10core.dll i386-windows/d3d11.dll i386-windows/dxgi.dll i386-windows/winemetal.dll"
+# (the program that compiles the game's shaders before Play, prepare_shaders: a build of Mullion may have none)
+PREWARM_EXE=aarch64-windows/mullion-prewarm.exe
+[ ! -f "$COMP/mullion/$PREWARM_EXE" ] || MULLION_FILES="$MULLION_FILES $PREWARM_EXE"
 ENGINE_DRIVER_FILES="aarch64-windows/d3d10.dll aarch64-windows/d3d10_1.dll aarch64-windows/d3d12.dll
 aarch64-windows/d3d12core.dll aarch64-windows/nvapi64.dll aarch64-windows/nvngx.dll
 i386-windows/d3d10.dll i386-windows/d3d10_1.dll i386-windows/d3d12.dll i386-windows/d3d12core.dll"
@@ -2501,7 +2528,7 @@ driver_known() {
   all=$(cd "$1" && find . ! -type d) || return 1
   while IFS= read -r f; do
     case "${f##*/}" in .DS_Store) continue ;; esac
-    [ -z "$f" ] || in_list "${f#./}" "$MULLION_FILES $ENGINE_DRIVER_FILES $DRIVER_MARK COPYING.LIB" || return 1
+    [ -z "$f" ] || in_list "${f#./}" "$MULLION_FILES $PREWARM_EXE $ENGINE_DRIVER_FILES $DRIVER_MARK COPYING.LIB" || return 1
   done <<<"$all"
 }
 # driver_whole <dir> <the engine's own tree>: <dir> is this app's Mullion, byte for byte, in regular
@@ -5880,7 +5907,7 @@ move_idle() {
   end_leftovers
   l=$(proc_list)
   b=$(busy_of "$l")
-  case "$b" in game|steam|installer|session) IDLE_WHY=$(busy_message "$b" "$l"); return 1 ;; esac
+  case "$b" in game|steam|installer|session|prewarm) IDLE_WHY=$(busy_message "$b" "$l"); return 1 ;; esac
   old_busy
   [ "$OLD_BUSY" = none ] || { IDLE_WHY="Something of $OLD_LABEL is running ($OLD_BUSY), so $APP_NAME doesn't move the game now. Quit it, then try again."; return 1; }
 }
@@ -7795,7 +7822,10 @@ cmd_reinstall_engine() {
 cmd_reset_shaders() {
   open_log
   log "---- reset-shaders"
-  case "$(busy_of "$(proc_list)")" in game) die "Quit Guild Wars 2 first." ;; esac
+  case "$(busy_of "$(proc_list)")" in
+    game) die "Quit Guild Wars 2 first." ;;
+    prewarm) die "$(busy_message prewarm)" ;;
+  esac
   if [ -d "$MULLION_CACHE" ] || [ -d "${OLD_CACHES[0]}" ] || [ -d "${OLD_CACHES[1]}" ]; then
     safe_rm "$MULLION_CACHE" "${OLD_CACHES[@]}"
     mullion_caches
@@ -7808,6 +7838,189 @@ cmd_reset_shaders() {
     return 0
   fi
   echo "@done Mullion's caches for the game are empty. The next sessions build them again."
+}
+
+# --- Preparing the game's shaders before a session (docs/adr/0061)
+#
+# gw2-shader-extract finds the shaders in the player's own game files, and mullion-prewarm.exe, from
+# Mullion's build, compiles them into the caches the game reads. They are joined by a pipe, so no
+# shader is written to the disk. Which shaders: those Mullion's recipe database has from earlier
+# sessions, and those of the app's seed, a list of hashes and numbers, if it carries one.
+#
+# The helper runs in a Wine prefix of its own, so nothing of it is the bottle's, on the loader the
+# game runs on, whose bundle id names Metal's cache folder. It can only help: whatever goes wrong
+# with it, the game starts.
+SHADER_SEED="$COMP/shaders/seed.mulld11s"
+# (its sha256, empty while the app carries none; build.sh takes only the file of this sum)
+SHADER_SEED_SHA256=""
+[ -z "$ROOT" ] || SHADER_SEED_SHA256="${GW2_ON_MAC_SHADER_SEED_SHA256:-$SHADER_SEED_SHA256}"
+# the helper's own limit in seconds, and mine, which has a new prefix in it too
+PREWARM_TIMEOUT=300 PREWARM_LIMIT=360
+[ -z "$ROOT" ] || PREWARM_LIMIT="${GW2_ON_MAC_PREWARM_LIMIT:-$PREWARM_LIMIT}"
+PREWARM_PIDS=""
+
+# prewarm_recipes: Mullion's database is there. (The stamp has only that: Mullion writes to it in
+# every session, so its time or size would make every Play prepare again.)
+prewarm_recipes() { [ -s "$MULLION_CACHE/Gw2-64.exe/recipes_d3d11.db" ]; }
+prewarm_seed() { [ -n "$SHADER_SEED_SHA256" ] && [ -f "$SHADER_SEED" ]; }
+# prewarm_key_into <variable>: what the prepared shaders hold for, but for prewarm_recipes' line.
+# Mullion's commit names its shader converter's version too
+prewarm_key_into() {
+  local _key_seed=none
+  ! prewarm_seed || _key_seed=$SHADER_SEED_SHA256
+  printf -v "$1" %s "macos=$(sw_vers -buildVersion 2>/dev/null || true)
+mac=$(sysctl -n hw.model machdep.cpu.brand_string 2>/dev/null | tr '\n' ' ' || true)
+mullion=$MULLION_VERSION $MULLION_COMMIT
+loader=$(loader_id "$LOADER_APP")
+seed=$_key_seed
+game=$(stat -f '%z %m' "$GAME_DIR/Gw2-64.exe" "$GAME_DIR/Gw2.dat" 2>/dev/null | tr '\n' ' ' || true)"
+}
+prewarm_recipes_line() { if prewarm_recipes; then echo recipes=yes; else echo recipes=no; fi; }
+
+# prewarm_server_end: ends the Wine of the helper's prefix, and no other
+prewarm_server_end() {
+  [ -d "$PREWARM_DIR/bottle" ] && ! real_wine_in_sandbox || return 0
+  WINEPREFIX="$PREWARM_DIR/bottle" "$ENG/bin/wineserver" -k >>"$LOGFILE" 2>&1 4<&- 5>&- 7>&- 8>&- 9>&- || true
+}
+# prewarm_end [keep]: ends the helper's processes and waits for them, so nothing of it runs into the
+# session. The prefix stays for the next time only with keep: one cut short may be half made
+prewarm_end() {
+  local i=0 left
+  # shellcheck disable=SC2086
+  [ -z "$PREWARM_PIDS" ] || kill $PREWARM_PIDS 2>/dev/null || true
+  prewarm_server_end
+  if prewarm_on; then
+    while [ $i -lt 50 ]; do
+      left=$(proc_list | awk '$1 == "prewarm" { print $2 }')
+      [ -n "$left" ] || break
+      # shellcheck disable=SC2086
+      [ $i -lt 25 ] || kill -KILL $left 2>/dev/null || true
+      sleep 0.2; i=$((i + 1))
+    done
+  fi
+  # shellcheck disable=SC2086
+  [ -z "$PREWARM_PIDS" ] || { kill -KILL $PREWARM_PIDS 2>/dev/null || true; wait $PREWARM_PIDS 2>/dev/null || true; }
+  PREWARM_PIDS=""
+  [ "${1:-}" = keep ] || safe_rm --quiet "$PREWARM_DIR/bottle" || true
+  rm -f "$PREWARM_DIR/play" "$PREWARM_DIR/skip" "$PREWARM_DIR/pipe" "$PREWARM_DIR/out"
+}
+# prewarm_recover (with the session's lock): what a killed Play left. Its Wine counts as a session now,
+# as the bottle's own does, so it is waited for and never killed by its kind
+prewarm_recover() {
+  local i=0
+  [ -f "$PREWARM_DIR/play" ] || return 0
+  log "a Play that was stopped left $PREWARM_DIR/play"
+  prewarm_server_end
+  while [ "$(busy_of "$(proc_list)")" = session ]; do
+    [ $i -lt 50 ] || { log "a Wine session still runs, so $PREWARM_DIR stays until the next Play"; return 0; }
+    sleep 0.2; i=$((i + 1))
+  done
+  end_leftovers
+  prewarm_end
+}
+
+# prepare_shaders: does so unless the stamp says they are. Only Play calls it, with the session's
+# lock, while no session runs; PREWARM_RAN says it did more than look. A run that didn't end well
+# (skipped, failed, out of time) leaves no stamp, so the next Play goes on from what it had done
+PREWARM_RAN=""
+prepare_shaders() {
+  local key why=""
+  [ -z "$DRY" ] && [ -f "$DXGI/dxmt/$PREWARM_EXE" ] && [ -x "$RES/helpers/gw2-shader-extract" ] || return 0
+  prewarm_recipes || prewarm_seed || return 0
+  prewarm_key_into key
+  if [ -f "$PREWARM_STAMP" ]; then
+    local was
+    read_file_into was "$PREWARM_STAMP"
+    [ "$was" != "$key$NL$(prewarm_recipes_line)" ] || return 0
+  fi
+  if real_wine_in_sandbox; then log "shaders: not prepared, the real engine doesn't run in a sandbox"; return 0; fi
+  if [ -L "$PREWARM_DIR" ] || ! mkdir -p "$PREWARM_DIR/bottle"; then log "shaders: not prepared, $PREWARM_DIR can't be used"; return 0; fi
+  rm -f "$PREWARM_STAMP" "$PREWARM_DIR/skip" "$PREWARM_DIR/pipe" "$PREWARM_DIR/out"
+  trap prewarm_end EXIT
+  # (PIPE: the window that showed the progress has quit)
+  trap 'exit 143' TERM INT HUP PIPE
+  # (without its marker the helper would count as a session)
+  if ! { echo $$ >"$PREWARM_DIR/play"; } 2>/dev/null || ! prewarm_on; then
+    trap - EXIT TERM INT HUP PIPE
+    rm -f "$PREWARM_DIR/play"
+    log "shaders: not prepared, $PREWARM_DIR/play can't be written"
+    return 0
+  fi
+  PREWARM_RAN=yes
+  step "Preparing shaders"
+  prewarm_run || why=${why:-failed}
+  if [ -z "$why" ]; then prewarm_end keep; else prewarm_end; fi
+  trap - EXIT TERM INT HUP PIPE
+  if [ -z "$why" ]; then
+    { echo "$key"; prewarm_recipes_line; } | put "$PREWARM_STAMP" 644
+    log "shaders: prepared"
+  else
+    log "shaders: $why, so the game starts without the rest (details in $LOGS/prewarm.log)"
+  fi
+}
+# prewarm_run: the two programs and their progress; false, with prepare_shaders' why, unless both ended well
+prewarm_run() {
+  local E x=() w=() line part="" now="" shown="" end alive ex wi rc=0
+  if prewarm_recipes; then x+=(--recipes "$MULLION_CACHE/Gw2-64.exe/recipes_d3d11.db"); fi
+  if prewarm_seed; then
+    if [ "$(sha256 "$SHADER_SEED")" = "$SHADER_SEED_SHA256" ]; then
+      x+=(--seed "$SHADER_SEED") w=(--seed "Z:${SHADER_SEED//\//\\}" --seed-sha256 "$SHADER_SEED_SHA256")
+    else
+      log "shaders: $SHADER_SEED isn't this app's, so it stays out"
+      key=${key/"seed=$SHADER_SEED_SHA256"/seed=none}
+    fi
+  fi
+  [ "${#x[@]}" -gt 0 ] || { why="no list of shaders"; return 1; }
+  E=("USER=$WIN_USER" "WINEPREFIX=$PREWARM_DIR/bottle" WINEDEBUG=-all WINEMSYNC=1
+    "WINEDLLOVERRIDES=winecoreaudio.drv=d;winemenubuilder.exe=d"
+    MULLION_USE_DEFAULT_METAL_CACHE=1 "MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/Gw2-64.exe" "MULLION_CONFIG_FILE=$MULLION_CONF"
+    "MULLION_LOG_PATH=$LOGS" "MULLION_DIAG_PATH=$LOGS" MULLION_LOG_LEVEL=info)
+  wine_cpu_env
+  mkfifo "$PREWARM_DIR/pipe" && : >"$PREWARM_DIR/out" && : >"$LOGS/prewarm.log" && exec 4<"$PREWARM_DIR/out" || return 1
+  end=$((SECONDS + PREWARM_LIMIT))
+  ( exec 4<&- 5>&- 7>&- 8>&- 9>&- && exec "$RES/helpers/gw2-shader-extract" "${x[@]}" --index "$PREWARM_DIR/index" \
+      "$GAME_DIR/Gw2-64.exe" "$GAME_DIR/Gw2.dat" </dev/null >"$PREWARM_DIR/pipe" 2>>"$LOGS/prewarm.log" ) &
+  ex=$!
+  PREWARM_PIDS=$ex
+  ( cd "$PREWARM_DIR" && exec 4<&- 5>&- 7>&- 8>&- 9>&- &&
+      exec env -u WINELOADER -u WINESERVER -u WINEDLLPATH -u DYLD_FALLBACK_LIBRARY_PATH "${COMPATDB_UNSET[@]}" "${E[@]}" \
+        "$ENG/bin/wine" "$DXGI/dxmt/$PREWARM_EXE" ${w[@]+"${w[@]}"} --timeout "$PREWARM_TIMEOUT" \
+        <"$PREWARM_DIR/pipe" >"$PREWARM_DIR/out" 2>>"$LOGS/prewarm.log" ) &
+  wi=$!
+  PREWARM_PIDS="$ex $wi"
+  while :; do
+    # (looked at before its last lines are read, so none is missed)
+    alive=yes; kill -0 "$wi" 2>/dev/null || alive=no
+    while IFS= read -r line <&4; do
+      line=$part$line part="" line=${line%$'\r'}
+      if [[ "$line" =~ ^@progress\ ([0-9]+)\ ([0-9]+)$ ]]; then now="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+      else log "shaders: $line"
+      fi
+    done
+    part=$part$line
+    if [ "$now" != "$shown" ]; then echo "@progress shaders $now"; shown=$now; fi
+    [ "$alive" = yes ] || break
+    if [ -e "$PREWARM_DIR/skip" ]; then why=skipped; break; fi
+    if [ "$SECONDS" -ge "$end" ]; then why="out of time"; break; fi
+    sleep 0.2
+  done
+  exec 4<&-
+  [ -z "$why" ] || return 1
+  wait "$wi" || rc=$?
+  PREWARM_PIDS=$ex
+  [ "$rc" = 0 ] || { why="mullion-prewarm.exe failed with status $rc"; return 1; }
+  wait "$ex" || rc=$?
+  PREWARM_PIDS=""
+  [ "$rc" = 0 ] || { why="gw2-shader-extract failed with status $rc"; return 1; }
+}
+
+cmd_skip_prewarm() {
+  if prewarm_on; then
+    : >"$PREWARM_DIR/skip"
+    echo "@done Guild Wars 2 starts without the rest of the shaders."
+  else
+    echo "@done No shaders are being prepared."
+  fi
 }
 
 session_launch() (
@@ -7883,7 +8096,7 @@ cmd_play() {
       return ;;
     installer) die "ArenaNet's installer is still running. Let it finish first." ;;
     # (0.2.x's, open while the app was updated: it holds the registry and the engine's files)
-    steam) die "$(busy_message steam)" ;;
+    steam|prewarm) die "$(busy_message "$k")" ;;
   esac
   # (one account, one login: not while another app's Guild Wars 2 runs, 0.1.x's or a Mach9.app's)
   ! game_runs_anywhere || die "Guild Wars 2 is running in another app. Quit it first."
@@ -7916,7 +8129,7 @@ cmd_play() {
     sign_in_into SIGN_IN
     [ "$SIGN_IN" = "$k" ] || die "The way you sign in has just changed. Try Play again."
     check_launch_engine
-    if [ "$fresh" = yes ]; then end_leftovers; fi
+    if [ "$fresh" = yes ]; then prewarm_recover; end_leftovers; fi
     # (the game checked again under the session's lock: a Rollback holds it while it moves the game)
     game_state
     [ "$GAME" = yes ] || die "Guild Wars 2 is not in the bottle any more. Rollback may have given it back to $OLD_LABEL."
@@ -7992,6 +8205,13 @@ cmd_play() {
         [ "$(kk_want)" != mine ] || die "The last session still runs with the engine's own KosmicKrisp, which crashes the game on macOS 26. Wait a few seconds for it to end, then click Play again to put mine in."
         echo "@notice The last session still runs with $(kk_label "$(kk_file "$KK_PATH")"); the next Play after it has ended switches to $(kk_label "$(kk_want)")." ;;
     esac
+  fi
+  if [ "$fresh" = yes ] && ! session_running; then
+    prepare_shaders || log "shaders: not prepared"
+    if [ -n "$PREWARM_RAN" ]; then
+      ! game_runs_anywhere || die "Guild Wars 2 is running in another app. Quit it first."
+      step "Starting Guild Wars 2"
+    fi
   fi
   [ -n "$DRY" ] || steam_hold
   if [ "$SIGN_IN" = steam ]; then
@@ -8191,7 +8411,7 @@ cmd_end_leftovers() {
   l=$(proc_list)
   b=$(busy_of "$l")
   case "$b" in
-    game|steam|installer|session) die "$(busy_message "$b" "$l")" ;;
+    game|steam|installer|session|prewarm) die "$(busy_message "$b" "$l")" ;;
     leftovers) end_leftovers; echo "@done Ended the leftover Wine processes." ;;
     *) echo "@done No leftover Wine processes." ;;
   esac
@@ -8296,6 +8516,7 @@ case "${1:-}" in
   recover) RECOVERING=yes; open_log; lock; unlock ;;
   move-in) cmd_move_in ;;
   play) shift; cmd_play "$@" ;;
+  skip-prewarm) cmd_skip_prewarm ;;
   steam-status) cmd_steam_status ;;
   watch-session) shift; cmd_watch_session "$@" ;;
   session-status) shift; cmd_session_status "$@" ;;

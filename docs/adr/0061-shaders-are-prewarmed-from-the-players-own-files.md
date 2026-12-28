@@ -37,12 +37,20 @@ arcdps's window.
   the prewarmed pipelines in under 2 ms each. If it fails, Mullion gets a pipeline archive of its own first.
 - **The launcher shows it as the other games' launchers do**: a step with a count, a *Skip* that always
   goes on to the game and keeps what is done, and a stamp that makes the next check take under 50 ms. The
-  stamp has the macOS build, the GPU, Mullion's version, the list's SHA-256, and the size and time of
-  both game files. An error of the prewarm never stops Play.
+  stamp has the macOS build, the GPU, Mullion's version, the loader's bundle id, the list's SHA-256, and
+  the size and time of both game files. An error of the prewarm never stops Play.
+- **The list is the app's seed, if it pins one, with the recipes Mullion recorded on this Mac.** The stamp
+  says only whether there are recipes. Mullion writes to that database in every session, so its size or
+  time would make every Play prepare again what the session has just compiled (#724).
+- **The helper has a Wine prefix of its own**, with no sound and no Steam. While it runs, its processes
+  are a kind of their own (`prewarm`), so *Skip* and the cleanup never reach a session's, and nothing
+  that needs the game closed runs beside it.
 
 ## Consequences
 
-- The app carries the extractor now, and nothing in it starts it. This release's first session is as it was.
+- Play starts it only when Mullion's build carries `mullion-prewarm.exe`. The pinned one doesn't, so until
+  a pin that has passed the test above brings it, a session starts as it did (#724).
+- An older version of this app doesn't know that file in the engine, so going back to one asks for Repair.
 - Metal's cache for the game doesn't move, so nobody compiles anything again because of the variable.
 - The reader knows the format of `Gw2.dat`. If ArenaNet changes it, the extractor finds fewer shaders or
   refuses the file, and the game compiles the rest as it does today.

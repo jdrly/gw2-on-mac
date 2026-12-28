@@ -31,7 +31,7 @@
 #   Contents/Resources/helpers/callsites  finds a list's call sites in another game build by their
 #                                      patterns (gw2om.sh's callsite_list; src/helpers/callsites.c)
 #   Contents/Resources/helpers/gw2-shader-extract  finds shaders by their SHA-1 in the player's own
-#                                      game files, for a later prewarm; nothing starts it yet
+#                                      game files, which gw2om.sh play has compiled before a session
 #                                      (src/helpers/gw2-shader-extract.c, docs/adr/0061)
 #   Contents/Resources/helpers/gw2-steam-probe  whether the Steam for Mac that is running can serve
 #                                      the game (src/helpers/steam-probe)
@@ -139,14 +139,14 @@ if command -v ccache >/dev/null 2>&1; then
   CC_PREFIX=(ccache)
 fi
 compile_helper() {
-  local name=$1 src=$2 obj
+  local name=$1 src=$2 libs=${3:-} obj
   if [ "${#CC_PREFIX[@]}" -gt 0 ]; then
     mkdir -p "$LOCAL_CACHE/obj"
     obj="$LOCAL_CACHE/obj/$name.o"
     "${CC_PREFIX[@]}" clang -O2 -arch arm64 -mmacosx-version-min="$APP_MACOS_MIN" -c -o "$obj" "$src"
-    clang -O2 -arch arm64 -mmacosx-version-min="$APP_MACOS_MIN" -o "$R/helpers/$name" "$obj"
+    clang -O2 -arch arm64 -mmacosx-version-min="$APP_MACOS_MIN" -o "$R/helpers/$name" "$obj" $libs
   else
-    clang -O2 -arch arm64 -mmacosx-version-min="$APP_MACOS_MIN" -o "$R/helpers/$name" "$src"
+    clang -O2 -arch arm64 -mmacosx-version-min="$APP_MACOS_MIN" -o "$R/helpers/$name" "$src" $libs
   fi
 }
 
@@ -336,7 +336,7 @@ if [ "$FAST_HIT" = 0 ]; then
   compile_helper procpaths src/helpers/procpaths.c
   compile_helper sessionlock src/helpers/sessionlock.c
   compile_helper callsites src/helpers/callsites.c
-  compile_helper gw2-shader-extract src/helpers/gw2-shader-extract.c
+  compile_helper gw2-shader-extract src/helpers/gw2-shader-extract.c -lsqlite3
   # (PREFLIGHT_ONLY: --inspect and --preflight alone, with the code that asks Steam for a ticket left out)
   clang++ -std=c++17 -O2 -Wall -Wextra -arch arm64 -mmacosx-version-min="$APP_MACOS_MIN" -DGW2_PROBE_PREFLIGHT_ONLY=1 \
     -framework CoreFoundation -framework Security -o "$R/helpers/gw2-steam-probe" src/helpers/steam-probe/gw2-steam-probe.cpp
@@ -375,6 +375,14 @@ rm -rf "$C"
 mkdir -p "$C"
 cp -R "$P/ui-scale" "$C/"
 cp -R "$P/mullion" "$C/"
+# (the list of shaders to compile before the first session, once I pin one: gw2om.sh's
+# SHADER_SEED_SHA256)
+if [ -f "$P/shaders/seed.mulld11s" ]; then
+  [ "$(shasum -a 256 "$P/shaders/seed.mulld11s" | cut -d' ' -f1)" = "$(sed -n 's/^SHADER_SEED_SHA256="\(.*\)"$/\1/p' src/gw2om.sh)" ] ||
+    { echo "$P/shaders/seed.mulld11s isn't the file src/gw2om.sh pins (SHADER_SEED_SHA256)" >&2; exit 1; }
+  mkdir -p "$C/shaders"
+  cp "$P/shaders/seed.mulld11s" "$C/shaders/"
+fi
 rm "$C/mullion/SHA256SUMS"
 chmod 644 "$C"/mullion/*-windows/*.dll "$C"/mullion/VERSION "$C"/mullion/LICENSE "$C"/mullion/NOTICES
 chmod 755 "$C/mullion/aarch64-unix/winemetal.so"

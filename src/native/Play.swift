@@ -42,10 +42,17 @@ extension Installer {
     launching = true
     // the stage shows the start's steps right away (Session.swift)
     followSession(fromPlay: true, buyGems: buyGems)
-    let script = script
-    Task {
-      let output = await Installer.capture(script: script, arguments: buyGems ? ["play", "--buy-gems"] : ["play"])
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/bash")
+    process.arguments = [script.path, "play"] + (buyGems ? ["--buy-gems"] : [])
+    process.standardInput = FileHandle.nullDevice
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    var output = ""
+    let ended = { [self] in
       launching = false
+      preparing = nil
       if !output.contains("@done ") { stopSession() }
       // an error, or a notice worth showing (the last session still runs with one of the engine's files)
       let notice = output.split(separator: "\n").first { $0.hasPrefix("@notice ") }.map { String($0.dropFirst(8)) }
@@ -59,6 +66,37 @@ extension Installer {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { NSApp.terminate(nil) }
       }
     }
+    do {
+      try process.run()
+      Installer.follow(process, pipe) { [self] line in
+        output += line + "\n"
+        followStart(line)
+      } ended: { _ in ended() }
+    } catch {
+      ended()
+    }
+  }
+
+  // A line of gw2om.sh play while it runs: whether it prepares shaders, and how far that is
+  private func followStart(_ line: String) {
+    if line == "@step Preparing shaders" {
+      preparing = Preparing()
+    } else if line.hasPrefix("@step "), preparing != nil {
+      preparing = nil
+      // (the start's own time, and the wait for its Wine, count from here)
+      session?.started = Date()
+      session?.values["elapsed"] = nil
+    } else if preparing != nil, let progress = Installer.parseProgress(line), progress.label == "shaders" {
+      preparing?.progress = progress
+    }
+  }
+
+  // Skip: the start goes on into the game without the rest of the shaders
+  func skipPreparing() {
+    guard preparing?.skipping == false else { return }
+    preparing?.skipping = true
+    let script = script
+    Task { _ = await Installer.capture(script: script, arguments: ["skip-prewarm"]) }
   }
 
   private func updateEngineThenPlay(_ play: PendingPlay) {
