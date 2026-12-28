@@ -145,7 +145,7 @@ struct KiteShell: View {
       if id != nil { focus = .modalPrimary }
       else if navigation.activeDrawer != nil { focus = .drawerClose }
     }
-    .onChange(of: update != nil) { _, presented in
+    .onChange(of: update != nil && update?.isOffer == false) { _, presented in
       if presented { navigation.closeDrawer() }
     }
   }
@@ -161,14 +161,20 @@ struct KiteShell: View {
       }
     }
     .clipped()
-    .overlay(LinearGradient(stops: p.horizontalOverlayStops, startPoint: .leading, endPoint: .trailing))
+    // The left column stays 364 pt wide when the window shrinks. Keep
+    // the same scrim over its text, including the last line of the notes.
+    .overlay(alignment: .leading) {
+      LinearGradient(stops: p.horizontalOverlayStops, startPoint: .leading, endPoint: .trailing)
+        .frame(width: max(size.width, 1100))
+    }
     .overlay(LinearGradient(stops: p.verticalOverlayStops, startPoint: .top, endPoint: .bottom))
     .accessibilityHidden(true)
   }
 
   private var utilities: some View {
     HStack(spacing: 10) {
-      utility(.patchNotes, .stagePatchNotes, "Patch Notes")
+      let version = update?.isOffer == true ? update?.update?.version : nil
+      utility(.patchNotes, .stagePatchNotes, version.map { "What’s new in \($0)" } ?? "Patch Notes")
       utility(.social, .topSocial, "Social", "brand-discord-filled", size: 22)
       utility(.settings, .topSettings, "Settings", "sliders-horizontal")
     }

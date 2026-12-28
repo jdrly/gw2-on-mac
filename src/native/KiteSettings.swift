@@ -22,7 +22,6 @@ struct KiteSettings: View {
   let tab: LauncherSettingsTab
   let actions: LauncherActionBar
   @Environment(\.stageLinks) private var links
-  @EnvironmentObject private var navigation: LauncherNavigationState
   @AppStorage("dockArtwork") private var artwork = DockArtwork.dragon
   @AppStorage("launcherAnimations") private var animations = true
   private let p = LauncherPalette.gw2

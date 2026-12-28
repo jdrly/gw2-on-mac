@@ -212,6 +212,14 @@ struct GW2Stage {
 
   private var ready: Screen {
     let starting = installer.launching || installer.playAfterEngineUpdate
+    if case .failed(.repair, let reason) = installer.phase, !starting, !installer.gameRunning {
+      let message = reason.replacingOccurrences(of: " Click Repair to try again.", with: "")
+      return (LauncherStageState(status: .init(label: "Repair failed", tone: .danger),
+                                 header: .heading("Couldn't repair Guild Wars 2"),
+                                 bodyText: message, bodyTone: .danger, customContent: extras()),
+              LauncherActionBar(primary: .button("Try Again", icon: .init("arrow.clockwise"), action: flow.askRepair),
+                                auxiliaryIcon: uninstallIcon, secondary: .init(title: "Play") { flow.play() }))
+    }
     let failed = result?.failed == true
     let note = installer.versionNote
     // (the kit sets the text beside this pill larger, and the move's summary doesn't fit then)
@@ -238,7 +246,6 @@ struct GW2Stage {
   private var repairHeader: LauncherStageHeader {
     switch installer.phase {
     case .succeeded(.repair, _): .heading("Repair complete")
-    case .failed(.repair, _): .heading("Repair failed")
     default: .logo
     }
   }

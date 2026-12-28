@@ -1,5 +1,5 @@
 // The game's session as the launcher's stage follows it: after Play the stage shows the start
-// (Starting), then Playing with Bring to front, and Ready again once the game has quit. The window
+// (Starting), then Running with Show Game, and Ready again once the game has quit. The window
 // polls gw2om.sh session-status every second while a session runs, the same way it follows an
 // install's progress, and stops when the session ends.
 
@@ -107,7 +107,7 @@ extension Installer {
     return true
   }
 
-  // Bring to front: the game's process (Play.swift, gameApp)
+  // Show Game: the game's process (Play.swift, gameApp)
   func bringGameToFront() {
     gameApp?.activate()
   }

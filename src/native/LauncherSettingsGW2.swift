@@ -142,7 +142,10 @@ extension GW2Stage {
     var updates: [Row] = []
     if shown.automatic { updates.append(toggle("updates", "Check automatically")) }
     if shown.check {
-      updates.append(action("check-updates", "Check for updates", idle: "Check now") { settings.updates?.checkForUpdates() })
+      updates.append(action("check-updates", "Check for updates", idle: "Check now") {
+        navigation.closeDrawer()
+        settings.updates?.checkForUpdates()
+      })
     }
     // (they work on the install, which Start fresh doesn't need yet)
     let idle = !working && !flow.installer.gated && !settings.running
@@ -171,7 +174,7 @@ extension GW2Stage {
       .init(id: "diagnostics", title: "Diagnostics", rows: [
         toggle("hud", "Performance overlay"),
         toggle("debug", "Debug logging"),
-        action("collect-logs", "Collect Logs", idle: "Collect…", busy: "Collecting…", isBusy: logs.busy,
+        action("collect-logs", "Collect logs", idle: "Collect…", busy: "Collecting…", isBusy: logs.busy,
                enabled: flow.installer.macosChecked, logs.collect),
       ]),
       .init(id: "repair", title: "Repair", rows: [

@@ -30,6 +30,7 @@ struct UIRender {
         let dir = URL(fileURLWithPath: out)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         checkInstaller()
+        checkUpdatePresentation()
         await checkWindow()
         await checkStage()
         await checkSettings()
@@ -535,12 +536,51 @@ func checkInstaller() {
   }
 }
 
+@MainActor
+func checkUpdatePresentation() {
+  let offer = Updates.Offer()
+  let presenter = UpdateWindow(currentVersion: "0.3.1", offer: offer)
+  let suite = "gw2-render-" + UUID().uuidString
+  let defaults = UserDefaults(suiteName: suite)!
+  defer { defaults.removePersistentDomain(forName: suite) }
+  for build in ["0.3.0", "0.3.1"] {
+    defaults.set("0.3.1", forKey: Updates.pendingBuildKey)
+    presenter.checkInstalledBuild(build, defaults: defaults)
+    guard (offer.presentation?.phase == .complete) == (build == "0.3.1") else { stageFail("wrong update completion") }
+    offer.presentation?.onAcknowledge?()
+    presenter.checkInstalledBuild(build, defaults: defaults)
+    guard offer.presentation == nil else { stageFail("update completion shown twice") }
+  }
+
+  var choices: [Int] = []
+  presenter.showFound(version: "0.3.2", notes: "", notesFormat: "plain", readyToInstall: false) { choices.append($0) }
+  func checkGameControls() {
+    for (state, title) in [("ready", "Play"), ("session-playing", "Show Game")] {
+      let snapshot = gw2Stage(installer(state)).snapshot(legal: .init(sectionTitle: "", notices: []),
+                                                       releases: .gw2(installed: "0.3.1", offered: "0.3.2"))
+      guard let model = offer.presentation, model.isOffer else { stageFail("missing offer") }
+      let screen = model.screen(over: snapshot)
+      guard case .button(let action, _, _, true, _) = screen.actions.primary.kind, action == title,
+            screen.stage.session?.elapsedText == snapshot.stage.session?.elapsedText else {
+        stageFail("the update offer displaced \(title)")
+      }
+    }
+  }
+  checkGameControls()
+  let later = offer.presentation?.onLater
+  offer.presentation?.onInstall?()
+  presenter.showDownloading(cancel: {})
+  later?()
+  guard choices == [0], offer.presentation?.onCancel != nil else { stageFail("a stale choice dismissed the download") }
+  presenter.showReadyToInstall { _ in }
+  checkGameControls()
+}
+
 // For side-by-side reviews I render the production window at both backing
 // scales. Only the backend data, Sparkle replies and GitHub response are fixtures.
 @MainActor
 func renderKite(_ dir: URL, notes: LauncherReleasesState, legal: LauncherLegalModel) async {
   let queue = RenderQueue()
-  let size = CGSize(width: 1100, height: 700)
   let states = [
     ("Ready", "ready"), ("Starting", "session-starting"), ("Running", "session-playing"),
     ("Preparing shaders", "session-preparing"), ("Install", "fresh"), ("Installing", "installing"),
@@ -549,30 +589,45 @@ func renderKite(_ dir: URL, notes: LauncherReleasesState, legal: LauncherLegalMo
     ("Unsupported macOS", "fresh-old-macos-26-5"), ("Confirm uninstall", "ready"),
     ("Social", "ready"), ("Patch Notes", "ready"), ("Legal", "ready"), ("Collecting logs", "ready"),
     ("Running Settings", "session-playing"), ("Launch failed", "ready"),
+    ("Checking for updates", "ready"), ("Update available", "ready"), ("Update available 760x540", "ready"),
+    ("Running Update", "session-playing"), ("Update", "ready"), ("Extracting update", "ready"),
+    ("Update ready", "ready"), ("Installing update", "ready"), ("Update complete", "ready"),
+    ("Restart pending", "ready"), ("Update failed", "ready"), ("Up to date", "ready"),
   ] + SettingsTab.allCases.map { ($0.title, "ready") }
-  let phases: [(String, UpdateModel.Phase)] = [
-    ("Update", .downloading(received: 33_000_000, expected: 60_000_000)),
-    ("Checking for updates", .checking), ("Update available", .found), ("Update ready", .ready),
-    ("Update complete", .complete), ("Restart pending", .held), ("Update failed", .failed("The server is offline.")),
-    ("Up to date", .upToDate("You have the latest version.")),
-  ]
-  for (name, state) in states + phases.map({ ($0.0, "ready") }) {
+  for (name, state) in states {
+    let size = name.hasSuffix("760x540") ? CGSize(width: 760, height: 540) : CGSize(width: 1100, height: 700)
     let i = installer(state)
     let values = ["nativefs": "on", "mousespeed_state": "ok", "reshade_folder": dir.path,
                   "reshade": "on", "reshade_state": "on", "updates": "on"]
     var shown = gw2Stage(i, settings: settings(values))
     shown.updateRows = (true, true)
     let nav = shown.navigation
-    var update: UpdateModel?
-    if let phase = phases.first(where: { $0.0 == name })?.1 {
-      let m = UpdateModel(currentVersion: "0.3.0")
-      m.phase = phase
-      m.update = .init(version: "0.3.1", notes: "## Changes\n- The launcher keeps its place after an update.",
-                       notesFormat: "markdown", readyToInstall: false)
-      update = m
+    let installed = name == "Update complete" ? "0.3.1" : "0.3.0"
+    let offer = Updates.Offer()
+    let presenter = UpdateWindow(currentVersion: installed, offer: offer)
+    func foundUpdate() {
+      presenter.showFound(version: "0.3.1", notes: "## Changes\n- The launcher keeps its place after an update.",
+                          notesFormat: "markdown", readyToInstall: false) { _ in }
     }
     if let tab = SettingsTab.allCases.first(where: { $0.title == name }) { nav.openSettings(tabID: tab.rawValue) }
     switch name {
+    case "Checking for updates": presenter.showChecking(cancel: {})
+    case "Update available", "Update available 760x540", "Running Update": foundUpdate()
+    case "Update":
+      foundUpdate()
+      presenter.showDownloading(cancel: {})
+      presenter.setExpectedLength(60_000_000)
+      presenter.addReceived(33_000_000)
+    case "Extracting update": foundUpdate(); presenter.showExtracting(0.65)
+    case "Update ready": foundUpdate(); presenter.showReadyToInstall { _ in }
+    case "Installing update": foundUpdate(); presenter.showInstalling()
+    case "Restart pending": foundUpdate(); presenter.showHeld()
+    case "Up to date": presenter.showUpToDate("You have the latest version.", acknowledge: {})
+    case "Update failed": presenter.showError("The server is offline.", acknowledge: {})
+    case "Update complete":
+      let defaults = UserDefaults(suiteName: "gw2-render-" + UUID().uuidString)!
+      defaults.set(installed, forKey: Updates.pendingBuildKey)
+      presenter.checkInstalledBuild(installed, defaults: defaults)
     case "Social": nav.openDrawer(.social)
     case "Patch Notes": nav.openDrawer(.patchNotes)
     case "Legal": nav.openDrawer(.legal)
@@ -585,7 +640,8 @@ func renderKite(_ dir: URL, notes: LauncherReleasesState, legal: LauncherLegalMo
     case "Repair failed": i.phase = .failed(.repair, "The download stopped. Check your connection and try again.")
     default: break
     }
-    let snapshot = shown.snapshot(legal: legal, releases: .gw2(installed: "0.3.0", offered: "0.3.1", state: notes))
+    let update = offer.presentation
+    let snapshot = shown.snapshot(legal: legal, releases: .gw2(installed: installed, offered: update?.update?.version, state: notes))
     let view = KiteShell(snapshot: snapshot, navigation: nav, update: update).environment(\.stageLinks, shown.links)
     for scale in [1, 2] {
       await queue.draw(view, size: size, dark: true, scale: CGFloat(scale),
@@ -990,7 +1046,12 @@ func checkStage() async {
       hold
       echo "@done Repaired."
       """#])
-    b.stage.button("Repair")()
+    if origin == "import" {
+      b.installer.phase = .failed(.repair, "The download stopped.")
+      b.stage.button("Try Again")()
+    } else {
+      b.stage.button("Repair")()
+    }
     await b.until("Repair's last step") { b.installer.step == "Finishing touches" }
     guard let steps = b.stage.screen.stage.progress?.steps, let last = steps.last, last.title == "Finishing up", last.state == .current,
           steps.dropLast().allSatisfy({ $0.state == .done }) else {
@@ -1333,7 +1394,7 @@ func checkStage() async {
     ("move-failed", "Stopped", ["Try again", "Start fresh…"]),
     ("rolled-back", "Rolled back", ["Move it back"] + quiet), ("moving-in", "Moving in", ["Moving in…"] + quiet),
     ("engine-waiting", "Waiting", ["Waiting…"]), ("engine-updating", "Working", ["Updating engine…", "Cancel"]),
-    ("engine-failed", "Ready", ["Play"] + quiet), ("ready", "Ready", ["Play"] + quiet),
+    ("engine-failed", "Repair failed", ["Try Again", "Uninstall…", "Play"]), ("ready", "Ready", ["Play"] + quiet),
     ("not_installed", "Can't play yet", ["Get Steam", "Uninstall…", "Retry"]), ("not_setup", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),
     ("not_running", "Ready", ["Play"] + quiet),
     ("not_signed_in", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]), ("not_subscribed", "Can't play yet", ["Open Steam", "Uninstall…", "Retry"]),

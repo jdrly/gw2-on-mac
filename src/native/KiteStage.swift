@@ -9,12 +9,15 @@ struct KiteStage: View {
   private let p = LauncherPalette.gw2
 
   var body: some View {
-    let (stage, actions) = update?.screen ?? (snapshot.stage, snapshot.actions)
+    let offer = update?.isOffer == true ? update : nil
+    let (stage, actions) = update?.screen(over: snapshot) ?? (snapshot.stage, snapshot.actions)
     let compact = height < 660
-    let detailed = !stage.sourceCards.isEmpty || stage.progress != nil || stage.bodyText != nil || stage.footnoteText != nil
+    let detailed = !stage.sourceCards.isEmpty || stage.progress != nil || stage.bodyText != nil
+      || stage.footnoteText != nil || stage.customContent != nil || offer != nil
     let logoWidth: CGFloat = compact && detailed ? 212 : 364
-    let bodyTop: CGFloat = compact && detailed ? 185 : stage.session != nil ? 252 : stage.sourceCards.isEmpty ? 297 : 267
+    let bodyTop: CGFloat = compact && detailed ? 185 : stage.session != nil ? 268 : stage.sourceCards.isEmpty ? 297 : 267
     let actionY = height - 135
+    let controlsTop = actionY - (offer == nil ? 0 : 104)
     ZStack(alignment: .topLeading) {
       if let image = Kit.art(LauncherProfile.gw2.artwork.logoResource) {
         Image(nsImage: image).resizable().scaledToFit().frame(width: logoWidth)
@@ -67,10 +70,10 @@ struct KiteStage: View {
         .environment(\.stageCompact, compact)
       }
       .scrollBounceBehavior(.basedOnSize)
-      .scrollIndicators(.hidden)
-      .frame(height: max(80, actionY - bodyTop - 14))
+      .frame(height: max(80, controlsTop - bodyTop - 14))
       .offset(y: bodyTop)
       .id(stage.status.label)
+      if let offer { updateControls(offer).offset(y: controlsTop) }
       actionBar(actions, progress: stage.progress).offset(y: actionY)
     }
     .frame(width: 364, height: height, alignment: .topLeading)
@@ -122,6 +125,27 @@ struct KiteStage: View {
           .foregroundStyle(current ? p.textPrimary : p.textMuted)
       }
       .accessibilityValue(done ? "Done" : current ? "Current" : "Pending")
+    }
+  }
+
+  private func updateControls(_ offer: UpdateModel) -> some View {
+    VStack(spacing: 8) {
+      HStack(spacing: 20) {
+        if let skip = offer.onSkip { Button("Skip This Version", action: skip) }
+        Spacer()
+        if let later = offer.onLater { Button("Later", action: later) }
+      }
+      .font(.inter(13, weight: .medium)).foregroundStyle(p.textMuted).frame(height: 34)
+      Button { offer.onInstall?() } label: {
+        HStack(spacing: 8) {
+          if !offer.restart { KiteIcon("download", 17) }
+          Text(offer.restart ? "RESTART NOW" : "UPDATE TO \(offer.update?.version ?? "")")
+            .font(.barlow(19)).tracking(0.65).lineLimit(1).minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity, minHeight: 50)
+        .background(Color(rgba: 0x181519BD), in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.21))).clipShape(Capsule()).contentShape(Capsule())
+      }
     }
   }
 

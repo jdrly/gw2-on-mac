@@ -25,6 +25,7 @@ import SwiftUI
 final class Updates: NSObject, SPUUpdaterDelegate {
   // 0.1.x's id, which 0.2 takes so that a 0.1.x install updates to it (ADR 0018; build.sh's APP_ID)
   static let appBundleID = "cz.jandrly.gw2onmac"
+  static let pendingBuildKey = "GW2PendingUpdateBuild"
   static let feedOverrideKey = "GW2UpdateFeedURL"
   // build.sh compiles development builds with GW2_DEV; release binaries contain none
   // of the dev-only UI.
@@ -73,6 +74,7 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     }
     userDriver = driver
     self.updater = updater
+    driver.window.checkInstalledBuild(app.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
     // Sparkle keeps the setting in the defaults, which a release build may have turned on
     if Updates.isDevBuild { updater.automaticallyChecksForUpdates = false }
     NSLog("\(appName): update checks %@, feed %@",
@@ -103,6 +105,12 @@ final class Updates: NSObject, SPUUpdaterDelegate {
     return (feed?.isEmpty ?? true) ? nil : feed
   }
 
+  // Self-updates usually terminate this process before Sparkle acknowledges
+  // installation. The replacement app checks its own build on first launch.
+  func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+    UserDefaults.standard.set(item.versionString, forKey: Updates.pendingBuildKey)
+  }
+
   func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
                untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
     guard isBusy() else { return false }
@@ -121,15 +129,15 @@ final class Updates: NSObject, SPUUpdaterDelegate {
   }
 
   func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
+    UserDefaults.standard.removeObject(forKey: Updates.pendingBuildKey)
     NSLog("\(appName): update aborted: %@", error.localizedDescription)
   }
 }
 
 // MARK: - User driver
 
-// Sparkle's user driver, shown in the app's own SwiftUI window (UpdateWindow below, which
-// knows nothing about Sparkle). Unlike Sparkle's standard driver, "later" for an update that is
-// ready to install cancels it without skipping the version.
+// Sparkle's user driver presents updates on the launcher stage. Choosing Later
+// for a prepared install cancels it without skipping that version.
 @MainActor
 final class UserDriver: NSObject, SPUUserDriver {
   let window: UpdateWindow
@@ -235,7 +243,7 @@ final class UserDriver: NSObject, SPUUserDriver {
   }
 
   func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
-    window.showComplete()
+    window.close()
     acknowledgement()
   }
 
@@ -248,7 +256,7 @@ final class UserDriver: NSObject, SPUUserDriver {
   }
 }
 
-// MARK: - Update window
+// MARK: - Update presentation
 
 @MainActor @Observable
 final class UpdateModel {
@@ -313,14 +321,15 @@ final class UpdateWindow {
     model.clearActions()
     model.update = .init(version: version, notes: notes, notesFormat: notesFormat, readyToInstall: readyToInstall)
     var replied = false
-    let once: (Int) -> Void = { choice in
+    let once: (Int) -> Void = { [weak self] choice in
       guard !replied else { return }
       replied = true
+      if choice != 0 { self?.close() }
       reply(choice)
     }
     model.onInstall = { once(0) }
-    model.onLater = { [weak self] in self?.close(); once(1) }
-    model.onSkip = { [weak self] in self?.close(); once(2) }
+    model.onLater = { once(1) }
+    model.onSkip = { once(2) }
     show(.found)
   }
 
@@ -382,7 +391,10 @@ final class UpdateWindow {
     show(.failed(message))
   }
 
-  func showComplete() {
+  func checkInstalledBuild(_ build: String?, defaults: UserDefaults = .standard) {
+    guard let expected = defaults.string(forKey: Updates.pendingBuildKey) else { return }
+    defaults.removeObject(forKey: Updates.pendingBuildKey)
+    guard build == expected, offer.presentation == nil else { return }
     model.clearActions()
     model.onAcknowledge = { [weak self] in self?.close() }
     show(.complete)
@@ -486,15 +498,16 @@ private struct ReleaseNotes: View {
 }
 
 extension UpdateModel {
-  // The driver owns the choices. Each phase replaces only the stage, keeping
-  // the drawer and its patch notes in the same window as the pending reply.
-  var screen: GW2Stage.Screen {
+  var isOffer: Bool { phase == .found || phase == .ready }
+  var restart: Bool { phase == .ready || update?.readyToInstall == true }
+
+  // An offer adds a button above the game's own controls. Only replace the
+  // idle logo stage with notes. Keep the timer, errors and setup tasks intact.
+  func screen(over snapshot: LauncherSnapshot) -> GW2Stage.Screen {
     let version = update?.version ?? ""
     let title = version.isEmpty ? appName : "\(appName) \(version)"
     let cancel = onCancel.map { LauncherSecondaryAction(title: "Cancel", action: $0) }
-    let later = onLater.map { LauncherSecondaryAction(title: "Later", action: $0) }
     let done = LauncherActionBar(primary: .button("Done") { self.onAcknowledge?() })
-    let start = LauncherActionBar(primary: .button("Restart Now") { self.onInstall?() }, secondary: later)
 
     func screen(_ status: String, _ heading: String, _ actions: LauncherActionBar, text: String? = nil,
                 tone: LauncherTone = .accent, progress: LauncherProgressBlock? = nil, notes: AnyView? = nil) -> GW2Stage.Screen {
@@ -505,14 +518,16 @@ extension UpdateModel {
     switch phase {
     case .checking:
       return screen("Checking for updates", appName, .init(primary: .busy("Checking for updates…"), secondary: cancel))
-    case .found:
-      let notes = AnyView(VStack(alignment: .leading, spacing: 12) {
-        if let skip = onSkip { Button("Skip This Version", action: skip).foregroundStyle(LauncherPalette.gw2.textMuted) }
-        if let update { ReleaseNotes(text: update.notes, format: update.notesFormat) }
-      })
-      let prepared = update?.readyToInstall == true
-      let install = LauncherActionBar(primary: .button("Update \(version)") { self.onInstall?() }, secondary: later)
-      return screen(prepared ? "Update ready" : "Update available", title, prepared ? start : install, notes: notes)
+    case .found, .ready:
+      let stage = snapshot.stage
+      guard case .logo = stage.header, stage.session == nil, stage.bodyText == nil,
+            stage.customContent == nil, stage.footnoteText == nil,
+            case .button(_, let icon, _, _, _) = snapshot.actions.primary.kind, icon?.symbolName == "play.fill",
+            !stage.summaryChips.contains(where: { $0.symbolName == "exclamationmark.triangle" }) else {
+        return (stage, snapshot.actions)
+      }
+      let notes = update.map { AnyView(ReleaseNotes(text: $0.notes, format: $0.notesFormat)) }
+      return screen(restart ? "Update ready" : "Update available", title, snapshot.actions, notes: notes)
     case .downloading(let received, let expected):
       let fraction = expected > 0 ? min(1, Double(received) / Double(expected)) : nil
       let size = ByteCountFormatter.string(fromByteCount: Int64(clamping: received), countStyle: .file)
@@ -521,7 +536,6 @@ extension UpdateModel {
     case .extracting(let value):
       return screen("Updating", title, .init(primary: .busy("Preparing…")),
                     progress: progress(1, min(1, max(0, value)), "Preparing update"))
-    case .ready: return screen("Update ready", title, start, text: "Restart to finish installing the update.")
     case .installing: return screen("Updating", title, .init(primary: .busy("Installing…")), progress: progress(2, nil, "Installing update"))
     case .held: return screen("Restart pending", title, done, text: "The launcher will restart when the current task finishes.")
     case .complete: return screen("Update complete", "\(appName) \(currentVersion)", done, tone: .good)

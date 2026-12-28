@@ -88,7 +88,7 @@ struct KiteDrawer: View {
             switch kind {
             case .settings:
               if let tab = snapshot.settings.tabs.first(where: { $0.id == tabID }) {
-                KiteSettings(tab: tab, actions: snapshot.actions).environmentObject(navigation)
+                KiteSettings(tab: tab, actions: snapshot.actions)
               }
             case .legal: legal
             case .social: social
