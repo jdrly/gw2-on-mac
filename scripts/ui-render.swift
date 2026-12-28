@@ -1019,23 +1019,6 @@ func checkStage() async {
     }
   }
 
-  // Skip belongs to the streamed play process. Never cancel Play or count shaders as bytes.
-  do {
-    let b = FakeBackend(ready, [
-      "play": #"echo '@step Preparing shaders'; echo '@progress shaders 123 246'; hold; echo '@done Starting'"#,
-      "skip-prewarm": #"touch "$d/go""#,
-    ])
-    b.stage.button("Play")()
-    await b.until("shader counts") { b.stage.screen.stage.progress?.detail == "123 of 246 shaders" }
-    let skip = b.stage.button("Skip")
-    skip()
-    skip()
-    await b.until("continued Play") { !b.installer.launching }
-    guard b.calls("skip-prewarm").count == 1, b.calls("play") == ["play"], b.installer.preparing == nil,
-          b.installer.session != nil else { stageFail("Skip interrupted Play") }
-    b.remove()
-  }
-
   // An install: its progress on the stage, then the last line without a newline
   do {
     let b = FakeBackend(empty, ["install": #"""
@@ -1315,6 +1298,10 @@ func checkStage() async {
       "play": #"echo "@step Preparing shaders"; echo "@progress shaders 1204 6432"; hold; echo "@step Starting Guild Wars 2"; echo "@done Starting Guild Wars 2.""#,
       "skip-prewarm": #"touch "$d/go"; echo "@done Skipped.""#,
     ])
+    var idleAfterPlay = false
+    b.installer.onIdle = { [weak installer = b.installer] in
+      idleAfterPlay = installer?.launching == false && installer?.preparing == nil
+    }
     b.stage.button("Play")()
     await b.until("the count") { b.installer.preparing?.progress != nil }
     let shown = b.stage.screen.stage
@@ -1326,6 +1313,7 @@ func checkStage() async {
     b.stage.button("Skip")()
     b.installer.skipPreparing()
     await b.until("the game's start") { !b.installer.launching }
+    guard idleAfterPlay else { stageFail("Play did not release a held update after Skip") }
     guard b.calls("skip-prewarm").count == 1, b.calls("play").count == 1, b.installer.preparing == nil, b.stage.flow.blocked == nil,
           let started = b.installer.session?.started, started.timeIntervalSinceNow > -60, b.installer.applySession(["stage": "none"]),
           b.stage.buttons.map(\.title) == ["Starting Guild Wars 2…"] else {
