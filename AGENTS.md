@@ -66,3 +66,27 @@ over workarounds, one push per PR after review) live in
   not config wiring or restating edits.
 - Skip multi-round benchmarks on trivial or non-performance deltas; measure only when a change can
   plausibly move frame rate, frame time, power, or startup latency.
+
+## Native macOS 27 SwiftUI launcher standards
+
+- Target `MACOS_MIN=27.0` (Xcode 27 SDK) in native SwiftUI + AppKit (`src/native/`); never downgrade
+  the deployment target as a fallback.
+- Register bundled fonts at startup and resolve variable `Inter.ttf` weights (`wght` `0x77676874`)
+  and optical size (`opsz` `0x6f70737a` = 14) via CoreText `CTFontDescriptorCreateCopyWithVariation`
+  rather than `.custom(...).weight(...)`.
+- Pad every Dock app icon (`.icns` and runtime `NSApp.applicationIconImage` variants) into Apple's
+  HIG `824x824` continuous squircle centered at `(100, 100)` inside a `1024x1024` transparent canvas
+  with subtle top rim and drop shadow; keep picker tiles full-bleed.
+- Keep native `NSWindow` traffic lights (`fullSizeContentView` + `titlebarAppearsTransparent` +
+  `WindowDragGesture`), use custom dark launcher-kit dropdowns and checkboxes instead of stock Aqua
+  `Picker`/`.checkbox`, use `.scrollIndicators(.never)` with a `4 pt` overlay thumb via
+  `onScrollGeometryChange`, and keep hover subtle and borderless (control-only on pills/switches/buttons,
+  accent-color + pointing hand on links with zero background box, never full-width settings row bands).
+- Suppress system blue focus rings (`.focusEffectDisabled()`), track keyboard-vs-pointer mode with a
+  local `NSEvent` monitor, draw unclipped inset accent focus marks, and gate all continuous
+  `TimelineView` animations on `NSWindow.occlusionState`, `Launcher Animations`, and Reduce Motion so
+  covered or hidden windows drop to 0 fps.
+- Write all player-facing labels, subtitles, and dialogs in plain gameplay terms without Wine/driver
+  jargon or GitHub links in the launcher UI.
+- Verify UI changes locally on the Mac with `@1x`/`@2x` offscreen renders, focus-mark clipping probes,
+  and `(100, 100)-(924, 924)` Dock icon face assertions before pushing.
