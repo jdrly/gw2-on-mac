@@ -10,9 +10,9 @@ scrims, the status, the controls, the texts, the questions and the drawers.
 
 **The icons.** There are four, each an Icon Composer document that `actool` compiles in `build.sh`:
 [`src/AppIcon.icon`](../AppIcon.icon) is the app's own, a dragon, and *Guild Wars 2* in Settings ›
-Launcher. `DockIcons/` has *Charr*, *Aurene* and *Pale Tree*. Each has one SVG layer over a gradient. The document
-itself is `specular`, which gives the icon macOS's rim, and no group in it is. Every stop of the
-gradient has a lightness of at least 14%, so the rim doesn't melt into a dark Dock.
+Launcher. `DockIcons/` has *Charr*, *Aurene* and *Pale Tree*. Each has one SVG layer over a gradient.
+The document itself is `specular`, which gives the icon macOS's rim, and no group in it is. Every stop
+of the gradient has a lightness of at least 14%, so the rim doesn't melt into a dark Dock.
 `scripts/check-launcher.py` checks that. No code of mine draws, pads or scales an icon.
 
 **The symbols.** The SVGs are template images, black paths the window tints: the Discord mark from

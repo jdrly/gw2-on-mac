@@ -71,8 +71,8 @@ open it.
 
 The window opens on the launcher: a dark stage with one main button, and drawers for Settings,
 Social, Legal info and Patch Notes. Offline, the last patch notes that loaded stay. *Install from*
-offers three ways in, with this Mac's macOS and free space under them. If you open the app from its disk image or a temporary
-folder, it only asks you to move it to Applications first.
+offers three ways in, with this Mac's free space under them. If you open the app from its disk image
+or a temporary folder, it only asks you to move it to Applications first.
 
 **Steam.** The app plays with Steam for Mac, the one in your Applications folder. Open it and sign
 in first. The app checks that Steam runs, that you're signed in and that your account has Guild Wars
@@ -106,9 +106,9 @@ app can copy that game instead of downloading 75 GB again. It looks in these pla
   deep, because GameHub doesn't document where it keeps its bottles
 
 Inside each bottle it checks Steam's library and ArenaNet's default folder. A folder counts when it
-has `Gw2-64.exe` and a `Gw2.dat` larger than 1 GB. The list shows the source app, the path, the
-size, and the route. That's Steam if Steam's `appmanifest_1284210.acf` sits next to the game, and
-ArenaNet otherwise. If your copy is somewhere else, use *Choose folder…* or drop the folder on the list. A
+has `Gw2-64.exe` and a `Gw2.dat` larger than 1 GB. The list shows the source app, the path and the
+size. The copy signs in through Steam if Steam's `appmanifest_1284210.acf` sits next to the game, and
+with ArenaNet's launcher otherwise. If your copy is somewhere else, use *Choose folder…* or drop the folder on the list. A
 game folder works, and so does a bottle or wrapper app with the game in it.
 
 GW2 on Mac 0.1's game isn't listed, and *Choose folder…* refuses it and anything else in 0.1's
@@ -295,8 +295,9 @@ window says so.
 
 Open Settings with ⌘, or from the window's top bar. It is a drawer with five tabs: Game, Display,
 Addons, Help and Launcher. A row is a name and one control. Under some is a line about what it does,
-and any row says there why it can't change now or why its last change failed. The defaults are the mix I play with. The settings with a key in the
-table also exist as `gw2om.sh set <key> <value>` for scripting.
+and any row says there why it can't change now or why its last change failed. The defaults are the
+mix I play with. The settings with a key in the table also exist as `gw2om.sh set <key> <value>` for
+scripting.
 
 On this line some settings need pieces of mine that come in later steps. Settings dims them and
 says why under each, `gw2om.sh set` refuses them with the same reason, and `settings.conf` keeps
@@ -523,8 +524,8 @@ What the switch does:
 - The switch only works while the game is closed.
 
 **Your files.** ReShade's settings, log, presets, shaders and screenshots are in one folder outside
-the bottle, `~/Library/Application Support/GW2 on Mac arm64/ReShade`. *Open ReShade folder* in the row shows it in
-Finder.
+the bottle, `~/Library/Application Support/GW2 on Mac arm64/ReShade`. *ReShade folder* › *Open* in
+Settings › Addons shows it in Finder.
 
 | In the ReShade folder | What |
 |---|---|
@@ -534,7 +535,7 @@ Finder.
 | `Shaders/`, `Textures/` | the effects and the images they read, a folder for each pack |
 | `Screenshots/` | ReShade's screenshots |
 
-ReShade's compiled effects go to `~/Library/Caches/GW2 on Mac arm64/reshade`, and *Reset the shader
+ReShade's compiled effects go to `~/Library/Caches/GW2 on Mac arm64/reshade`, and *Clear shader
 cache* empties that folder too. Turning ReShade off, Repair and Uninstall all leave the ReShade
 folder where it is.
 
@@ -568,7 +569,7 @@ the game runs. The files go into the ReShade folder, never into the game folder:
 - A preset of the same name that is already in `Presets` stays, unless it came from a zip, folder or
   file of the same name before. The report says which ones stayed.
 
-Afterwards the row says what went where, which effects the new presets use that aren't in
+Afterwards a message says what went where, which effects the new presets use that aren't in
 `Shaders`, and which of them look like effects that read the depth buffer (MXAO, depth of field,
 RTGI, DisplayDepth), which get none while ReShade sees high network activity. When one preset
 came in and the game is closed, the app asks whether ReShade should start with it. While the game
@@ -849,10 +850,10 @@ engine still counts as installed (`installed=yes`, `engine_installed=old`), and 
 Repair by itself once per launch with the install's step list and progress, waiting while the
 game, ArenaNet's installer, or the bottle's Wine runs. Pressing Play with an old engine runs or
 waits for that Repair and starts the game once it succeeds. An unknown, damaged, or newer engine
-reports `engine_installed=other` and stays on explicit Repair (the *Ready* panel's chip and the
-Engine cell say "Repair to update", and Play refuses and names Repair). Repair downloads the pinned
-engine and replaces the old one atomically, refusing while the game or the bottle's Wine
-runs; a failed download leaves the old engine in place, stops without retrying, and says so
+reports `engine_installed=other` and stays on explicit Repair (the window says *Repair the engine* in
+place of Play, which would refuse and name Repair). Repair downloads the pinned engine and replaces
+the old one atomically, refusing while the game or the bottle's Wine runs; a failed download leaves
+the old engine in place, stops without retrying, and says so
 ([ADR 0016](docs/adr/0016-an-engine-of-another-release-is-replaced-by-repair.md)).
 
 ### Mullion in the engine
@@ -1974,13 +1975,13 @@ arm64 engine in the modes `addon/ui-scale/test/run-stress.sh` lists.
 staged, the addon, the window's art and licences. It
 downloads Sparkle at a pinned version and sha256, compiles in the launcher kit's sources from
 [jdrly/onmac-io](https://github.com/jdrly/onmac-io) (`scripts/onmac-kit.sh` fetches the release
-[`onmac-kit.lock`](onmac-kit.lock) pins and checks its every file on each build) with its font, and compiles the four icons
-with actool.
+[`onmac-kit.lock`](onmac-kit.lock) pins and checks its every file on each build) with its font, and
+compiles the four icons with actool.
 
 - `GW2_ON_MAC_VERSION` sets the version, 0.3.0 by default. `X.Y.Z-dev.N` makes a development build,
   as in SWTOR on Mac, and `X.Y.Z-rc.N` a release candidate, N below 1000 in both. A release
-  candidate is a development build in everything but its name: the chip says "Release candidate ·
-  0.2.0-rc.1" and the release's title "(release candidate)". Its `CFBundleVersion` sorts above
+  candidate is a development build in everything but its name: About and the release's title say
+  "(release candidate)" after the version. Its `CFBundleVersion` sorts above
   every development build of the version and below the release (0.2.0-dev.23 is 0.1.9999.1023,
   0.2.0-rc.1 is 0.1.9999.2001). A plain `X.Y.Z` is a release. Any other form stops the build, and
   so do leading zeros, an X, Y or Z of 10000 or more, and a dev build or release candidate of 0.0.0.
