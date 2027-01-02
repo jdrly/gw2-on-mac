@@ -7,7 +7,7 @@
 #
 #   scripts/eval-built-app.sh [--skip-wine] [--from <older app>] [<app>]
 #     default dist/signed/<name>.app (./build.sh --sign)
-#     --from: the older app makes that install, and this one takes it over
+#     --from: the older app makes that install, this one takes it over, and its Wine starts in there
 #
 # The pinned downloads come from the shared cache (about 200 MB the first time).
 set -euo pipefail
@@ -40,15 +40,18 @@ echo "ok the components are prebuilt.lock's"
 
 tmp="$(mktemp -d)" && tmp="$(cd "$tmp" && pwd -P)"
 home="$tmp/root/home/Library" folder="$(sed -n 's/^APP_FOLDER="\(.*\)"$/\1/p' src/gw2om.sh)"
+support="$home/Application Support/$folder" log="$home/Logs/$folder/install.log"
 private=(env -i "PATH=$tmp/bin:/usr/bin:/bin:/usr/sbin:/sbin" "HOME=$tmp/root/home" "CFFIXED_USER_HOME=$tmp/root/home"
   "USER=$(id -un)" "TMPDIR=$tmp" LANG=en_US.UTF-8 "GW2_ON_MAC_ROOT=$tmp/root" GW2_ON_MAC_ALLOW_WINE=1)
 launcher=""
 limited() { /usr/bin/perl -e 'alarm shift; exec @ARGV or die "$!\n"' "$@"; }
 cleanup() {
   [ -z "$launcher" ] || kill -9 "$launcher" 2>/dev/null || true
-  local engine="$home/Application Support/$folder/engine"
-  [ ! -x "$engine/bin/wineserver" ] ||
-    limited 10 "${private[@]}" "WINEPREFIX=${engine%/*}/bottle" "$engine/bin/wineserver" -k >/dev/null 2>&1 || true
+  local end
+  for end in -k -w; do
+    [ ! -x "$support/engine/bin/wineserver" ] ||
+      limited 10 "${private[@]}" "WINEPREFIX=$support/bottle" "$support/engine/bin/wineserver" "$end" >/dev/null 2>&1 || true
+  done
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -101,8 +104,7 @@ cp "$engine" "$home/Caches/$folder/downloads/$(basename "$(pin ENGINE_URL)")"
 gw2om() { limited 240 "${private[@]}" /bin/bash "${by:-$app}/Contents/Resources/gw2om.sh" "$@"; }
 state() { gw2om status | grep -E '^(installed|engine_installed|engine_sync|busy)=' | tr '\n' ' '; }
 by="$FROM" gw2om install import "$tmp/game" --copy --confirm-path "$tmp/game" --confirm-bytes $((1100 * 1048576)) >"$tmp/out" 2>&1 ||
-  { tail -20 "$tmp/out" "$home/Logs/$folder/install.log" >&2; die "the app's parts in the engine, or its Wine"; }
-! grep -aiE 'version mismatch|dyld\[|Library not loaded|Symbol not found' "$home/Logs/$folder/install.log" >&2 || die "Wine's start"
+  { tail -20 "$tmp/out" "$log" >&2; die "the app's parts in the engine, or its Wine"; }
 if [ -n "$FROM" ]; then
   by="$FROM" gw2om set fpscap 60 >"$tmp/out" || die "a setting of the older app: $(cat "$tmp/out")"
   before="$(state)"
@@ -112,5 +114,14 @@ if [ -n "$FROM" ]; then
 fi
 now="$(state)"
 [ "$now" = "installed=yes engine_installed=yes busy=none engine_sync=ok " ] || die "the install says $now"
-[ -z "$FROM" ] || echo "ok an install of $(plutil -extract CFBundleShortVersionString raw "$FROM/Contents/Info.plist") is taken over with its settings ($before)"
-echo "ok the engine with this app's parts in it, and a bottle made by its Wine"
+if [ -n "$FROM" ]; then
+  echo "ok an install of $(plutil -extract CFBundleShortVersionString raw "$FROM/Contents/Info.plist") is taken over with its settings ($before)"
+  # (a repair starts no Wine: until here only the older app's parts have run)
+  gw2om env >"$tmp/out"
+  play=()
+  while IFS= read -r line; do play+=("$line"); done <"$tmp/out"
+  limited 120 "${private[@]}" "${play[@]}" "$support/engine/bin/wine" cmd /c exit 0 </dev/null >>"$log" 2>&1 ||
+    { tail -20 "$log" >&2; die "this app's Wine in the older install"; }
+fi
+! grep -aiE 'version mismatch|dyld\[|Library not loaded|Symbol not found' "$log" >&2 || die "Wine's start"
+echo "ok the engine with this app's parts in it, and its Wine $([ -n "$FROM" ] && echo "starts in that install" || echo "made the bottle")"

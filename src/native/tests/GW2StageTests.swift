@@ -21,6 +21,7 @@ extension GW2ModelTests {
       ("Play goes on into the game after Skip", skipShaders),
       ("Buy gems is for one start", buyGems),
       ("a game already running is followed to its end", followed),
+      ("the next Play follows its own game", playedAgain),
       ("Show Game never starts a game", showGame),
       ("an update of the app waits for the job and the game", appUpdate),
       ("the engine: what Play settles and what needs Repair", engineSync),
@@ -423,6 +424,25 @@ extension GW2ModelTests {
     try box.set(GW2Sandbox.ready)
     try box.write("session-status.sh", "echo stage=none; echo game=no; echo watching=no")
     try await box.until("the end") { model.session == nil && model.titles == ["Play"] }
+  }
+
+  // The loop of the last game still rests when Play starts the next one, and ends without its rest
+  private static func playedAgain() async throws {
+    let box = try GW2Sandbox(with(GW2Sandbox.ready, ["session": "live"]), [
+      "play": "echo '@done Starting Guild Wars 2.'", "session-status": "echo stage=none; echo game=no; echo watching=yes",
+    ])
+    defer { box.remove() }
+    let monitor = GW2SessionMonitor(find: { _, _ in nil })
+    let model = try await box.model(monitor: monitor)
+    try await box.until("the wait for a restart") { model.session?.watching == true }
+    try box.write("session-status.sh", "echo stage=playing; echo game=yes; echo watching=yes")
+    try model.press("Play")
+    try await box.until("the game") { model.panel == .playing }
+    // (the old loop rests 1 s, the new one 5 s)
+    try await Task.sleep(for: .milliseconds(1200))
+    let looks = box.calls("session-status").count
+    monitor.onChange()
+    try await box.until("a look at once", seconds: 2) { box.calls("session-status").count > looks }
   }
 
   private static func showGame() async throws {

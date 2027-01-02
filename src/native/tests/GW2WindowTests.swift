@@ -272,6 +272,7 @@ extension GW2ModelTests {
       ("Cmd+Q waits for a change being saved, and shows a refused one", quitSaving),
       ("Cmd+Q asks before it stops a job, within 3 s of a 10 s one", quitWorking),
       ("Cmd+Q never leaves a job that can't stop halfway", quitHolding),
+      ("a quit shows the window of a hidden app", quitHidden),
     ]
   }
 
@@ -373,5 +374,23 @@ extension GW2ModelTests {
       try await deaf.until("the second question") { second.alerts.count == 2 }
       try check(second.ends == 0 && other.busy, "the quit leaves the job halfway")
     }
+  }
+
+  // The other quits stand in for the window. This one has the app's own.
+  private static func quitHidden() async throws {
+    let box = try GW2Sandbox(GW2Sandbox.ready, ["repair": "echo '@phase 1'; hold; echo '@done Repaired.'"])
+    defer { box.remove() }
+    let model = try await box.model()
+    var asked = 0
+    let app = GW2App(model: model, terminate: {}, showAlert: { _ in asked += 1 }), window = app.makeWindow()
+    defer { window.close() }
+    app.window = window
+    _ = try await GW2Camera(window)
+    model.change("repair")
+    try await box.until("the repair") { model.stepIndex == 0 }
+    NSApp.hide(nil)
+    try await box.until("the app to hide") { NSApp.isHidden && !window.isVisible }
+    try check(app.applicationShouldTerminate(NSApp) == .terminateCancel && asked == 1, "no question")
+    try await box.until("the window", seconds: 3) { !NSApp.isHidden && window.isVisible }
   }
 }

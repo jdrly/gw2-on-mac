@@ -219,7 +219,8 @@ enum GW2ModelTests {
 
   // MARK: - What gw2om.sh says
 
-  private static var replyCases: [Case] { [("gw2om.sh's lines and reasons", replies), ("what starts by itself", nextSteps)] }
+  private static var replyCases: [Case] { [("gw2om.sh's lines and reasons", replies), ("a script that doesn't answer or end", timeLimits),
+                                                  ("what starts by itself", nextSteps)] }
 
   private static func replies() throws {
     // cut inside a word, inside a character and at the end
@@ -263,6 +264,21 @@ enum GW2ModelTests {
       try check(got?.text == text && got?.fraction == fraction, "\(line): \(got?.text ?? "nothing"), \(got?.fraction ?? -1)")
     }
     for line in ["@progress x 1", "@progress x -1 2", "@progress x 1 y", "progress x 1 2"] { try check(GW2Progress(line: line) == nil, line) }
+  }
+
+  private static func timeLimits() async throws {
+    let box = try GW2Sandbox(GW2Sandbox.ready, [
+      "slow": "echo a=1; exec sleep 30", "deaf": "trap '' TERM; echo a=1; while :; do sleep 0.1; done", "child": "echo a=1; sleep 6 & exit 0",
+    ])
+    defer { box.remove() }
+    let backend = GW2BackendClient(resources: box.folder)
+    // the KILL comes 2 s after the TERM, and a child that keeps the pipe open gets 1 s
+    for (command, limit, end, times) in [("slow", 0.3, .timedOut, 0.3...2), ("deaf", 0.3, .timedOut, 2.3...4), ("child", nil, .exited(0), 1...3)]
+      as [(String, TimeInterval?, GW2Reply.End, ClosedRange<Double>)] {
+      var reply = GW2Reply()
+      let took = await ContinuousClock().measure { reply = await backend.run([command], timeout: limit) } / .seconds(1)
+      try check(reply.end == end && reply.values == ["a": "1"] && times.contains(took), "\(command) after \(took) s: \(reply.end), \(reply.values)")
+    }
   }
 
   private static func nextSteps() throws {

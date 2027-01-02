@@ -184,9 +184,11 @@ struct GW2BackendClient: Sendable {
     var errorTail = Data()
     var pipes = [output, errors].map { pollfd(fd: $0.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0) }
     var chunk = [UInt8](repeating: 0, count: 65536)
-    let deadline = timeout.map { Date(timeIntervalSinceNow: $0) }
-    var killAt: Date?
-    var exitedAt: Date?
+    // (a script that slept with the Mac isn't late)
+    let clock = SuspendingClock()
+    let deadline = timeout.map { clock.now + .seconds($0) }
+    var killAt: SuspendingClock.Instant?
+    var exitedAt: SuspendingClock.Instant?
     func receive(_ text: String) {
       reply.receive(text)
       line(text)
@@ -195,6 +197,7 @@ struct GW2BackendClient: Sendable {
       if poll(&pipes, nfds_t(pipes.count), 250) > 0 {
         for index in pipes.indices where pipes[index].fd >= 0 && pipes[index].revents != 0 {
           let count = read(pipes[index].fd, &chunk, chunk.count)
+          if count < 0, errno == EINTR { continue }
           if count <= 0 { pipes[index].fd = -1; continue }
           if index == 0 {
             reader.feed(Data(chunk[..<count])).forEach(receive)
@@ -204,11 +207,11 @@ struct GW2BackendClient: Sendable {
           }
         }
       }
-      let now = Date()
+      let now = clock.now
       if let limit = killAt ?? deadline, now >= limit, process.isRunning {
         // (a question that gets no answer: nothing to put back)
         if killAt == nil {
-          killAt = now.addingTimeInterval(2)
+          killAt = now + .seconds(2)
           process.terminate()
         } else {
           kill(process.processIdentifier, SIGKILL)
@@ -216,7 +219,7 @@ struct GW2BackendClient: Sendable {
       }
       // Something the script started can hold the pipe open after it has ended.
       if !process.isRunning {
-        if let exitedAt, now.timeIntervalSince(exitedAt) > 1 { break }
+        if let exitedAt, now - exitedAt > .seconds(1) { break }
         exitedAt = exitedAt ?? now
       }
     }

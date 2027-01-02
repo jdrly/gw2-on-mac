@@ -19,9 +19,9 @@ gate that stops the next one.
 - **The traffic lights are AppKit's own**, 19 pt in from the top and the left, which an empty unified
   toolbar does. The window has no full screen and no state restoration. Its frame is saved, and one
   that was on a display that is gone comes back onto a screen.
-- **A quit is answered at once.** While something runs, the app calls the quit off, shows its window and
-  says what runs. *Cancel & Quit* stops it, waits for the script to put things back, and quits. Nothing
-  answers AppKit later, and no quit is called off without a word.
+- **A quit is answered at once.** While something runs, the app calls the quit off, shows its window,
+  also when it was hidden, and says what runs. *Cancel & Quit* stops it, waits for the script to put
+  things back, and quits. Nothing answers AppKit later, and no quit is called off without a word.
 - **A process is the game when what it runs is `Gw2-64.exe` in this app's bottle.** I read that from the
   kernel (`KERN_PROCARGS2`): the program Wine was given, its first argument, and its `WINEPREFIX`. The
   game's path anywhere else doesn't count, nor does the bundle macOS names for it, since my Mac driver
@@ -43,7 +43,7 @@ gate that stops the next one.
 |---|---|---|
 | G1 | a late answer to a quit, a stripped animation, SwiftUI's `Link`, a wide shadow, the system's blue ring, Inter without its optical size, tabs made late, `UserDefaults.standard`, a dark or doubled rim on an icon | `scripts/check-launcher.py`, in Checks' free `lint` and in `scripts/verify.sh` |
 | G2 | what Swift 6 refuses, with strict concurrency and warnings as errors, as it ships and with the tests | `scripts/verify.sh --scope swift` on Linux, to SIL |
-| G3 | traffic lights more than 1.5 pt off, missing menus, a drawer or a tab that jumps, a quit that takes over 3 s during a job of 10 s | `./build.sh --test-model`, in a real window of which at most 2 pt are on screen |
+| G3 | traffic lights more than 1.5 pt off, missing menus, a drawer or a tab that jumps, a quit that takes over 3 s during a job of 10 s or leaves the app hidden | `./build.sh --test-model`, in a real window of which at most 2 pt are on screen |
 | G4 | a helper, another bottle's game or a cut-off answer of the kernel counted as the game | the same, on made-up arguments and real processes |
 | G5 | a check that writes my preferences | the same, and G6: a test has its own, the signed app may write none, and both runs end by looking at mine |
 | G6 | a broken signature, test code in a release, components that aren't the pinned ones, an app that doesn't open its window or doesn't quit | `scripts/eval-built-app.sh` on the signed app |

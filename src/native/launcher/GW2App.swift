@@ -14,7 +14,7 @@ final class GW2App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
   private let terminate: @MainActor () -> Void
   private let showAlert: (@MainActor (GW2QuitAlert) -> Void)?
   private let reveal: (@MainActor () -> Void)?
-  private var window: NSWindow?
+  var window: NSWindow?
   private var startup: Task<Void, Never>?
   private var presented = false
   private(set) var quitting = false
@@ -248,6 +248,7 @@ final class GW2App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
 
   private func bringToFront() {
     if let reveal { return reveal() }
+    if NSApp.isHidden { NSApp.unhide(nil) }
     guard presented, let window else { return present() }
     if window.isMiniaturized { window.deminiaturize(nil) }
     window.makeKeyAndOrderFront(nil)
@@ -306,8 +307,14 @@ final class GW2App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
     return .terminateNow
   }
 
-  private func askToQuit() {
+  // A quit from the Dock or a logout can find another app in front, which macOS may leave there
+  private func callAttention() {
     bringToFront()
+    NSApp.requestUserAttention(.criticalRequest)
+  }
+
+  private func askToQuit() {
+    callAttention()
     guard !quitting, !alertOpen, let info = model.quitAlert else { return }
     alertOpen = true
     if let showAlert { return showAlert(info) }
@@ -341,7 +348,7 @@ final class GW2App: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIte
       _ = await wait(savingTime) { !self.model.settings.saving }
       quitting = false
       // A change that was refused is shown, not lost
-      guard model.settings.failure == nil else { return bringToFront() }
+      guard model.settings.failure == nil else { return callAttention() }
       // (gw2om.sh ends the change it has begun without the app)
       savingWaited = true
       terminate()

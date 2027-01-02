@@ -916,7 +916,7 @@ final class GW2LauncherModel: ObservableObject {
   private func follow(_ next: GW2Session) {
     session = next
     // A new Play takes over from the loop before it, whose answer belongs to the old launch
-    pollTask?.cancel()
+    stopPolling()
     pollTask = Task { [weak self] in
       while !Task.isCancelled, let self, let session {
         let reply = await backend.query(session.statusArguments)
@@ -928,12 +928,23 @@ final class GW2LauncherModel: ObservableObject {
   }
 
   private func rest(_ interval: Duration) async {
-    defer { napSkipped = false }
-    guard !napSkipped else { return }
+    guard !napSkipped else {
+      napSkipped = false
+      return
+    }
     let task = Task { _ = try? await Task.sleep(for: interval) }
     nap = task
     await task.value
+    // (the loop that took over has a nap of its own)
+    if nap == task { nap = nil }
+  }
+
+  private func stopPolling() {
+    pollTask?.cancel()
+    pollTask = nil
+    nap?.cancel()
     nap = nil
+    napSkipped = false
   }
 
   private func receive(session reply: GW2Reply) {
@@ -948,9 +959,7 @@ final class GW2LauncherModel: ObservableObject {
   }
 
   private func endSession() {
-    pollTask?.cancel()
-    pollTask = nil
-    nap?.cancel()
+    stopPolling()
     if session != nil { sessionEnded = Date() }
     session = nil
     updater.relaunchIfWaiting()

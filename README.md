@@ -2239,16 +2239,16 @@ and `--self-test` runs its unit tests.
   and with its tests, with strict concurrency and warnings as errors. It needs a Swift 6 toolchain and
   the macOS SDK; `GW2_ON_MAC_SWIFT_TOOLCHAIN` and `GW2_ON_MAC_MACOS_SDK` say where.
 - On a Mac, `./build.sh --test-model` builds the launcher with `src/native/tests` as an app of its own
-  and checks it: the traffic lights' place and the menus of a real window off screen, ⌘Q during a job,
-  which process counts as the game, the window's frame after a display is gone, the focus rings, the
-  icons, what each button and row does, and the drawer and its tabs as they slide, with a made-up
-  `gw2om.sh` and preferences of its own. It needs the display on. The app never activates, and no more
-  than 2 pt of a window shows.
+  and checks it: the traffic lights' place and the menus of a real window off screen, ⌘Q during a job
+  and in a hidden app, which process counts as the game, the window's frame after a display is gone,
+  the focus rings, the icons, what each button and row does, and the drawer and its tabs as they slide,
+  with a made-up `gw2om.sh` and preferences of its own. It needs the display on. The app never
+  activates, and no more than 2 pt of a window shows.
 - `scripts/eval-built-app.sh` checks a signed app itself: its signature, that it has no test code, its
   components against `prebuilt.lock`, that its window opens and quits, and its own `gw2om.sh` with the
   real engine and a new bottle. `--from <an older app>` has that one make the install, and the new one
-  take it over. All of it happens in a folder of its own, my preferences stay as they are, and neither
-  the game nor Steam starts. The launcher's window is there for about a second.
+  take it over and start its Wine there. All of it happens in a folder of its own, my preferences stay
+  as they are, and neither the game nor Steam starts. The launcher's window is there for about a second.
 
 `scripts/ui-render.sh` runs the launcher's checks and then draws every state of the window into
 `work/app-renders/`, at 1100x700 and 760x540. It needs no built app.

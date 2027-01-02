@@ -132,7 +132,11 @@ final class GW2GameSettings: ObservableObject {
   private func settle(_ id: UUID, taken: Bool) {
     guard let index = changes.firstIndex(where: { $0.id == id }) else { return }
     let change = changes.remove(at: index)
-    if taken { saved[change.key] = change.value }
+    if taken {
+      saved[change.key] = change.value
+      // (an earlier change of this row was refused while this one waited)
+      if failure?.row == change.key { failure = nil }
+    }
     layer()
     onChange()
     if changes.isEmpty { read() }

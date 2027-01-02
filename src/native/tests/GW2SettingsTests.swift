@@ -129,7 +129,7 @@ extension GW2ModelTests {
   private static func changing() throws -> GW2Sandbox {
     try GW2Sandbox(GW2Sandbox.ready, [
       "set": lock + #"""
-        if [ -e "$d/refuse-$2" ]; then echo "@error No room for $2."; else
+        if rm "$d/refuse-$2" 2>/dev/null; then echo "@error No room for $2."; else
         { grep -v "^$2=" "$d/settings"; echo "$2=$3"; } >"$d/new"; mv "$d/new" "$d/settings"; echo "@done $2"; fi; rmdir "$d/lock"
         """#,
       "reset-shaders": lock + #"echo "@done Empty."; rmdir "$d/lock""#,
@@ -165,6 +165,16 @@ extension GW2ModelTests {
     model.modal?.primaryAction.action()
     try await box.until("the reinstall") { model.action == nil }
     try check(model.row("reinstall-engine")?.error == "No network." && model.finished == nil, "a failed action")
+
+    // refused, and then taken with another value
+    try box.write("refuse-fpscap", "")
+    model.openSettings(.display)
+    model.change("fpscap", "60")
+    try await box.until("the first change") { box.calls("set").last == "set fpscap 60" }
+    model.change("fpscap", "120")
+    try await box.until("both changes") { !settings.saving }
+    try check(settings.values["fpscap"] == "120" && settings.failure == nil && !box.has("refuse-fpscap"),
+              "the change after a refused one: \(settings.failure?.message ?? "no reason"), \(settings.values["fpscap"] ?? "")")
   }
 
   private static func addons() async throws {
