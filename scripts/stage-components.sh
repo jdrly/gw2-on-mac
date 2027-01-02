@@ -103,7 +103,10 @@
 # pull request's sandbox reads the switches a dev build's does:
 # when a build drops or adds one, these lines change with it.
 #
-#   scripts/stage-components.sh [--fetch | --pack <tag> | --standin | --verify-release <components>]
+#   scripts/stage-components.sh [--fetch | --pack <tag> | --standin |
+#                                --verify-release <components> | --verify-signed <components>]
+# --verify-release: an app's components are the pins', file for file, before I sign them.
+# --verify-signed: the same once its libraries have my signature in place of their build's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -369,14 +372,16 @@ if [ "${1:-}" = --standin ]; then
   exit 0
 fi
 
-if [ "${1:-}" = --verify-release ]; then
+VERIFY=""
+case "${1:-}" in --verify-release|--verify-signed) VERIFY=$1 ;; esac
+if [ -n "$VERIFY" ]; then
   [ -d "${2:-}" ] && [ ! -L "$2" ] || die "expected the app's components directory"
   scratch=$(mktemp -d)
   trap 'rm -rf "$scratch"' EXIT
   P="$scratch/prebuilt"
 fi
 
-if [ "${1:-}" = --fetch ] || [ "${1:-}" = --verify-release ] || [ ! -d "$WS" ]; then
+if [ "${1:-}" = --fetch ] || [ -n "$VERIFY" ] || [ ! -d "$WS" ]; then
   [ -f "$LOCK" ] || die "no workspace at $WS and no prebuilt.lock"
   tag="$(lock_get tag)" file="$(lock_get file)" want="$(lock_get sha256)"
   [ -n "$tag" ] && [ -n "$file" ] && [ -n "$want" ] || die "prebuilt.lock needs tag=, file= and sha256="
@@ -445,7 +450,7 @@ if [ "${1:-}" = --fetch ] || [ "${1:-}" = --verify-release ] || [ ! -d "$WS" ]; 
     echo "$(kk_line "$P.kk"), fetched ${url##*/} ($sum)" >>"$P.new/STAGED"
     rm -rf "$P.kk"
   fi
-  if [ "${1:-}" = --verify-release ]; then
+  if [ -n "$VERIFY" ]; then
     for k in $WINE_KINDS fex kosmickrisp; do
       url="$(lock_get "${k}_url")"
       # (dwrite may have no pin yet; an app that carries one anyway differs from the pins below)
@@ -456,8 +461,16 @@ if [ "${1:-}" = --fetch ] || [ "${1:-}" = --verify-release ] || [ ! -d "$WS" ]; 
     done
     need "$P.new/ui-scale/version.dll" "$P.new/ui-scale/gw2-ui-scale.ini"
     rm "$P.new/STAGED" "$P.new"/*/SHA256SUMS
-    [ -z "$(find "$2" ! -type f ! -type d -print)" ] && diff -qr "$P.new" "$2" ||
-      die "the app's components differ from prebuilt.lock before signing"
+    app_components=$2
+    [ -z "$(find "$2" ! -type f ! -type d -print)" ] || die "the app's components have a link in them"
+    if [ "$VERIFY" = --verify-signed ]; then
+      app_components="$scratch/app"
+      cp -R "$2" "$app_components"
+      # (a signature that is removed leaves the room it had in the library's header: the same for both first)
+      find "$P.new" "$app_components" -type f \( -name '*.so' -o -name '*.dylib' \) \
+        -exec codesign --force --sign - --signature-size 65536 {} \; -exec codesign --remove-signature {} \; 2>/dev/null
+    fi
+    diff -qr "$P.new" "$app_components" || die "the app's components differ from prebuilt.lock"
     exit 0
   fi
   rm -rf "$P" && mv "$P.new" "$P"

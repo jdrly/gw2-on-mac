@@ -10,9 +10,10 @@ check "a session's watcher waits for the game" kill -0 "$wp"
 mkdir -p "$CACHE/downloads" && echo x >"$CACHE/downloads/x"
 # (what a staging of the game's own bundle cut short left goes too)
 mkdir -p "$IA.new/Contents"; lsr_standin
+printf 'future=on\nnot a setting\n' >>"$AD/settings.conf"
 out=$(g uninstall 2>&1) && rc=0 || rc=$?
 unset GW2_ON_MAC_LSREGISTER
-check "uninstall exits 0" [ "$rc" = 0 ]
+check "uninstall exits 0, with lines in settings.conf this version doesn't know" [ "$rc" = 0 ]
 check "the game's own bundle taken out of LaunchServices once, while it was still there, then removed" \
   eval '[ "$(lsr_calls)" = "-u $IA" ] && has "$LSR_LOG.held" "Info.plist.*AppIcon.icns.*Assets.car" && [ ! -e "$IA" ] && [ ! -e "$IA.new" ]'
 check "the phases 1-3" [ "$(echo "$out" | grep '^@phase' | tr '\n' ' ')" = "@phase 1 @phase 2 @phase 3 " ]
@@ -22,7 +23,7 @@ check "  the session's watcher stopped" sh -c "! kill -0 $wp 2>/dev/null"
 check "its caches are gone" eval '[ ! -e "$CACHE" ]'
 check "the per-user cache folder's dxmt/ stays (another setup's)" other_dxmt_kept
 check "the logs stay" [ -f "$LOGS/install.log" ]
-check "status: not installed" [ "$(st installed engine_installed)" = no/no ]
+check "status: not installed" [ "$(st installed engine_installed engine_sync)" = no/no/ ]
 rm -rf "$AD"
 
 section "ArenaNet route"

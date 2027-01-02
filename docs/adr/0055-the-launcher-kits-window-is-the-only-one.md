@@ -1,7 +1,9 @@
 # The launcher kit's window is the only one
 
 Decided 2026-12-25. Status: accepted. `arm64` only. Issue #639. Amends ADR 0040 and ADR 0046, and the
-Settings places named in ADRs 0019, 0020, 0032, 0035 and 0051.
+Settings places named in ADRs 0019, 0020, 0032, 0035 and 0051. Amended 2027-01-02 by ADR 0062: the
+window is my own over the kit's types (`GW2App`, `GW2Window`), not the kit's shell, and Settings has a
+fifth tab, Launcher. Only one window, where the app installs from and why not `launcherWindow()` stay.
 
 0.3.0 takes the look my game launchers share, from the launcher kit `onmac-kit.lock` pins. Until this
 issue the kit's shell was compiled in and drawn only by `scripts/ui-render.sh`, next to the window and

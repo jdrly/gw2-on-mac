@@ -5,12 +5,12 @@ section "Repair and Settings › Help"
 sessions_reset
 T="$ENG/lib/wine/dxgi/dxmt"
 echo "an earlier build" >"$T/aarch64-windows/d3d11.dll"; echo v0.80-500-g0123456 >"$T/.gw2om-dxmt"
-check "my DXMT fork in the engine (an earlier version's): graphics=switch" [ "$(st graphics mullion_tree)" = switch/old ]
+check "my DXMT fork in the engine (an earlier version's): graphics=switch, engine_sync=needs_sync" [ "$(st graphics mullion_tree engine_sync)" = switch/old/needs_sync ]
 : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
 check "  Play puts Mullion in before Wine starts, and says so" eval 'dxgi_is mullion && echo "$out" | grep -q "^Mullion (.*) draws the game$" && has "$LOGS/session.env" "^MULLION_COMMIT=$(sed -n "s/^commit: //p" "$COMP/mullion/VERSION")$"'
 watch_done
 echo "something else" >"$T/aarch64-windows/d3d11.dll"
-check "graphics=other: a file of this version's Mullion that changed" [ "$(st graphics mullion_tree)" = other/other ]
+check "graphics=other, engine_sync=needs_repair: a file of this version's Mullion that changed" [ "$(st graphics mullion_tree engine_sync)" = other/other/needs_repair ]
 : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?
 check "  Play refuses, says Repair, starts no Wine and leaves the engine as it is" eval '[ "$rc" != 0 ] && echo "$out" | grep -q "^@error .*Click Repair" && ! grep -q "^wine " "$STANDIN_LOG" && has "$T/aarch64-windows/d3d11.dll" "something else"'
 watch_done
@@ -32,7 +32,7 @@ replace_during_start() {
 }
 replace_during_start repair
 check "repair exits 0, unpacking the engine again" eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again"'
-check "graphics=yes after repair, the engine as it ships with Mullion in its tree" eval '[ "$(st graphics)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is mullion && steamclient_is'
+check "graphics=yes and engine_sync=ok after repair, the engine as it ships with Mullion in its tree" eval '[ "$(st graphics engine_sync)" = yes/ok ] && [ "$(engine_diff)" = "$SDK_DIFF" ] && dxgi_is mullion && steamclient_is'
 check "  repair says what draws the game" eval 'echo "$out" | grep -q "^@done Repaired: .* The game draws with Mullion ("'
 check "  the Retina setting saved during the session is in the registry" reg "$ALL_MAC" RetinaMode n
 g set retina on >/dev/null
@@ -42,7 +42,7 @@ g repair >/dev/null 2>&1
 check "  repair puts both back" eval 'dxgi_is mullion && [ "$(st graphics)" = yes ]'
 # An ntdll.so that is neither the engine's own nor mine, and no engine's own next to it
 echo "something else" >"$NT/ntdll.so" && rm -f "$NT/ntdll.so.engine"
-check "wine_ready=other: an ntdll.so that is neither the engine's own nor mine, and none next to it" [ "$(st wine_ready wine_file)" = other/other ]
+check "wine_ready=other, engine_sync=ok since Play starts: an ntdll.so that is neither the engine's own nor mine, and none next to it" [ "$(st wine_ready wine_file engine_sync)" = other/other/ok ]
 : >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
 check "  Play says Repair and leaves it as it is" eval 'echo "$out" | grep -q "^@warn The engine.s ntdll.so is neither its own nor mine. Click Repair." && has "$NT/ntdll.so" "something else"'
 watch_done
@@ -58,8 +58,8 @@ check "  and says which ntdll.so, winemac.so and FEX are in the engine" has <(ec
 check "  wine.app untouched" [ "$(wineapp_sums "$ENG")" = "$(wineapp_sums "$S")" ]
 # A winemac.so that is neither the engine's own nor mine, and no engine's own next to it
 echo "something else" >"$NT/winemac.so" && rm -f "$NT/winemac.so.engine"
-check "macdrv_ready=other: a winemac.so that is neither the engine's own nor mine, and none next to it" \
-  [ "$(st macdrv_ready macdrv_file)" = "other/other" ]
+check "macdrv_ready=other, engine_sync=needs_repair: a winemac.so that is neither the engine's own nor mine, and none next to it" \
+  [ "$(st macdrv_ready macdrv_file engine_sync)" = other/other/needs_repair ]
 out=$(g repair 2>&1) && rc=0 || rc=$?
 check "  repair unpacks the engine again and puts the winemac.so Settings asks for in: $MYDRV, and the ntdll.so: $MYWINE" \
   eval '[ "$rc" = 0 ] && echo "$out" | grep -q "unpacking the engine again" && winemac_is $MYDRV && ntdll_is $MYWINE && [ "$(st macdrv_ready)" = yes ] && [ "$(engine_diff)" = "$SDK_DIFF" ]'
@@ -77,6 +77,11 @@ check "  Play puts the engine's own mmdevapi.dll back, nothing next to it" \
 watch_done
 check "  the next change writes settings.conf without blishhud" \
   eval 'g set launchopts -maploadinfo >/dev/null && ! grep -q blishhud "$AD/settings.conf"'
+printf 'future=on\nfpscap=999\nlauncher=\nnot a setting\n=\n' >>"$AD/settings.conf"
+check "keys, values and lines in settings.conf this version doesn't know: status, Play, Repair and Clear shader cache work as before" \
+  eval '[ "$(st installed engine_sync)/$(sett fpscap launcher launchopts)" = yes/ok/off/off/-maploadinfo ] && GW2_ON_MAC_WATCH_GRACE=0 g play >/dev/null 2>&1 && started && watch_done && g repair >/dev/null 2>&1 && g reset-shaders >/dev/null 2>&1'
+check "  and the next change leaves them out" \
+  eval 'g set launchopts -maploadinfo >/dev/null && ! grep -q -e future -e 999 -e "not a setting" "$AD/settings.conf"'
 echo "something else" >"$MMDEVF" && echo "not the engine's" >"$MMDEVF.engine"
 out=$(g repair 2>&1)
 check "  a kept mmdevapi.dll that isn't the engine's own never goes in" \
@@ -191,8 +196,47 @@ check "an earlier version's manifest: Play brings it to this version" [ "$(pluti
 check "  the manifest names the engine's build" eval '[ "$(plutil -extract engine raw -o - "$MF")/$(plutil -extract engine_dxmt raw -o - "$MF")" = mach9-v0.8.1/1308b66e930 ]'
 check "  the interface addon in the game folder for its import bodies, with the larger interface off" upd_addon
 watch_done
+for lost in "" "gw2-on-mac ui-scale, an earlier build"; do
+  rm -f "$GD/version.dll"; [ -z "$lost" ] || echo "$lost" >"$GD/version.dll"
+  out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1); started
+  check "  ${lost:-the addon gone from the game folder}: the next Play of the same version puts this app's in" upd_addon
+  watch_done
+done
+echo "another addon" >"$GD/version.dll"
+GW2_ON_MAC_WATCH_GRACE=0 g play >/dev/null 2>&1; started
+check "  another program's version.dll: Play leaves it" has "$GD/version.dll" "another addon"
+watch_done
 cp "$SANDBOX/ui-dll.keep" "$COMP/ui-scale/version.dll"
 rm -f "$GD/version.dll" "$GD/gw2-ui-scale.ini"
+# An update of the app over this install: a clone of it with a later version and other builds of its
+# parts, run from its own folder
+VA=$(st version) AC=$COMP AO=$GW2OM BR="$SANDBOX/app-b/${APP##*/}/Contents/Resources"
+mkdir -p "$SANDBOX/app-b" && cp -Rp "$APP" "$SANDBOX/app-b/"
+sed -i '' 's/^version=.*/version=99.0.0/' "$BR/app.properties"
+sed -i '' "s/^commit: .*/commit: $(printf 'b%.0s' $(seq 40))/" "$BR/components/mullion/VERSION"
+for f in mullion/aarch64-windows/d3d11.dll ntdll/ntdll.so macdrv/winemac.so kosmickrisp/libvulkan_kosmickrisp.dylib gw2steamclient/gw2steamclient.dll gw2steamclient/gw2steamclient.so; do
+  [ ! -f "$BR/components/$f" ] || echo "the next version's" >>"$BR/components/$f"
+done
+engine_sums() { (cd "$ENG" && find . -type f -exec shasum -a 256 {} + | LC_ALL=C sort); }
+parts_in() { dxgi_is mullion && ntdll_is $MYWINE && winemac_is $MYDRV && kk_is "$(kkb && echo mine || echo engine)" && steamclient_is; }
+cp "$AD/settings.conf" "$SANDBOX/settings.a"; engine_sums >"$SANDBOX/engine.a"
+COMP="$BR/components" GW2OM="$BR/gw2om.sh"
+check "an update of the app: engine_sync=needs_sync, and status changes nothing" \
+  eval '[ "$(st version installed installed_version engine_sync)" = "99.0.0/yes/$VA/needs_sync" ] && ! parts_in && [ "$(engine_sums)" = "$(cat "$SANDBOX/engine.a")" ]'
+lock_up
+out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?
+check "  a session of the version before holds its lock: the new version's helper sees it, and its Play refuses and changes nothing" \
+  eval '"$BR/helpers/sessionlock" held "$AD/.session.lock" && [ "$rc" != 0 ] && echo "$out" | grep -q "^@error " && [ "$(engine_sums)" = "$(cat "$SANDBOX/engine.a")" ]'
+lock_down
+: >"$STANDIN_LOG"; out=$(GW2_ON_MAC_WATCH_GRACE=0 g play 2>&1) && rc=0 || rc=$?; started
+check "  Play puts its parts in by itself and starts the game: engine_sync=ok, the settings as they were" \
+  eval '[ "$rc" = 0 ] && parts_in && grep -q "^wine .*Gw2-64.exe" "$STANDIN_LOG" && [ "$(st installed_version engine_sync)" = 99.0.0/ok ] && same "$AD/settings.conf" "$SANDBOX/settings.a"'
+watch_done
+COMP=$AC GW2OM=$AO
+check "  the version before again: needs_sync, and its Play puts its own parts back" \
+  eval '[ "$(st engine_sync)" = needs_sync ] && GW2_ON_MAC_WATCH_GRACE=0 g play >/dev/null 2>&1 && started && parts_in && [ "$(st installed_version engine_sync)" = "$VA/ok" ]'
+watch_done
+rm -rf "$SANDBOX/app-b"
 echo "shader" >"$MULLION_CACHE/Gw2-64.exe/shaders.db"
 mkdir -p "$CACHE/fork/dxmt/Gw2-64.exe" "$CACHE/dxmt/Gw2-64.exe"
 check "reset-shaders empties Mullion's caches, and removes DXMT's of an earlier version" \
@@ -235,7 +279,7 @@ for legacy in 0.7.0 0.4.0 0.3.1; do
     0.4.0) echo 3b81aac9b93d5652872673b400769ec525f3bc2f1f7e2ec82c9f851d0a0db05d >"$ENG/.gw2om-source"; ltitle="Mach9 0.4.0 · Wine 11.21" ;;
     0.3.1) echo "$OLD_SHA" >"$ENG/.gw2om-source"; ltitle="Mach9 0.3.1 · Wine 11.21" ;;
   esac
-  check "Mach9 $legacy's engine in place: installed=yes, engine_installed=old" [ "$(st installed engine_installed)" = yes/old ]
+  check "Mach9 $legacy's engine in place: installed=yes, engine_installed=old, engine_sync=needs_sync" [ "$(st installed engine_installed engine_sync)" = yes/old/needs_sync ]
   : >"$STANDIN_LOG"; out=$(g play 2>&1) && rc=0 || rc=$?
   check "  Play refuses, naming both engines and Repair, and starts no Wine" \
     eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine here is $ltitle, and this version of $APP_NAME runs on Mach9 0.8.1 · Wine 12.0-rc2. Click Repair to put it in place." && ! grep -q "^wine " "$STANDIN_LOG"'
@@ -253,7 +297,7 @@ check "pre-0.8.0 engine layout (Mach9 0.7.0, no top-level wine.app): installed=y
   eval '[ "$rc" = 0 ] && [ "$(kv "$out" installed engine_installed)" = yes/old ] && ! echo "$out" | grep -q "recovery failed"'
 rm -rf "$ENG" && mv "$SANDBOX/eng-081.keep" "$ENG"
 echo 0000000000000000000000000000000000000000000000000000000000000000 >"$ENG/.gw2om-source"
-check "an unknown engine build: installed=yes, engine_installed=other (explicit Repair)" [ "$(st installed engine_installed)" = yes/other ]
+check "an unknown engine build: installed=yes, engine_installed=other, engine_sync=needs_repair (explicit Repair)" [ "$(st installed engine_installed engine_sync)" = yes/other/needs_repair ]
 : >"$STANDIN_LOG"; out=$(g play 2>&1) && rc=0 || rc=$?
 check "  Play refuses an unknown engine, naming Repair" \
   eval '[ "$rc" != 0 ] && echo "$out" | grep -qxF "@error The engine here is another build of the engine, and this version of $APP_NAME runs on Mach9 0.8.1 · Wine 12.0-rc2. Click Repair to put it in place." && ! grep -q "^wine " "$STANDIN_LOG"'

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Resources/collect-logs.sh: "Collect Logs…" in the app menu and in Settings › Help
-# (src/native/App.swift), as SWTOR on Mac's. Zips what is needed to diagnose a problem into
+# (src/native/launcher/GW2App.swift). Zips what is needed to diagnose a problem into
 # ~/Desktop/<the app's name, dashed>-logs-<YYYY-MM-DD-HHMM>.zip (the logs folder if the Desktop cannot be
 # written) and prints the zip's path.
 #   collect-logs.sh [folder]   write the zip into folder instead

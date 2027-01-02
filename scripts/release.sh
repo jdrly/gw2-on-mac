@@ -1,7 +1,7 @@
 #!/bin/bash
 # Signs, notarizes and packages the app in dist/ (run ./build.sh first), and prepares the
-# update feed for Sparkle (src/native/Updates.swift): SWTOR on Mac's release script, as is, for
-# this app (paths below are relative to the repository root).
+# update feed for Sparkle (src/native/launcher/GW2Updater.swift). Paths below are relative to the
+# repository root.
 #
 # Releases go out from here. 0.1.0 and 0.1.1 are published, with their feed. As a safety stop,
 # every mode that creates or changes a GitHub release (the default, --ci, --dev, --feed) stops

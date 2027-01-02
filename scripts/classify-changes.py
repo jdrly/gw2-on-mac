@@ -13,8 +13,8 @@ got what it got goes to stderr.
 
 app: the build and the sandbox; 0 when no changed file can reach build.sh or the sandbox suite.
 renders: 0 when every changed file is one the pictures and the Swift model can't depend on. A file
-  that isn't on the list runs it. scripts/ui-render.swift reads four lines of gw2om.sh, so a change
-  to one of those runs it too.
+  that isn't on the list runs it. scripts/ui-render.sh reads the app's name from gw2om.sh, so a change
+  of that line runs it too.
 addon: 1 for addon/, scripts/build-addon.sh, its workflow, scripts/test-unixlib.sh, or the pin
   of the engine, my FEX or my gw2steamclient.
 packaging: build.sh, release.sh, stage-components.sh, the launcher kit's pin and scripts, the Steam
@@ -47,8 +47,8 @@ ADDON_WORKFLOW = ".depot/workflows/addon.yml"
 UNIXLIB_TEST = "scripts/test-unixlib.sh"
 # What only the packaging-checks job runs
 PACKAGING_TESTS = "scripts/test-cache-lock.sh scripts/test-appcast.sh"
-# What only lint runs
-LINT_ONLY = "scripts/pin-bleed-report.py"
+# What only lint runs, and what I run by hand on a built app
+LINT_ONLY = "scripts/pin-bleed-report.py scripts/check-launcher.py scripts/eval-built-app.sh"
 
 # The groups' jobs with their minutes. (Conservative limits, from slow dev-build runners: runs
 # 44464935469 and 44448554814)
@@ -104,7 +104,7 @@ for _slices, _functions in (
         watch_poll watch_end cmd_watch_session"""),
     ("stages", "etime_seconds cmd_session_status"),
     ("stages watch", "session_request session_live"),
-    ("repair", "mmdevapi_restore dwrite_label dwrite_switch"),
+    ("repair", "mmdevapi_restore dwrite_label dwrite_switch uiscale_lost"),
     ("repair steam", "libs_other"),
     ("repair watch", "cmd_reinstall_engine"),
     ("prewarm", """prewarm_recipes prewarm_recipes_line prewarm_seed prewarm_key_into prewarm_server_end prewarm_end
@@ -128,7 +128,7 @@ for _slices, _functions in (
 # widen the function it calls, whose own slices check what it does. A change in one of them is the
 # whole suite, unless OWN names it too.
 HUBS = frozenset(words("""
-    rules_text status_build status_graphics status_game status_switches status_addons steam_ask settings
+    rules_text status_build status_graphics status_parts status_game status_switches status_addons steam_ask settings
     setting_state_into launch cmd_play cmd_set cmd_install finish_touches install_bottle
     apply_engine_files apply_registry on_install_exit move_recover recover_pending lock wine_do
     wine_cpu_env loader_settle identity_orphan macos_gate move_undo install_moved import_game
@@ -326,7 +326,7 @@ def classify(files, patch, texts):
         if match(f, """build.sh scripts/release.sh scripts/stage-components.sh .github/workflows/*
                 src/helpers/steam-probe/* src/entitlements/steam-probe.plist """ + KIT + " " + PACKAGING_TESTS):
             out["packaging"] = 1
-        if match(f, PACKAGING_TESTS) or f in (ADDON_WORKFLOW, UNIXLIB_TEST, LINT_ONLY):
+        if match(f, PACKAGING_TESTS + " " + LINT_ONLY) or f in (ADDON_WORKFLOW, UNIXLIB_TEST):
             continue
         if match(f, "scripts/compatdb-check/* src/gw2om.sh .github/workflows/checks.yml"):
             out["compatdb"] = 1
@@ -349,9 +349,9 @@ def classify(files, patch, texts):
             full.append(f)
         elif doc or f == "prebuilt.lock" or match(f, "addon/* scripts/build-addon.sh"):
             pass
-        elif f in ("src/native/Updates.swift", "src/Info.plist"):
+        elif f in ("src/native/launcher/GW2Updater.swift", "src/Info.plist"):
             core = True  # (the app's id, which the install area checks: docs/adr/0018)
-        elif match(f, "src/native/* scripts/ui-render.* src/art/* src/Art/* src/fonts/* src/Fonts/* " + KIT):
+        elif match(f, "src/native/* scripts/ui-render.* src/art/* src/Art/* src/fonts/* src/Fonts/* src/AppIcon.icon/* " + KIT):
             pass
         elif f in ("scripts/session-report.sh", "src/collect-logs.sh"):
             report = True
@@ -384,7 +384,7 @@ def classify(files, patch, texts):
         unread = not hunks(backend)
         if unread or re.search(r"^[-+]ENGINE_(URL|SHA256)=", backend, re.M):
             out["addon"] = 1
-        if unread or re.search(r"^[-+](APP_NAME|ENGINE_NAME|LAST_01|MACOS_FALLBACKS)=", backend, re.M):
+        if unread or re.search(r"^[-+]APP_NAME=", backend, re.M):
             out["renders"] = 1
     if report and (slices or core):
         full.append("the session report with other files")
@@ -518,7 +518,7 @@ def self_test():
     is_slices("the comment above a function", run([BACKEND], place["preset_effects"][0] + 1, new="# more"), "presets")
     is_slices("docs next to it", run([BACKEND, "docs/adr/0047-x.md", "README.md"], "preset_effects"), "presets")
     is_slices("src/Info.plist", run(["src/Info.plist"]), "")
-    is_slices("Updates.swift", run(["src/native/Updates.swift"]), "")
+    is_slices("GW2Updater.swift", run(["src/native/launcher/GW2Updater.swift"]), "")
     is_slices("src/loader", run(["src/loader/Info.plist"]), "loader")
     for what, r in (("src/loader", run(["src/loader/Info.plist"])), ("loader_switch()", run([BACKEND], "loader_switch"))):
         check("one check of the signatures for " + what, sum(j["signatures"] for j in r["sandbox_jobs"]) == 1)
@@ -568,8 +568,9 @@ def self_test():
         check(what, got == (app, renders, addon, packaging), got)
     jobs("docs alone", run(["docs/x.md", "README.md"]), 0, 0, 0, 0)
     check("docs alone: no sandbox", run(["docs/x.md"])["sandbox_jobs"] == [])
-    jobs("Swift alone", run(["src/native/Main.swift", "src/art/a.png"]), 1, 1, 0, 0)
-    check("Swift alone: no sandbox", run(["src/native/Main.swift"])["sandbox_jobs"] == [])
+    swift = ["src/native/launcher/GW2App.swift", "src/art/a.png", "src/AppIcon.icon/icon.json"]
+    jobs("Swift alone", run(swift), 1, 1, 0, 0)
+    check("Swift alone: no sandbox", run(swift)["sandbox_jobs"] == [])
     jobs("the addon", run(["addon/ui-scale/ui.c"]), 0, 0, 1, 0)
     jobs("checks.yml", run([".github/workflows/checks.yml"]), 1, 0, 0, 1)
     for f in (ADDON_WORKFLOW, UNIXLIB_TEST):
@@ -582,8 +583,8 @@ def self_test():
     for f in words(PACKAGING_TESTS):
         jobs(f, run([f]), 0, 0, 0, 1)
         check(f + ": no sandbox", run([f])["sandbox_jobs"] == [])
-    jobs("what only lint runs", run([LINT_ONLY]), 0, 0, 0, 0)
-    check("what only lint runs: no sandbox", run([LINT_ONLY])["sandbox_jobs"] == [])
+    jobs("what only lint runs", run(words(LINT_ONLY)), 0, 0, 0, 0)
+    check("what only lint runs: no sandbox", run(words(LINT_ONLY))["sandbox_jobs"] == [])
     for f in words("src/helpers/steam-probe/steam_common.h src/entitlements/steam-probe.plist"):
         check(f + ": packaging", run([f])["packaging"] == 1)
     jobs("a sandbox area", run(["scripts/sandbox/rules.sh"]), 1, 0, 0, 0)
@@ -593,7 +594,7 @@ def self_test():
     jobs("the pins without one", run(["prebuilt.lock"], patches={"prebuilt.lock": pins % ("ntdll_url", "ntdll_url")}), 1, 0, 0, 0)
     check("the pins alone: no sandbox", run(["prebuilt.lock"])["sandbox_jobs"] == [])
     jobs("the pins without a patch", run(["prebuilt.lock"]), 1, 0, 1, 0)
-    jobs("ENGINE_NAME", run([BACKEND], first, new="ENGINE_NAME=x"), 1, 1, 0, 0)
+    jobs("APP_NAME", run([BACKEND], first, new="APP_NAME=x"), 1, 1, 0, 0)
     check("the session report: four groups", names(run(["scripts/session-report.sh"])) == [n for n in whole if "move" not in n])
 
     # "sandbox (<group>)" reads as that group's pass: only a whole group has the name

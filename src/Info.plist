@@ -43,7 +43,7 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Unofficial. Not made, endorsed or supported by ArenaNet or NCSOFT. Guild Wars 2 is a trademark of NCSOFT Corporation.</string>
-	<!-- Sparkle (src/native/Updates.swift), wired as in SWTOR on Mac. Here SUFeedURL is empty
+	<!-- Sparkle (src/native/launcher/GW2Updater.swift). Here SUFeedURL is empty
 	     and there is no SUPublicEDKey, so a plain build never starts Sparkle. build.sh sets both
 	     for a release build: the feed of the latest GitHub release and the public EdDSA key.
 	     Installing always takes a click. -->

@@ -55,6 +55,9 @@ jobs:
       - name: pin-bleed-report.py's unit tests
         run: scripts/pin-bleed-report.py --self-test
 
+      - name: The launcher's rules and its icons
+        run: scripts/check-launcher.py
+
       # The Steam probe against a made-up Steam library and codesign, under ASan and UBSan (Linux only)
       - name: The Steam probe's tests
         run: make -C src/helpers/steam-probe -j4 test-asan

@@ -1,24 +1,22 @@
 # My GW2 launcher artwork
 
-I exported the individual layers from [onmac-io-v2](https://kite.new/p/gwd55p4gxfef2nv5).
-The native view supplies both scrims, the status, controls, copy, dialogs and drawers.
-I use the app icons page for the Dock. Finder keeps the signed bundle's Icon Composer icon.
+I exported the background and the logo from my own design. The window draws everything over them: the
+scrims, the status, the controls, the texts, the questions and the drawers.
 
-| File | Pixels | Kite layer |
+| File | Pixels | Where |
 |---|---|---|
-| gw2-background.jpg | 2240 × 1400 | c086cb5a-2772-4c5a-a06a-a3a4065ac619 |
-| gw2-logo.png | 1456 × 700 | f3330f14-ff54-4a19-9dcc-15b54d1e83bc |
-| dragon.png | 1024 × 1024 | fa6fd41e-83e3-41dd-8aad-aa1743c196b4 |
-| charr.png | 1024 × 1024 | fc4ab51f-aa80-497f-b3f3-c3605e99616e |
-| aurene.png | 1024 × 1024 | e1ccf5c1-b1a2-4a35-86b8-6f78d4b78037 |
-| tree.png | 1024 × 1024 | e564f4d7-969b-45cb-bb5f-b67554859bbc |
+| `gw2-background.jpg` | 2240 × 1400 | at −20,0 in a 1120 × 700 box, filling the window at any size |
+| `gw2-logo.png` | 1456 × 700 | at most 364 × 175, top left |
 
-I draw the background at −20,0 in a 1120 × 700 box and the transparent Guild Wars 2
-logo at 60,82 in a 364 × 175 box. I kept the original PNG embedded in Kite’s SVG logo export.
+**The icons.** There are four, each an Icon Composer document that `actool` compiles in `build.sh`:
+[`src/AppIcon.icon`](../AppIcon.icon) is the app's own, a dragon, and *Guild Wars 2* in Settings ›
+Launcher. `DockIcons/` has *Charr*, *Aurene* and *Pale Tree*. Each has one SVG layer over a gradient.
+The document itself is `specular`, which gives the icon macOS's rim, and no group in it is. Every stop
+of the gradient has a lightness of at least 14%, so the rim doesn't melt into a dark Dock.
+`scripts/check-launcher.py` checks that. No code of mine draws, pads or scales an icon.
 
-I extracted the SVG paths from Kite's layer source and set their fill or stroke to black
-for use as template images. The Discord mark is from Tabler, Play from Phosphor and the
-others from Lucide. The check has Kite's 3 pt stroke. I include their licenses here and in the Legal info drawer.
+**The symbols.** The SVGs are template images, black paths the window tints: the Discord mark from
+Tabler, Play from Phosphor and the others from Lucide, with a 3 pt stroke for the check. Their licences
+are here and in the window under Legal.
 
-I run `GW2_KITE_PREVIEWS=1 scripts/ui-render.sh` to capture both scales of the review set.
-For the full set of fixtures, including smaller windows, I omit the variable.
+`scripts/ui-render.sh` draws every state of the window into `work/app-renders`.

@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<radialGradient id="aurene-g1">
+<stop offset="0" stop-color="#698cff" stop-opacity=".70"/>
+<stop offset=".55" stop-color="#496dff" stop-opacity=".34"/>
+<stop offset="1" stop-color="#496dff" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<ellipse cx="512" cy="496" rx="356" ry="344" fill="url(#aurene-g1)"/>
+<defs>
+<linearGradient id="aurene-g2" x2="0" y2="1">
+<stop offset="0" stop-color="#fbdfff"/>
+<stop offset="0.333" stop-color="#a79eff"/>
+<stop offset="0.666" stop-color="#494ee0"/>
+<stop offset="1" stop-color="#4730ad"/>
+</linearGradient>
+<linearGradient id="aurene-g3" x2="0" y2="1">
+<stop offset="0" stop-color="#f7eaff"/>
+<stop offset="0.5" stop-color="#66dafa"/>
+<stop offset="1" stop-color="#496ff0"/>
+</linearGradient>
+<linearGradient id="aurene-g4" x2="0" y2="1">
+<stop offset="0" stop-color="#6a6ded"/>
+<stop offset="0.5" stop-color="#25309b"/>
+<stop offset="1" stop-color="#802dc6"/>
+</linearGradient>
+</defs>
+<path d="M389,539 L202,327 L85,266 L172,569 L318,669 L229,648 L411,827 L473,699 Z M635,539 L822,327 L939,266 L852,569 L706,669 L795,648 L613,827 L551,699 Z" fill="#0c0e30" transform="translate(0 13)" opacity=".65"/>
+<path d="M389,539 L202,327 L85,266 L172,569 L318,669 L229,648 L411,827 L473,699 Z M635,539 L822,327 L939,266 L852,569 L706,669 L795,648 L613,827 L551,699 Z" fill="url(#aurene-g2)"/>
+<path d="M85,266 L383,575 L172,569 Z M229,648 L385,706 L411,827 Z M939,266 L641,575 L852,569 Z M795,648 L639,706 L613,827 Z" fill="url(#aurene-g3)"/>
+<path d="M85,266 L172,569 L254,559 Z M172,569 L383,575 L318,669 Z M229,648 L411,827 L287,684 Z M939,266 L852,569 L770,559 Z M852,569 L641,575 L706,669 Z M795,648 L613,827 L737,684 Z" fill="url(#aurene-g4)"/>
+<path d="M85,266 L212,448 L359,573 Z M939,266 L812,448 L665,573 Z" fill="#ffffff"/>
+<defs>
+<linearGradient id="aurene-g5" x2="0" y2="1">
+<stop offset="0" stop-color="#fffbee"/>
+<stop offset="0.333" stop-color="#97ddff"/>
+<stop offset="0.666" stop-color="#6c70ee"/>
+<stop offset="1" stop-color="#2440a1"/>
+</linearGradient>
+<linearGradient id="aurene-g6" x2="0" y2="1">
+<stop offset="0" stop-color="#e7fcff"/>
+<stop offset="0.5" stop-color="#7078ee"/>
+<stop offset="1" stop-color="#2444c5"/>
+</linearGradient>
+</defs>
+<path d="M427,344 L206,94 L234,339 L383,539 L425,429 Z M597,344 L818,94 L790,339 L641,539 L599,429 Z" fill="#0c0e30" transform="translate(0 13)" opacity=".65"/>
+<path d="M427,344 L206,94 L234,339 L383,539 L425,429 Z M597,344 L818,94 L790,339 L641,539 L599,429 Z" fill="url(#aurene-g5)"/>
+<path d="M206,94 L289,293 L383,539 L234,339 Z M818,94 L735,293 L641,539 L790,339 Z" fill="url(#aurene-g6)"/>
+<path d="M206,94 L427,344 L370,318 Z M818,94 L597,344 L654,318 Z" fill="#ffffff"/>
+<defs>
+<linearGradient id="aurene-g7" x2="0" y2="1">
+<stop offset="0" stop-color="#e4faff"/>
+<stop offset="0.25" stop-color="#81caff"/>
+<stop offset="0.5" stop-color="#4688ee"/>
+<stop offset="0.75" stop-color="#293daf"/>
+<stop offset="1" stop-color="#6d5fee"/>
+</linearGradient>
+<linearGradient id="aurene-g8" x2="0" y2="1">
+<stop offset="0" stop-color="#cefaff"/>
+<stop offset="0.5" stop-color="#729aff"/>
+<stop offset="1" stop-color="#6252d8"/>
+</linearGradient>
+<linearGradient id="aurene-g9" x2="0" y2="1">
+<stop offset="0" stop-color="#3244a6"/>
+<stop offset="1" stop-color="#0b1449"/>
+</linearGradient>
+<linearGradient id="aurene-g10" x2="0" y2="1">
+<stop offset="0" stop-color="#ffffff"/>
+<stop offset="1" stop-color="#90fbff"/>
+</linearGradient>
+</defs>
+<path d="M512,157 L597,302 L696,247 L660,423 L749,393 L698,567 L751,544 L631,721 L585,835 L512,913 L439,835 L393,721 L273,544 L326,567 L275,393 L364,423 L328,247 L427,302 Z" fill="#0c0e30" transform="translate(0 13)" opacity=".65"/>
+<path d="M512,157 L597,302 L696,247 L660,423 L749,393 L698,567 L751,544 L631,721 L585,835 L512,913 L439,835 L393,721 L273,544 L326,567 L275,393 L364,423 L328,247 L427,302 Z" fill="url(#aurene-g7)"/>
+<path d="M328,247 L427,302 L474,478 L364,423 Z M275,393 L444,496 L477,645 L326,567 Z M273,544 L400,629 L393,721 Z M696,247 L597,302 L550,478 L660,423 Z M749,393 L580,496 L547,645 L698,567 Z M751,544 L624,629 L631,721 Z" fill="url(#aurene-g8)"/>
+<path d="M275,393 L444,496 L475,595 L335,553 Z M328,247 L409,408 L364,423 Z M273,544 L405,662 L393,721 Z M749,393 L580,496 L549,595 L689,553 Z M696,247 L615,408 L660,423 Z M751,544 L619,662 L631,721 Z" fill="url(#aurene-g9)"/>
+<path d="M275,393 L429,461 L457,508 Z M749,393 L595,461 L567,508 Z" fill="url(#aurene-g10)"/>
+<defs>
+<linearGradient id="aurene-g11" x2="0" y2="1">
+<stop offset="0" stop-color="#ffffff"/>
+<stop offset="0.5" stop-color="#d7ffff"/>
+<stop offset="1" stop-color="#63eaff"/>
+</linearGradient>
+<linearGradient id="aurene-g12" x2="0" y2="1">
+<stop offset="0" stop-color="#e5fbff"/>
+<stop offset="1" stop-color="#95d5ff"/>
+</linearGradient>
+<linearGradient id="aurene-g13" x2="0" y2="1">
+<stop offset="0" stop-color="#7eb3ff"/>
+<stop offset="1" stop-color="#7153ea"/>
+</linearGradient>
+<linearGradient id="aurene-g14" x2="0" y2="1">
+<stop offset="0" stop-color="#93faff"/>
+<stop offset="1" stop-color="#009fe7"/>
+</linearGradient>
+</defs>
+<path d="M512,86 L590,279 L512,447 L434,279 Z" fill="#0c0e30" transform="translate(0 13)" opacity=".65"/>
+<path d="M512,86 L590,279 L512,447 L434,279 Z" fill="url(#aurene-g11)"/>
+<path d="M512,86 L512,279 L434,279 Z" fill="url(#aurene-g12)"/>
+<path d="M512,279 L590,279 L512,447 Z" fill="url(#aurene-g13)"/>
+<path d="M434,279 L512,279 L512,447 Z" fill="url(#aurene-g14)"/>
+<path d="M512,120 L528,269 L512,345 L496,269 Z" fill="#ffffff"/>
+<defs>
+<linearGradient id="aurene-g15" x2="0" y2="1">
+<stop offset="0" stop-color="#1ad7ff"/>
+<stop offset="1" stop-color="#62ffff"/>
+</linearGradient>
+</defs>
+<path d="M316,451 L431,512 L392,534 L349,512 Z M708,451 L593,512 L632,534 L675,512 Z" fill="url(#aurene-g15)"/>
+<path d="M335,473 L416,511 L380,516 Z M313,537 L423,567 L391,602 Z M689,473 L608,511 L644,516 Z M711,537 L601,567 L633,602 Z" fill="#ffffff"/>
+<defs>
+<linearGradient id="aurene-g16" x2="0" y2="1">
+<stop offset="0" stop-color="#efffff"/>
+<stop offset="0.333" stop-color="#53d9ff"/>
+<stop offset="0.666" stop-color="#517bed"/>
+<stop offset="1" stop-color="#e1a8ff"/>
+</linearGradient>
+<linearGradient id="aurene-g17" x2="0" y2="1">
+<stop offset="0" stop-color="#cef6ff"/>
+<stop offset="0.5" stop-color="#5578dd"/>
+<stop offset="1" stop-color="#252689"/>
+</linearGradient>
+<linearGradient id="aurene-g18" x2="0" y2="1">
+<stop offset="0" stop-color="#97eaff"/>
+<stop offset="1" stop-color="#4352d0"/>
+</linearGradient>
+<linearGradient id="aurene-g19" x2="0" y2="1">
+<stop offset="0" stop-color="#b5f7ff"/>
+<stop offset="1" stop-color="#379bfb"/>
+</linearGradient>
+</defs>
+<path d="M512,458 L598,625 L639,685 L585,822 L512,888 L439,822 L385,685 L426,625 Z" fill="#0c0e30" transform="translate(0 13)" opacity=".65"/>
+<path d="M512,458 L598,625 L639,685 L585,822 L512,888 L439,822 L385,685 L426,625 Z" fill="url(#aurene-g16)"/>
+<path d="M512,458 L426,625 L385,685 L475,659 Z M512,458 L598,625 L639,685 L549,659 Z" fill="url(#aurene-g17)"/>
+<path d="M385,685 L479,726 L497,826 L439,822 Z M639,685 L545,726 L527,826 L585,822 Z" fill="url(#aurene-g18)"/>
+<path d="M408,714 L462,746 L468,778 L435,758 Z M439,822 L512,835 L512,876 Z M616,714 L562,746 L556,778 L589,758 Z M585,822 L512,835 L512,876 Z" fill="#231e66"/>
+<path d="M512,458 L550,659 L512,715 Z" fill="url(#aurene-g19)"/>
+</svg>
