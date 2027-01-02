@@ -1339,7 +1339,9 @@ typedef void (WINAPI *wake_addr_fn)(const volatile void *addr);
 static wait_addr_fn imp_wait_addr;
 static wake_addr_fn imp_wake_single;
 
-#define BARGE_SPIN_MAIN        2048  /* bounded spin for the active game thread before sleeping */
+#define BARGE_SPIN_MAIN_US     15    /* the active game thread's spin before sleeping, timed with the TSC (#735) */
+#define BARGE_SPIN_MAIN_MAX    131072 /* its most turns, for a TSC that stands still: 15 us are 32,600 on an M5 Max */
+#define BARGE_SPIN_MAIN        2048  /* its turns without a calibrated TSC */
 #define BARGE_SPIN_WORKER      768   /* covers ~150 ns holds while staying well below BARGE_SPIN_MAIN */
 #define BARGE_SPIN_WAKE_MAIN   256   /* post-wake barging spin for the active game thread before re-sleeping */
 #define BARGE_SPIN_WAKE_WORKER 128   /* brief post-wake barging spin for workers before re-sleeping */
@@ -1348,7 +1350,7 @@ static wake_addr_fn imp_wake_single;
 #define BARGE_S_SLEEPER        4u
 #define BARGE_TID_SLOTS        256u  /* power of 2; GW2 has ~30 threads hitting exe CS imports */
 #define BARGE_TID_MASK         (BARGE_TID_SLOTS - 1u)
-#define BARGE_RECHECK_MASK     1023u /* re-check thread priority every 1024 contended enters */
+#define BARGE_PRIO_LAST        65536u /* power of 2; the last contended enter that reads a thread's priority */
 #define BARGE_SETTLE_HITS      64u   /* contended enters at HIGHEST before logging barge_cs: game thread */
 /* Protocol bits in SpinCount[63:62] (byte +39, mask 0xc0): 00 undecided, 11 claiming (transient),
  * 10 barging (permanent), 01 Wine (permanent). Wine's InitializeCriticalSectionEx masks SpinCount
@@ -1370,12 +1372,13 @@ _Static_assert((BARGE_SETTLE_HITS & (BARGE_SETTLE_HITS - 1u)) == 0, "BARGE_SETTL
  * startup thread (NORMAL), the 17 job workers run at THREAD_PRIORITY_ABOVE_NORMAL (+1), minor
  * helpers run at THREAD_PRIORITY_NORMAL (0), and GW2 runs its game thread plus a few light helper
  * threads at THREAD_PRIORITY_HIGHEST (+2). Cache per-thread priority eligibility in a
- * cache-line-aligned table keyed by tid so the hot path does zero syscalls, rechecking every 1024
- * contended enters to pick up late priority changes. Keep the single-thread / DllMain fallback
- * until a HIGHEST thread is seen.
+ * cache-line-aligned table keyed by tid so the hot path does zero syscalls. GetThreadPriority asks
+ * the wineserver (50 to 129 us), so a thread is read at its contended enters 1, 2, 4, 8 and so on
+ * up to BARGE_PRIO_LAST, which follows a priority that changes while the thread starts, and never
+ * again after that (#735). Keep the single-thread / DllMain fallback until a HIGHEST thread is seen.
  *
- * Every HIGHEST thread keeps BARGE_SPIN_MAIN / BARGE_SPIN_WAKE_MAIN (2048/256): in played sessions
- * only a few helpers run at HIGHEST and they rarely contend on locks, so the extra spin is
+ * Every HIGHEST thread keeps the long spin (BARGE_SPIN_MAIN_US / BARGE_SPIN_WAKE_MAIN): in played
+ * sessions only a few helpers run at HIGHEST and they rarely contend on locks, so the extra spin is
  * negligible, while the real game thread gets the long spin from its first contended enter without
  * waiting for leadership to settle or risking a helper briefly taking its spin. Only the HIGHEST
  * thread with the most contended enters leads barge_highest_leader / imp_main_tid and logs
@@ -1383,7 +1386,7 @@ _Static_assert((BARGE_SETTLE_HITS & (BARGE_SETTLE_HITS - 1u)) == 0, "BARGE_SETTL
 enum {
   BARGE_ELIG_UNKNOWN = 0,
   BARGE_ELIG_WORKER  = 1,  /* prio < THREAD_PRIORITY_HIGHEST (NORMAL, ABOVE_NORMAL, etc.) */
-  BARGE_ELIG_HIGHEST = 2,  /* prio >= THREAD_PRIORITY_HIGHEST (+2): gets BARGE_SPIN_MAIN / BARGE_SPIN_WAKE_MAIN */
+  BARGE_ELIG_HIGHEST = 2,  /* prio >= THREAD_PRIORITY_HIGHEST (+2): gets BARGE_SPIN_MAIN_US / BARGE_SPIN_WAKE_MAIN */
 };
 
 typedef struct __attribute__((aligned(64))) {
@@ -1410,11 +1413,14 @@ static barge_leader_line_t barge_highest_leader_line;
 static DWORD barge_settled_tid;
 static volatile LONG barge_highest_seen;
 static volatile LONG barge_state_lock;
+static uint64_t barge_spin_tsc;  /* BARGE_SPIN_MAIN_US in TSC ticks, 0 without a calibrated TSC */
 
 #ifdef UI_SCALE_NATIVE_TEST
 static inline int barge_thread_prio(DWORD tid) { return test_thread_priority(tid); }
+static inline uint64_t barge_rdtsc(void) { return test_rdtsc(); }
 #else
 static inline int barge_thread_prio(DWORD tid) { (void)tid; return GetThreadPriority(GetCurrentThread()); }
+static inline uint64_t barge_rdtsc(void) { return __builtin_ia32_rdtsc(); }
 #endif
 
 static inline int barge_prio_is_main(int prio)
@@ -1460,8 +1466,8 @@ static inline uint64_t barge_cs_overtake_need(DWORD leader_tid, uint32_t leader_
 static void barge_cs_mark_highest(DWORD tid)
 {
   __atomic_store_n(&barge_highest_seen, 1, __ATOMIC_RELEASE);
-  ui_log("barge_cs: thread %04lx at HIGHEST, spin %d/%d",
-         (unsigned long)tid, BARGE_SPIN_MAIN, BARGE_SPIN_WAKE_MAIN);
+  ui_log("barge_cs: thread %04lx at HIGHEST, spin %d%s/%d", (unsigned long)tid,
+         barge_spin_tsc ? BARGE_SPIN_MAIN_US : BARGE_SPIN_MAIN, barge_spin_tsc ? " us" : "", BARGE_SPIN_WAKE_MAIN);
 }
 
 static void barge_cs_update_leader(DWORD tid, uint32_t high_hits)
@@ -1527,7 +1533,7 @@ static int barge_cs_is_main(CRITICAL_SECTION *cs, DWORD tid)
 
   uint32_t hits = ++slot->hits;
   uint8_t elig = slot->elig;
-  if (elig == BARGE_ELIG_UNKNOWN || (hits & BARGE_RECHECK_MASK) == 0) {
+  if (hits <= BARGE_PRIO_LAST && (hits & (hits - 1u)) == 0) {
     int prio = barge_thread_prio(tid);
     uint8_t next_elig = barge_prio_is_main(prio) ? BARGE_ELIG_HIGHEST : BARGE_ELIG_WORKER;
     if (next_elig != elig) {
@@ -1592,6 +1598,20 @@ static inline int barge_cs_try_lock(volatile LONG *lock)
   return barge_cs_try_lock_ex(lock, 0);
 }
 
+/* The game thread's spin before its first sleep: 1 when it took the lock. FEX turns a pause into a
+ * yield, which takes Apple's cores no time, so a count of turns is no measure of the spin: 2,048 of
+ * them were over in 0.5 us (#735). */
+static int barge_cs_spin_timed(volatile LONG *lock)
+{
+  uint64_t start = barge_rdtsc();
+  for (int i = 0; i < BARGE_SPIN_MAIN_MAX; i++) {
+    if (barge_cs_try_lock(lock)) return 1;
+    YieldProcessor();
+    if (barge_rdtsc() - start >= barge_spin_tsc) break;  /* unsigned, so a TSC that went back ends it too */
+  }
+  return 0;
+}
+
 LONG WINAPI barge_cs_enter_slow(CRITICAL_SECTION *cs, DWORD tid)
 {
   volatile LONG *lock = &cs->LockCount;
@@ -1600,6 +1620,10 @@ LONG WINAPI barge_cs_enter_slow(CRITICAL_SECTION *cs, DWORD tid)
   int wake_spins = is_main ? BARGE_SPIN_WAKE_MAIN : BARGE_SPIN_WAKE_WORKER;
   int need_wake = 0;
 
+  if (is_main && barge_spin_tsc) {
+    if (barge_cs_spin_timed(lock)) goto acquired;
+    spins = 0;
+  }
   for (;;) {
     for (int i = 0; i < spins; i++) {
       if (barge_cs_try_lock_ex(lock, need_wake)) goto acquired;
@@ -1908,6 +1932,15 @@ static void imp_install(uintptr_t base)
   const uintptr_t *to = cfg.imports == IMPORTS_COUNT ? imp_counted : imp_bodies;
   const uintptr_t *barge_to = cfg.imports == IMPORTS_COUNT ? imp_barge_cs_counted : imp_barge_cs;
   int total = 0;
+  /* the TSC's rate, for fast_qpc's body and for the game thread's spin */
+  char tsc_why[160];
+  const char *src = NULL;
+  int qpc_mode = QPC_MODE_SERIALIZE;
+  uint64_t tsc_hz = 0, qpf = 0;
+  int tsc_ok = (barge || cfg.fast_qpc) && qpc_calibrate(tsc_why, sizeof tsc_why, &src, &qpc_mode, &tsc_hz, &qpf);
+  barge_spin_tsc = tsc_ok ? tsc_hz * BARGE_SPIN_MAIN_US / 1000000u : 0;
+  if (barge && !tsc_ok)
+    ui_log("barge_cs: no timed spin (%s); the game thread spins %d turns", tsc_why, BARGE_SPIN_MAIN);
   if (barge) {
     int patched = install_barge_cs_slots(base, cs_slots, cs_nslots, barge_to);
     if (patched) total += patched;
@@ -1925,12 +1958,8 @@ static void imp_install(uintptr_t base)
     total += n;
   }
   if (cfg.fast_qpc) {
-    char why[160];
-    const char *src = NULL;
-    int qpc_mode = QPC_MODE_SERIALIZE;
-    uint64_t tsc_hz = 0, qpf = 0;
-    if (!qpc_calibrate(why, sizeof why, &src, &qpc_mode, &tsc_hz, &qpf)) {
-      ui_log("imports: fast_qpc=off (%s)", why);
+    if (!tsc_ok) {
+      ui_log("imports: fast_qpc=off (%s)", tsc_why);
     } else {
       uintptr_t qpc_to = (cfg.imports == IMPORTS_COUNT ? imp_fast_qpc_counted : imp_fast_qpc)[qpc_mode];
       int n = redirect(base, imp_names[IMP_QPC], qpc_to, &imp_old[IMP_QPC]);

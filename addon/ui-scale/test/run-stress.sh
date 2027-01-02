@@ -33,6 +33,7 @@ run() {
 run imports "imports" 10000000 480
 run barge "barge cs" barge 540000 480
 run qpc "fast qpc" qpc 1000000 480
+run spin "game spin" spin 100
 run probe "queue probe" probe "$phases" 480
 # the queue's lock-free pool (#555), each mode in its own process
 for m in joined overflow late; do

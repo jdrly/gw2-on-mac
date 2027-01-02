@@ -592,6 +592,7 @@ static int imp_slots(const uintptr_t *to, unsigned bits)
 static void test_imports(void)
 {
   unwait_ok = wait_addr_ok = wake_single_ok = veh_ok = protect_ok = 1;
+  ps_per_turn = 1000000;  /* 1 us a turn: barge_cs=1 measures the TSC */
   const char *off[][4] = { { "imports not set", NULL, NULL, NULL }, { "imports=0", NULL, "0", NULL },
                            { "imports=yes", NULL, "yes", NULL },
                            { "GW2_UI_SCALE_IMPORTS=0 over imports=1", NULL, "1", "0" },
@@ -1018,10 +1019,11 @@ static void *try_other_thread(void *arg)
 #define BARGE_WORKERS 17
 #define BARGE_THREADS (BARGE_WORKERS + 1)
 #define BARGE_ROUNDS  5000
+#define SPIN_TSC      23040  /* 15 us of the 1.536 GHz TSC the mocks have */
 
 static CRITICAL_SECTION stress_cs;
 static volatile DWORD stress_holder;
-static volatile LONG stress_ready;
+static volatile LONG stress_ready, stress_slept;
 static LONG64 stress_shared, stress_counted[BARGE_THREADS], stress_contended[BARGE_THREADS];
 static volatile LONG stress_errors;
 
@@ -1030,7 +1032,8 @@ static void barge_stress_run(int idx)
   DWORD tid = idx == 0 ? imp_main_tid : (DWORD)(0x3000 + idx);
   InterlockedIncrement(&stress_ready);
   while (__atomic_load_n(&stress_ready, __ATOMIC_ACQUIRE) < BARGE_THREADS) YieldProcessor();
-  for (int r = 0; r < BARGE_ROUNDS; r++) {
+  /* (the workers go on until the main thread has held the section with two of them asleep) */
+  for (int r = 0; r < BARGE_ROUNDS || (idx && !__atomic_load_n(&stress_slept, __ATOMIC_ACQUIRE)); r++) {
     if (r & 1) {
       if (!barge_try_enter(&stress_cs, tid)) barge_enter(&stress_cs, tid);
     } else {
@@ -1055,7 +1058,12 @@ static void barge_stress_run(int idx)
         InterlockedIncrement(&stress_errors);
       stress_shared += 3;
       stress_counted[idx] += 3;
-      if (idx == 0 && r == 0) usleep(500);
+      if (idx == 0 && r == 0) {
+        pthread_mutex_lock(&futex_mu);
+        while (mock_waits < 2) pthread_cond_wait(&futex_wait_cv, &futex_mu);
+        pthread_mutex_unlock(&futex_mu);
+        __atomic_store_n(&stress_slept, 1, __ATOMIC_RELEASE);
+      }
       barge_leave(&stress_cs);
       barge_leave(&stress_cs);
       barge_leave(&stress_cs);
@@ -1073,14 +1081,16 @@ static void *barge_worker_thread(void *arg)
   return NULL;
 }
 
-static void test_barge_cs(void)
+/* With the game thread's spin counted in turns (spin_tsc 0), or timed (its TSC ticks) */
+static void test_barge_cs(uint64_t spin_tsc)
 {
-  printf("--- barging exact-sleeper critical section\n");
+  printf("--- barging exact-sleeper critical section, the game thread's spin %s\n", spin_tsc ? "timed" : "counted");
   ps_per_turn = 0;
   yield_hook = NULL;
   prio_hook = NULL;
   prio_calls = 0;
   barge_tid_reset(0x640);
+  barge_spin_tsc = spin_tsc;
   imp_wait_addr = mock_wait_addr;
   imp_wake_single = mock_wake_single;
   imp_old[IMP_CS_FIRST] = (uintptr_t)mock_old_try_enter;
@@ -1383,12 +1393,13 @@ static void test_barge_cs(void)
    * untagged shared CS from LockCount == -1 (exercises concurrent claim + barging spin + futex). */
   barge_init_cs(&stress_cs);
   stress_holder = 0;
-  stress_ready = 0;
+  stress_ready = stress_slept = 0;
   stress_shared = 0;
   stress_errors = 0;
   memset(stress_counted, 0, sizeof stress_counted);
   memset(stress_contended, 0, sizeof stress_contended);
   mock_waits = mock_wakes = mock_wake_calls = 0;
+  qpc_realtime = spin_tsc != 0;  /* the host's clock */
 
   pthread_t workers[BARGE_WORKERS];
   for (int i = 0; i < BARGE_WORKERS; i++)
@@ -1396,6 +1407,7 @@ static void test_barge_cs(void)
           "create barge worker %d", i);
   barge_stress_run(0);
   for (int i = 0; i < BARGE_WORKERS; i++) pthread_join(workers[i], NULL);
+  qpc_realtime = 0;
 
   LONG64 want = 0, contended = 0;
   for (int i = 0; i < BARGE_THREADS; i++) { want += stress_counted[i]; contended += stress_contended[i]; }
@@ -1549,6 +1561,7 @@ static void test_barge_cs_game_tid(void)
 {
   printf("--- barging CS GW2-shaped THREAD_PRIORITY_HIGHEST game-thread matching (#469, #473, #485)\n");
   ps_per_turn = 0;
+  barge_spin_tsc = 0;
   yield_hook = NULL;
   imp_wait_addr = mock_wait_addr;
   imp_wake_single = mock_wake_single;
@@ -1575,7 +1588,7 @@ static void test_barge_cs_game_tid(void)
   CHECK(imp_main_tid == 0x53c, "startup thread lost main before game thread");
 
   /* All 17 ABOVE_NORMAL workers contend 60 times each: NONE may be promoted, and GetThreadPriority
-   * must be called once per worker (cached eligibility, zero per-call syscall). */
+   * must be called 6 times per worker, at its contended enters 1, 2, 4, 8, 16 and 32. */
   LONG prio_before_workers = prio_calls;
   for (int w = 0; w < BARGE_WORKERS; w++) {
     DWORD wtid = (DWORD)(0x5e8 + w * 4);
@@ -1583,13 +1596,13 @@ static void test_barge_cs_game_tid(void)
   }
   LONG worker_prio_calls = prio_calls - prio_before_workers;
   CHECK(imp_main_tid == 0x53c, "ABOVE_NORMAL worker wrongly promoted to main (tid=%x)", (unsigned)imp_main_tid);
-  CHECK(worker_prio_calls == BARGE_WORKERS,
-        "expected exactly %d cached priority checks for %d workers, got %ld",
-        BARGE_WORKERS, BARGE_WORKERS, (long)worker_prio_calls);
+  CHECK(worker_prio_calls == 6 * BARGE_WORKERS,
+        "expected exactly %d priority checks for %d workers, got %ld",
+        6 * BARGE_WORKERS, BARGE_WORKERS, (long)worker_prio_calls);
   measure_barge_spins(0x5e8, &sp_init, &sp_wake);
   CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
         "ABOVE_NORMAL worker did not get worker spin (init=%d wake=%d)", sp_init, sp_wake);
-  CHECK(prio_calls - prio_before_workers == BARGE_WORKERS,
+  CHECK(prio_calls - prio_before_workers == 6 * BARGE_WORKERS,
         "cached worker triggered extra GetThreadPriority call (%ld)", (long)(prio_calls - prio_before_workers));
 
   /* BELOW_NORMAL (0x700) and THREAD_PRIORITY_ERROR_RETURN (0x704) are never treated as HIGHEST. */
@@ -1627,8 +1640,8 @@ static void test_barge_cs_game_tid(void)
   CHECK(count_substr(log_cap, "barge_cs: game thread ") == 0,
         "game thread logged before settling: %s", log_cap);
   drive_contended_enters(0x644, (int)BARGE_SETTLE_HITS - 1);
-  CHECK(prio_calls - prio_before_game == 1,
-        "expected 1 cached priority check for 0x644 across %u enters, got %ld",
+  CHECK(prio_calls - prio_before_game == 7,
+        "expected 7 priority checks for 0x644 across %u enters, got %ld",
         (unsigned)BARGE_SETTLE_HITS, (long)(prio_calls - prio_before_game));
   CHECK(count_substr(log_cap, "barge_cs: game thread ") == 1 &&
         strstr(log_cap, "barge_cs: game thread 0644") != NULL,
@@ -1717,7 +1730,7 @@ static void test_barge_cs_game_tid(void)
         "overtaking HIGHEST 0x644 did not log game thread once: %s", log_cap);
 
   /* 3. Late SetThreadPriority(THREAD_PRIORITY_HIGHEST): thread contends while still NORMAL, then
-   * raises priority to HIGHEST -> picked up on periodic recheck. Prior NORMAL enters must not
+   * raises priority to HIGHEST -> picked up at its 8th contended enter. Prior NORMAL enters must not
    * count toward BARGE_SETTLE_HITS. */
   barge_tid_reset(0x53c);
   reset_log_cap();
@@ -1729,7 +1742,7 @@ static void test_barge_cs_game_tid(void)
   CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
         "NORMAL 0x710 did not get worker spin before raising priority (init=%d wake=%d)", sp_init, sp_wake);
   gw2_dyn_prio = THREAD_PRIORITY_HIGHEST;
-  drive_contended_enters(0x710, (int)BARGE_RECHECK_MASK + 1);
+  drive_contended_enters(0x710, 2);
   CHECK(imp_main_tid == 0x710, "late HIGHEST thread 0x710 was not promoted on recheck (got %x)", (unsigned)imp_main_tid);
   CHECK(strstr(log_cap, "barge_cs: thread 0710 at HIGHEST, spin 2048/256") != NULL,
         "ui_log did not record late HIGHEST 0710: %s", log_cap);
@@ -1743,7 +1756,7 @@ static void test_barge_cs_game_tid(void)
   CHECK(sp_init == BARGE_SPIN_MAIN && sp_wake == BARGE_SPIN_WAKE_MAIN,
         "late HIGHEST thread 0x710 did not get main spin (init=%d wake=%d)", sp_init, sp_wake);
 
-  /* 4. Demotion: HIGHEST thread lowers priority to ABOVE_NORMAL -> demoted on periodic recheck,
+  /* 4. Demotion: HIGHEST thread lowers priority to ABOVE_NORMAL -> demoted at its 128th contended enter,
    * returns to worker spin (does not fall back to DllMain), and another HIGHEST thread takes imp_main_tid. */
   barge_tid_reset(0x720);
   reset_log_cap();
@@ -1752,7 +1765,7 @@ static void test_barge_cs_game_tid(void)
   drive_contended_enters(0x720, (int)BARGE_SETTLE_HITS);
   CHECK(imp_main_tid == 0x720 && barge_settled_tid == 0x720, "HIGHEST 0x720 not settled main");
   gw2_dyn_prio = THREAD_PRIORITY_ABOVE_NORMAL;
-  drive_contended_enters(0x720, (int)BARGE_RECHECK_MASK + 1);
+  drive_contended_enters(0x720, 64);
   CHECK(imp_main_tid == 0 && (DWORD)__atomic_load_n(&barge_highest_leader, __ATOMIC_ACQUIRE) == 0 &&
         barge_settled_tid == 0,
         "demoted 0x720 was not cleared (main=%x leader=%x settled=%x)",
@@ -1826,6 +1839,73 @@ static void test_barge_cs_game_tid(void)
   CHECK(sp_init == BARGE_SPIN_WORKER && sp_wake == BARGE_SPIN_WAKE_WORKER,
         "concurrent GW2 NORMAL helper 0x0a78 spin mismatch (init=%d wake=%d)", sp_init, sp_wake);
 
+  prio_hook = NULL;
+  barge_tid_reset(0x640);
+}
+
+/* ---- how often a thread's priority is read (#735) ---- */
+
+/* 1 when 0x710 gets the game thread's spin, 0 for a worker's (one more contended enter of it) */
+static int dyn_is_main(void)
+{
+  int init = 0, wake = 0;
+  measure_barge_spins(0x710, &init, &wake);
+  CHECK((init == BARGE_SPIN_MAIN && wake == BARGE_SPIN_WAKE_MAIN) ||
+        (init == BARGE_SPIN_WORKER && wake == BARGE_SPIN_WAKE_WORKER), "a spin of neither kind (init=%d wake=%d)", init, wake);
+  return init == BARGE_SPIN_MAIN;
+}
+
+static void test_barge_cs_prio_reads(void)
+{
+  printf("--- barging CS: a thread's priority is read 17 times, then never again\n");
+  ps_per_turn = 0;
+  barge_spin_tsc = 0;
+  prio_hook = gw2_prio_hook;
+  gw2_dyn_tid = 0x710;
+  static const int prio[2] = { THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_HIGHEST };
+
+  for (int p = 0; p < 2; p++) {
+    barge_tid_reset(0x53c);
+    gw2_dyn_prio = prio[p];
+    prio_calls = 0;
+    drive_contended_enters(0x710, 65536);
+    LONG start = prio_calls;
+    drive_contended_enters(0x710, 200000);
+    CHECK(start == 17 && prio_calls == 17, "prio %d: %d reads in 65,536 contended enters, %d after 200,000 more",
+          prio[p], start, prio_calls - start);
+    CHECK(dyn_is_main() == p, "prio %d has the other class after 265,536 contended enters", prio[p]);
+  }
+
+  /* raised or lowered after n contended enters: the new class is there after at most n more */
+  static const int after[] = { 1, 2, 3, 5, 100, 1000, 40000 };
+  for (int p = 0; p < 2; p++)
+    for (size_t i = 0; i < sizeof after / sizeof *after; i++) {
+      barge_tid_reset(0x53c);
+      gw2_dyn_prio = prio[!p];
+      drive_contended_enters(0x710, after[i]);
+      gw2_dyn_prio = prio[p];
+      drive_contended_enters(0x710, after[i]);
+      CHECK(dyn_is_main() == p, "changed to prio %d after %d contended enters, and not seen by %d", prio[p], after[i],
+            2 * after[i]);
+      drive_contended_enters(0x710, 65536);
+      prio_calls = 0;
+      drive_contended_enters(0x710, 20000);
+      CHECK(dyn_is_main() == p && !prio_calls, "prio %d: the other class later, or %d more reads", prio[p], prio_calls);
+    }
+
+  /* back and forth for its first 1,000 contended enters, then at rest */
+  for (int p = 0; p < 2; p++) {
+    barge_tid_reset(0x53c);
+    for (int i = 0; i < 1000; i++) {
+      gw2_dyn_prio = prio[i & 1];
+      drive_contended_enters(0x710, 1);
+    }
+    gw2_dyn_prio = prio[p];
+    drive_contended_enters(0x710, 24);
+    CHECK(dyn_is_main() == p, "at rest at prio %d, with the other class", prio[p]);
+  }
+
+  gw2_dyn_tid = 0;
   prio_hook = NULL;
   barge_tid_reset(0x640);
 }
@@ -2140,6 +2220,150 @@ static void test_fast_qpc(void)
 
   reset_qpc_mocks();
   ini_fast_qpc = env_fast_qpc = NULL;
+}
+
+/* ---- the game thread's timed spin (#735) ---- */
+
+/* A wait that gives the lock up, so that a spin which ends too early fails a check instead of hanging */
+static LONG WINAPI giveup_wait_addr(const volatile void *addr, const void *cmp, SIZE_T size,
+                                    const LARGE_INTEGER *timeout)
+{
+  (void)addr; (void)cmp; (void)size; (void)timeout;
+  mock_waits++;
+  barge_leave(hook_cs);
+  return 0;
+}
+
+static int64_t spin_jump_ps;
+static void jump_yield_hook(void)
+{
+  if (++hook_yields == 100) clock_ps += spin_jump_ps;
+}
+
+/* imp_install with barge_cs=1 and fast_qpc= as given, then the wait and wake of the tests */
+static void spin_load(const char *name, const char *fast_qpc)
+{
+  reset_log_cap();
+  CHECK(!imp_qpc_run(name, NULL, "1", NULL, fast_qpc, NULL, "1"), "%s: nothing installed", name);
+  imp_wait_addr = mock_wait_addr;
+  imp_wake_single = mock_wake_single;
+}
+
+static void test_barge_cs_timed_spin(void)
+{
+  int init = 0, wake = 0;
+  prio_hook = NULL;
+
+  /* the TSC's rate: measured once for both features, and with barge_cs=1 alone QueryPerformanceCounter
+   * stays as it was */
+  reset_qpc_mocks();
+  spin_load("imports=1, barge_cs=1: the spin's TSC", NULL);
+  int calls = qpc_calls;
+  CHECK(barge_spin_tsc == SPIN_TSC && imp_slots_barge(imp_bodies, imp_barge_cs, 0xff) && !imp_old[IMP_QPC] &&
+        !imp_fast_qpc_active, "15 us is %llu ticks of 1.536 GHz, or QueryPerformanceCounter changed",
+        (unsigned long long)barge_spin_tsc);
+  reset_qpc_mocks();
+  spin_load("imports=1, barge_cs=1, fast_qpc=1: one calibration", "1");
+  CHECK(barge_spin_tsc == SPIN_TSC && imp_slots_barge(imp_bodies, imp_barge_cs, 0x1ff) && imp_fast_qpc_active &&
+        calls && qpc_calls == calls, "%d reads of QueryPerformanceCounter, %d without fast_qpc", qpc_calls, calls);
+  reset_qpc_mocks();
+  mock_max_basic = 0x0du;
+  mock_tsc_hz = 3600000000ull;
+  spin_load("imports=1, barge_cs=1: a TSC of 3.6 GHz without CPUID 0x15", NULL);
+  CHECK(barge_spin_tsc > 53784 && barge_spin_tsc < 54216, "15 us is %llu ticks of 3.6 GHz", (unsigned long long)barge_spin_tsc);
+
+  /* held for longer: the spin ends at 15 us, whatever a turn costs, and the thread sleeps. After the
+   * wake it spins 256 turns, as before */
+  reset_qpc_mocks();
+  spin_load("the timed spin", NULL);
+  static const int64_t turn_ps[] = { 460, 40000 };  /* under FEX on an M5 Max, and a pause of 40 ns */
+  for (size_t i = 0; i < sizeof turn_ps / sizeof *turn_ps; i++) {
+    ps_per_turn = turn_ps[i];
+    measure_barge_spins(imp_main_tid, &init, &wake);
+    int64_t ps = init * ps_per_turn;
+    CHECK(ps >= 15000000 && ps <= 15000000 + 2 * ps_per_turn && wake == BARGE_SPIN_WAKE_MAIN,
+          "at %lld ps a turn the spin took %d turns, %lld ps, and %d after the wake", (long long)ps_per_turn, init,
+          (long long)ps, wake);
+  }
+
+  /* a worker's spin is counted in turns, and a thread at HIGHEST is logged with the timed one */
+  ps_per_turn = 1000;
+  measure_barge_spins(0x5e8, &init, &wake);
+  CHECK(init == BARGE_SPIN_WORKER && wake == BARGE_SPIN_WAKE_WORKER, "a worker spins %d turns, %d after a wake", init, wake);
+  prio_hook = gw2_prio_hook;
+  measure_barge_spins(0x644, &init, &wake);
+  prio_hook = NULL;
+  CHECK(init >= 15000 && init <= 15002 && strstr(log_cap, "barge_cs: thread 0644 at HIGHEST, spin 15 us/256"),
+        "HIGHEST 0644 spins %d turns of 1 ns: %s", init, log_cap);
+
+  /* released in the spin: taken at that turn, with no sleep and no wake */
+  imp_wait_addr = giveup_wait_addr;
+  barge_tid_reset(0x640);
+  static const int release_us[] = { 3, 5, 10 };
+  for (size_t i = 0; i < sizeof release_us / sizeof *release_us; i++) {
+    CRITICAL_SECTION cs;
+    barge_init_cs(&cs);
+    barge_enter(&cs, 0x2010);
+    mock_waits = mock_wake_calls = 0;
+    hook_cs = &cs;
+    hook_yields = hook_bad_state = 0;
+    hook_release_at = release_us[i] * 1000;
+    yield_hook = spin_release_yield_hook;
+    barge_enter(&cs, 0x640);
+    yield_hook = NULL;
+    CHECK(!hook_bad_state && hook_yields == hook_release_at && !mock_waits && cs.LockCount == 0 &&
+          cs.OwningThread == (HANDLE)(uintptr_t)0x640, "released after %d us: taken after %d turns of 1 ns, %d waits, LockCount %d",
+          release_us[i], hook_yields, mock_waits, cs.LockCount);
+    barge_leave(&cs);
+    CHECK(cs.LockCount == -1 && !mock_wake_calls, "released after %d us: %d wakes", release_us[i], mock_wake_calls);
+  }
+  imp_wait_addr = mock_wait_addr;
+
+  /* a TSC that stands still, goes back, or jumps ahead (the thread was suspended) */
+  ps_per_turn = 0;
+  measure_barge_spins(0x640, &init, &wake);
+  CHECK(init == BARGE_SPIN_MAIN_MAX && wake == BARGE_SPIN_WAKE_MAIN, "a stalled TSC: %d turns", init);
+  ps_per_turn = 1000;
+  mock_tsc_backwards = 1;
+  measure_barge_spins(0x640, &init, &wake);
+  CHECK(init == 1, "a TSC that goes back: %d turns", init);
+  mock_tsc_backwards = 0;
+  CRITICAL_SECTION cs;
+  barge_init_cs(&cs);
+  barge_enter(&cs, 0x2010);
+  hook_cs = &cs;
+  hook_yields = 0;
+  spin_jump_ps = 1000000000000ll;
+  yield_hook = jump_yield_hook;
+  imp_wait_addr = giveup_wait_addr;
+  mock_waits = 0;
+  barge_enter(&cs, 0x640);
+  yield_hook = NULL;
+  imp_wait_addr = mock_wait_addr;
+  CHECK(hook_yields == 100 && mock_waits == 1, "suspended for 1 s at turn 100: %d turns, %d waits", hook_yields, mock_waits);
+  barge_leave(&cs);
+
+  /* without a calibrated TSC the section still barges, with the turns as before */
+  static const struct { const char *name; int *mock, value; const char *why; } none[] = {
+    { "imports=1, barge_cs=1, no QueryPerformanceFrequency", &qpf_ok, 0, "QueryPerformanceFrequency unavailable" },
+    { "imports=1, barge_cs=1, a TSC that goes back", &mock_tsc_backwards, 1, "failed to read initial QPC/TSC bracket" },
+    { "imports=1, barge_cs=1, no invariant TSC", (int *)&mock_inv_tsc_bit, 0, "no invariant TSC" },
+  };
+  for (size_t i = 0; i < sizeof none / sizeof *none; i++) {
+    reset_qpc_mocks();
+    *none[i].mock = none[i].value;
+    spin_load(none[i].name, NULL);
+    CHECK(!barge_spin_tsc && imp_slots_barge(imp_bodies, imp_barge_cs, 0xff) && strstr(log_cap, none[i].why) &&
+          strstr(log_cap, "the game thread spins 2048 turns"), "%s: %llu ticks: %s", none[i].name,
+          (unsigned long long)barge_spin_tsc, log_cap);
+    measure_barge_spins(imp_main_tid, &init, &wake);
+    CHECK(init == BARGE_SPIN_MAIN && wake == BARGE_SPIN_WAKE_MAIN, "%s: %d turns, %d after a wake", none[i].name, init, wake);
+  }
+
+  reset_qpc_mocks();
+  barge_spin_tsc = 0;
+  ini_barge_cs = ini_fast_qpc = NULL;
+  barge_tid_reset(0x640);
 }
 
 /* ---- the launcher's size (launcher=) ---- */
@@ -3026,9 +3250,12 @@ int main(void)
   test_cinema();
   test_csspin();
   test_imports();
-  test_barge_cs();
+  test_barge_cs(0);
+  test_barge_cs(SPIN_TSC);
   test_barge_cs_game_tid();
+  test_barge_cs_prio_reads();
   test_fast_qpc();
+  test_barge_cs_timed_spin();
   test_launcher();
   test_queue_probe();
   test_queue_lockfree();
