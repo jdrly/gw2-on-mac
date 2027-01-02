@@ -41,7 +41,7 @@ check "  the extractor gets the recipes and both game files, and its stream goes
 check "  the helper: a prefix of its own, no sound, no Steam, the game's caches and options" \
   eval 'e=$(sed -n "/^wine .*prewarm.exe/,/^wine .*Gw2-64.exe/p" "$STANDIN_LOG" | sed "\$d"); for v in "WINEPREFIX=$PDIR/bottle" "WINEDLLOVERRIDES=winecoreaudio.drv=d;winemenubuilder.exe=d" MULLION_USE_DEFAULT_METAL_CACHE=1 "MULLION_SHADER_CACHE_PATH=$MULLION_CACHE/Gw2-64.exe" "MULLION_CONFIG_FILE=$AD/mullion.conf"; do echo "$e" | grep -qxF "  $v" || exit 1; done; ! echo "$e" | grep -qE "Steam|COMPATDB"'
 check "  a stamp, the prefix kept for the next time, and no pipe or marker left" \
-  eval 'has "$PSTAMP" "^macos=26A1$" && has "$PSTAMP" "^seed=none$" && has "$PSTAMP" "^recipes=yes$" && [ -d "$PDIR/bottle" ] && [ "$(ls "$PDIR")" = bottle ]'
+  eval 'has "$PSTAMP" "^macos=$(sw_vers -buildVersion)$" && has "$PSTAMP" "^seed=none$" && has "$PSTAMP" "^recipes=yes$" && [ -d "$PDIR/bottle" ] && [ "$(ls "$PDIR")" = bottle ]'
 cp "$PSTAMP" "$SANDBOX/stamp.keep"; echo "more recipes" >>"$RDB"
 pplay
 check "the next Play, with more in the recipe database: straight to the game, no extractor, no helper" \

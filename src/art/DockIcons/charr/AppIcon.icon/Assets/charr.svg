@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<radialGradient id="charr-g1">
+<stop offset="0" stop-color="#ff9424" stop-opacity=".70"/>
+<stop offset=".55" stop-color="#e86d0c" stop-opacity=".34"/>
+<stop offset="1" stop-color="#ff7c0c" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<ellipse cx="512" cy="496" rx="356" ry="344" fill="url(#charr-g1)"/>
+<defs>
+<linearGradient id="charr-g2" x2="0" y2="1">
+<stop offset="0" stop-color="#ee8332"/>
+<stop offset="0.333" stop-color="#652311"/>
+<stop offset="0.666" stop-color="#2a1110"/>
+<stop offset="1" stop-color="#1a0d0d"/>
+</linearGradient>
+<linearGradient id="charr-g3" x2="0" y2="1">
+<stop offset="0" stop-color="#ffb04e"/>
+<stop offset="1" stop-color="#963b17"/>
+</linearGradient>
+</defs>
+<path d="M512,205 L258,257 L115,399 L209,397 L86,582 L200,556 L136,714 L319,643 L298,808 L512,930 Z M512,205 L766,257 L909,399 L815,397 L938,582 L824,556 L888,714 L705,643 L726,808 L512,930 Z" fill="#170a06" transform="translate(0 13)" opacity=".65"/>
+<path d="M512,205 L258,257 L115,399 L209,397 L86,582 L200,556 L136,714 L319,643 L298,808 L512,930 Z M512,205 L766,257 L909,399 L815,397 L938,582 L824,556 L888,714 L705,643 L726,808 L512,930 Z" fill="url(#charr-g2)"/>
+<path d="M115,399 L277,268 L212,377 Z M86,582 L262,420 L211,517 Z M136,714 L285,564 L262,648 Z M909,399 L747,268 L812,377 Z M938,582 L762,420 L813,517 Z M888,714 L739,564 L762,648 Z" fill="url(#charr-g3)"/>
+<defs>
+<linearGradient id="charr-g4" x2="0" y2="1">
+<stop offset="0" stop-color="#fff0bf"/>
+<stop offset="0.333" stop-color="#e5be86"/>
+<stop offset="0.666" stop-color="#986442"/>
+<stop offset="1" stop-color="#392027"/>
+</linearGradient>
+<linearGradient id="charr-g5" x2="0" y2="1">
+<stop offset="0" stop-color="#ffeec7"/>
+<stop offset="0.5" stop-color="#965938"/>
+<stop offset="1" stop-color="#422121"/>
+</linearGradient>
+</defs>
+<path d="M346,395 C108,390 62,182 227,87 C170,200 260,253 404,228 Z M678,395 C916,390 962,182 797,87 C854,200 764,253 620,228 Z" fill="#170a06" transform="translate(0 13)" opacity=".65"/>
+<path d="M346,395 C108,390 62,182 227,87 C170,200 260,253 404,228 Z M678,395 C916,390 962,182 797,87 C854,200 764,253 620,228 Z" fill="url(#charr-g4)"/>
+<path d="M227,87 Q138,234 314,298 L256,305 L327,371 C171,346 101,211 227,87 Z M797,87 Q886,234 710,298 L768,305 L697,371 C853,346 923,211 797,87 Z" fill="url(#charr-g5)"/>
+<path d="M201,245 L269,207 L215,266 Z M239,309 L330,230 L258,317 Z M823,245 L755,207 L809,266 Z M785,309 L694,230 L766,317 Z" fill="#64391e"/>
+<defs>
+<linearGradient id="charr-g6" x2="0" y2="1">
+<stop offset="0" stop-color="#ffde94"/>
+<stop offset="0.333" stop-color="#e78931"/>
+<stop offset="0.666" stop-color="#b04c19"/>
+<stop offset="1" stop-color="#502219"/>
+</linearGradient>
+<linearGradient id="charr-g7" x2="0" y2="1">
+<stop offset="0" stop-color="#ffb651"/>
+<stop offset="1" stop-color="#a63b13"/>
+</linearGradient>
+<linearGradient id="charr-g8" x2="0" y2="1">
+<stop offset="0" stop-color="#4b1f13"/>
+<stop offset="1" stop-color="#1a0b0c"/>
+</linearGradient>
+</defs>
+<path d="M512,139 L632,208 L693,184 L677,284 L769,348 L709,364 L793,494 L727,480 L767,621 L655,586 L710,728 L512,900 L314,728 L369,586 L257,621 L297,480 L231,494 L315,364 L255,348 L347,284 L331,184 L392,208 Z" fill="#170a06" transform="translate(0 13)" opacity=".65"/>
+<path d="M512,139 L632,208 L693,184 L677,284 L769,348 L709,364 L793,494 L727,480 L767,621 L655,586 L710,728 L512,900 L314,728 L369,586 L257,621 L297,480 L231,494 L315,364 L255,348 L347,284 L331,184 L392,208 Z" fill="url(#charr-g6)"/>
+<path d="M512,139 L392,208 L331,184 L403,296 L512,442 L512,325 L464,233 Z M512,139 L632,208 L693,184 L621,296 L512,442 L512,325 L560,233 Z" fill="url(#charr-g7)"/>
+<path d="M512,160 L463,236 L512,301 Z M355,269 L410,292 L455,384 L347,338 Z M255,348 L452,432 L468,502 L330,508 L326,449 L281,420 L315,364 Z M257,621 L306,532 L369,586 Z M314,728 L379,625 L512,718 L512,900 Z M512,160 L561,236 L512,301 Z M669,269 L614,292 L569,384 L677,338 Z M769,348 L572,432 L556,502 L694,508 L698,449 L743,420 L709,364 Z M767,621 L718,532 L655,586 Z M710,728 L645,625 L512,718 L512,900 Z" fill="url(#charr-g8)"/>
+<defs>
+<linearGradient id="charr-g9" x2="0" y2="1">
+<stop offset="0" stop-color="#ffbf06"/>
+<stop offset="1" stop-color="#ff7100"/>
+</linearGradient>
+<linearGradient id="charr-g10" x2="0" y2="1">
+<stop offset="0" stop-color="#ffe39a"/>
+<stop offset="1" stop-color="#f69337"/>
+</linearGradient>
+</defs>
+<path d="M315,390 L444,440 L402,462 L353,442 Z M709,390 L580,440 L622,462 L671,442 Z" fill="url(#charr-g9)"/>
+<path d="M339,405 L428,440 L383,440 Z M685,405 L596,440 L641,440 Z" fill="#fffdd8"/>
+<path d="M255,348 L403,371 L452,432 L329,375 Z M281,485 L408,516 L332,540 Z M769,348 L621,371 L572,432 L695,375 Z M743,485 L616,516 L692,540 Z" fill="url(#charr-g10)"/>
+<defs>
+<linearGradient id="charr-g11" x2="0" y2="1">
+<stop offset="0" stop-color="#200c0c"/>
+<stop offset="0.5" stop-color="#421008"/>
+<stop offset="1" stop-color="#150d12"/>
+</linearGradient>
+<linearGradient id="charr-g12" x2="0" y2="1">
+<stop offset="0" stop-color="#fffddb"/>
+<stop offset="1" stop-color="#f5ac4a"/>
+</linearGradient>
+<linearGradient id="charr-g13" x2="0" y2="1">
+<stop offset="0" stop-color="#eb9233"/>
+<stop offset="1" stop-color="#9f4318"/>
+</linearGradient>
+</defs>
+<path d="M512,578 L674,658 L615,775 L512,855 L409,775 L350,658 Z" fill="url(#charr-g11)"/>
+<path d="M348,640 L414,656 L427,774 L376,717 Z M439,753 L460,693 L487,756 Z M676,640 L610,656 L597,774 L648,717 Z M585,753 L564,693 L537,756 Z" fill="url(#charr-g12)"/>
+<path d="M404,762 L512,792 L512,882 Z M620,762 L512,792 L512,882 Z" fill="url(#charr-g13)"/>
+<defs>
+<linearGradient id="charr-g14" x2="0" y2="1">
+<stop offset="0" stop-color="#c2651c"/>
+<stop offset="0.5" stop-color="#ffdb8b"/>
+<stop offset="1" stop-color="#f9bb55"/>
+</linearGradient>
+<linearGradient id="charr-g15" x2="0" y2="1">
+<stop offset="0" stop-color="#e38421"/>
+<stop offset="1" stop-color="#a04714"/>
+</linearGradient>
+<linearGradient id="charr-g16" x2="0" y2="1">
+<stop offset="0" stop-color="#361312"/>
+<stop offset="1" stop-color="#10090d"/>
+</linearGradient>
+</defs>
+<path d="M512,402 L575,525 L653,551 L716,633 L577,687 L512,656 L447,687 L308,633 L371,551 L449,525 Z" fill="#170a06" transform="translate(0 13)" opacity=".65"/>
+<path d="M512,402 L575,525 L653,551 L716,633 L577,687 L512,656 L447,687 L308,633 L371,551 L449,525 Z" fill="url(#charr-g14)"/>
+<path d="M512,402 L449,525 L382,558 L512,559 Z M512,402 L575,525 L642,558 L512,559 Z" fill="url(#charr-g15)"/>
+<path d="M309,633 L463,617 L512,656 L447,687 Z M393,569 L445,578 L411,591 Z M715,633 L561,617 L512,656 L577,687 Z M631,569 L579,578 L613,591 Z" fill="#bf601a"/>
+<path d="M406,540 L512,507 L618,540 L577,595 L512,627 L447,595 Z" fill="url(#charr-g16)"/>
+<path d="M406,540 L512,507 L618,540 L512,547 Z" fill="#793b2d"/>
+</svg>

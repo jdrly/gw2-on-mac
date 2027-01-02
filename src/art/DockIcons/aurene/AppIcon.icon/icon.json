@@ -1,0 +1,30 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.22745,0.27451,0.60000,1.00000",
+      "srgb:0.11765,0.13725,0.34118,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "name": "Aurene",
+      "layers": [
+        {
+          "image-name": "aurene.svg",
+          "name": "Aurene"
+        }
+      ],
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  },
+  "specular": true
+}

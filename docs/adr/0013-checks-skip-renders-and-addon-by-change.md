@@ -72,6 +72,8 @@ a contents-only token reads its pull requests' files. Giving `devbuild.yml`'s `c
 - Amended 2026-12-26 (#689, ADR 0060): the lists pick what `scripts/verify.sh` runs. No pull request
   starts a macOS job. A change to a `fex_` line of `prebuilt.lock` alone asks for the whole `addon` job,
   not the short one.
+- Amended 2027-01-02 (#729, ADR 0062): the pictures and the launcher's checks are `src/native/tests`, and
+  the Updates file is `src/native/launcher/GW2Updater.swift`. The app's icon needs no sandbox.
 
 Source: `advisor-plans/2026-11-17-ci/005-app-renders-addon-only-when-reached.md` in my
 workspace, for #236.

@@ -1,78 +1,64 @@
 #!/bin/bash
-# Renders the app's window headlessly (scripts/ui-render.swift: no window is shown, the app never
-# activates) into work/app-renders/.
-# Needs no built app: the art, the icon and what the About panel names come from the
-# checkout, and Sparkle and the launcher kit (onmac-kit.lock) from the shared cache or their
-# pinned downloads. GW2_ON_MAC_VERSION is the version the pictures show, as for build.sh.
+# The launcher's own checks (src/native/tests) and a picture of every state of its window. They need
+# the Mac's display on, but no more than 2 pt of a window shows there and the app never activates: the
+# checks are an app of their own in .cache, with the launcher's sources and its bundle's layout but
+# another bundle id. Without a built app the art, the icons and the licences come from the checkout,
+# and Sparkle and the launcher kit (onmac-kit.lock) from the shared cache or their pinned downloads.
 #
-#   scripts/ui-render.sh [<out dir>]
+#   scripts/ui-render.sh [<out dir>]           the checks, then the pictures, into work/app-renders/
+#   scripts/ui-render.sh --test-model [<app>]  the checks alone, with a built app's resources
+#                                              (./build.sh --test-model)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
-OUT="${1:-$PWD/work/app-renders}"
+OUT="$PWD/work/app-renders" APP="" PICTURES=1
+case "$#:${1:-}" in
+  0:) ;;
+  1:--test-model|2:--test-model) PICTURES=0 APP="${2:-}" ;;
+  1:[!-]*) OUT="$1" ;;
+  *) echo "usage: scripts/ui-render.sh [<out dir> | --test-model [<app>]]" >&2; exit 2 ;;
+esac
 CACHE="${GW2_ON_MAC_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/gw2-on-mac}"
 # shellcheck source=scripts/shared-cache.sh
 . scripts/shared-cache.sh
 # shellcheck source=scripts/onmac-kit.sh
 . scripts/onmac-kit.sh
-# pin <name>: a NAME=value line of build.sh
-pin() { sed -n "s/^$1=//p" build.sh; }
-SPARKLE_VERSION="$(pin SPARKLE_VERSION)" SPARKLE_URL="$(pin SPARKLE_URL)" SPARKLE_SHA256="$(pin SPARKLE_SHA256)"
-SPARKLE_URL="${SPARKLE_URL//\$SPARKLE_VERSION/$SPARKLE_VERSION}"
-REPO_URL="$(pin REPO_URL)" GITHUB_URL="$(pin GITHUB_URL)" AUTHOR="$(sed -n 's/^APP_AUTHOR="\(.*\)"$/\1/p' build.sh)"
-VERSION="${GW2_ON_MAC_VERSION:-$(sed -n 's/^APP_VERSION=${GW2_ON_MAC_VERSION:-\(.*\)}$/\1/p' build.sh)}"
-ENGINE_NAME="$(sed -n 's/^ENGINE_NAME=\([^ ]*\).*/\1/p' src/gw2om.sh)"
-for v in SPARKLE_VERSION SPARKLE_URL SPARKLE_SHA256 REPO_URL GITHUB_URL AUTHOR VERSION; do
-  [ -n "${!v}" ] || { echo "No $v in build.sh" >&2; exit 1; }
-done
-[ -n "$ENGINE_NAME" ] || { echo "No ENGINE_NAME=… line in src/gw2om.sh" >&2; exit 1; }
-mkdir -p "$PWD/.cache"
-BIN="$PWD/.cache/ui-render"
+APP_NAME="$(sed -n 's/^APP_NAME="\(.*\)"$/\1/p' src/gw2om.sh)"
+[ -n "$APP_NAME" ] || { echo "No APP_NAME=\"…\" line in src/gw2om.sh" >&2; exit 1; }
+APP_ID="$(build_pin APP_ID)"
+MACOS_MIN="$(plutil -extract LSMinimumSystemVersion raw src/Info.plist)"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-
-# Sparkle, which the app's sources import: build.sh's from the shared cache, or a copy of this
-# checkout's own, so no Sparkle is written into the cache build.sh locks
-SPARKLE="$CACHE/deps/$SPARKLE_SHA256"
-if [ ! -d "$SPARKLE/Sparkle.framework" ]; then
-  SPARKLE="$PWD/.cache/sparkle-$SPARKLE_SHA256"
-  if [ ! -d "$SPARKLE/Sparkle.framework" ]; then
-    rm -rf "$SPARKLE" "$SPARKLE.new"
-    mkdir -p "$SPARKLE.new"
-    curl -fL --retry 3 --no-progress-meter -o "$SPARKLE.tar.xz" "$SPARKLE_URL"
-    echo "$SPARKLE_SHA256  $SPARKLE.tar.xz" | shasum -a 256 -c --quiet
-    tar -xJf "$SPARKLE.tar.xz" -C "$SPARKLE.new"
-    rm "$SPARKLE.tar.xz"
-    [ -d "$SPARKLE.new/Sparkle.framework" ] || { echo "Sparkle's archive has no Sparkle.framework" >&2; exit 1; }
-    mv "$SPARKLE.new" "$SPARKLE"
-  fi
-fi
-
 onmac_kit_prepare
+sparkle_prepare
 
-# The Resources the window reads, laid out as build.sh does
-R="$PWD/.cache/render-resources"
-rm -rf "$R"
-mkdir -p "$R/Art" "$R/icon" "$R/Licenses/sparkle"
-stage_launcher_art "$R"
-cp LICENSE "$R/Licenses/GW2-on-Mac-LICENSE.txt"
-cp THIRD_PARTY_NOTICES.md "$R/Licenses/"
-cp "$SPARKLE/LICENSE" "$R/Licenses/sparkle/"
-cp src/gw2om.sh "$R/"
-onmac_kit_stage "$R"
-xcrun actool "$PWD/src/AppIcon.icon" --compile "$R/icon" --platform macosx \
-  --minimum-deployment-target "$(plutil -extract LSMinimumSystemVersion raw src/Info.plist)" \
-  --app-icon AppIcon --output-partial-info-plist "$R/icon/partial.plist" >"$R/icon/actool.txt"
-[ -f "$R/icon/AppIcon.icns" ] || { cat "$R/icon/actool.txt" >&2; exit 1; }
-cp "$R/icon/AppIcon.icns" "$R/"
-printf 'version=%s\nauthor=%s\ngithub=%s\nrepo=%s\n' "$VERSION" "$AUTHOR" "$GITHUB_URL" "$REPO_URL" >"$R/app.properties"
-# (VERSIONS as far as the checkout names it: the commits of the pins' assets)
-{ echo "mullion $(sed -n 's|^mullion_url=.*/mullion-gw2-\([0-9a-f]\{40\}\)\.tar\.xz$|\1|p' prebuilt.lock)"
-  for k in ntdll macdrv fex; do
-    echo "$k $(sed -n "s|^${k}_url=.*/$k-arm64-\([0-9a-f]\{40\}\)\.tar\.xz\$|\1|p" prebuilt.lock)" | sed 's/ $/ none/'
-  done
-  echo "engine $ENGINE_NAME"; echo "sparkle $SPARKLE_VERSION"; } >"$R/VERSIONS"
+T="$PWD/.cache/launcher-tests"
+C="$T/$APP_NAME.app/Contents"
+rm -rf "$T"
+mkdir -p "$C/MacOS" "$C/Frameworks"
+if [ -n "$APP" ]; then
+  R="$(cd "$APP/Contents/Resources" && pwd -P)"
+else
+  # laid out as build.sh does
+  R="$T/Resources"
+  mkdir -p "$R/Licenses/sparkle"
+  stage_launcher_art "$R"
+  stage_app_icons "$R" "$T/icons"
+  onmac_kit_stage "$R"
+  cp LICENSE "$R/Licenses/GW2-on-Mac-LICENSE.txt"
+  cp THIRD_PARTY_NOTICES.md "$R/Licenses/"
+  cp "$SPARKLE/LICENSE" "$R/Licenses/sparkle/"
+fi
+ln -s "$R" "$C/Resources"
+ln -s "$SPARKLE/Sparkle.framework" "$C/Frameworks/Sparkle.framework"
+sed -e "s/@NAME@/$APP_NAME/g" -e "s/@BUNDLE_ID@/$APP_ID.tests/g" -e "s/@VERSION@/1.0.0/g" -e "s/@BUILD@/1.0.0/g" \
+  -e "s/@CHANNEL@/release/g" src/Info.plist >"$C/Info.plist"
+BIN="$C/MacOS/GW2onMac"
+swiftc "${LAUNCHER_SWIFT_FLAGS[@]}" -D GW2_MODEL_TESTS -target "arm64-apple-macos$MACOS_MIN" -F "$SPARKLE" -framework Sparkle \
+  -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+  -o "$BIN" "${ONMAC_KIT_SOURCES[@]}" src/native/launcher/*.swift src/native/tests/*.swift
 
-swiftc -parse-as-library -D GW2_RENDER -O -target arm64-apple-macos26.0 -F "$SPARKLE" -framework Sparkle \
-  -Xlinker -rpath -Xlinker "$SPARKLE" -o "$BIN" "${ONMAC_KIT_SOURCES[@]}" src/native/*.swift scripts/ui-render.swift
-mkdir -p "$OUT"
-ONMAC_KIT_RESOURCES="$R" GW2OM_RENDER=1 "$BIN" "$OUT"
+"$BIN" --test-model
+if [ "$PICTURES" = 1 ]; then
+  mkdir -p "$OUT"
+  "$BIN" --render "$(cd "$OUT" && pwd -P)"
+fi

@@ -1,0 +1,30 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.54902,0.28235,0.10980,1.00000",
+      "srgb:0.27843,0.13333,0.06667,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "name": "Charr",
+      "layers": [
+        {
+          "image-name": "charr.svg",
+          "name": "Charr"
+        }
+      ],
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  },
+  "specular": true
+}

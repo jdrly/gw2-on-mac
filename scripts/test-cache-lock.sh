@@ -38,4 +38,4 @@ for f in build.sh scripts/*.sh; do
     { echo "$f: TERM removed the lock $(grep -c . "$d/removed") times, the sibling's too" >&2; exit 1; }
   echo "ok: $f"
 done
-[ "$n" = 3 ] || { echo "Found $n scripts with a cache lock's cleanup(), not 3" >&2; exit 1; }
+[ "$n" = 2 ] || { echo "Found $n scripts with a cache lock's cleanup(), not 2" >&2; exit 1; }

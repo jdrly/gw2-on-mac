@@ -802,7 +802,8 @@ download() {
   # (its size for the progress, if the server says; unknown is fine)
   total=$( { curl -fsIL --connect-timeout 20 "$url" 2>/dev/null || true; } | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }')
   rm -f "$out.part"
-  curl -fsSL --connect-timeout 20 --retry 2 ${max:+--max-filesize "$max"} -o "$out.part" "$url" >/dev/null 2>>"$LOGFILE" &
+  curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time 60 --retry 2 ${max:+--max-filesize "$max"} \
+    -o "$out.part" "$url" >/dev/null 2>>"$LOGFILE" &
   pid=$!
   FETCH_PID=$pid
   while kill -0 "$pid" 2>/dev/null; do
@@ -4065,6 +4066,14 @@ uiscale_state() {
   if ! setting_is uiscale on; then echo off; return; fi
   if [ -f "$dll" ]; then echo on; else echo missing; fi
 }
+# uiscale_lost: the settings ask for the addon, and the game's folder (game_state's) has none, or
+# another build of it. Another program's version.dll isn't lost: sync_uiscale leaves it there.
+uiscale_lost() {
+  local dll="$GAME_DIR/version.dll"
+  [ -n "$GAME_DIR" ] && [ "$(addon_want)" != none ] || return 1
+  [ -e "$dll" ] || return 0
+  grep -aq "$UI_MARK" "$dll" && ! cmp -s "$COMP/ui-scale/version.dll" "$dll"
+}
 # write_uiscale_ini <path> <full|imports|launcher>: the ini, enabled=0 for the import bodies or the
 # launcher's size alone, then launcher= (launcher_ini) and imports= last as the settings say (an ini
 # of the addon from before #404 has no such line)
@@ -6519,8 +6528,30 @@ status() {
   recover_pending status
   read_settings
   preload_rules
-  cat <(status_build) <(status_graphics) <(status_libs) <(status_windows) \
-    <(status_switches) <(status_game) <(status_busy) <(status_addons) <(status_steam)
+  cat <(status_build) <(status_graphics) <(status_libs) <(status_windows) <(status_parts) \
+    <(status_switches) <(status_game) <(status_busy) <(status_addons) <(status_steam) | engine_sync
+}
+# engine_sync: status's lines as they are, then what the window does with Play as engine_sync=
+#   ok            the engine's parts are this app's
+#   needs_sync    not all of them, and nobody has to do anything: the next Play puts them in, and the
+#                 window replaces an engine of an earlier release by itself
+#   needs_repair  Play refuses until Repair, or a file of the engine is gone
+# and nothing while no install is there.
+engine_sync() {
+  awk '
+    { print; i = index($0, "="); v[substr($0, 1, i - 1)] = substr($0, i + 1) }
+    function broken(part, files) { return v[part "_ready"] == "other" && v[part "_file"] ~ ("^(" files ")$") }
+    END {
+      word = "ok"
+      if (v["installed"] != "yes") word = ""
+      else if (v["engine_installed"] == "old") word = "needs_sync"
+      else if (v["engine_installed"] != "yes" || v["graphics"] !~ /^(yes|switch)$/ || broken("wine", "none") ||
+        broken("macdrv", "none|mix|other") || broken("dwrite", "none") || broken("fex", "mix|other") ||
+        v["kosmickrisp_ready"] == "other") word = "needs_repair"
+      else if (v["installed_version"] != v["version"]) word = "needs_sync"
+      else for (k in v) if ((k == "graphics" || k ~ /_ready$/) && v[k] == "switch") word = "needs_sync"
+      print "engine_sync=" word
+    }'
 }
 status_build() {
   local f installed=no ok=no
@@ -6610,6 +6641,19 @@ status_windows() {
   if [ "$f" = mine ]; then b=$v; elif [ "$f" = engine ]; then b=$ENGINE_MESA; fi
   echo "kosmickrisp_commit=$b"
   echo "kosmickrisp_build=$v"
+}
+status_parts() {
+  local v
+  # (dwrite.dll as the libraries above, then the loader and gw2steamclient: yes, or switch while the
+  # next Play still has to put this app's in)
+  echo "dwrite_ready=$(dwrite_state)"
+  echo "dwrite_file=$(dwrite_here)"
+  v=yes
+  if loader_unsettled || { loader_bundled && [ "$(loader_file "$LOADER_APP")" != app ]; }; then v=switch; fi
+  echo "loader_ready=$v"
+  v=yes
+  if [ -f "$STEAMCLIENT_COMP/VERSION" ] && ! steamclient_in; then v=switch; fi
+  echo "gw2steamclient_ready=$v"
 }
 status_switches() {
   local b l in="" out=""
@@ -8136,7 +8180,10 @@ cmd_play() {
   fi
   if [ "$fresh" = yes ] && [ -z "$DRY" ]; then SESSION_LOCKED=yes; fi
   if { [ "$fresh" = yes ] || [ -n "$DRY" ]; } && ! session_running; then
-    [ "$(json_get "$MANIFEST" version)" = "$VERSION" ] || [ -n "$DRY" ] || { sync_uiscale; write_manifest; }
+    if [ -n "$DRY" ]; then :
+    elif [ "$(json_get "$MANIFEST" version)" != "$VERSION" ]; then sync_uiscale; write_manifest
+    elif uiscale_lost; then sync_uiscale
+    fi
     dev_update
     sync_reshade
     sync_arcdps

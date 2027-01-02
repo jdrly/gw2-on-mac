@@ -3,7 +3,7 @@
 # engine (see README.md). Unlike SWTOR on Mac it changes no existing install: it creates its own
 # engine and bottle and installs the game into them, with a Steam or an ArenaNet account.
 # The app bundles only its own pieces:
-#   Contents/MacOS/GW2onMac            the window, menus, Settings and updates (src/native), arm64
+#   Contents/MacOS/GW2onMac            the window, menus, Settings and updates (src/native/launcher), arm64
 #   Contents/Frameworks/Sparkle.framework  app updates (Sparkle 2, pinned below; off without a feed)
 #   Contents/Resources/gw2om.sh        install/status/play/settings/uninstall logic (src/gw2om.sh)
 #   Contents/Resources/collect-logs.sh "Collect Logs…" (src/collect-logs.sh)
@@ -52,19 +52,25 @@
 #
 #   ./build.sh                   build into dist/, ad-hoc signed
 #   ./build.sh --fast            reuse compiled Swift/helpers/Sparkle/resources when stamp matches
+#   ./build.sh --sign            --fast, then a copy signed with my Developer ID in dist/signed/
+#                                (scripts/restage-mac.sh); it stops on a Mac without my identity
+#   ./build.sh --test-model      --fast, then the launcher's own checks (src/native/tests) against the
+#                                built app's resources (scripts/ui-render.sh)
 #
 # Signing for distribution (Developer ID, hardened runtime, notarization) is scripts/release.sh,
 # which re-signs a copy of dist/ inside out. GW2_ON_MAC_VERSION=X.Y.Z[-dev.N|-rc.N] or X.Y.Z.W sets the version;
 # GW2_ON_MAC_FEED_URL and GW2_ON_MAC_ED_PUBLIC_KEY turn updates on; a build without them has them off.
 set -euo pipefail
-FAST=0
-case "${1:-}" in
-  "") [ $# -eq 0 ] || { echo "usage: ./build.sh [--fast]" >&2; exit 2; } ;;
-  --fast) [ $# -eq 1 ] || { echo "usage: ./build.sh [--fast]" >&2; exit 2; }; FAST=1 ;;
-  *) echo "usage: ./build.sh [--fast]" >&2; exit 2 ;;
-esac
+FAST=0 TEST_MODEL=0
 cd "$(dirname "$0")"
 ROOT="$PWD"
+case "$#:${1:-}" in
+  0:) ;;
+  1:--fast) FAST=1 ;;
+  1:--test-model) FAST=1 TEST_MODEL=1 ;;
+  1:--sign) exec scripts/restage-mac.sh --identity "${IDENTITY:-Developer ID Application: Jan Drly (3JT82CY6ZK)}" ;;
+  *) echo "usage: ./build.sh [--fast | --sign | --test-model]" >&2; exit 2 ;;
+esac
 
 # GW2_ON_MAC_VERSION overrides the version for test builds.
 APP_VERSION=${GW2_ON_MAC_VERSION:-0.3.0}
@@ -120,6 +126,7 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 
 # Pinned dependencies. Bump the version and sha256 together.
 SPARKLE_VERSION=2.10.0
+# shellcheck disable=SC2034 # (read by scripts/onmac-kit.sh)
 SPARKLE_URL=https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz
 SPARKLE_SHA256=c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c
 
@@ -237,7 +244,7 @@ compute_fast_stamp() {
       "$SPARKLE_VERSION" "$SPARKLE_SHA256" "${GW2_ON_MAC_FEED_URL:-}" "${GW2_ON_MAC_ED_PUBLIC_KEY:-}"
     printf 'swiftc=%s\nclang=%s\n' "$swift_ver" "$clang_ver"
     {
-      find src/native -maxdepth 1 -type f -name '*.swift'
+      find src/native/launcher -type f -name '*.swift'
       find src/helpers -maxdepth 1 -type f -name '*.c'
       printf '%s\n' src/helpers/steam-probe/gw2-steam-probe.cpp src/helpers/steam-probe/steam_common.h src/entitlements/steam-probe.plist
       # (onmac-kit.lock pins the hash of the kit's MANIFEST.sha256, which names its every file)
@@ -247,7 +254,6 @@ compute_fast_stamp() {
   } | shasum -a 256 | cut -d' ' -f1
 }
 
-SPARKLE="$CACHE/deps/$SPARKLE_SHA256"
 STAMP_FILE="$ROOT/dist/.fast-stamp"
 FAST_STAMP="$(compute_fast_stamp)"
 R="$APP/Contents/Resources"
@@ -260,34 +266,9 @@ if [ "$FAST" = 1 ] && [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE" 2>/dev/null
   [ -f "$R/Assets.car" ] && [ -f "$R/AppIcon.icns" ] &&
   [ -f "$R/Licenses/sparkle/LICENSE" ] &&
   [ -f "$R/Fonts/BarlowCondensed-Bold.ttf" ] && [ -f "$R/Licenses/fonts/BarlowCondensed-OFL.txt" ] && [ -f "$R/Licenses/onmac-kit/LICENSE" ] &&
-  [ -f "$R/Fonts/Inter.ttf" ] && [ -f "$R/Art/dragon.png" ] && [ -f "$R/Art/sliders-horizontal.svg" ] &&
+  [ -f "$R/Fonts/Inter.ttf" ] && [ -f "$R/Art/dock-tree.icns" ] && [ -f "$R/Art/sliders-horizontal.svg" ] &&
   [ -f "$R/Art/gw2-background.jpg" ] && [ -f "$R/Art/gw2-logo.png" ]; then
   FAST_HIT=1
-fi
-
-# Sparkle (app updates, as in SWTOR on Mac): the framework goes into the app, its tools are used
-# from here by scripts/release.sh.
-if [ "$FAST_HIT" = 0 ] && [ ! -d "$SPARKLE/Sparkle.framework" ]; then
-  sparkle_txz=$(fetch "$SPARKLE_URL" "$SPARKLE_SHA256")
-  (
-    lock="$SPARKLE.lock"
-    tmp=""
-    have_lock=""
-    cleanup() { [ -z "$tmp" ] || rm -rf "$tmp"; tmp=""; [ -z "$have_lock" ] || { have_lock=""; rm -rf "$lock"; }; }
-    trap cleanup EXIT
-    trap 'cleanup; exit 130' INT
-    trap 'cleanup; exit 143' TERM
-    acquire_lock "$lock"
-    have_lock=1
-    if [ ! -d "$SPARKLE/Sparkle.framework" ]; then
-      tmp="$(mktemp -d "$CACHE/deps/.tmp.XXXXXX")"
-      tar -xJf "$sparkle_txz" -C "$tmp"
-      [ -d "$tmp/Sparkle.framework" ] || { echo "Sparkle archive missing Sparkle.framework" >&2; exit 1; }
-      rm -rf "$SPARKLE"
-      mv "$tmp" "$SPARKLE"
-      tmp=""
-    fi
-  )
 fi
 
 # The commit the app is built from, what release.sh tags (dist/<name>.commit, written at the end):
@@ -297,6 +278,7 @@ built_from=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null) || built_from=none
 [ "$built_from" = none ] || [ -z "$(git -C "$ROOT" status --porcelain)" ] || built_from="$built_from with changes"
 
 if [ "$FAST_HIT" = 0 ]; then
+  sparkle_prepare
   echo "Assembling $APP"
   rm -rf "$APP" "$ROOT/dist/$APP_NAME.commit" "$STAMP_FILE"
   mkdir -p "$APP/Contents/MacOS" "$R"
@@ -313,20 +295,18 @@ if [ "$FAST_HIT" = 0 ]; then
   plutil -lint -s "$APP/Contents/Info.plist"
   printf 'APPL????' >"$APP/Contents/PkgInfo"
 
-  # Development builds compile their dev-only UI (badge, About line) in with GW2_DEV.
-  dev_flags=(); [ "$CHANNEL" = release ] || dev_flags=(-D GW2_DEV)
-  swiftc -parse-as-library -O ${dev_flags[@]+"${dev_flags[@]}"} -target "arm64-apple-macos$APP_MACOS_MIN" -F "$SPARKLE" -framework Sparkle \
+  swiftc "${LAUNCHER_SWIFT_FLAGS[@]}" -target "arm64-apple-macos$APP_MACOS_MIN" -F "$SPARKLE" -framework Sparkle \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-    -o "$APP/Contents/MacOS/GW2onMac" "${ONMAC_KIT_SOURCES[@]}" src/native/*.swift
+    -o "$APP/Contents/MacOS/GW2onMac" "${ONMAC_KIT_SOURCES[@]}" src/native/launcher/*.swift
   mkdir -p "$APP/Contents/Frameworks"
   ditto "$SPARKLE/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
   rm -rf "$APP/Contents/Frameworks/Sparkle.framework/XPCServices" \
     "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices"
 
-  mkdir -p "$R/Art"
   stage_launcher_art "$R"
+  stage_app_icons "$R" "$LOCAL_CACHE/icons"
   # (at the sizes LauncherProfile.gw2 lays them out for)
-  for f in "gw2-background.jpg 2240 1400" "gw2-logo.png 1456 700" "dragon.png 1024 1024" "charr.png 1024 1024" "aurene.png 1024 1024" "tree.png 1024 1024"; do
+  for f in "gw2-background.jpg 2240 1400" "gw2-logo.png 1456 700"; do
     size="$(sips -g pixelWidth -g pixelHeight "$R/Art/${f%% *}" | sed -n 's/^ *pixel[A-Za-z]*: //p' | tr '\n' ' ')"
     [ "${f#* } " = "$size" ] || { echo "src/art/${f%% *} doesn't decode at ${f#* } (sips: $size)" >&2; exit 1; }
   done
@@ -346,17 +326,6 @@ if [ "$FAST_HIT" = 0 ]; then
   mkdir -p "$R/Licenses/sparkle"
   cp "$SPARKLE/LICENSE" "$R/Licenses/sparkle/LICENSE"
   onmac_kit_stage "$R"
-
-  # The Liquid Glass icon from Icon Composer's document (Assets.car, CFBundleIconName), plus the
-  # .icns actool makes from it (CFBundleIconFile, the fallback). actool needs absolute paths.
-  icon="$LOCAL_CACHE/AppIcon"
-  rm -rf "$icon"
-  mkdir -p "$icon"
-  xcrun actool "$ROOT/src/AppIcon.icon" --compile "$icon" --platform macosx \
-    --minimum-deployment-target "$APP_MACOS_MIN" \
-    --app-icon AppIcon --output-partial-info-plist "$icon/partial.plist" >"$icon/actool.txt"
-  [ -f "$icon/Assets.car" ] && [ -f "$icon/AppIcon.icns" ] || { cat "$icon/actool.txt" >&2; exit 1; }
-  cp "$icon/Assets.car" "$icon/AppIcon.icns" "$R/"
 else
   echo "Fast-restaging $APP"
   rm -f "$ROOT/dist/$APP_NAME.commit"
@@ -565,3 +534,4 @@ if [ "$FAST_HIT" = 1 ]; then
 else
   echo "Built $APP ($(du -sh "$APP" | cut -f1))"
 fi
+[ "$TEST_MODEL" = 0 ] || exec scripts/ui-render.sh --test-model "$APP"

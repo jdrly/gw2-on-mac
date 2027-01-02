@@ -70,8 +70,8 @@ open it.
 ## Installing the game
 
 The window opens on the launcher: a dark stage with one main button, and drawers for Settings,
-Community, Legal and Release notes, which work offline too. *Install from* offers three ways in, with
-this Mac's macOS and free space under them. If you open the app from its disk image or a temporary
+Social, Legal info and Patch Notes. Offline, the last patch notes that loaded stay. *Install from*
+offers three ways in, with this Mac's macOS and free space under them. If you open the app from its disk image or a temporary
 folder, it only asks you to move it to Applications first.
 
 **Steam.** The app plays with Steam for Mac, the one in your Applications folder. Open it and sign
@@ -270,14 +270,10 @@ It never starts a Steam that isn't as Valve signed it or hasn't finished setting
 starts the game, which signs in through Steam. With an ArenaNet account, or with `-provider Portal`
 in *Launch options*, Play leaves Steam alone and the game's launcher asks for your login.
 
-While the game starts, the window shows the stages as they happen, with the time so far:
-
-1. Starting Guild Wars 2
-2. Running
-
-Once the game is up, the window shows how long you've played and a *Show Game* button. If you
-open the app while the game starts or runs, it picks the session up. The app never quits Steam
-for Mac.
+While the game starts, the window says *Starting*. Once the game is up, it says *Running*, with how
+long you've played and a *Show Game* button. If you open the app while the game starts or runs, it
+picks the session up. If a start fails, the window keeps the reason until the next one. The app never
+quits Steam for Mac.
 
 To buy gems with your Steam account, the game needs Steam's overlay. *Buy gems…* in Settings › Game or in
 the *Game* menu starts the game with it for that one session, as `gw2om.sh play --buy-gems` does.
@@ -285,7 +281,10 @@ It is there while Play is ready and the game isn't running.
 
 Some details:
 
-- Pressing Play while the game runs brings it to the front.
+- Return presses Play while the window says *Ready* and nothing is open over it.
+- *Show Game* brings the running game to the front. It never starts one.
+- Quitting while the app is at work asks first. What can be stopped has *Cancel & Quit*, which puts
+  things back, or keeps a download for later, and then quits. The game runs on without the app.
 - Settings take effect the next time the game starts.
 
 **Repair** puts the engine and the bottle's settings back in place. It unpacks the engine
@@ -294,9 +293,9 @@ window says so.
 
 ## Settings
 
-Open Settings with ⌘, or from the window's top bar. It is a drawer with four tabs: Game, Display,
-Addons and Help. A row is a name and one control. Text shows under it only when it can't change now,
-or when its last change failed. The defaults are the mix I play with. The settings with a key in the
+Open Settings with ⌘, or from the window's top bar. It is a drawer with five tabs: Game, Display,
+Addons, Help and Launcher. A row is a name and one control. Under some is a line about what it does,
+and any row says there why it can't change now or why its last change failed. The defaults are the mix I play with. The settings with a key in the
 table also exist as `gw2om.sh set <key> <value>` for scripting.
 
 On this line some settings need pieces of mine that come in later steps. Settings dims them and
@@ -347,7 +346,6 @@ is chosen. `gw2om.sh status` names the files in place.
 |---|---|---|---|---|---|
 | Game | Sign-in method | `account` | as installed | new | how Play signs in: *Steam* through Steam for Mac, *ArenaNet* with the launcher's own login |
 | | Launch options | `launchopts` | none | kept | arguments for `Gw2-64.exe`, using letters, digits and `-_.:=,/+` |
-| | Quit GW2 on Mac after launch | | off | kept | the app quits once Play has started the game |
 | | Direct mouse input | `rawmouse` | on | kept | on, the game's raw input is the mouse's own counts from GameController; off, it is the pointer's movement, see below |
 | | Camera speed | `mousespeed` | 1× | kept | a factor on the mouse's own counts, from 0.5× to 3×, which my `winemac.so` applies before the game gets them (`WINE_MACDRV_MOUSE_SCALE`). The game's own camera settings apply on top. Greyed while *Direct mouse input* is off, while the engine's own `winemac.so` is chosen, or while my file in this app doesn't have the switch |
 | Display | Retina resolution | `retina` | on | kept | draws at your display's full resolution, at some cost in frame rate |
@@ -368,10 +366,16 @@ is chosen. `gw2om.sh status` names the files in place.
 | Help | Check automatically | `updates` | on | kept | Sparkle checks for new versions. Off in development builds, which have no update feed |
 | | Performance overlay | `hud` | off | kept | Apple's overlay with frame rate and frame times, over the game only and not over its launcher's web pages |
 | | Debug logging | `debug` | off | kept | Mullion's log at `debug` and Wine's errors, for a bug report, at some cost in performance. With my `winemac.so`, also its `macsurface` lines for `Gw2-64.exe`. FEX's messages too, and with my `ntdll.so` and a FEX of mine that names the slot fix, FEX's counters. On in development builds |
+| Launcher | Launcher Animations | | on | new | the window's waveform, pulse and transitions. Reduce Motion in macOS turns them off too |
+| | Quit GW2 on Mac after launch | | off | kept | the app quits once Play has started the game |
 
-Help also has *Collect logs*, *Clear shader cache*, *Reinstall engine*, *Check for updates*, and after a
-move from 0.1 *Go back to 0.1.4* and *Start fresh*. Addons has *ReShade folder* and *Presets and
-shaders*.
+Help also has *Repair Guild Wars 2*, *Clear shader cache*, *Reinstall engine*, *Uninstall Guild Wars
+2*, *Collect logs*, *Check for updates*, and after a move from 0.1 *Go back to 0.1.4* and *Start
+fresh*. Addons has *ReShade folder* and *Presets and shaders*. Launcher has *App Icon*, the Dock's
+icon while the app runs. Finder always shows the app's own.
+
+A key or a value in `settings.conf` that this version doesn't know, as another version may leave, is
+ignored: the row shows its default, and Play, Repair, *Clear shader cache* and Uninstall work as usual.
 
 *From 0.1* is what a move from GW2 on Mac 0.1 does with each setting (`SETTINGS_FROM_01` in
 `gw2om.sh`). 0.1's `settings.conf` has no version line and writes every key, so a value there is
@@ -439,8 +443,9 @@ with *Larger interface* off the addon leaves the game folder, and with it on the
 `imports=0`. The app puts the addon in with *Larger interface* off only when its `version.dll` has
 the import bodies alone at `enabled=0`, which it says with the string `gw2-on-mac ui-scale
 imports-only`. Install, Repair and the first Play after an update of the app put it in, so an update
-from 0.2.1 brings it at the next Play that finds no Wine of the bottle running. A `version.dll` of
-mine that a player deletes comes back at the next Repair.
+from 0.2.1 brings it at the next Play that finds no Wine of the bottle running. Every Play looks for
+it while the settings need it: if it is gone, or is an earlier build of mine, that Play puts it back.
+Another program's `version.dll` stays as it is.
 
 *Game launcher size* (Settings › Display, Off by default, #446, [ADR
 0035](docs/adr/0035-the-addon-sets-the-launchers-scale.md)) is the addon's `launcher=`. With Retina
@@ -632,9 +637,9 @@ it goes in only when the leak check finds none of those names, no Steam ID and n
 it, also in its UTF-16 text. Look through the zip before you post it anywhere public.
 
 Send the zip with a short description to Pharaphobia on [Discord](https://discord.gg/AnV3fZWz2b),
-or attach it to a [GitHub issue](https://github.com/jdrly/gw2-on-mac/issues). The *Discord* button
-at the top of the window opens the server, and it's also the place for arcdps and addon
-questions. Please don't send it
+or attach it to a [GitHub issue](https://github.com/jdrly/gw2-on-mac/issues). The *Discord*
+button at the top of the window has the way to the server, and it's also the place for arcdps and
+addon questions. Please don't send it
 to ArenaNet's support.
 
 ## What it puts on your Mac
@@ -1680,6 +1685,17 @@ Repair puts the new one in, made again from the engine's own tree ([Mullion in t
 engine](#mullion-in-the-engine)). A new engine comes with new
 pins in `gw2om.sh`, and Repair or *Reinstall the engine* unpacks it.
 
+`gw2om.sh status` says in `engine_sync` what the engine needs, so the window never asks for a Repair
+the next Play makes needless:
+
+| `engine_sync` | Means | The window |
+|---|---|---|
+| `ok` | everything of the engine is as this app puts it | *Ready* |
+| `needs_sync` | pieces of this app's wait for the next Play, as after an update of the app, or the engine is an earlier one of mine | *Ready*; an earlier engine is replaced by itself at once |
+| `needs_repair` | the engine, or a file Play needs, is missing, damaged or unknown | *Repair the engine* |
+
+Without an install it is empty.
+
 ### The install lock
 
 `.lock` holds its owner's pid and keeps installs, repairs, uninstalls and settings changes apart. Creating it, taking over one whose process is gone, and removing it all happen under
@@ -1787,6 +1803,9 @@ opens below the engine's 27.0 and says why it can't run there (ADR 0021). The en
 ```sh
 scripts/stage-components.sh    # copy Mullion, my ntdll.so, winemac.so and FEX and the addon into prebuilt/
 ./build.sh                     # build dist/GW2 on Mac.app, ad-hoc signed
+./build.sh --fast              # the same, with what hasn't changed reused
+./build.sh --sign              # --fast, then a copy signed with my Developer ID in dist/signed/
+./build.sh --test-model        # --fast, then the launcher's own checks (see Testing)
 ```
 
 On this branch the app bundles Mullion and the interface addon, and, when there is one of each, my
@@ -1797,9 +1816,9 @@ for the arm64 engine. 0.1.x's Wine pieces stay on
 Every build of this branch, a dev build and a release candidate too, is `GW2 on Mac.app` with the
 bundle id `cz.jandrly.gw2onmac`, as 0.1.x is, and replaces whatever `GW2 on Mac.app` is in
 `/Applications`. Keep 0.1.4's DMG at hand. The app's name and file name are `APP_NAME` at the top
-of `src/gw2om.sh` and `collect-logs.sh` and `appName` in `src/native/App.swift`. The folders' name,
-*GW2 on Mac arm64*, is `APP_FOLDER` in those two scripts and `session-report.sh`, and `appFolder`
-in `App.swift`. A text that names one of the folders gives the folder's real name.
+of `src/gw2om.sh` and `collect-logs.sh` and `appName` in `src/native/launcher/GW2Profile.swift`. The
+folders' name, *GW2 on Mac arm64*, is `APP_FOLDER` in those two scripts and `session-report.sh`, and
+`appFolder` in `GW2Profile.swift`. A text that names one of the folders gives the folder's real name.
 
 **Where Mullion comes from.** [jdrly/mullion](https://github.com/jdrly/mullion)'s CI builds it for
 this engine, against Mach9's `-dev` archive, and publishes it as the asset
@@ -1950,13 +1969,13 @@ string in the bundled `version.dll`. `imports`, `barge_cs`, `fast_qpc`, `queue_l
 and of the queue's probe and pool (`addon/ui-scale/test/stress.c`), which Checks runs under the
 arm64 engine in the modes `addon/ui-scale/test/run-stress.sh` lists.
 
-**What build.sh does.** It checks `prebuilt/` again, compiles `src/native/*.swift`, the
+**What build.sh does.** It checks `prebuilt/` again, compiles `src/native/launcher/*.swift`, the
 `procpaths`, `sessionlock` and `gw2-shader-extract` helpers and the Steam probe for arm64, and bundles Mullion, my Wine builds if
 staged, the addon, the window's art and licences. It
 downloads Sparkle at a pinned version and sha256, compiles in the launcher kit's sources from
 [jdrly/onmac-io](https://github.com/jdrly/onmac-io) (`scripts/onmac-kit.sh` fetches the release
-[`onmac-kit.lock`](onmac-kit.lock) pins and checks its every file on each build) with its font, and compiles the Icon Composer icon
-`src/AppIcon.icon` with actool into `Assets.car` and a fallback `AppIcon.icns`.
+[`onmac-kit.lock`](onmac-kit.lock) pins and checks its every file on each build) with its font, and compiles the four icons
+with actool.
 
 - `GW2_ON_MAC_VERSION` sets the version, 0.3.0 by default. `X.Y.Z-dev.N` makes a development build,
   as in SWTOR on Mac, and `X.Y.Z-rc.N` a release candidate, N below 1000 in both. A release
@@ -1968,9 +1987,10 @@ downloads Sparkle at a pinned version and sha256, compiles in the launcher kit's
 - `GW2_ON_MAC_FEED_URL` and `GW2_ON_MAC_ED_PUBLIC_KEY` turn updates on. Without them Sparkle stays
   off, which is normal for local builds.
 
-**The icon.** `swift src/make-icon.swift layers src/AppIcon.icon` draws the wordmark layer. The ensō,
-`Assets/icon-ring.png`, is artwork from the design I approved. `… preview src/AppIcon.icon <sheet.png>`
-renders a review sheet of every appearance and size.
+**The icons.** `src/AppIcon.icon` is the app's own, in `Assets.car` and a fallback `AppIcon.icns`, and
+`src/art/DockIcons/` has the other three the player can choose for the Dock. All four are Icon Composer
+documents that actool alone turns into icons. What each has to keep is in
+[`src/art/ART.md`](src/art/ART.md).
 
 ## Testing
 
@@ -1991,7 +2011,8 @@ run before.
 - `lint`: `shellcheck -S warning` on the bash scripts, `actionlint` on the workflows, and
   `scripts/check-safe-rm.sh`: `gw2om.sh` has no recursive `rm` outside its `safe_rm`, and
   `scripts/classify-changes.py --self-test`, the tests of what picks a change's checks,
-  `scripts/pin-bleed-report.py --self-test`, and the Steam probe's tests under ASan and UBSan
+  `scripts/pin-bleed-report.py --self-test`, `scripts/check-launcher.py`, what the launcher's sources
+  and the icons must keep, and the Steam probe's tests under ASan and UBSan
 - `compatdb`: `scripts/compatdb-check`, a small Rust program, reads each rules text the sandbox
   suite pins with Mach9 0.8.1's `compatdb-core` (`Table::parse_strict`) and checks that it writes
   back byte for byte. It needs `cargo`, so it runs only there, never in the app's build.
@@ -2210,14 +2231,26 @@ other the whole suite. Docs, the addon and `prebuilt.lock` alone skip the sandbo
 `scripts/classify-changes.py --base origin/arm64` prints the gates of my working tree, with the reason,
 and `--self-test` runs its unit tests.
 
-`scripts/ui-render.sh` renders the window's states headlessly into `work/app-renders/`, eight at a
-time. It needs no built app. Nothing shows on screen and the app never activates. The `launcher-*.png`
-pictures are the launcher kit's shell with this app's profile at 1100x700 and 760x540, also with
-increased contrast (`-contrast`) and reduced transparency (`-opaque`). The `stage-*.png` pictures are
-the app's states on it, and the `drawer-*.png` ones its Settings drawer: the Game, Display, Addons and
-Help tabs, with blocked rows and the questions before a change. `about-*.png` is the About panel. The
-script also checks the window's size through live changes, and what the stage's buttons and the
-drawer's rows do, with a made-up `gw2om.sh`.
+**The launcher** ([ADR 0062](docs/adr/0062-the-launcher-is-rebuilt-behind-its-own-gates.md)) has four gates:
+
+- `scripts/check-launcher.py` reads the sources and the icons for faults no compiler reports.
+- On Linux, `scripts/verify.sh --scope swift` compiles the launcher to SIL for macOS 26.0 as it ships
+  and with its tests, with strict concurrency and warnings as errors. It needs a Swift 6 toolchain and
+  the macOS SDK; `GW2_ON_MAC_SWIFT_TOOLCHAIN` and `GW2_ON_MAC_MACOS_SDK` say where.
+- On a Mac, `./build.sh --test-model` builds the launcher with `src/native/tests` as an app of its own
+  and checks it: the traffic lights' place and the menus of a real window off screen, ⌘Q during a job,
+  which process counts as the game, the window's frame after a display is gone, the focus rings, the
+  icons, what each button and row does, and the drawer and its tabs as they slide, with a made-up
+  `gw2om.sh` and preferences of its own. It needs the display on. The app never activates, and no more
+  than 2 pt of a window shows.
+- `scripts/eval-built-app.sh` checks a signed app itself: its signature, that it has no test code, its
+  components against `prebuilt.lock`, that its window opens and quits, and its own `gw2om.sh` with the
+  real engine and a new bottle. `--from <an older app>` has that one make the install, and the new one
+  take it over. All of it happens in a folder of its own, my preferences stay as they are, and neither
+  the game nor Steam starts. The launcher's window is there for about a second.
+
+`scripts/ui-render.sh` runs the launcher's checks and then draws every state of the window into
+`work/app-renders/`, at 1100x700 and 760x540. It needs no built app.
 
 To try things by hand, `GW2_ON_MAC_ROOT=/abs/dir` puts every path `gw2om.sh` and `collect-logs.sh`
 use under that folder, and `GW2_ON_MAC_DRY_RUN=1` prints what would change without changing it:
@@ -2373,11 +2406,12 @@ format. Releases are `X.Y.Z`, development builds `X.Y.Z-dev.N` and release candi
 
 ```
 build.sh                   the app bundle (see Building)
-src/native/                SwiftUI: App (model, menus, the window), Settings, Play, Session, Updates
-                           (Sparkle), LauncherGW2 (the launcher kit's profile, licences and release
-                           notes), LauncherHostGW2 (the kit's shell in the window), StageGW2 (its
-                           stage), LauncherSettingsGW2 (its Settings drawer), PanelFlow (what the
-                           buttons ask first)
+src/native/launcher/       the window, SwiftUI in AppKit. GW2App is the app, its menus, its window and
+                           quitting; GW2LauncherModel what is known and under way, with
+                           GW2BackendClient for gw2om.sh, GW2SessionMonitor for the game's process and
+                           GW2Updater for Sparkle; GW2Screens what the stage says; GW2Settings the
+                           Settings rows; the other files draw it
+src/native/tests/          its checks, compiled in only by scripts/ui-render.sh
 src/gw2om.sh               the backend, bash 3.2
 src/collect-logs.sh        Collect Logs…
 src/helpers/procpaths.c    every process's real executable, for gw2om.sh's busy checks
@@ -2388,11 +2422,12 @@ src/helpers/gw2-shader-extract.c  finds shaders by their SHA-1 in the player's o
 src/helpers/steam-probe/   gw2-steam-probe, whether the Steam for Mac that is running can serve the
                            game: --inspect and --preflight alone. Play and `install steam` ask it. Its Linux
                            tests: make -C src/helpers/steam-probe test-asan
-src/fonts/, src/art/, src/AppIcon.icon, src/make-icon.swift, src/Info.plist
+src/fonts/, src/art/, src/AppIcon.icon, src/Info.plist
 addon/ui-scale/            the interface addon's source (version.dll) and its native test
 onmac-kit.lock             the pinned launcher kit (see Building)
 scripts/                   stage-components, onmac-kit, shared-cache, build-addon, test-sandbox,
-                           classify-changes, pin-bleed-report, ui-render, session-report, release, app-files,
+                           classify-changes, pin-bleed-report, check-launcher, ui-render, verify,
+                           eval-built-app, restage-mac, session-report, release, app-files,
                            check-appcast, test-appcast, test-cache-lock
 scripts/sandbox/           the sandbox suite's checks, one file per area
 release-notes/             the notes of each release
