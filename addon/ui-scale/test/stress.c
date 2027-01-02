@@ -23,11 +23,16 @@
  * workers append and fill. Every entry has to run once, whole and in its thread's order, and nothing
  * may wait in the first two.
  *
+ * Spin mode (`spin [<rounds>]`): the game thread's spin and the reads of its priority (#735) on this
+ * engine's clock and wineserver, then rounds of 1,000 enters against 8 workers, with the time they took
+ * and the sleeps and wakes. Its numbers compare two builds of the addon.
+ *
  *   x86_64-w64-mingw32-gcc -O2 -I addon/ui-scale -o stress.exe addon/ui-scale/test/stress.c addon/ui-scale/imports.S
  *   wine stress.exe [<rounds> [<seconds> [freed=bodies]]]
  *   wine stress.exe barge [<rounds> [<seconds>]]
  *   wine stress.exe probe [<phases> [<seconds>]]
  *   wine stress.exe queue <joined|overflow|late> [<seconds>]
+ *   wine stress.exe spin [<rounds>]
  * scripts/build-addon.sh builds it. */
 #include "../ui_scale.c"
 
@@ -1288,8 +1293,231 @@ static int run_queue_lockfree(const char *name, DWORD seconds)
   return 0;
 }
 
+/* ---- the game thread's spin and the reads of its priority (`imports-stress.exe spin`, #735) ---- */
+#define SPIN_LOCKS   8
+#define SPIN_WORKERS 8
+#define SPIN_TRIES   200
+#define SPIN_ENTERS  1000  /* a round */
+
+/* (128 bytes, a cache line of Apple's cores: no thread slows down one that uses another section) */
+typedef struct __attribute__((aligned(128))) { CRITICAL_SECTION cs; LONG64 inside; } spin_section_t;
+typedef struct __attribute__((aligned(128))) { uint64_t rng; LONG64 enters; double enter_us, leave_us; } spin_thread_t;
+static spin_section_t spin_sec[SPIN_LOCKS];
+static DWORD spin_game_tid;
+static uintptr_t spin_real_prio;
+static LONG spin_sleeps, spin_reads;  /* the game thread's */
+static double spin_slept_at, spin_hold_us;
+static volatile LONG spin_wakes, spin_stop;
+static volatile LONG spin_step;  /* 1 hold it, 2 held, 3 the game thread enters, 0 left */
+
+static double now_us(void)
+{
+  static LARGE_INTEGER f;
+  LARGE_INTEGER t;
+  if (!f.QuadPart) QueryPerformanceFrequency(&f);
+  QueryPerformanceCounter(&t);
+  return (double)t.QuadPart * 1e6 / (double)f.QuadPart;
+}
+
+static void busy_us(double us)
+{
+  for (double end = now_us() + us; now_us() < end;) ;
+}
+
+static LONG WINAPI spin_wait_addr(const volatile void *addr, const void *cmp, SIZE_T size, const LARGE_INTEGER *timeout)
+{
+  if (GetCurrentThreadId() == spin_game_tid) {
+    spin_sleeps++;
+    if (!spin_slept_at) spin_slept_at = now_us();
+  }
+  return probe_real_wait_addr(addr, cmp, size, timeout);
+}
+
+static void WINAPI spin_wake_single(const volatile void *addr)
+{
+  InterlockedIncrement(&spin_wakes);
+  probe_real_wake_single(addr);
+}
+
+static int WINAPI spin_read_prio(HANDLE thread)
+{
+  if (GetCurrentThreadId() == spin_game_tid) spin_reads++;
+  return ((int (WINAPI *)(HANDLE))spin_real_prio)(thread);
+}
+
+static DWORD WINAPI spin_holder(LPVOID arg)
+{
+  (void)arg;
+  while (!spin_stop) {
+    if (spin_step != 1) { YieldProcessor(); continue; }
+    EnterCriticalSection(&spin_sec[0].cs);
+    spin_step = 2;
+    while (spin_step != 3) YieldProcessor();
+    busy_us(spin_hold_us);
+    LeaveCriticalSection(&spin_sec[0].cs);
+    spin_step = 0;
+  }
+  return 0;
+}
+
+/* The game thread enters a section that its holder leaves after hold_us: how long it spun before it
+ * slept, or 0 when it took the section in its spin */
+static double spin_enter_held(double hold_us)
+{
+  spin_hold_us = hold_us;
+  spin_slept_at = 0;
+  spin_step = 1;
+  while (spin_step != 2) YieldProcessor();
+  double t = now_us();
+  spin_step = 3;
+  EnterCriticalSection(&spin_sec[0].cs);
+  LeaveCriticalSection(&spin_sec[0].cs);
+  while (spin_step) YieldProcessor();
+  return spin_slept_at ? spin_slept_at - t : 0;
+}
+
+static void spin_hold_random(spin_thread_t *w, double hold_us)
+{
+  w->rng = w->rng * 6364136223846793005ull + 1442695040888963407ull;
+  spin_section_t *s = &spin_sec[w->rng >> 61];
+  double t = now_us();
+  EnterCriticalSection(&s->cs);
+  w->enter_us += now_us() - t;
+  w->enters++;
+  s->inside++;
+  busy_us(hold_us);
+  t = now_us();
+  LeaveCriticalSection(&s->cs);
+  w->leave_us += now_us() - t;
+}
+
+static DWORD WINAPI spin_worker(LPVOID arg)
+{
+  spin_thread_t *w = arg;
+  if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL)) fail("spin: SetThreadPriority(ABOVE_NORMAL)");
+  while (!spin_stop) {
+    busy_us(4);
+    int r = (int)((w->rng >> 32) % 100);
+    spin_hold_random(w, r < 85 ? 3 + r % 10 : 60);
+  }
+  return 0;
+}
+
+static int by_double(const void *a, const void *b)
+{
+  double x = *(const double *)a, y = *(const double *)b;
+  return (x > y) - (x < y);
+}
+
+static int run_spin(int rounds)
+{
+  static double us[SPIN_TRIES];
+  setvbuf(stdout, NULL, _IONBF, 0);
+  InitializeCriticalSection(&log_lock);
+  for (int k = 0; k < SPIN_LOCKS; k++) InitializeCriticalSection(&spin_sec[k].cs);
+  double *ms = calloc((size_t)rounds, sizeof *ms);
+  qpc_timeout_sec = 480;
+  qpc_done_ev = CreateEventA(NULL, TRUE, FALSE, NULL);
+  HANDLE wd = qpc_done_ev ? CreateThread(NULL, 0, qpc_watchdog, NULL, 0, NULL) : NULL;
+  if (!ms || !wd) { printf("FAIL game spin: setup failed\n"); return 1; }
+
+  /* the addon's install on this program's own imports, with the settings of the game */
+  SetEnvironmentVariableA("GW2_UI_SCALE_IMPORTS", "1");
+  SetEnvironmentVariableA("GW2_UI_SCALE_BARGE_CS", "1");
+  SetEnvironmentVariableA("GW2_UI_SCALE_FAST_QPC", "1");
+  read_config();
+  imp_install((uintptr_t)GetModuleHandleW(NULL));
+  if (!imp_fast_qpc_active || (uintptr_t)__imp_EnterCriticalSection != imp_barge_cs[1] ||
+      redirect((uintptr_t)GetModuleHandleW(NULL), "GetThreadPriority", (uintptr_t)spin_read_prio, &spin_real_prio) != 1) {
+    printf("FAIL game spin: the install (see gw2-ui-scale.log)\n");
+    return 1;
+  }
+  probe_real_wait_addr = imp_wait_addr;
+  probe_real_wake_single = imp_wake_single;
+  imp_wait_addr = spin_wait_addr;
+  imp_wake_single = spin_wake_single;
+  spin_game_tid = GetCurrentThreadId();
+  if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST)) fail("spin: SetThreadPriority(HIGHEST)");
+
+  /* its priority, over the contended enters of a few seconds of play */
+  double t = now_us();
+  for (int i = 0; i < 65536; i++) barge_cs_is_main(&spin_sec[0].cs, spin_game_tid);
+  LONG reads = spin_reads;
+  double took = now_us() - t;
+  t = now_us();
+  for (int i = 0; i < 200000; i++) barge_cs_is_main(&spin_sec[0].cs, spin_game_tid);
+  printf("game spin: %ld reads of its priority in 65,536 contended enters (%.2f ms), %ld in the next 200,000 (%.2f ms)\n",
+         (long)reads, took / 1000, (long)(spin_reads - reads), (now_us() - t) / 1000);
+  if (reads != 17 || spin_reads != reads) fail("spin: want 17 reads of the game thread's priority, then none");
+  if (!barge_cs_is_main(&spin_sec[0].cs, spin_game_tid)) fail("spin: HIGHEST is not the game thread's class");
+
+  /* a hold that outlasts the spin, then holds that end in it */
+  HANDLE holder = CreateThread(NULL, 0, spin_holder, NULL, 0, NULL);
+  if (!holder) { printf("FAIL game spin: CreateThread\n"); return 1; }
+  for (int i = 0; i < SPIN_TRIES; i++) us[i] = spin_enter_held(60);
+  qsort(us, SPIN_TRIES, sizeof *us, by_double);
+  int slept = 0;
+  for (int i = 0; i < SPIN_TRIES; i++) slept += spin_enter_held(3 + i % 8) != 0;
+  printf("game spin: held for 60 us, it spins %.1f us before it sleeps (median of %d, %.1f to %.1f); "
+         "held for 3 to 10 us, it slept %d times of %d\n", us[SPIN_TRIES / 2], SPIN_TRIES, us[SPIN_TRIES / 20],
+         us[SPIN_TRIES - 1 - SPIN_TRIES / 20], slept, SPIN_TRIES);
+  if (us[SPIN_TRIES / 2] < 14.5 || us[SPIN_TRIES / 2] > 30) fail("spin: %.1f us, want 15", us[SPIN_TRIES / 2]);
+  if (slept > SPIN_TRIES / 4) fail("spin: it slept in %d of %d holds shorter than its spin", slept, SPIN_TRIES);
+  spin_stop = 1;
+  WaitForSingleObject(holder, INFINITE);
+  spin_stop = 0;
+
+  static spin_thread_t w[SPIN_WORKERS + 1];  /* the last one is the game thread */
+  HANDLE th[SPIN_WORKERS];
+  for (int i = 0; i <= SPIN_WORKERS; i++) w[i].rng = (uint64_t)(i + 1) * 0x9e3779b97f4a7c15ull;
+  for (int i = 0; i < SPIN_WORKERS; i++) {
+    th[i] = CreateThread(NULL, 0, spin_worker, &w[i], 0, NULL);
+    if (!th[i]) { printf("FAIL game spin: CreateThread %d\n", i); return 1; }
+  }
+  Sleep(50);
+  spin_thread_t *game = &w[SPIN_WORKERS];
+  LONG sleeps = spin_sleeps, wakes = spin_wakes;
+  reads = spin_reads;
+  for (int r = 0; r < rounds; r++) {
+    double before = game->enter_us;
+    for (int i = 0; i < SPIN_ENTERS; i++) {
+      busy_us(2.5);
+      spin_hold_random(game, 1);
+    }
+    ms[r] = (game->enter_us - before) / 1000;
+  }
+  sleeps = spin_sleeps - sleeps;
+  wakes = spin_wakes - wakes;
+  spin_stop = 1;
+  WaitForMultipleObjects(SPIN_WORKERS, th, TRUE, INFINITE);
+
+  LONG64 inside = 0, enters = 0;
+  double enter_us = 0, leave_us = 0;
+  for (int i = 0; i < SPIN_WORKERS; i++) { enters += w[i].enters; enter_us += w[i].enter_us; leave_us += w[i].leave_us; }
+  for (int k = 0; k < SPIN_LOCKS; k++) {
+    const CRITICAL_SECTION *c = &spin_sec[k].cs;
+    inside += spin_sec[k].inside;
+    if (c->LockCount != -1 || c->OwningThread)
+      fail("spin: section %d not free at the end: LockCount %ld, owner %p", k, (long)c->LockCount, (void *)c->OwningThread);
+  }
+  if (inside != enters + game->enters)
+    fail("spin: %lld entries counted inside, the threads counted %lld", (long long)inside, (long long)(enters + game->enters));
+  qsort(ms, (size_t)rounds, sizeof *ms, by_double);
+  printf("game spin: %d rounds of 1,000 enters against %d workers: %.2f ms in a round's enters (median; 5%% %.2f, "
+         "95%% %.2f), %.0f sleeps, %ld reads of the priority in all\n", rounds, SPIN_WORKERS, ms[rounds / 2],
+         ms[rounds / 20], ms[rounds - 1 - rounds / 20], (double)sleeps / rounds, (long)(spin_reads - reads));
+  printf("game spin: the workers took %.2f us to enter and %.2f us to leave (means of %lld); %.0f wakes a round by all\n",
+         enter_us / (double)enters, leave_us / (double)enters, (long long)enters, (double)wakes / rounds);
+  SetEvent(qpc_done_ev);
+  WaitForSingleObject(wd, INFINITE);
+  if (failed) { printf("game spin stress: FAILED (%ld)\n", (long)failed); return 1; }
+  printf("game spin stress: passed\n");
+  return 0;
+}
+
 int main(int argc, char **argv)
 {
+  if (argc > 1 && !strcmp(argv[1], "spin")) return run_spin(argc > 2 && atoi(argv[2]) > 0 ? atoi(argv[2]) : 100);
   if (argc > 2 && !strcmp(argv[1], "queue")) return run_queue_lockfree(argv[2], argc > 3 ? (DWORD)atoi(argv[3]) : 10);
   if (argc > 1 && !strcmp(argv[1], "probe"))
     return run_queue_probe(argc > 2 ? atoi(argv[2]) : 5000, argc > 3 ? (DWORD)atoi(argv[3]) : 480);
